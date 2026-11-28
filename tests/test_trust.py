@@ -1,0 +1,326 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from normalbox.errors import CommandError
+from normalbox.trust import Trust, Upstream, UpstreamType, load_trust, parse_trust
+
+FULL = b"""\
+home: ~/devcontainer-home
+ssh_agents:
+  gundam: /run/user/1000/gundam.sock
+upstreams:
+  gitlab:
+    type: bearer
+    url: https://gitlab.example.com
+    secret: ~/secrets/gitlab
+  rxkv:
+    type: bearer
+    url: http://rxkv.example.com:8080/api
+    secret: /secrets/rxkv
+workspaces:
+  rx-devcontainer:
+    path: /src/rx-devcontainer
+    upstreams: [rxkv, gitlab]
+    ssh_agent: gundam
+  plain:
+    path: /src/plain
+"""
+
+
+class TempDirTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+
+    def write(self, name, data, mode):
+        path = self.base / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        os.chmod(path, mode)
+        return path
+
+
+class ParseTrustTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"HOME": "/home/person"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_empty_file_grants_nothing(self):
+        self.assertEqual(parse_trust(b""), Trust())
+
+    def test_parses_every_section(self):
+        trust = parse_trust(FULL)
+        self.assertEqual(trust.home, Path("/home/person/devcontainer-home"))
+        grant = trust.workspaces["rx-devcontainer"]
+        self.assertEqual(grant.name, "rx-devcontainer")
+        self.assertEqual(grant.path, Path("/src/rx-devcontainer"))
+        self.assertEqual(grant.ssh_agent, Path("/run/user/1000/gundam.sock"))
+        self.assertEqual(
+            grant.upstreams["gitlab"],
+            Upstream(
+                name="gitlab",
+                type=UpstreamType.BEARER,
+                url="https://gitlab.example.com",
+                secret_path=Path("/home/person/secrets/gitlab"),
+            ),
+        )
+        self.assertEqual(grant.upstreams["rxkv"].url, "http://rxkv.example.com:8080/api")
+        plain = trust.workspaces["plain"]
+        self.assertEqual(dict(plain.upstreams), {})
+        self.assertIsNone(plain.ssh_agent)
+
+    def test_accepts_names_of_1_to_63_characters(self):
+        for name in ("a", "a" * 63, "rx-devcontainer", "0x"):
+            with self.subTest(name):
+                data = f"workspaces:\n  {name}:\n    path: /a\n".encode()
+                self.assertIn(name, parse_trust(data).workspaces)
+
+    def test_selects_only_requested_upstreams(self):
+        grant = parse_trust(FULL).workspaces["rx-devcontainer"]
+        self.assertEqual([upstream.name for upstream in grant.select_upstreams(["rxkv"])], ["rxkv"])
+        self.assertEqual(grant.select_upstreams([]), ())
+
+    def test_rejects_upstreams_beyond_the_grant(self):
+        trust = parse_trust(FULL)
+        cases = {
+            "not granted to the workspace": ("plain", ["gitlab"], "'gitlab'"),
+            "not defined at all": ("rx-devcontainer", ["gitlab", "github"], "upstreams: 'github'"),
+        }
+        for label, (name, requested, message) in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
+                trust.workspaces[name].select_upstreams(requested)
+
+    def test_grants_are_read_only(self):
+        trust = parse_trust(FULL)
+        with self.assertRaises(TypeError):
+            trust.workspaces["other"] = trust.workspaces["plain"]
+        with self.assertRaises(TypeError):
+            trust.workspaces["plain"].upstreams["gitlab"] = None
+
+    def test_rejects_invalid_files(self):
+        # Each case names text that this project writes for the rule of that
+        # case, so a case cannot pass by failing elsewhere.
+        def workspace(body):
+            return b"workspaces:\n  ws:\n" + body
+
+        upstream_head = b"upstreams:\n  gitlab:\n"
+        cases = {
+            "not valid YAML": (b"home: [\n", "not valid YAML"),
+            "not UTF-8": (b"home: \xff\n", "trust.yaml is not UTF-8"),
+            "not a mapping": (b"- a\n", "trust.yaml must be a mapping"),
+            "unknown key": (b"mounts: [/]\n", "trust.yaml has unknown keys: 'mounts'"),
+            "relative home": (b"home: home\n", "home must be an absolute path"),
+            "home with dot dot": (b"home: /a/../b\n", "home must be an absolute path"),
+            "home with trailing slash": (b"home: /a/\n", "home must be an absolute path"),
+            "home with a leading double slash": (
+                b"home: //a\n",
+                "home must be an absolute path without '.', '..', '//' or a '/' at the end",
+            ),
+            "home not a string": (b"home: [/a]\n", "home must be a path"),
+            "agents not a mapping": (b"ssh_agents: [a]\n", "ssh_agents must be a mapping"),
+            "agent name in capitals": (b"ssh_agents:\n  A: /a\n", "the name 'A'"),
+            "workspace name with slash": (
+                b"workspaces:\n  a/b:\n    path: /a\n",
+                "the name 'a/b'",
+            ),
+            "workspace name ending with a hyphen": (
+                b"workspaces:\n  ws-:\n    path: /a\n",
+                "the name 'ws-'. A name must have 1 to 63 .* must not start or end with '-'",
+            ),
+            "workspace name of 64 characters": (
+                b"workspaces:\n  " + b"a" * 64 + b":\n    path: /a\n",
+                "the name 'a{64}'. A name must have 1 to 63",
+            ),
+            "workspace name not a string": (b"workspaces:\n  1:\n    path: /a\n", "the name 1"),
+            "workspace not a mapping": (workspace(b"    /a\n"), "workspace ws must be a mapping"),
+            "workspace without path": (workspace(b"    ssh_agent:\n"), "must have the keys: path"),
+            "unknown key in workspace": (
+                workspace(b"    path: /a\n    dind: true\n"),
+                "workspace ws has unknown keys: 'dind'",
+            ),
+            "relative workspace path": (
+                workspace(b"    path: src/ws\n"),
+                "path of workspace ws must be an absolute path",
+            ),
+            "undefined upstream": (
+                workspace(b"    path: /a\n    upstreams: [gitlab]\n"),
+                "undefined upstream: 'gitlab'",
+            ),
+            "upstream list item": (
+                workspace(b"    path: /a\n    upstreams: [[gitlab]]\n"),
+                r"undefined upstream: \['gitlab'\]",
+            ),
+            "grant upstreams not a list": (
+                workspace(b"    path: /a\n    upstreams: gitlab\n"),
+                "upstreams of workspace ws must be a list",
+            ),
+            "upstream twice": (
+                FULL.replace(b"[rxkv, gitlab]", b"[rxkv, rxkv]"),
+                "workspace rx-devcontainer has the upstream 'rxkv' twice",
+            ),
+            "grant upstreams false": (
+                workspace(b"    path: /a\n    upstreams: false\n"),
+                "upstreams of workspace ws must be a list",
+            ),
+            "grant upstreams empty mapping": (
+                workspace(b"    path: /a\n    upstreams: {}\n"),
+                "upstreams of workspace ws must be a list",
+            ),
+            "undefined agent": (
+                workspace(b"    path: /a\n    ssh_agent: zaku\n"),
+                "undefined ssh_agent: 'zaku'",
+            ),
+            "agent as a list": (
+                workspace(b"    path: /a\n    ssh_agent: [zaku]\n"),
+                r"undefined ssh_agent: \['zaku'\]",
+            ),
+            "same path twice": (
+                b"workspaces:\n  a:\n    path: /a\n  b:\n    path: /a\n",
+                "workspaces a and b have the same path",
+            ),
+            "unknown type": (
+                upstream_head + b"    type: basic\n    url: https://a\n    secret: /s\n",
+                "type of upstream gitlab must be one of: bearer",
+            ),
+            "type as a list": (
+                upstream_head + b"    type: [bearer]\n    url: https://a\n    secret: /s\n",
+                "type of upstream gitlab must be one of: bearer",
+            ),
+            "URL not a string": (
+                upstream_head + b"    type: bearer\n    url: [https://a]\n    secret: /s\n",
+                "url of upstream gitlab must be a string",
+            ),
+            "upstream without secret": (
+                upstream_head + b"    type: bearer\n    url: https://a\n",
+                "must have the keys: secret",
+            ),
+        }
+        for label, (data, message) in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
+                parse_trust(data)
+
+
+class FindGrantTest(TempDirTest):
+    def trust(self, path):
+        return parse_trust(f"workspaces:\n  ws:\n    path: {path}\n".encode())
+
+    def test_returns_the_grant_of_the_registered_path(self):
+        root = self.base / "src" / "dir-name"
+        root.mkdir(parents=True)
+        grant = self.trust(root).find_grant(str(root))
+        self.assertEqual(grant.name, "ws")
+        (self.base / "link").symlink_to(root)
+        self.assertEqual(self.trust(root).find_grant(str(self.base / "link")).name, "ws")
+
+    def test_rejects_other_directories(self):
+        registered = self.base / "src" / "ws"
+        registered.mkdir(parents=True)
+        other = self.base / "copy" / "ws"
+        other.mkdir(parents=True)
+        with self.assertRaisesRegex(CommandError, "is not the path of a workspace"):
+            self.trust(registered).find_grant(str(other))
+
+    def test_rejects_a_registered_path_through_a_link(self):
+        root = self.base / "real"
+        root.mkdir()
+        (self.base / "link").symlink_to(root)
+        with self.assertRaisesRegex(
+            CommandError, f"must not contain a symbolic link. Register {root} instead"
+        ):
+            self.trust(self.base / "link").find_grant(str(root))
+
+    def test_rejects_a_missing_directory(self):
+        missing = self.base / "missing"
+        with self.assertRaisesRegex(CommandError, "is not a directory"):
+            self.trust(missing).find_grant(str(missing))
+
+
+class ReadSecretTest(TempDirTest):
+    def upstream(self, path):
+        return Upstream(name="gitlab", type=UpstreamType.BEARER, url="https://a", secret_path=path)
+
+    def test_reads_1_line(self):
+        for data in (b"glpat-x\n", b"glpat-x"):
+            with self.subTest(data):
+                path = self.write("secret", data, 0o600)
+                self.assertEqual(self.upstream(path).read_secret(), "glpat-x")
+
+    def test_rejects_invalid_secrets(self):
+        cases = {
+            "readable by the group": (b"x\n", 0o640, "must not have the mode bits 0077"),
+            "empty": (b"", 0o600, "must hold 1 line"),
+            "2 lines": (b"x\ny\n", 0o600, "must hold 1 line"),
+            "only a newline": (b"\n", 0o600, "must hold 1 line"),
+            "not UTF-8": (b"\xff\n", 0o600, "is not UTF-8"),
+            "too large": (b"x" * (4 * 1024 + 1), 0o600, "larger than 4096 bytes"),
+        }
+        for label, (data, mode, message) in cases.items():
+            path = self.write("secret", data, mode)
+            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
+                self.upstream(path).read_secret()
+
+    def test_rejects_a_secret_of_another_user(self):
+        path = self.write("secret", b"x\n", 0o600)
+        with (
+            mock.patch("os.getuid", return_value=os.getuid() + 1),
+            self.assertRaisesRegex(CommandError, "must be owned by the current user"),
+        ):
+            self.upstream(path).read_secret()
+
+    def test_rejects_files_that_are_not_regular(self):
+        fifo = self.base / "fifo"
+        os.mkfifo(fifo, 0o600)
+        for label, path in (("directory", self.base), ("FIFO", fifo)):
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(CommandError, "must be a regular file"),
+            ):
+                self.upstream(path).read_secret()
+
+
+class LoadTrustTest(TempDirTest):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.base / "config")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_loads_the_file_of_the_user(self):
+        self.write("config/normalbox/trust.yaml", b"home: /h\n", 0o644)
+        self.assertEqual(load_trust().home, Path("/h"))
+
+    def test_rejects_a_file_of_another_user(self):
+        self.write("config/normalbox/trust.yaml", b"home: /h\n", 0o644)
+        # A test cannot create a file of another user without privileges, so
+        # the current user takes another uid instead.
+        with (
+            mock.patch("os.getuid", return_value=os.getuid() + 1),
+            self.assertRaisesRegex(CommandError, "must be owned by the current user"),
+        ):
+            load_trust()
+
+    def test_rejects_a_file_that_others_can_write(self):
+        for mode in (0o664, 0o646):
+            self.write("config/normalbox/trust.yaml", b"home: /h\n", mode)
+            with self.subTest(oct(mode)), self.assertRaisesRegex(CommandError, "mode bits 0022"):
+                load_trust()
+
+    def test_size_limit_is_64_kib(self):
+        self.write("config/normalbox/trust.yaml", b"#" * (64 * 1024), 0o644)
+        self.assertEqual(load_trust(), Trust())
+        self.write("config/normalbox/trust.yaml", b"#" * (64 * 1024 + 1), 0o644)
+        with self.assertRaisesRegex(CommandError, "larger than 65536 bytes"):
+            load_trust()
+
+    def test_reports_a_missing_file(self):
+        with self.assertRaisesRegex(CommandError, "cannot open"):
+            load_trust()
+
+
+if __name__ == "__main__":
+    unittest.main()

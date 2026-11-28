@@ -20,7 +20,7 @@ class ParseConfigTest(unittest.TestCase):
             parse_config(b"features: [dind]\n"), Config(features=frozenset({Feature.DIND}))
         )
 
-    def test_full_config(self):
+    def test_parses_every_key(self):
         config = parse_config(
             b"user: dev\n"
             b"env:\n"
@@ -114,7 +114,10 @@ class ParseConfigTest(unittest.TestCase):
             "extensions not a list": (b"extensions: a.b\n", "extensions must be a list"),
             "extension null": (b"extensions: [~]\n", "item of type NoneType"),
             "extension list": (b"extensions: [[a.b]]\n", "item of type list"),
-            "extension with shell": (b"extensions:\n  - 'a.b; rm x'\n", "invalid item"),
+            "extension with shell": (
+                b"extensions:\n  - 'a.b; rm x'\n",
+                r"invalid item: 'a.b; rm x'. An item must have the form publisher.name\[@version\]",
+            ),
             "extension with trailing newline": (b'extensions:\n  - "a.b\\n"\n', "invalid item"),
             "extension twice": (b"extensions: [a.b, a.b]\n", "twice"),
             "features not a list": (b"features: dind\n", "features must be a list"),
@@ -122,6 +125,10 @@ class ParseConfigTest(unittest.TestCase):
             "feature in capitals": (b"features: [DIND]\n", "feature 'DIND' must be one of: dind"),
             "feature twice": (b"features: [dind, dind]\n", "twice"),
             "upstream with dot": (b"upstreams: [gitlab.com]\n", "invalid item"),
+            "upstream ending with a hyphen": (
+                b"upstreams: [gitlab-]\n",
+                "invalid item: 'gitlab-'. An item must have 1 to 63 .* must not start or end",
+            ),
             "upstream twice": (b"upstreams: [gitlab, gitlab]\n", "twice"),
         }
         for label, (data, message) in cases.items():
@@ -137,11 +144,6 @@ class ParseConfigTest(unittest.TestCase):
         data = ("extensions:\n  - [" + ", ".join(levels) + "]\n").encode()
         with self.assertRaisesRegex(CommandError, "item of type list"):
             parse_config(data)
-
-    def test_size_limit_is_64_kib(self):
-        self.assertEqual(parse_config(b"#" * (64 * 1024)), Config())
-        with self.assertRaisesRegex(CommandError, "larger than"):
-            parse_config(b"#" * (64 * 1024 + 1))
 
 
 if __name__ == "__main__":

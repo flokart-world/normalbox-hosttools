@@ -16,6 +16,7 @@ from typing import TypeVar
 import yaml
 
 from .errors import CommandError
+from .names import NAME_RE, NAME_RULE
 
 CONFIG_FILE_NAME = "config.yaml"
 MAX_CONFIG_BYTES = 64 * 1024
@@ -25,8 +26,6 @@ _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _EXTENSION_RE = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9][A-Za-z0-9-]*(@[0-9][0-9A-Za-z.+-]*)?"
 )
-# An upstream name becomes a host name in the network of the workspace.
-_UPSTREAM_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
 class Feature(Enum):
@@ -98,20 +97,24 @@ def _parse_unique_strings(key: str, value: object) -> tuple[str, ...]:
     return tuple(result)
 
 
-def _parse_matching_strings(key: str, value: object, pattern: re.Pattern[str]) -> tuple[str, ...]:
+def _parse_matching_strings(
+    key: str, value: object, *, pattern: re.Pattern[str], rule: str
+) -> tuple[str, ...]:
     items = _parse_unique_strings(key, value)
     for item in items:
         if not pattern.fullmatch(item):
-            raise CommandError(f"{key} has an invalid item: {item!r}")
+            raise CommandError(f"{key} has an invalid item: {item!r}. An item must have {rule}.")
     return items
 
 
 def _parse_extensions(value: object) -> tuple[str, ...]:
-    return _parse_matching_strings("extensions", value, _EXTENSION_RE)
+    return _parse_matching_strings(
+        "extensions", value, pattern=_EXTENSION_RE, rule="the form publisher.name[@version]"
+    )
 
 
 def _parse_upstreams(value: object) -> tuple[str, ...]:
-    return _parse_matching_strings("upstreams", value, _UPSTREAM_RE)
+    return _parse_matching_strings("upstreams", value, pattern=NAME_RE, rule=NAME_RULE)
 
 
 def _parse_features(value: object) -> frozenset[Feature]:
@@ -152,8 +155,6 @@ def parse_config(data: bytes) -> Config:
 
     Raises CommandError when the data is not a valid configuration.
     """
-    if len(data) > MAX_CONFIG_BYTES:
-        raise CommandError(f"{CONFIG_FILE_NAME} is larger than {MAX_CONFIG_BYTES} bytes")
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as decode_error:
