@@ -16,7 +16,8 @@ from . import proxy, seccomp, tokens
 from .config import CONFIG_FILE_NAME, Config, Feature, GeneratedSource
 from .errors import CommandError
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
-from .releases import ProxyImageSource, ServeWebCommitSource
+from .image import COMMIT_VAR, image_name
+from .releases import ProxyImageSource
 from .trust import TRUST_FILE_NAME, Trust, Upstream
 from .workspace import Workspace
 
@@ -34,7 +35,7 @@ _DIND_TARGET = "/run/dind"
 _TIMEZONE_FILE = "/etc/timezone"
 
 _WORKSPACE_VAR = "NORMALBOX_WORKSPACE"
-_COMMIT_VAR = "NORMALBOX_COMMIT"
+_EDITOR_PORT_VAR = "NORMALBOX_EDITOR_PORT"
 _EXTENSIONS_VAR = "NORMALBOX_EXTENSIONS"
 _CLAUDE_CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"
 _SSH_AUTH_SOCK_VAR = "SSH_AUTH_SOCK"
@@ -45,7 +46,10 @@ _DOCKER_HOST_VAR = "DOCKER_HOST"
 RESERVED_ENV_NAMES = frozenset(
     {
         _WORKSPACE_VAR,
-        _COMMIT_VAR,
+        _EDITOR_PORT_VAR,
+        # The image sets it, and the environment of the service would
+        # replace the value of the image.
+        COMMIT_VAR,
         _EXTENSIONS_VAR,
         _CLAUDE_CONFIG_DIR_VAR,
         _SSH_AUTH_SOCK_VAR,
@@ -72,40 +76,29 @@ class ProjectPlan:
 
 @dataclass(frozen=True)
 class PlanDraft:
-    """A plan whose document does not yet name the releases that the containers run.
+    """A plan whose document does not yet name the image of the proxy.
 
-    Selecting the releases needs the network, so it is a step of its own
-    after the draft, and a mistake in the configuration is reported without
-    the network.
+    Selecting the image needs the network, so it is a step of its own after
+    the draft, and a mistake in the configuration is reported without the
+    network.
     """
 
     # The plan is private, because its document cannot start the containers.
     _plan: ProjectPlan
 
-    def finish(
-        self,
-        *,
-        serve_web_commit_source: ServeWebCommitSource,
-        proxy_image_source: ProxyImageSource,
-    ) -> ProjectPlan:
-        """Returns the plan with the selected releases in its document.
+    def finish(self, *, proxy_image_source: ProxyImageSource) -> ProjectPlan:
+        """Returns the plan with the selected image of the proxy in its document.
 
         Uses `proxy_image_source`, which records the current image of the
         proxy, only when the run starts a proxy.
 
-        Raises CommandError when a release cannot be selected.
+        Raises CommandError when the image cannot be selected.
         """
         document = copy.deepcopy(self._plan.document)
         services = document["services"]
         if _PROXY_SERVICE in services:
             services[_PROXY_SERVICE]["image"] = proxy_image_source.record_and_select()
-        services[_BOX_SERVICE]["environment"][_COMMIT_VAR] = serve_web_commit_source.select()
         return replace(self._plan, document=document)
-
-
-def image_name(ws: Workspace) -> str:
-    """Returns the name of the image that the container runs."""
-    return f"normalbox-{ws.name}"
 
 
 def compose_file_path(ws: Workspace) -> Path:
@@ -272,6 +265,7 @@ def build_plan_draft(ws: Workspace, config: Config, *, trust: Trust, port: int) 
     claude_dir = _claude_dir(container_home)
     host_env = {
         _WORKSPACE_VAR: ws.container_root,
+        _EDITOR_PORT_VAR: str(EDITOR_PORT),
         _EXTENSIONS_VAR: " ".join(config.extensions),
         # Claude Code 2.1.332 keeps .claude.json in this directory instead of
         # the home directory. The home directory is not a volume, so its

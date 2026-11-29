@@ -1,0 +1,13 @@
+{
+  "name": "status",
+  "displayName": "normalbox status",
+  "description": "Shows the problems of the start of the box.",
+  "publisher": "normalbox",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.46.0"
+  },
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js"
+}

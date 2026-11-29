@@ -21,12 +21,16 @@ def epoch_ms_days_before_now(days_ago):
     return int((NOW - timedelta(days=days_ago)).timestamp() * 1000)
 
 
-class ServeWebCommitTest(unittest.TestCase):
+def cli_sha256(commit):
+    return commit[0] * 64
+
+
+class EditorReleaseTest(unittest.TestCase):
     def select(self, cooldown, answers):
         def fetch(url):
             return answers[url.removeprefix(releases.VSCODE_API)]
 
-        source = releases.ServeWebCommitSource(cooldown=cooldown, now=NOW)
+        source = releases.EditorReleaseSource(cooldown=cooldown, now=NOW)
         with mock.patch("normalbox.releases._fetch_json", side_effect=fetch):
             return source.select()
 
@@ -36,13 +40,28 @@ class ServeWebCommitTest(unittest.TestCase):
             answers[f"/versions/commit:{commit}/server-linux-x64-web/stable"] = {
                 "timestamp": epoch_ms_days_before_now(days)
             }
+            answers[f"/versions/commit:{commit}/cli-alpine-x64/stable"] = {
+                "version": commit,
+                "sha256hash": cli_sha256(commit),
+            }
         return answers
 
+    def release(self, commit):
+        return releases.EditorRelease(commit=commit, cli_sha256=cli_sha256(commit))
+
     def test_selects_the_newest_commit_older_than_the_cooldown(self):
-        self.assertEqual(self.select(timedelta(days=3), self.answers(1, 3, 10)), "b" * 40)
+        self.assertEqual(
+            self.select(timedelta(days=3), self.answers(1, 3, 10)), self.release("b" * 40)
+        )
 
     def test_cooldown_of_0_selects_the_newest_commit(self):
-        self.assertEqual(self.select(timedelta(), self.answers(0, 3, 10)), "a" * 40)
+        self.assertEqual(self.select(timedelta(), self.answers(0, 3, 10)), self.release("a" * 40))
+
+    def test_cli_url_names_the_commit_of_the_release(self):
+        self.assertEqual(
+            self.release("b" * 40).cli_url,
+            f"https://update.code.visualstudio.com/commit:{'b' * 40}/cli-alpine-x64/stable",
+        )
 
     def test_rejects_when_no_commit_is_old_enough(self):
         with self.assertRaisesRegex(CommandError, "Set cooldown.vscode in trust.yaml to 0"):
@@ -64,7 +83,7 @@ class ServeWebCommitTest(unittest.TestCase):
                 return commits
             return {"timestamp": epoch_ms_days_before_now(0)}
 
-        source = releases.ServeWebCommitSource(cooldown=timedelta(days=3), now=NOW)
+        source = releases.EditorReleaseSource(cooldown=timedelta(days=3), now=NOW)
         with (
             mock.patch("normalbox.releases._fetch_json", side_effect=fetch),
             self.assertRaisesRegex(CommandError, "none of the 10 newest releases"),
@@ -90,6 +109,26 @@ class ServeWebCommitTest(unittest.TestCase):
         for label, (answers, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
                 self.select(timedelta(days=3), answers)
+
+    def test_rejects_an_invalid_answer_for_the_cli(self):
+        cli_path = f"/versions/commit:{COMMITS[0]}/cli-alpine-x64/stable"
+        cases = {
+            "no answer": (None, "no CLI for commit"),
+            "another commit": (
+                {"version": COMMITS[1], "sha256hash": cli_sha256(COMMITS[0])},
+                "no CLI for commit",
+            ),
+            "no hash": ({"version": COMMITS[0]}, "no valid hash of the CLI"),
+            "invalid hash": (
+                {"version": COMMITS[0], "sha256hash": "$(x)"},
+                "no valid hash of the CLI",
+            ),
+        }
+        for label, (answer, message) in cases.items():
+            answers = self.answers(0, 3, 10)
+            answers[cli_path] = answer
+            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
+                self.select(timedelta(), answers)
 
 
 class ProxyImageTest(unittest.TestCase):

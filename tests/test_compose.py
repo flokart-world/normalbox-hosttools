@@ -21,14 +21,6 @@ from normalbox.trust import Trust, Upstream, UpstreamType, WorkspaceGrant
 from normalbox.workspace import Workspace
 
 
-class FakeServeWebCommitSource:
-    def __init__(self, commit):
-        self.commit = commit
-
-    def select(self):
-        return self.commit
-
-
 class FakeProxyImageSource:
     def __init__(self, image):
         self.image = image
@@ -50,7 +42,6 @@ class BuildPlanTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.upstreams = {name: self.upstream(name) for name in ("gitlab", "rxkv")}
-        self.serve_web_commit_source = FakeServeWebCommitSource("c" * 40)
         self.proxy_image_source = FakeProxyImageSource("nginx:alpine@sha256:" + "d" * 64)
 
     def upstream(self, name):
@@ -75,11 +66,8 @@ class BuildPlanTest(unittest.TestCase):
     def build(self, config=None, *, ws=None, host_home=None):
         return self.finish(self.draft(config, ws=ws, host_home=host_home))
 
-    def finish(self, draft, serve_web_commit_source=None):
-        return draft.finish(
-            serve_web_commit_source=serve_web_commit_source or self.serve_web_commit_source,
-            proxy_image_source=self.proxy_image_source,
-        )
+    def finish(self, draft, proxy_image_source=None):
+        return draft.finish(proxy_image_source=proxy_image_source or self.proxy_image_source)
 
     def test_box_runs_the_image_of_the_workspace_as_the_user(self):
         box = self.build(Config(user="dev")).document["services"]["box"]
@@ -171,6 +159,11 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(env["A"], "1")
         self.assertEqual(env["NORMALBOX_WORKSPACE"], "/workspaces/ws")
 
+    def test_box_listens_on_the_port_that_is_published(self):
+        box = self.build().document["services"]["box"]
+        self.assertEqual(box["environment"]["NORMALBOX_EDITOR_PORT"], "8000")
+        self.assertEqual(box["ports"], ["127.0.0.1:47100:8000"])
+
     def test_rejects_env_that_sets_a_name_of_the_host_tools(self):
         for name in sorted(RESERVED_ENV_NAMES):
             with (
@@ -179,7 +172,7 @@ class BuildPlanTest(unittest.TestCase):
             ):
                 self.build(Config(env={name: "x"}))
 
-    def test_reserved_names_cover_every_name_that_the_host_tools_set(self):
+    def test_reserved_names_cover_every_name_that_the_compose_file_sets(self):
         agent = self.base / "agent.sock"
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(os.fspath(agent))
@@ -187,7 +180,10 @@ class BuildPlanTest(unittest.TestCase):
             plan = self.build(
                 Config(features=frozenset({Feature.DIND})), ws=self.workspace(ssh_agent=agent)
             )
-        self.assertEqual(set(plan.document["services"]["box"]["environment"]), RESERVED_ENV_NAMES)
+        self.assertEqual(
+            set(plan.document["services"]["box"]["environment"]) | {"NORMALBOX_COMMIT"},
+            RESERVED_ENV_NAMES,
+        )
 
     def test_shares_the_files_of_the_host_home_read_only(self):
         home = self.base / "home"
@@ -309,19 +305,21 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_finish_leaves_the_draft_unchanged(self):
         draft = self.draft(Config(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams))
-        first = self.finish(draft, FakeServeWebCommitSource("1" * 40))
-        second = self.finish(draft, FakeServeWebCommitSource("2" * 40))
-        for plan, commit in ((first, "1" * 40), (second, "2" * 40)):
-            environment = plan.document["services"]["box"]["environment"]
-            self.assertEqual(environment["NORMALBOX_COMMIT"], commit)
+        images = ["nginx:alpine@sha256:" + digit * 64 for digit in "12"]
+        plans = [self.finish(draft, FakeProxyImageSource(image)) for image in images]
+        for plan, image in zip(plans, images, strict=True):
+            self.assertEqual(plan.document["services"]["proxy"]["image"], image)
 
-    def test_containers_use_the_selected_releases(self):
+    def test_proxy_uses_the_selected_image(self):
         config = Config(upstreams=("rxkv",))
         services = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
             "services"
         ]
-        self.assertEqual(services["box"]["environment"]["NORMALBOX_COMMIT"], "c" * 40)
         self.assertEqual(services["proxy"]["image"], "nginx:alpine@sha256:" + "d" * 64)
+
+    def test_box_takes_the_commit_of_the_editor_from_its_image(self):
+        environment = self.build().document["services"]["box"]["environment"]
+        self.assertNotIn("NORMALBOX_COMMIT", environment)
 
     def test_proxy_runs_as_the_host_user(self):
         config = Config(upstreams=("rxkv",))
