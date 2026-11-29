@@ -16,7 +16,7 @@ from . import proxy, seccomp, tokens
 from .config import CONFIG_FILE_NAME, Config, Feature, GeneratedSource
 from .errors import CommandError
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
-from .image import COMMIT_VAR, image_name
+from .image import IMAGE_ENV_NAMES, image_name
 from .releases import ProxyImageSource
 from .trust import TRUST_FILE_NAME, Trust, Upstream
 from .workspace import Workspace
@@ -47,9 +47,9 @@ RESERVED_ENV_NAMES = frozenset(
     {
         _WORKSPACE_VAR,
         _EDITOR_PORT_VAR,
-        # The image sets it, and the environment of the service would
-        # replace the value of the image.
-        COMMIT_VAR,
+        # The image sets them, and the environment of the service would
+        # replace the values of the image.
+        *IMAGE_ENV_NAMES,
         _EXTENSIONS_VAR,
         _CLAUDE_CONFIG_DIR_VAR,
         _SSH_AUTH_SOCK_VAR,

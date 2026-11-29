@@ -17,6 +17,8 @@ from .workspace import Workspace
 
 LAYER_CONTEXT = HOSTTOOLS_ROOT / "image"
 COMMIT_VAR = "NORMALBOX_COMMIT"
+HARNESS_ID_VAR = "NORMALBOX_HARNESS_ID"
+IMAGE_ENV_NAMES = frozenset({COMMIT_VAR, HARNESS_ID_VAR})
 HARNESS_CONTEXT = "harness"
 
 
@@ -66,6 +68,7 @@ def layer_build_command(
         "VSCODE_COMMIT": release.commit,
         "VSCODE_CLI_URL": release.cli_url,
         "VSCODE_CLI_SHA256": release.cli_sha256,
+        "HARNESS_ID": harness.extension_id(),
     }
     command = ["docker", "build", *(["--no-cache"] if no_cache else []), "-t", image_name(ws)]
     for name, value in build_args.items():

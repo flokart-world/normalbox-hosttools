@@ -161,6 +161,9 @@ class VsixTest(unittest.TestCase):
             (identity.get("Id"), identity.get("Version"), identity.get("Publisher")),
             (package["name"], package["version"], package["publisher"]),
         )
+        self.assertEqual(
+            harness.extension_id(), f"{identity.get('Publisher')}.{identity.get('Id')}"
+        )
 
 
 if __name__ == "__main__":

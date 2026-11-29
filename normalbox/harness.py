@@ -70,12 +70,22 @@ def _add(archive: zipfile.ZipFile, name: str, data: bytes) -> None:
     archive.writestr(info, data)
 
 
+def _read_package() -> dict:
+    return json.loads((SOURCE_DIR / "package.json").read_bytes())
+
+
+def extension_id() -> str:
+    """Returns the id of the harness, in the form publisher.name."""
+    package = _read_package()
+    return f"{package['publisher']}.{package['name']}"
+
+
 def write_vsix(directory: Path) -> None:
     """Writes the VSIX file of the harness into `directory`.
 
     The file has the same bytes for the same sources.
     """
-    package = json.loads((SOURCE_DIR / "package.json").read_bytes())
+    package = _read_package()
     with zipfile.ZipFile(directory / VSIX_FILE_NAME, "w") as archive:
         _add(archive, "extension.vsixmanifest", _manifest(package))
         _add(archive, "[Content_Types].xml", _CONTENT_TYPES.encode())

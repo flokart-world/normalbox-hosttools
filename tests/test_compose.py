@@ -181,7 +181,8 @@ class BuildPlanTest(unittest.TestCase):
                 Config(features=frozenset({Feature.DIND})), ws=self.workspace(ssh_agent=agent)
             )
         self.assertEqual(
-            set(plan.document["services"]["box"]["environment"]) | {"NORMALBOX_COMMIT"},
+            set(plan.document["services"]["box"]["environment"])
+            | {"NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID"},
             RESERVED_ENV_NAMES,
         )
 

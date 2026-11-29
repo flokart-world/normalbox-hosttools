@@ -39,6 +39,8 @@ RUN group=$(id -gn "${USER}") \
 
 COPY entrypoint.sh /usr/local/lib/normalbox/entrypoint.sh
 COPY --from=harness harness.vsix /usr/local/lib/normalbox/harness.vsix
+ARG HARNESS_ID
+ENV NORMALBOX_HARNESS_ID=${HARNESS_ID}
 
 ARG VSCODE_COMMIT
 ARG VSCODE_CLI_URL
