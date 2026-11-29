@@ -63,6 +63,7 @@ class CliTest(unittest.TestCase):
     def write_run_files(self):
         self.ws.issue_token()
         browser.launch_page_path(self.ws).write_text("page")
+        browser.profile_setup_marker_path(self.ws).write_text("")
         compose_file_path(self.ws).write_text("{}")
         (self.ws.runtime_dir / ".context-old").mkdir()
 
@@ -75,18 +76,16 @@ class CliTest(unittest.TestCase):
 
     def test_a_second_run_opens_a_window_and_does_not_clean_up(self):
         self.hold_lock()
-        token = self.ws.issue_token()
+        self.ws.issue_token()
         with (
             mock.patch.object(cli, "_editor_responds", return_value=True),
-            mock.patch.object(cli.browser, "open_editor") as open_editor,
+            mock.patch.object(cli.browser, "open_another_window") as open_window,
             mock.patch.object(cli, "_cleanup") as cleanup,
             mock.patch("subprocess.run") as run,
         ):
             self.assertEqual(cli._run(self.ws, Trust(), rebuild=False), 0)
         port = self.ws.reserve_port()
-        open_editor.assert_called_once_with(
-            self.ws, f"http://localhost:{port}/?tkn={token}", wait=False
-        )
+        open_window.assert_called_once_with(self.ws, port=port)
         cleanup.assert_not_called()
         run.assert_not_called()
         self.assertTrue(self.ws.token_path.exists())
@@ -95,23 +94,23 @@ class CliTest(unittest.TestCase):
         self.hold_lock()
         with (
             mock.patch.object(cli, "_editor_responds") as responds,
-            mock.patch.object(cli.browser, "open_editor") as open_editor,
+            mock.patch.object(cli.browser, "open_another_window") as open_window,
             self.assertRaisesRegex(CommandError, "my-ws is starting or stopping"),
         ):
             cli._run(self.ws, Trust(), rebuild=False)
         responds.assert_not_called()
-        open_editor.assert_not_called()
+        open_window.assert_not_called()
 
     def test_a_second_run_refuses_an_editor_that_does_not_respond(self):
         self.hold_lock()
         self.ws.issue_token()
         with (
             mock.patch.object(cli, "_editor_responds", return_value=False),
-            mock.patch.object(cli.browser, "open_editor") as open_editor,
+            mock.patch.object(cli.browser, "open_another_window") as open_window,
             self.assertRaisesRegex(CommandError, "my-ws is starting or stopping"),
         ):
             cli._run(self.ws, Trust(), rebuild=False)
-        open_editor.assert_not_called()
+        open_window.assert_not_called()
 
     def test_down_refuses_a_running_workspace(self):
         self.hold_lock()
@@ -131,6 +130,7 @@ class CliTest(unittest.TestCase):
             cli._cleanup(self.ws, Config(), Trust())
         self.assertFalse(self.ws.token_path.exists())
         self.assertFalse(browser.launch_page_path(self.ws).exists())
+        self.assertFalse(browser.headless_chrome_exited_normally(self.ws))
         self.assertFalse(compose_file_path(self.ws).exists())
         self.assertFalse((self.ws.runtime_dir / ".context-old").exists())
         self.assertIn("cannot remove the containers", self.stderr.getvalue())
@@ -265,15 +265,17 @@ class CliTest(unittest.TestCase):
             mock.patch.object(cli, "EditorReleaseSource") as release_source,
             mock.patch.object(cli, "layer_build_command", layer),
             mock.patch.object(cli, "write_plan", return_value=Path("/run/compose.json")),
-            mock.patch.object(cli, "_editor_responds", return_value=True),
-            mock.patch.object(cli.browser, "open_editor") as open_editor,
+            mock.patch.object(cli, "_editor_responds", return_value=True) as responds,
+            mock.patch.object(cli.browser, "run_editor_window") as run_window,
             mock.patch("subprocess.run", return_value=_completed()) as run,
         ):
             release_source.return_value.select.return_value = release
             self.assertEqual(cli._run(self.ws, Trust(), rebuild=False), 0)
         port = self.ws.reserve_port()
-        open_editor.assert_called_once_with(self.ws, mock.ANY, wait=True)
-        self.assertTrue(open_editor.call_args.args[1].startswith(f"http://localhost:{port}/?tkn="))
+        # The cleanup removes the token file, so the token comes from the
+        # check that the editor responds.
+        token = responds.call_args.args[1]
+        run_window.assert_called_once_with(self.ws, port=port, token=token)
         compose_calls = [call for call in run.call_args_list if call.args[0][1] == "compose"]
         self.assertEqual(
             [call.args[0][4:] for call in compose_calls],

@@ -21,6 +21,7 @@ from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
 from .config import Config, Feature
 from .dind import stop_dind_containers
+from .editor import token_url
 from .errors import CommandError
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .image import base_build_command, layer_build_command
@@ -94,10 +95,6 @@ def _install_signal_handlers() -> None:
     signal.signal(signal.SIGTERM, handler)
 
 
-def _editor_url(port: int, token: str, *, host: str = "localhost") -> str:
-    return f"http://{host}:{port}/?tkn={token}"
-
-
 def _build_images(ws: Workspace, config: Config, release: EditorRelease, *, rebuild: bool) -> None:
     # The Docker client follows a symbolic link in the path of the build
     # context and of the Dockerfile (Docker Buildx v0.39.1), and an AI can
@@ -141,7 +138,8 @@ def _editor_responds(port: int, token: str) -> bool:
         # The check uses the address that the port is published on, because
         # localhost can resolve to ::1 first.
         status = opener.open(
-            _editor_url(port, token, host="127.0.0.1"), timeout=_READY_REQUEST_TIMEOUT_IN_SECONDS
+            token_url(port, token, host="127.0.0.1"),
+            timeout=_READY_REQUEST_TIMEOUT_IN_SECONDS,
         ).status
     except urllib.error.HTTPError as http_error:
         status = http_error.code
@@ -253,7 +251,10 @@ def _cleanup(ws: Workspace, config: Config, trust: Trust) -> bool:
     steps: list[tuple[str, Callable[[], None]]] = [
         ("remove the files of the run", lambda: remove_plan_files(ws)),
         ("remove the token", ws.remove_token),
-        ("remove the launch page", lambda: browser.remove_launch_page(ws)),
+        (
+            "remove the launch page and the profile setup marker",
+            lambda: browser.remove_profile_setup_files(ws),
+        ),
         ("remove the copies of the build context", lambda: _remove_build_contexts(ws)),
     ]
     if Feature.DIND in config.features:
@@ -312,15 +313,15 @@ def _open_another_window(ws: Workspace, port: int) -> int:
         token = ws.token_path.read_text()
     except FileNotFoundError:
         token = None
-    # The other run creates the token before the editor starts, and removes
-    # it when it cleans up.
+    # The other run writes the token file before the editor starts, and
+    # removes it when it cleans up.
     if token is None or not _editor_responds(port, token):
         raise CommandError(f"{ws.name} is starting or stopping. Try again later.")
-    _say(f"{ws.name} is already running. Opening a window.")
     # Another run owns the containers. Chrome passes the request for a
     # window to the running browser of the profile and then exits, so this
     # run does not wait, and the other run does the cleanup.
-    browser.open_editor(ws, _editor_url(port, token), wait=False)
+    browser.open_another_window(ws, port=port)
+    _say(f"{ws.name} is already running. Opened another window.")
     return _SUCCESS_STATUS
 
 
@@ -345,7 +346,7 @@ def _run_locked(ws: Workspace, *, trust: Trust, config: Config, port: int, rebui
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)
         _say(f"{ws.name} is ready on 127.0.0.1:{port}. Close the window to stop.")
-        browser.open_editor(ws, _editor_url(port, token), wait=True)
+        browser.run_editor_window(ws, port=port, token=token)
     except (_StopRequested, KeyboardInterrupt):
         _say("stopping", file=sys.stderr)
     finally:

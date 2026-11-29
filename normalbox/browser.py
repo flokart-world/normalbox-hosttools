@@ -5,11 +5,20 @@ its token cookie without HttpOnly, and cookies are not separated by port.
 In a shared profile, the page of one workspace could read the token of
 another workspace.
 
-The URL of the editor holds the token, but other users of the host can read
-the arguments of a process. So Chrome opens a page beside the token file,
-which only the user can read, and the page navigates Chrome to the editor.
-On WSL, this holds only when Windows reads the page as the Linux user that
-runs normalbox.
+Other users of the host can read the arguments of a process. So Chrome
+must get the URL that gives the token to the editor only from a page that
+only the user can read. The page is beside the token file. Headless Chrome
+opens the page first, and the page navigates Chrome to that URL. The editor
+stores the token in a cookie of the profile. Then the window opens the
+editor without the token. On WSL, the page is private only when Windows
+reads it as the Linux user that runs normalbox.
+
+The window cannot open the page itself. On VS Code 1.148.0, the cookie has
+SameSite=Strict, and the editor redirects the URL with the token. A
+navigation that starts on a file page is cross-site, so Chrome sends no
+cookie after the redirect, even when the page is reloaded. This was
+observed with Chrome 158 on Linux and with Chrome 158.0.8127.88 on
+Windows.
 """
 
 import json
@@ -17,16 +26,19 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import NamedTuple
 
 from . import APP_DIR_NAME
+from .editor import editor_url, token_url
 from .errors import CommandError
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .workspace import Workspace
 from .xdg import data_home
 
 LAUNCH_PAGE_NAME = "launch.html"
+_PROFILE_SETUP_MARKER_NAME = "profile-setup"
 
 _CHROME_VAR = "NORMALBOX_CHROME"
 _PROFILE_ROOT_VAR = "NORMALBOX_PROFILE_ROOT"
@@ -39,10 +51,51 @@ _WINDOWS_CHROME_PATH = "Google\\Chrome\\Application\\chrome.exe"
 _LINUX_CHROMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 _CAPTURE_TIMEOUT_IN_SEC = 30
 
+# On VS Code 1.148.0, the editor takes its language from the first entry of
+# Accept-Language when no language is chosen in the editor, and it shows a
+# mix of languages for a language without a language pack.
+_EDITOR_LANGUAGE = "en-US"
 
-class _Launch(NamedTuple):
-    command: list[str]
+_PROFILE_SETUP_VIRTUAL_TIME_IN_MS = 10_000
+_PROFILE_SETUP_TIMEOUT_IN_SEC = 60
+
+
+@dataclass(frozen=True)
+class _WorkspaceChrome:
+    """The Chrome of this platform with the profile of a workspace."""
+
+    executable: str
+    user_data_dir: str
     cwd: str | None
+    to_file_url: Callable[[Path], str]
+
+    def start(self, *args: str) -> subprocess.Popen:
+        """Starts Chrome with the profile and `args`.
+
+        Raises CommandError when Chrome cannot start.
+        """
+        command = [
+            self.executable,
+            f"--user-data-dir={self.user_data_dir}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            *args,
+        ]
+        try:
+            # The output of Chrome would mix with the messages of normalbox
+            # in the terminal, so a failure is reported only through the exit
+            # status.
+            return subprocess.Popen(
+                command,
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as start_error:
+            raise CommandError(
+                f"cannot start {self.executable}: {start_error}. Set {_CHROME_VAR}."
+            ) from None
 
 
 def is_wsl() -> bool:
@@ -60,27 +113,31 @@ def launch_page_path(ws: Workspace) -> Path:
     return ws.runtime_dir / LAUNCH_PAGE_NAME
 
 
-def remove_launch_page(ws: Workspace) -> None:
-    """Removes the page that navigates Chrome to the editor, if it exists."""
+def profile_setup_marker_path(ws: Workspace) -> Path:
+    """Returns the path of the marker that run_editor_window writes after headless Chrome."""
+    return ws.runtime_dir / _PROFILE_SETUP_MARKER_NAME
+
+
+def headless_chrome_exited_normally(ws: Workspace) -> bool:
+    """Returns whether headless Chrome exited with 0 in the last run_editor_window of `ws`.
+
+    The marker of profile_setup_marker_path gives the result. The marker does
+    not prove that the profile stored the token cookie.
+    """
+    return profile_setup_marker_path(ws).exists()
+
+
+def remove_profile_setup_files(ws: Workspace) -> None:
+    """Removes the launch page and the marker that run_editor_window writes, if they exist."""
     launch_page_path(ws).unlink(missing_ok=True)
+    profile_setup_marker_path(ws).unlink(missing_ok=True)
 
 
-def _render_launch_page(editor_url: str) -> str:
-    literal = json.dumps(editor_url).replace("<", "\\u003c")
-    # location.replace is used so that Back does not return to the page,
-    # which is removed later.
+def _render_launch_page(target_url: str) -> str:
+    literal = json.dumps(target_url).replace("<", "\\u003c")
     return (
         f'<!doctype html>\n<meta charset="utf-8">\n<script>location.replace({literal});</script>\n'
     )
-
-
-def _chrome_args(*, profile: str, page_url: str) -> list[str]:
-    return [
-        f"--user-data-dir={profile}",
-        "--no-first-run",
-        "--no-default-browser-check",
-        f"--app={page_url}",
-    ]
 
 
 def _start_directory_of(program: str) -> str:
@@ -194,12 +251,12 @@ def _with_hint(error: CommandError, variable: str) -> CommandError:
     return CommandError(f"{error}. Set {variable}.")
 
 
-def _prepare_wsl_launch(ws: Workspace, page: Path) -> _Launch:
+def _prepare_wsl_chrome(ws: Workspace) -> _WorkspaceChrome:
     reader = _WindowsVariableReader()
-    chrome = os.environ.get(_CHROME_VAR)
-    if not chrome:
+    executable = os.environ.get(_CHROME_VAR)
+    if not executable:
         try:
-            chrome = _find_windows_chrome(reader)
+            executable = _find_windows_chrome(reader)
         except CommandError as find_error:
             raise _with_hint(find_error, _CHROME_VAR) from None
     root = os.environ.get(_PROFILE_ROOT_VAR)
@@ -221,69 +278,127 @@ def _prepare_wsl_launch(ws: Workspace, page: Path) -> _Launch:
         raise CommandError(
             f"the profile root {root!r} must be a path on a Windows drive, such as C:\\..."
         )
-    page_url = _convert_to_windows_file_url(page)
-    return _Launch(
-        [chrome, *_chrome_args(profile=f"{root}\\{ws.name}", page_url=page_url)],
-        _start_directory_of(chrome),
+    return _WorkspaceChrome(
+        executable=executable,
+        user_data_dir=f"{root}\\{ws.name}",
+        cwd=_start_directory_of(executable),
+        to_file_url=_convert_to_windows_file_url,
     )
 
 
-def _prepare_linux_launch(ws: Workspace, page: Path) -> _Launch:
-    chrome = os.environ.get(_CHROME_VAR) or next(
+def _prepare_linux_chrome(ws: Workspace) -> _WorkspaceChrome:
+    executable = os.environ.get(_CHROME_VAR) or next(
         (path for path in map(shutil.which, _LINUX_CHROMES) if path), None
     )
-    if not chrome:
+    if not executable:
         raise CommandError(f"no Chrome or Chromium is found. Set {_CHROME_VAR}.")
     # The profile keeps the token cookie of the editor.
     profile = data_home() / APP_DIR_NAME / ws.name / "chrome"
     make_private_directory(profile)
-    return _Launch(
-        [chrome, *_chrome_args(profile=os.fspath(profile), page_url=page.as_uri())], None
+    return _WorkspaceChrome(
+        executable=executable, user_data_dir=os.fspath(profile), cwd=None, to_file_url=Path.as_uri
     )
 
 
-def open_editor(ws: Workspace, editor_url: str, *, wait: bool) -> None:
-    """Opens `editor_url` in an app window, and waits for the browser if `wait` is set.
+def _prepare_chrome(ws: Workspace) -> _WorkspaceChrome:
+    return _prepare_wsl_chrome(ws) if is_wsl() else _prepare_linux_chrome(ws)
 
-    The page that navigates Chrome to `editor_url` stays after this function
-    returns. Chrome hands the window to a running Chrome of the same profile
-    (the ProcessSingleton of Chromium), which can open the page later. The
-    caller must remove the page with remove_launch_page when the editor stops.
 
-    When `wait` is not set, a failure of the browser after its start is not
-    reported.
+def _set_up_profile(chrome: _WorkspaceChrome, page_url: str) -> None:
+    """Opens `page_url` in headless Chrome, so that the profile gets the token and the language.
+
+    Raises CommandError when Chrome fails or does not exit in time.
+    """
+    process = chrome.start(
+        "--headless",
+        # Chrome 158 built Accept-Language from the languages of the profile,
+        # and --accept-lang of headless Chrome stored them in the profile,
+        # also in an existing profile on Linux. Chrome 158.0.8127.88 on
+        # Windows, started without --headless, ignored --accept-lang and
+        # --lang for an existing profile. So the window gets the language
+        # from the profile that this step sets.
+        # TODO: Check on Windows that headless Chrome stores the languages.
+        f"--accept-lang={_EDITOR_LANGUAGE}",
+        # Without this budget, headless Chrome 158 on Linux kept running. With
+        # the budget, Chrome exited after the virtual time, and the profile
+        # kept the cookie.
+        f"--virtual-time-budget={_PROFILE_SETUP_VIRTUAL_TIME_IN_MS}",
+        page_url,
+    )
+    try:
+        status = process.wait(timeout=_PROFILE_SETUP_TIMEOUT_IN_SEC)
+    except subprocess.TimeoutExpired:
+        raise CommandError(
+            f"headless {chrome.executable} did not exit in {_PROFILE_SETUP_TIMEOUT_IN_SEC} seconds"
+        ) from None
+    finally:
+        # Chrome must exit before this function returns, also after a timeout
+        # or a stop request. Otherwise a later Chrome of the profile would
+        # send its request to this Chrome.
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    if status != 0:
+        raise CommandError(f"headless {chrome.executable} exited with status {status}")
+
+
+def _open_window(chrome: _WorkspaceChrome, port: int) -> subprocess.Popen:
+    return chrome.start(f"--app={editor_url(port)}")
+
+
+def run_editor_window(ws: Workspace, *, port: int, token: str) -> None:
+    """Gives `token` to the editor on `port`, opens a window, and waits until Chrome exits.
+
+    `token` must be the token that the editor on `port` accepts. After
+    headless Chrome exits with 0, headless_chrome_exited_normally returns
+    True, so that another run can open a window with open_another_window.
+    The launch page stays too, because a running Chrome of the same profile
+    can get the request of headless Chrome (the ProcessSingleton of
+    Chromium) and open the page later. The caller must remove both with
+    remove_profile_setup_files when the editor stops.
 
     Raises CommandError in the following cases:
     - No browser is found, or the browser cannot start.
-    - The browser exits with a status other than 0 while this function waits.
+    - Headless Chrome fails or does not exit in time.
+    - The browser exits with a status other than 0.
     - On WSL, the profile root cannot be found or is not valid.
     - On WSL, the path of the page cannot be converted to a Windows path.
     - On WSL, cmd.exe or wslpath cannot run when it is needed.
     """
+    profile_setup_marker_path(ws).unlink(missing_ok=True)
     page = launch_page_path(ws)
     make_private_directory(page.parent)
-    write_atomically(page, _render_launch_page(editor_url), mode=PRIVATE_FILE_MODE)
+    write_atomically(page, _render_launch_page(token_url(port, token)), mode=PRIVATE_FILE_MODE)
     try:
-        launch = _prepare_wsl_launch(ws, page) if is_wsl() else _prepare_linux_launch(ws, page)
-        try:
-            # The output of Chrome would mix with the messages of normalbox in
-            # the terminal, so a failure is reported only through the exit
-            # status.
-            process = subprocess.Popen(
-                launch.command,
-                cwd=launch.cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except OSError as start_error:
-            raise CommandError(
-                f"cannot start {launch.command[0]}: {start_error}. Set {_CHROME_VAR}."
-            ) from None
+        chrome = _prepare_chrome(ws)
+        _set_up_profile(chrome, chrome.to_file_url(page))
+        # Headless Chrome 158 on Linux also exited with 0 when the page was
+        # missing and when the editor did not respond. In such a case, the
+        # only sign is the error of the editor in the window.
+        write_atomically(profile_setup_marker_path(ws), "", mode=PRIVATE_FILE_MODE)
+        process = _open_window(chrome, port)
     except BaseException:
-        remove_launch_page(ws)
+        remove_profile_setup_files(ws)
         raise
-    if wait:
-        status = process.wait()
-        if status != 0:
-            raise CommandError(f"{launch.command[0]} exited with status {status}")
+    status = process.wait()
+    if status != 0:
+        raise CommandError(f"{chrome.executable} exited with status {status}")
+
+
+def open_another_window(ws: Workspace, *, port: int) -> None:
+    """Opens another app window of the editor on `port`, and does not wait for it.
+
+    A failure after the start is not reported.
+
+    Raises CommandError in the following cases:
+    - Headless Chrome of the last run_editor_window has not exited with 0,
+      because the window gets the token only from the profile.
+    - No browser is found, or the browser cannot start.
+    - On WSL, the profile root cannot be found or is not valid.
+    - On WSL, cmd.exe or wslpath cannot run when it is needed.
+    """
+    if not headless_chrome_exited_normally(ws):
+        raise CommandError(
+            f"the profile of {ws.name} does not have the token yet. Try again later."
+        )
+    _open_window(_prepare_chrome(ws), port)
