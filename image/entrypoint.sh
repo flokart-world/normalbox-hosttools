@@ -9,9 +9,9 @@ port=${NORMALBOX_EDITOR_PORT:?}
 extensions=${NORMALBOX_EXTENSIONS?}
 server_download_timeout_in_sec=300
 request_timeout_in_sec=10
-status_extension=/usr/local/lib/normalbox/normalbox-status.vsix
+harness=/usr/local/lib/normalbox/harness.vsix
 
-# The status extension reads the variable in the extension host of the
+# The harness reads the variable in the extension host of the
 # server. On VS Code 1.148.0, /proc showed that the server process inherits
 # it from serve-web.
 # TODO: Check that the extension host inherits it too.
@@ -66,11 +66,11 @@ done
 if [ ! -x "$server_cli" ]; then
     report_problem "the server of the editor was not downloaded, so no extension was installed"
 else
-    # The status extension comes first, so that it can show the problems of
+    # The harness comes first, so that it can show the problems of
     # the other steps. On VS Code 1.148.0, a VSIX file replaces an installed
     # copy of the same version, so the copy of this image is used.
-    "$server_cli" --install-extension "$status_extension" \
-        || report_problem "cannot install the status extension of normalbox"
+    "$server_cli" --install-extension "$harness" \
+        || report_problem "cannot install the harness of normalbox"
     for extension in $extensions; do
         "$server_cli" --install-extension "$extension" \
             || report_problem "cannot install $extension"

@@ -234,6 +234,7 @@ class BrowserTest(unittest.TestCase):
             f"--user-data-dir={profile}",
             "--no-first-run",
             "--no-default-browser-check",
+            "--deny-permission-prompts",
         ]
         self.assertEqual(
             self.commands(popen),
@@ -252,6 +253,7 @@ class BrowserTest(unittest.TestCase):
             "--user-data-dir=D:\\p\\normalbox\\my-ws",
             "--no-first-run",
             "--no-default-browser-check",
+            "--deny-permission-prompts",
         ]
         page_url = "file://wsl.localhost/My%20Distro" + self.page.as_uri()[len("file://") :]
         self.assertEqual(

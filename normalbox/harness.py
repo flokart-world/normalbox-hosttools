@@ -1,6 +1,7 @@
-"""Packs the status extension of the box into a VSIX file.
+"""Packs the harness into a VSIX file.
 
-The extension is plain JavaScript in `image/status-extension/`, so packing
+The harness is the extension that normalbox installs in the editor of each
+box. It is plain JavaScript and JSON in `image/harness/`, so packing
 needs no build step and no tool of Node.js.
 """
 
@@ -11,8 +12,8 @@ from xml.etree import ElementTree
 
 from . import HOSTTOOLS_ROOT
 
-SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "status-extension"
-VSIX_FILE_NAME = "normalbox-status.vsix"
+SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "harness"
+VSIX_FILE_NAME = "harness.vsix"
 # A fixed time gives the same bytes for the same sources, so the build cache
 # of Docker keeps the layer until a source changes.
 _ZIP_TIME = (1980, 1, 1, 0, 0, 0)
@@ -70,7 +71,7 @@ def _add(archive: zipfile.ZipFile, name: str, data: bytes) -> None:
 
 
 def write_vsix(directory: Path) -> None:
-    """Writes the VSIX file of the status extension into `directory`.
+    """Writes the VSIX file of the harness into `directory`.
 
     The file has the same bytes for the same sources.
     """

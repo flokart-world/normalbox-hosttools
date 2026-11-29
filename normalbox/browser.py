@@ -79,6 +79,12 @@ class _WorkspaceChrome:
             f"--user-data-dir={self.user_data_dir}",
             "--no-first-run",
             "--no-default-browser-check",
+            # An extension in the box can read the clipboard of the host
+            # through the editor when Chrome gives the editor the permission.
+            # A paste by the person needs no permission. The switch denies the
+            # other permissions too, such as notifications, which the editor
+            # does not need.
+            "--deny-permission-prompts",
             *args,
         ]
         try:

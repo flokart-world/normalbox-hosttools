@@ -10,14 +10,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import HOSTTOOLS_ROOT, status_extension
+from . import HOSTTOOLS_ROOT, harness
 from .config import Config
 from .releases import EditorRelease
 from .workspace import Workspace
 
 LAYER_CONTEXT = HOSTTOOLS_ROOT / "image"
 COMMIT_VAR = "NORMALBOX_COMMIT"
-STATUS_EXTENSION_CONTEXT = "status-extension"
+HARNESS_CONTEXT = "harness"
 
 
 def base_image_name(ws: Workspace) -> str:
@@ -70,7 +70,7 @@ def layer_build_command(
     command = ["docker", "build", *(["--no-cache"] if no_cache else []), "-t", image_name(ws)]
     for name, value in build_args.items():
         command += ["--build-arg", f"{name}={value}"]
-    with tempfile.TemporaryDirectory() as status_extension_dir:
-        status_extension.write_vsix(Path(status_extension_dir))
-        command += ["--build-context", f"{STATUS_EXTENSION_CONTEXT}={status_extension_dir}"]
+    with tempfile.TemporaryDirectory() as harness_dir:
+        harness.write_vsix(Path(harness_dir))
+        command += ["--build-context", f"{HARNESS_CONTEXT}={harness_dir}"]
         yield [*command, str(LAYER_CONTEXT)]

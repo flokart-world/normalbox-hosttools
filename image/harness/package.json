@@ -1,0 +1,23 @@
+{
+  "name": "harness",
+  "displayName": "normalbox harness",
+  "description": "Shows the problems of the start of the box, and makes the terminal paste without the permission to read the clipboard.",
+  "publisher": "normalbox",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.63.0"
+  },
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "keybindings": [
+      {"key": "ctrl+v", "command": "-workbench.action.terminal.paste"},
+      {"key": "ctrl+shift+v", "command": "-workbench.action.terminal.paste"},
+      {"key": "shift+insert", "command": "-workbench.action.terminal.pasteSelection"}
+    ],
+    "configurationDefaults": {
+      "terminal.integrated.rightClickBehavior": "nothing"
+    }
+  }
+}

@@ -145,7 +145,7 @@ def accepted_at_start(upstream):
 
 
 # bearer.js runs in njs in the proxy. node runs the same module for the tests.
-_SCRIPT_HARNESS = """
+_SCRIPT_RUNNER = """
 import bearer from %s;
 const request = {variables: %s};
 try {
@@ -168,12 +168,12 @@ class BearerScriptTest(unittest.TestCase):
 
     def authorize(self):
         variables = {"normalbox_upstream": "gitlab", "normalbox_secret_file": str(self.secret_file)}
-        harness = _SCRIPT_HARNESS % (
+        runner = _SCRIPT_RUNNER % (
             json.dumps(SCRIPT_SOURCE.as_uri()),
             json.dumps(variables),
         )
         result = subprocess.run(
-            ["node", "--input-type=module", "-e", harness],
+            ["node", "--input-type=module", "-e", runner],
             capture_output=True,
             text=True,
             check=True,

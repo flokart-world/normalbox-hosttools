@@ -8,13 +8,13 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-from normalbox import status_extension
+from normalbox import harness
 
 # Runs extension.js with a fake vscode module and a fake fs.watchFile, which
-# keeps the listener so that the harness runs the polls itself. The fake
-# answers each message with CHOICE. The harness appends LATE_PROBLEM, runs
+# keeps the listener so that the runner runs the polls itself. The fake
+# answers each message with CHOICE. The runner appends LATE_PROBLEM, runs
 # POLLS polls, and prints what the extension did.
-_HARNESS = """
+_RUNNER = """
 const fs = require("fs");
 const Module = require("module");
 const shown = [];
@@ -64,12 +64,12 @@ setImmediate(() => {
 """
 
 
-class StatusExtensionScriptTest(unittest.TestCase):
+class HarnessScriptTest(unittest.TestCase):
     def setUp(self):
         # The tests fail without node, because the extension shows the
         # problems of the start and nothing else checks it.
         if shutil.which("node") is None:
-            self.fail("node is required to test the status extension")
+            self.fail("node is required to test the harness")
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.status_dir = Path(self.tmp.name)
@@ -77,7 +77,7 @@ class StatusExtensionScriptTest(unittest.TestCase):
     def run_extension(self, *, sets_status_dir=True, **overrides):
         process_env = {
             **os.environ,
-            "SCRIPT": str(status_extension.SOURCE_DIR / "extension.js"),
+            "SCRIPT": str(harness.SOURCE_DIR / "extension.js"),
             **overrides,
         }
         if sets_status_dir:
@@ -85,7 +85,7 @@ class StatusExtensionScriptTest(unittest.TestCase):
         else:
             process_env.pop("NORMALBOX_STATUS_DIR", None)
         output = subprocess.run(
-            ["node", "-e", _HARNESS], env=process_env, capture_output=True, text=True, check=True
+            ["node", "-e", _RUNNER], env=process_env, capture_output=True, text=True, check=True
         ).stdout
         return json.loads(output)
 
@@ -135,8 +135,8 @@ class VsixTest(unittest.TestCase):
     def write(self, name):
         directory = self.dir / name
         directory.mkdir()
-        status_extension.write_vsix(directory)
-        return directory / status_extension.VSIX_FILE_NAME
+        harness.write_vsix(directory)
+        return directory / harness.VSIX_FILE_NAME
 
     def test_writes_the_same_bytes_for_the_same_sources(self):
         self.assertEqual(self.write("a").read_bytes(), self.write("b").read_bytes())

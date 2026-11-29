@@ -38,7 +38,7 @@ RUN group=$(id -gn "${USER}") \
     && install -d -o "${USER}" -g "${group}" -m 0700 "/home/${USER}/.ssh"
 
 COPY entrypoint.sh /usr/local/lib/normalbox/entrypoint.sh
-COPY --from=status-extension normalbox-status.vsix /usr/local/lib/normalbox/normalbox-status.vsix
+COPY --from=harness harness.vsix /usr/local/lib/normalbox/harness.vsix
 
 ARG VSCODE_COMMIT
 ARG VSCODE_CLI_URL

@@ -83,12 +83,12 @@ class BuildLayerCommandTest(unittest.TestCase):
     def command(self, *, no_cache=False):
         return image.layer_build_command(self.ws, Config(user="dev"), RELEASE, no_cache=no_cache)
 
-    def test_passes_the_directory_of_the_status_extension(self):
+    def test_passes_the_directory_of_the_harness(self):
         with self.command() as command:
             name, directory = command[command.index("--build-context") + 1].split("=", 1)
             files = sorted(path.name for path in Path(directory).iterdir())
-        self.assertEqual((name, files), ("status-extension", ["normalbox-status.vsix"]))
-        self.assertIn("COPY --from=status-extension normalbox-status.vsix ", DOCKERFILE)
+        self.assertEqual((name, files), ("harness", ["harness.vsix"]))
+        self.assertIn("COPY --from=harness harness.vsix ", DOCKERFILE)
 
     def test_builds_the_image_of_the_box_from_the_base_image(self):
         with self.command() as command:
@@ -139,7 +139,7 @@ ENTRYPOINT_RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
 # - By default, it makes a server CLI after the first request, and runs until
 #   the start script has run. The CLI records its arguments, and fails for
 #   bad.extension.
-# - STUB_FAIL_STATUS_EXTENSION makes the CLI fail for the status extension.
+# - STUB_FAIL_HARNESS makes the CLI fail for the harness.
 # - STUB_NO_SERVER makes no CLI.
 # - STUB_EDITOR_STATUS makes the stub exit at once with that status.
 STUB_EDITOR = """\
@@ -161,7 +161,7 @@ if [ -z "${STUB_NO_SERVER:-}" ]; then
 echo "$*" >>/tmp/stub-calls
 case "$2" in
     bad.extension) exit 1 ;;
-    *.vsix) [ -z "${STUB_FAIL_STATUS_EXTENSION:-}" ] ;;
+    *.vsix) [ -z "${STUB_FAIL_HARNESS:-}" ] ;;
 esac
 CLI
     chmod 755 "$cli"
@@ -346,12 +346,12 @@ class BuildLayerTest(unittest.TestCase):
             self.assertIn(f"normalbox: {problem}", result.stderr)
             self.assertIn(f"normalbox: {problem}", log)
 
-    def test_entrypoint_installs_the_status_extension_first(self):
+    def test_entrypoint_installs_the_harness_first(self):
         _, read = self.run_built_entrypoint()
         self.assertEqual(
             read("/tmp/stub-calls").splitlines(),
             [
-                "--install-extension /usr/local/lib/normalbox/normalbox-status.vsix",
+                "--install-extension /usr/local/lib/normalbox/harness.vsix",
                 "--install-extension bad.extension",
                 "--install-extension good.extension",
             ],
@@ -366,11 +366,11 @@ class BuildLayerTest(unittest.TestCase):
         _, read = self.run_built_entrypoint()
         self.assertEqual(read("/tmp/editor-status-dir"), "/tmp/normalbox\n")
 
-    def test_entrypoint_reports_a_status_extension_that_cannot_be_installed(self):
-        _, read = self.run_built_entrypoint({**ENTRYPOINT_ENV, "STUB_FAIL_STATUS_EXTENSION": "1"})
+    def test_entrypoint_reports_a_harness_that_cannot_be_installed(self):
+        _, read = self.run_built_entrypoint({**ENTRYPOINT_ENV, "STUB_FAIL_HARNESS": "1"})
         self.assertEqual(
             read("/tmp/normalbox/problems").splitlines()[0],
-            "cannot install the status extension of normalbox",
+            "cannot install the harness of normalbox",
         )
 
     def test_entrypoint_reports_a_server_that_is_not_downloaded(self):
