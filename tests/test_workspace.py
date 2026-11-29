@@ -92,12 +92,22 @@ class WorkspaceTest(unittest.TestCase):
         ):
             self.ws.load_config()
 
-    def test_paths_in_a_linked_normalbox_dir_are_rejected(self):
+    def test_linked_normalbox_dir_is_not_copied(self):
         self.link_normalbox_dir()
-        with self.assertRaisesRegex(CommandError, "must not be or contain a symbolic link"):
-            self.ws.normalbox_dir()
-        with self.assertRaisesRegex(CommandError, "must not be or contain a symbolic link"):
-            self.ws.normalbox_file("Dockerfile")
+        target = self.base / "copy"
+        target.mkdir()
+        with self.assertRaisesRegex(
+            CommandError, r"\.normalbox must be a directory and not a symbolic link"
+        ):
+            self.ws.copy_normalbox_dir(target)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_copies_the_normalbox_dir(self):
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        target = self.base / "copy"
+        target.mkdir()
+        self.ws.copy_normalbox_dir(target)
+        self.assertEqual((target / "Dockerfile").read_text(), "FROM scratch\n")
 
     def test_rejects_a_workspace_without_normalbox_dir(self):
         (self.root / ".normalbox").rmdir()
@@ -108,17 +118,6 @@ class WorkspaceTest(unittest.TestCase):
         (self.base / "link").symlink_to(self.root)
         with self.assertRaisesRegex(ValueError, "is not a real path"):
             Workspace(WorkspaceGrant(name="my-ws", path=self.base / "link"))
-
-    def test_normalbox_file_requires_a_plain_file_name(self):
-        for name in ("", ".", "..", "../x", "a/b"):
-            with self.subTest(name), self.assertRaisesRegex(ValueError, "not a plain file name"):
-                self.ws.normalbox_file(name)
-
-    def test_accepts_paths_without_links(self):
-        self.assertEqual(self.ws.normalbox_dir(), self.root / ".normalbox")
-        self.assertEqual(
-            self.ws.normalbox_file("Dockerfile"), self.root / ".normalbox" / "Dockerfile"
-        )
 
     def test_token_is_kept_in_the_runtime_dir(self):
         token = self.ws.issue_token()

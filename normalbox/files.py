@@ -14,6 +14,8 @@ from .errors import CommandError
 PRIVATE_DIR_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 
+_COPY_CHUNK_SIZE = 1024 * 1024
+
 
 def differs_from_real_path(path: Path) -> bool:
     """Returns whether the real path of `path` differs from `path`.
@@ -89,6 +91,150 @@ def read_regular_file(
     if len(data) > limit:
         raise CommandError(f"{path} is larger than {limit} bytes")
     return RegularFile(data=data, status=status)
+
+
+@dataclass(frozen=True, kw_only=True)
+class CopyLimits:
+    """The largest tree that copy_directory copies."""
+
+    max_bytes: int
+    max_entries: int
+    max_depth: int
+
+
+def _open_entry(name: str, *, dir_fd: int, entry_path: Path, flags: int) -> int:
+    try:
+        # O_NONBLOCK prevents os.open from blocking when the entry has become
+        # a FIFO after the lstat.
+        return os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | flags, dir_fd=dir_fd)
+    except OSError as open_error:
+        raise CommandError(f"cannot open {entry_path}: {open_error}") from None
+
+
+@dataclass(kw_only=True)
+class _OpenDirectory:
+    fd: int
+    source_path: Path
+    target_dir: Path
+    names: Iterator[str]
+
+
+def _copy_file(directory: _OpenDirectory, name: str, *, remaining_byte_count: int) -> int | None:
+    """Copies the regular file `name` of `directory` to its target.
+
+    Returns the size of the file, or None when the file holds more than
+    `remaining_byte_count` bytes.
+    """
+    entry_path = directory.source_path / name
+    fd = _open_entry(name, dir_fd=directory.fd, entry_path=entry_path, flags=0)
+    with os.fdopen(fd, "rb") as source_file:
+        # The type is checked on the opened file, because the entry can be
+        # replaced after the lstat of the caller.
+        status = os.fstat(fd)
+        if not stat.S_ISREG(status.st_mode):
+            raise CommandError(f"{entry_path} must be a regular file or a directory")
+        size = 0
+        with open(directory.target_dir / name, "xb") as target_file:
+            os.fchmod(target_file.fileno(), stat.S_IMODE(status.st_mode))
+            # The size is counted as the data is read, because the file can
+            # grow after the fstat.
+            while chunk := source_file.read(_COPY_CHUNK_SIZE):
+                size += len(chunk)
+                if size > remaining_byte_count:
+                    return None
+                target_file.write(chunk)
+    return size
+
+
+def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, limits: CopyLimits) -> None:
+    copied_byte_count = 0
+    copied_entry_count = 0
+    # The stack holds 1 open directory for each level, so the depth limit
+    # also limits the open descriptors.
+    stack = [
+        _OpenDirectory(
+            fd=dir_fd,
+            source_path=source_path,
+            target_dir=target_dir,
+            names=iter(sorted(os.listdir(dir_fd))),
+        )
+    ]
+    try:
+        while stack:
+            current = stack[-1]
+            name = next(current.names, None)
+            if name is None:
+                if len(stack) > 1:
+                    os.chmod(current.target_dir, stat.S_IMODE(os.fstat(current.fd).st_mode))
+                    os.close(current.fd)
+                stack.pop()
+                continue
+            entry_path = current.source_path / name
+            copied_entry_count += 1
+            if copied_entry_count > limits.max_entries:
+                raise CommandError(f"{source_path} has more than {limits.max_entries} entries")
+            try:
+                # The lstat selects the type in the normal case, so that a
+                # device or a FIFO is not opened. The opens below check the
+                # type again, because the entry can be replaced after it.
+                entry_mode = os.stat(name, dir_fd=current.fd, follow_symlinks=False).st_mode
+            except OSError as stat_error:
+                raise CommandError(f"cannot read {entry_path}: {stat_error}") from None
+            if stat.S_ISREG(entry_mode):
+                size = _copy_file(
+                    current, name, remaining_byte_count=limits.max_bytes - copied_byte_count
+                )
+                if size is None:
+                    raise CommandError(
+                        f"{entry_path} makes the copy larger than {limits.max_bytes} bytes"
+                    )
+                copied_byte_count += size
+            elif stat.S_ISDIR(entry_mode):
+                if len(stack) > limits.max_depth:
+                    raise CommandError(f"{entry_path} is deeper than {limits.max_depth} levels")
+                # O_DIRECTORY makes the open fail when the entry has become
+                # another type after the lstat.
+                entry_fd = _open_entry(
+                    name, dir_fd=current.fd, entry_path=entry_path, flags=os.O_DIRECTORY
+                )
+                try:
+                    names = sorted(os.listdir(entry_fd))
+                except BaseException:
+                    os.close(entry_fd)
+                    raise
+                stack.append(
+                    _OpenDirectory(
+                        fd=entry_fd,
+                        source_path=entry_path,
+                        target_dir=current.target_dir / name,
+                        names=iter(names),
+                    )
+                )
+                os.mkdir(current.target_dir / name, mode=PRIVATE_DIR_MODE)
+            else:
+                raise CommandError(f"{entry_path} must be a regular file or a directory")
+    finally:
+        # The descriptor of the first level belongs to the caller.
+        for pending in stack[1:]:
+            os.close(pending.fd)
+
+
+def copy_directory(dir_fd: int, *, source_path: Path, target_dir: Path, limits: CopyLimits) -> None:
+    """Copies the content of the directory `dir_fd` into the empty directory `target_dir`.
+
+    `source_path` names the directory `dir_fd` in errors. The copy keeps the permission bits
+    and follows no symbolic link, so a file outside the directory is never
+    copied.
+
+    Raises CommandError in the following cases:
+    - An entry cannot be read, or is not a regular file or a directory.
+    - The tree is larger than `limits`.
+    - The copy cannot be written.
+    """
+    try:
+        _copy_tree(dir_fd, source_path=source_path, target_dir=target_dir, limits=limits)
+    except OSError as copy_error:
+        raise CommandError(f"cannot copy {source_path}: {copy_error}") from None
 
 
 def make_private_directory(path: Path) -> None:

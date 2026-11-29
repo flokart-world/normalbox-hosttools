@@ -1,0 +1,13 @@
+#!/usr/bin/python3 -I
+"""Entry point of the normalbox command."""
+
+import os
+import sys
+
+# -I removes the script directory from the import path, so the package is
+# added explicitly from the location of this file.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+from normalbox.cli import main  # noqa: E402 (the import needs the path above)
+
+sys.exit(main())

@@ -10,21 +10,23 @@ from pathlib import Path
 from . import APP_DIR_NAME, tokens
 from .config import CONFIG_FILE_NAME, MAX_CONFIG_BYTES, Config, parse_config
 from .errors import CommandError
-from .files import differs_from_real_path, open_directory, read_regular_file
+from .files import (
+    CopyLimits,
+    copy_directory,
+    differs_from_real_path,
+    open_directory,
+    read_regular_file,
+)
 from .paths import app_state_home, make_app_state_home
 from .ports import reserve_port
 from .trust import WorkspaceGrant
 from .xdg import runtime_home
 
 NORMALBOX_DIR_NAME = ".normalbox"
-
-
-def _reject_links(path: Path) -> Path:
-    # Workspace requires a real root, and the names below it are plain file
-    # names, so any difference comes from a link.
-    if differs_from_real_path(path):
-        raise CommandError(f"{path} must not be or contain a symbolic link")
-    return path
+# The copy is written in the runtime directory, which is often a small
+# tmpfs that the session of the user shares. The definition of an image
+# needs little more than a few scripts and configuration files.
+NORMALBOX_COPY_LIMITS = CopyLimits(max_bytes=64 * 1024 * 1024, max_entries=10_000, max_depth=16)
 
 
 @dataclass(frozen=True)
@@ -78,25 +80,23 @@ class Workspace:
         """Returns the path of the connection token of the editor."""
         return tokens.token_path(self.runtime_dir)
 
-    def normalbox_dir(self) -> Path:
-        """Returns the path of `.normalbox/` of the workspace.
+    def copy_normalbox_dir(self, target: Path) -> None:
+        """Copies the content of `.normalbox/` of the workspace into the empty directory `target`.
 
-        Raises CommandError when the path contains a symbolic link at the
-        time of the call.
+        The copy follows no symbolic link, and is limited by NORMALBOX_COPY_LIMITS.
+
+        Raises CommandError in the following cases:
+        - `.normalbox` cannot be opened, is a symbolic link or is not a
+          directory.
+        - An entry cannot be read, or is not a regular file or a directory.
+        - The tree is larger than NORMALBOX_COPY_LIMITS.
+        - The copy cannot be written.
         """
-        return _reject_links(self.root / NORMALBOX_DIR_NAME)
-
-    def normalbox_file(self, name: str) -> Path:
-        """Returns the path of `name` in `.normalbox/` of the workspace.
-
-        `name` must be a plain file name, without '/'.
-
-        Raises CommandError when the path contains a symbolic link at the
-        time of the call.
-        """
-        if name in ("", ".", "..") or "/" in name:
-            raise ValueError(f"{name!r} is not a plain file name")
-        return _reject_links(self.root / NORMALBOX_DIR_NAME / name)
+        normalbox_dir = self.root / NORMALBOX_DIR_NAME
+        with open_directory(normalbox_dir) as dir_fd:
+            copy_directory(
+                dir_fd, source_path=normalbox_dir, target_dir=target, limits=NORMALBOX_COPY_LIMITS
+            )
 
     def load_config(self) -> Config:
         """Returns the configuration of the workspace.

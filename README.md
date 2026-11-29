@@ -27,3 +27,134 @@ change the tools can therefore escape the container. Follow these rules:
 - Do not run a file of a workspace on the host. The tools read
   `.normalbox/config.yaml` of a workspace only as data, and they
   validate it.
+
+## Requirements on the host
+
+- Python 3.11 or later with PyYAML (`python3-yaml` on Debian and Ubuntu).
+- Docker Engine with the Compose and Buildx plugins. The containers run
+  on this daemon without privileges.
+- Chrome or Chromium. In WSL, the tools start Chrome of Windows.
+- For a workspace that requests dind, the per-workspace Docker daemon
+  `dind@<name>`, which creates `<dind_root>/<name>/docker.sock`.
+
+## Usage
+
+```
+bin/normalbox <dir>
+```
+
+The command runs in the foreground and does the following steps:
+
+1. Builds the image of the workspace from `.normalbox/Dockerfile`, and
+   adds the editor to it.
+2. Starts the containers and waits until the editor responds.
+3. Opens the editor in a Chrome app window with a profile for this
+   workspace, and waits until the browser exits.
+4. Stops and removes the containers. Named volumes stay, so the editor
+   server, the extensions and `~/.claude` are kept.
+
+The command also cleans up when you press Ctrl+C or close the terminal.
+When the command runs again for a workspace that is running, it only
+opens another window.
+
+Options:
+
+| Option | Effect |
+|---|---|
+| `--rebuild` | Builds the images without the cache. |
+| `--down` | Only cleans up. Use it when a run stopped before its cleanup. |
+
+## Grants of the host
+
+The host decides what a workspace gets in `~/.config/normalbox/trust.yaml`
+(`$XDG_CONFIG_HOME/normalbox/trust.yaml`). No AI may write this file. The
+tools read it only when the current user owns it and no other user can
+write it.
+
+```yaml
+home: /home/me/normalbox-home   # shared files of the person
+dind_root: /run/dockerbot       # parent of the per-workspace dind directories
+cooldown:                       # minimum age of a release that a run uses
+  vscode: 3d
+  nginx: 7d
+ssh_agents:
+  ai: /run/user/1000/ssh-agent-ai.sock
+upstreams:
+  gitlab:
+    type: bearer
+    url: https://gitlab.example.com
+    secret: ~/.config/normalbox/secrets/gitlab
+workspaces:
+  my-project:
+    path: /home/me/src/my-project
+    upstreams: [gitlab]
+    ssh_agent: ai
+```
+
+| Key | Use |
+|---|---|
+| `home` | Optional. A directory with `.claude/CLAUDE.md`, `.claude/projects/`, `.gitconfig` and `.ssh/{known_hosts,config}`. `CLAUDE.md`, `.gitconfig` and the SSH files are mounted read-only. Only the directory of the workspace in `projects/` is mounted. Key files in `.ssh/` are never mounted. |
+| `dind_root` | Optional. The parent of the per-workspace dind directories. A workspace that requests dind does not start without it. |
+| `cooldown` | Optional. The minimum age of a release of VS Code and of the `nginx:alpine` image, as `<days>d` or `0`. The defaults are `3d` for `vscode` and `7d` for `nginx`. `0` selects the newest release. |
+| `ssh_agents` | Optional. Named sockets of ssh-agents that hold only the keys that an AI may use. Run each agent as a service on the host. |
+| `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
+| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `ssh_agent` name the entries above that the workspace may use. |
+
+A name in the file must be a lowercase RFC 1123 label: 1 to 63 lowercase
+letters, digits and `-`, with no `-` at the start or the end. A path must
+be absolute, and `~` is expanded.
+
+`normalbox <dir>` starts only when the real path of `<dir>` is the `path`
+of a workspace. The workspace takes its name from this registration.
+
+## Environment variables
+
+| Variable | Use |
+|---|---|
+| `NORMALBOX_CHROME` | The path of Chrome. On Linux, the default is the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` in `PATH`. In WSL, the default is Chrome under `%ProgramFiles%`, `%ProgramFiles(x86)%` or `%LOCALAPPDATA%`. |
+| `NORMALBOX_PROFILE_ROOT` | WSL only. The Windows directory for the Chrome profiles, on a drive such as `C:\`. The default is `%LOCALAPPDATA%\normalbox`. |
+
+In WSL, the tools read the variables of Windows with `cmd.exe`, which WSL
+finds through the `PATH` of Windows by default. When `appendWindowsPath`
+is disabled, set both variables.
+
+## Files of a workspace
+
+The workspace keeps these files in `.normalbox/`. The tools copy
+`.normalbox/` without following symbolic links, and build the image from
+the copy. An entry that is a symbolic link, or that is neither a regular
+file nor a directory, stops the run. The copy has limits on its size, its
+number of entries and its depth, and the error names the limit that the
+run exceeds. `config.yaml` must not be a symbolic link either.
+
+| File | Use |
+|---|---|
+| `Dockerfile` | The image of the workspace. The copy of `.normalbox/` is the build context. The image must contain `bash`, `curl`, `sha256sum`, `tar`, `id` and `install`, and the user that `config.yaml` names. That user must have the uid of the host user. |
+| `config.yaml` | The settings that the workspace requests. |
+| `start.sh` | Optional. Runs in the container after the editor starts. |
+| `stop.sh` | Optional. Runs in the container during the cleanup of a workspace that requests dind, before the tools stop the containers that remain on the dind. Use it to stop the services on the dind. |
+
+`config.yaml` accepts only these keys:
+
+```yaml
+user: vscode            # the user that runs the editor
+env:                    # variables of the container, as quoted strings
+  DATABASE_URL: "postgres://localhost:5432/db"
+  GITLAB_TOKEN:         # the token of the credential proxy
+    from: proxy_token
+extensions:             # extensions to install from the marketplace
+  - rust-lang.rust-analyzer
+features: [dind]        # mount the per-workspace dind at /run/dind
+upstreams: [gitlab]     # upstreams of the credential proxy
+```
+
+A request in `config.yaml` grants nothing. A run stops when the workspace
+requests an upstream that `trust.yaml` does not grant to it.
+
+## Tests and checks
+
+```
+python3 -m unittest discover -s tests -t .
+uvx ruff check . && uvx ruff format --check .
+uvx --from shellcheck-py shellcheck image/entrypoint.sh
+```

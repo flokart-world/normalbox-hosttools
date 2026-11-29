@@ -1,0 +1,90 @@
+"""Runs the external commands of the host tools, such as Docker and Compose."""
+
+import subprocess
+
+from .errors import CommandError
+
+# Compose looks for a Compose file in its working directory and in the
+# parents. Compose runs in /, which no AI can write, so that a run started
+# in a workspace does not make Compose read a file of the workspace.
+COMPOSE_CWD = "/"
+
+
+def _run_command(
+    command: list[str],
+    *,
+    cwd: str | None,
+    timeout_in_seconds: float | None,
+    capture: bool,
+    pass_fds: tuple[int, ...],
+) -> subprocess.CompletedProcess:
+    try:
+        result = subprocess.run(
+            command,
+            cwd=cwd,
+            timeout=timeout_in_seconds,
+            capture_output=capture,
+            text=capture,
+            # The output can come from the box, which can print any bytes.
+            errors="replace" if capture else None,
+            pass_fds=pass_fds,
+            # The command runs in a session of its own, so the terminal does
+            # not send it SIGINT or SIGHUP. Only normalbox receives them,
+            # and it ends the command itself.
+            start_new_session=True,
+        )
+    except OSError as run_error:
+        raise CommandError(f"cannot run {command[0]}: {run_error}") from None
+    except subprocess.TimeoutExpired:
+        raise CommandError(
+            f"{' '.join(command)} did not finish in {timeout_in_seconds} seconds"
+        ) from None
+    if result.returncode != 0:
+        details = f": {result.stderr.strip()}" if capture else ""
+        raise CommandError(f"{' '.join(command)} failed with status {result.returncode}{details}")
+    return result
+
+
+def run_checked(
+    command: list[str],
+    *,
+    cwd: str | None = None,
+    timeout_in_seconds: float | None = None,
+    pass_fds: tuple[int, ...] = (),
+) -> None:
+    _run_command(
+        command, cwd=cwd, timeout_in_seconds=timeout_in_seconds, capture=False, pass_fds=pass_fds
+    )
+
+
+def capture_checked(
+    command: list[str],
+    *,
+    cwd: str | None = None,
+    timeout_in_seconds: float | None = None,
+    pass_fds: tuple[int, ...] = (),
+) -> str:
+    return _run_command(
+        command, cwd=cwd, timeout_in_seconds=timeout_in_seconds, capture=True, pass_fds=pass_fds
+    ).stdout
+
+
+def _compose_command(project: str, args: list[str]) -> list[str]:
+    # Without -f, Compose finds the containers by the name of the project.
+    # On Docker Compose v5.8.0, ps, exec and down did so after the Compose
+    # file of the project was removed.
+    return ["docker", "compose", "-p", project, *args]
+
+
+def run_compose(project: str, args: list[str], *, timeout_in_seconds: float | None = None) -> None:
+    run_checked(
+        _compose_command(project, args), cwd=COMPOSE_CWD, timeout_in_seconds=timeout_in_seconds
+    )
+
+
+def capture_compose(
+    project: str, args: list[str], *, timeout_in_seconds: float | None = None
+) -> str:
+    return capture_checked(
+        _compose_command(project, args), cwd=COMPOSE_CWD, timeout_in_seconds=timeout_in_seconds
+    )
