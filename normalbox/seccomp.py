@@ -9,6 +9,8 @@ the end. The content is kept unchanged otherwise, so that a new version can
 replace it as a whole:
 https://github.com/moby/moby/blob/54cd494d0b39abfc7a958fcc876f706271f8b909/vendor/github.com/moby/profiles/seccomp/default.json
 It is github.com/moby/profiles v0.3.0, as Docker Engine v29.10.1 vendors it.
+`seccomp/LICENSE` is the license of the file, from the same directory of
+that commit.
 """
 
 import copy
