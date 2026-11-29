@@ -1,4 +1,4 @@
-"""Names the images of a box, and gives the command that builds its layer.
+"""Names the images of a box, and gives the commands that build them.
 
 The layer is `image/` of this repository. It is built on top of the image
 that the workspace defines.
@@ -28,6 +28,24 @@ def base_image_name(ws: Workspace) -> str:
 def image_name(ws: Workspace) -> str:
     """Returns the name of the image that the box runs."""
     return f"normalbox-{ws.name}"
+
+
+def base_build_command(
+    ws: Workspace, *, dockerfile: Path, context_dir: Path, no_cache: bool
+) -> list[str]:
+    """Returns the command that builds the base image of `ws` from `dockerfile`.
+
+    The build gets the uid and the gid of the current process as the build
+    args HOST_UID and HOST_GID, so that the Dockerfile can give its user the
+    ids of the host user.
+    """
+    # Not UID, because bash sets UID itself and ignores a value from the
+    # environment.
+    build_args = {"HOST_UID": str(os.getuid()), "HOST_GID": str(os.getgid())}
+    command = ["docker", "build", *(["--no-cache"] if no_cache else []), "-t", base_image_name(ws)]
+    for name, value in build_args.items():
+        command += ["--build-arg", f"{name}={value}"]
+    return [*command, "-f", str(dockerfile), str(context_dir)]
 
 
 @contextmanager

@@ -23,7 +23,7 @@ from .config import Config, Feature
 from .dind import stop_dind_containers
 from .errors import CommandError
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
-from .image import base_image_name, layer_build_command
+from .image import base_build_command, layer_build_command
 from .paths import make_app_state_home
 from .releases import (
     NGINX_HISTORY_FILE_NAME,
@@ -99,7 +99,6 @@ def _editor_url(port: int, token: str, *, host: str = "localhost") -> str:
 
 
 def _build_images(ws: Workspace, config: Config, release: EditorRelease, *, rebuild: bool) -> None:
-    cache = ["--no-cache"] if rebuild else []
     # The Docker client follows a symbolic link in the path of the build
     # context and of the Dockerfile (Docker Buildx v0.39.1), and an AI can
     # make such a link at any time. The build therefore reads a copy that
@@ -112,8 +111,7 @@ def _build_images(ws: Workspace, config: Config, release: EditorRelease, *, rebu
         if not dockerfile.is_file():
             raise CommandError(f"{ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME} does not exist")
         run_checked(
-            ["docker", "build", *cache, "-t", base_image_name(ws)]
-            + ["-f", str(dockerfile), str(context_dir)]
+            base_build_command(ws, dockerfile=dockerfile, context_dir=context_dir, no_cache=rebuild)
         )
     with layer_build_command(ws, config, release, no_cache=rebuild) as command:
         run_checked(command)

@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
+from unittest import mock
 
 from normalbox import image
 from normalbox.compose import RESERVED_ENV_NAMES
@@ -51,6 +52,30 @@ class EntrypointRun(NamedTuple):
     read: Callable[[str], str]
 
 
+class BaseBuildCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = Workspace(WorkspaceGrant(name="ws", path=Path("/w/ws")))
+
+    def command(self, *, no_cache=False):
+        return image.base_build_command(
+            self.ws, dockerfile=Path("/c/Dockerfile"), context_dir=Path("/c"), no_cache=no_cache
+        )
+
+    def test_builds_the_base_image_from_the_dockerfile(self):
+        command = self.command()
+        self.assertEqual(command[:2], ["docker", "build"])
+        self.assertEqual(command[command.index("-t") + 1], "normalbox-ws-base")
+        self.assertEqual(command[-3:], ["-f", "/c/Dockerfile", "/c"])
+        self.assertNotIn("--no-cache", command)
+        self.assertIn("--no-cache", self.command(no_cache=True))
+
+    def test_passes_the_ids_of_the_host_user(self):
+        # The ids differ, so that the test detects a swap.
+        with mock.patch("os.getuid", return_value=1234), mock.patch("os.getgid", return_value=5678):
+            command = self.command()
+        self.assertEqual(build_args(command), {"HOST_UID": "1234", "HOST_GID": "5678"})
+
+
 class BuildLayerCommandTest(unittest.TestCase):
     def setUp(self):
         self.ws = Workspace(WorkspaceGrant(name="ws", path=Path("/w/ws")))
@@ -76,10 +101,10 @@ class BuildLayerCommandTest(unittest.TestCase):
             self.assertIn("--no-cache", no_cache_command)
 
     def test_passes_the_user_and_the_uid_of_the_host_user(self):
-        with self.command() as command:
+        with mock.patch("os.getuid", return_value=1234), self.command() as command:
             args = build_args(command)
         self.assertEqual(args["USER"], "dev")
-        self.assertEqual(args["HOST_UID"], str(os.getuid()))
+        self.assertEqual(args["HOST_UID"], "1234")
 
     def test_passes_the_release_of_the_editor(self):
         with self.command() as command:
