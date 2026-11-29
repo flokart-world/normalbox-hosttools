@@ -311,13 +311,13 @@ def _set_up_profile(chrome: _WorkspaceChrome, page_url: str) -> None:
     """
     process = chrome.start(
         "--headless",
-        # Chrome 158 built Accept-Language from the languages of the profile,
-        # and --accept-lang of headless Chrome stored them in the profile,
-        # also in an existing profile on Linux. Chrome 158.0.8127.88 on
-        # Windows, started without --headless, ignored --accept-lang and
-        # --lang for an existing profile. So the window gets the language
-        # from the profile that this step sets.
-        # TODO: Check on Windows that headless Chrome stores the languages.
+        # The switch sets the languages of the profile when this step creates
+        # the profile, and the window then shows the editor in English. On
+        # Windows with Chrome 158.0.8127.88, the editor was in English for a
+        # profile that this step created.
+        # NOTE: The switch does not fix an existing profile. For a profile
+        # whose intl.selected_languages started with ja, the switch changed
+        # only intl.accept_languages, and the editor stayed in Japanese.
         f"--accept-lang={_EDITOR_LANGUAGE}",
         # Without this budget, headless Chrome 158 on Linux kept running. With
         # the budget, Chrome exited after the virtual time, and the profile
