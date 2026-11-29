@@ -1,0 +1,74 @@
+"""Builds the seccomp profile of the box.
+
+The profile is the default profile of Docker with the changes below. That
+profile allows only the system calls that it lists, so a system call that
+a later kernel adds stays denied.
+
+`seccomp/docker-default.json` is the following file, with a newline added at
+the end. The content is kept unchanged otherwise, so that a new version can
+replace it as a whole:
+https://github.com/moby/moby/blob/54cd494d0b39abfc7a958fcc876f706271f8b909/vendor/github.com/moby/profiles/seccomp/default.json
+It is github.com/moby/profiles v0.3.0, as Docker Engine v29.10.1 vendors it.
+"""
+
+import copy
+import json
+
+from . import HOSTTOOLS_ROOT
+
+DOCKER_DEFAULT_PROFILE = HOSTTOOLS_ROOT / "seccomp" / "docker-default.json"
+
+# The values of linux/sched.h and linux/personality.h.
+_CLONE_NEWTIME = 0x00000080
+_CLONE_NEWNS = 0x00020000
+_CLONE_NEWCGROUP = 0x02000000
+_CLONE_NEWUTS = 0x04000000
+_CLONE_NEWIPC = 0x08000000
+_ADDR_NO_RANDOMIZE = 0x00040000
+
+# The namespaces that the box must not create. The other namespaces, user,
+# PID and network, are allowed, because the sandbox of Chromium needs them.
+# Chromium 156.0.8078.114 of Debian 13 ran its sandbox in a box with this
+# profile, and stopped with "No usable sandbox" under the default profile.
+_DENIED_CLONE_NAMESPACES = _CLONE_NEWNS | _CLONE_NEWCGROUP | _CLONE_NEWUTS | _CLONE_NEWIPC
+# clone takes CLONE_NEWTIME only in clone3, and the low byte of its flags is
+# the signal at exit, so only unshare has the flag in the mask.
+_DENIED_UNSHARE_NAMESPACES = _DENIED_CLONE_NAMESPACES | _CLONE_NEWTIME
+
+
+def _build_namespace_rule(name: str, denied: int) -> dict:
+    return {
+        "names": [name],
+        "action": "SCMP_ACT_ALLOW",
+        "args": [{"index": 0, "value": denied, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}],
+        "comment": "normalbox: for the sandbox of Chromium, see normalbox/seccomp.py.",
+    }
+
+
+_ADDED_RULES = [
+    _build_namespace_rule("clone", _DENIED_CLONE_NAMESPACES),
+    _build_namespace_rule("unshare", _DENIED_UNSHARE_NAMESPACES),
+    {
+        "names": ["personality"],
+        "action": "SCMP_ACT_ALLOW",
+        "args": [{"index": 0, "value": _ADDR_NO_RANDOMIZE, "op": "SCMP_CMP_EQ"}],
+        # lldb 19.1.7 stopped with "personality set failed" under the
+        # default profile, and ran with this rule.
+        "comment": "normalbox: lldb starts the debugged process without randomization.",
+    },
+]
+
+# socketcall takes its arguments through a pointer, so a rule cannot check
+# the family of a socket that a 32-bit process creates through it.
+_REMOVED_SYSCALLS = frozenset({"socketcall"})
+
+
+def build_profile() -> dict:
+    """Returns the seccomp profile of the box."""
+    profile = json.loads(DOCKER_DEFAULT_PROFILE.read_text())
+    rules = [
+        {**rule, "names": [name for name in rule["names"] if name not in _REMOVED_SYSCALLS]}
+        for rule in profile["syscalls"]
+    ]
+    profile["syscalls"] = rules + copy.deepcopy(_ADDED_RULES)
+    return profile

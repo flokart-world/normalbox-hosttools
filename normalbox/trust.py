@@ -6,9 +6,11 @@ mistake must stop the command instead of changing a grant without notice.
 """
 
 import os
+import re
 import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
@@ -116,10 +118,24 @@ class WorkspaceGrant:
 
 
 @dataclass(frozen=True)
+class Cooldown:
+    """How old a release must be before a run uses it.
+
+    A release that is younger than this can still be withdrawn when it is
+    found to be malicious.
+    """
+
+    vscode: timedelta = timedelta(days=3)
+    nginx: timedelta = timedelta(days=7)
+
+
+@dataclass(frozen=True)
 class Trust:
     """The grants of the host."""
 
     home: Path | None = None
+    dind_root: Path | None = None
+    cooldown: Cooldown = Cooldown()
     workspaces: Mapping[str, WorkspaceGrant] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -180,6 +196,27 @@ def _parse_path(context: str, value: object) -> Path:
             f"{context} must be an absolute path without '.', '..', '//' or a '/' at the end"
         )
     return Path(path)
+
+
+_DAYS_RE = re.compile(r"([0-9]+)d")
+
+
+def _parse_days(context: str, value: object) -> timedelta:
+    # 0 is accepted without the unit, because it means the same in any unit.
+    if value == 0 and type(value) is int:
+        return timedelta()
+    match = _DAYS_RE.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
+        raise CommandError(f"{context} must be a number of days such as '3d', or 0")
+    return timedelta(days=int(match[1]))
+
+
+def _parse_cooldown(value: object) -> Cooldown:
+    if value is None:
+        return Cooldown()
+    _check_keys("cooldown", value, required=set(), optional={"vscode", "nginx"})
+    days = {key: _parse_days(f"cooldown.{key}", item) for key, item in value.items()}
+    return Cooldown(**days)
 
 
 def _named_entries(context: str, value: object) -> list[tuple[str, object]]:
@@ -258,10 +295,11 @@ def parse_trust(data: bytes) -> Trust:
         TRUST_FILE_NAME,
         document,
         required=set(),
-        optional={"home", "ssh_agents", "upstreams", "workspaces"},
+        optional={"home", "dind_root", "cooldown", "ssh_agents", "upstreams", "workspaces"},
     )
 
     home = document.get("home")
+    dind_root = document.get("dind_root")
     ssh_agents = {
         name: _parse_path(f"ssh_agent {name}", value)
         for name, value in _named_entries("ssh_agents", document.get("ssh_agents"))
@@ -283,6 +321,8 @@ def parse_trust(data: bytes) -> Trust:
         owners[grant.path] = grant.name
     return Trust(
         home=None if home is None else _parse_path("home", home),
+        dind_root=None if dind_root is None else _parse_path("dind_root", dind_root),
+        cooldown=_parse_cooldown(document.get("cooldown")),
         workspaces=workspaces,
     )
 

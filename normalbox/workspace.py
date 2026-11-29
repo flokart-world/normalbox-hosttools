@@ -11,16 +11,12 @@ from . import APP_DIR_NAME, tokens
 from .config import CONFIG_FILE_NAME, MAX_CONFIG_BYTES, Config, parse_config
 from .errors import CommandError
 from .files import differs_from_real_path, open_directory, read_regular_file
+from .paths import app_state_home, make_app_state_home
 from .ports import reserve_port
 from .trust import WorkspaceGrant
-from .xdg import runtime_home, state_home
+from .xdg import runtime_home
 
 NORMALBOX_DIR_NAME = ".normalbox"
-
-
-def _state_base() -> Path:
-    """Returns the directory that holds 1 state directory for each workspace."""
-    return state_home() / APP_DIR_NAME
 
 
 def _reject_links(path: Path) -> Path:
@@ -67,7 +63,7 @@ class Workspace:
     @property
     def state_dir(self) -> Path:
         """Returns the directory that keeps the state across runs."""
-        return _state_base() / self.name
+        return app_state_home() / self.name
 
     @property
     def runtime_dir(self) -> Path:
@@ -140,4 +136,4 @@ class Workspace:
 
     def reserve_port(self) -> int:
         """Returns the host port of the editor, and reserves it on first use."""
-        return reserve_port(_state_base(), self.name)
+        return reserve_port(make_app_state_home(), self.name)

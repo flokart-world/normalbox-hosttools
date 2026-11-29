@@ -1,14 +1,19 @@
 import os
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
 from normalbox.errors import CommandError
-from normalbox.trust import Trust, Upstream, UpstreamType, load_trust, parse_trust
+from normalbox.trust import Cooldown, Trust, Upstream, UpstreamType, load_trust, parse_trust
 
 FULL = b"""\
 home: ~/devcontainer-home
+dind_root: /run/dockerbot
+cooldown:
+  vscode: 1d
+  nginx: 0
 ssh_agents:
   gundam: /run/user/1000/gundam.sock
 upstreams:
@@ -53,9 +58,20 @@ class ParseTrustTest(unittest.TestCase):
     def test_empty_file_grants_nothing(self):
         self.assertEqual(parse_trust(b""), Trust())
 
+    def test_cooldown_defaults_to_3_days_for_vscode_and_7_days_for_nginx(self):
+        expected = Cooldown(vscode=timedelta(days=3), nginx=timedelta(days=7))
+        self.assertEqual(parse_trust(b"").cooldown, expected)
+        self.assertEqual(parse_trust(b"cooldown:\n").cooldown, expected)
+        self.assertEqual(
+            parse_trust(b"cooldown:\n  nginx: 2d\n").cooldown,
+            Cooldown(vscode=timedelta(days=3), nginx=timedelta(days=2)),
+        )
+
     def test_parses_every_section(self):
         trust = parse_trust(FULL)
         self.assertEqual(trust.home, Path("/home/person/devcontainer-home"))
+        self.assertEqual(trust.dind_root, Path("/run/dockerbot"))
+        self.assertEqual(trust.cooldown, Cooldown(vscode=timedelta(days=1), nginx=timedelta()))
         grant = trust.workspaces["rx-devcontainer"]
         self.assertEqual(grant.name, "rx-devcontainer")
         self.assertEqual(grant.path, Path("/src/rx-devcontainer"))
@@ -122,6 +138,16 @@ class ParseTrustTest(unittest.TestCase):
                 "home must be an absolute path without '.', '..', '//' or a '/' at the end",
             ),
             "home not a string": (b"home: [/a]\n", "home must be a path"),
+            "relative dind_root": (b"dind_root: run\n", "dind_root must be an absolute path"),
+            "cooldown not a mapping": (b"cooldown: 3d\n", "cooldown must be a mapping"),
+            "unknown cooldown": (b"cooldown:\n  node: 3d\n", "cooldown has unknown keys"),
+            "cooldown without unit": (
+                b"cooldown:\n  nginx: 7\n",
+                "cooldown.nginx must be a number",
+            ),
+            "cooldown in hours": (b"cooldown:\n  vscode: 3h\n", "cooldown.vscode must be a number"),
+            "cooldown false": (b"cooldown:\n  nginx: false\n", "cooldown.nginx must be a number"),
+            "cooldown without value": (b"cooldown:\n  nginx:\n", "cooldown.nginx must be a number"),
             "agents not a mapping": (b"ssh_agents: [a]\n", "ssh_agents must be a mapping"),
             "agent name in capitals": (b"ssh_agents:\n  A: /a\n", "the name 'A'"),
             "workspace name with slash": (

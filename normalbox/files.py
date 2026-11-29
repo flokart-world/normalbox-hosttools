@@ -11,6 +11,9 @@ from pathlib import Path
 
 from .errors import CommandError
 
+PRIVATE_DIR_MODE = 0o700
+PRIVATE_FILE_MODE = 0o600
+
 
 def differs_from_real_path(path: Path) -> bool:
     """Returns whether the real path of `path` differs from `path`.
@@ -86,6 +89,12 @@ def read_regular_file(
     if len(data) > limit:
         raise CommandError(f"{path} is larger than {limit} bytes")
     return RegularFile(data=data, status=status)
+
+
+def make_private_directory(path: Path) -> None:
+    """Creates the directory `path`, if needed, and gives only its owner access."""
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, PRIVATE_DIR_MODE)
 
 
 def write_atomically(path: Path, text: str, *, mode: int) -> None:

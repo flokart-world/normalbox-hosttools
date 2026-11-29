@@ -6,6 +6,7 @@ from pathlib import Path
 from normalbox.errors import CommandError
 from normalbox.files import (
     differs_from_real_path,
+    make_private_directory,
     open_directory,
     read_regular_file,
     write_atomically,
@@ -69,6 +70,20 @@ class FilesTest(unittest.TestCase):
         os.mkfifo(fifo)
         with self.assertRaisesRegex(CommandError, "must be a regular file"):
             read_regular_file(fifo, limit=3, follow_links=False)
+
+    def test_private_directory_is_created_or_restricted(self):
+        # The umask must not remove the bits, or the test passes without
+        # the chmod.
+        self.addCleanup(os.umask, os.umask(0o022))
+        created = self.base / "a" / "b"
+        make_private_directory(created)
+        existing = self.base / "existing"
+        existing.mkdir()
+        os.chmod(existing, 0o755)
+        make_private_directory(existing)
+        for path in (created, existing):
+            with self.subTest(path.name):
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
 
     def test_write_replaces_the_file_with_the_mode(self):
         old_umask = os.umask(0o077)

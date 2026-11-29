@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from normalbox.tokens import issue_token, remove_token, token_path
+from normalbox.tokens import generate_token, issue_token, remove_token, token_path
 
 
 class TokenTest(unittest.TestCase):
@@ -11,6 +11,11 @@ class TokenTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.runtime_dir = Path(self.tmp.name).resolve() / "run"
+
+    def test_generated_token_is_new_hexadecimal(self):
+        first = generate_token()
+        self.assertRegex(first, r"\A[0-9a-f]{64}\Z")
+        self.assertNotEqual(first, generate_token())
 
     def test_token_is_new_each_time(self):
         first = issue_token(self.runtime_dir)
