@@ -18,6 +18,11 @@ def config_home() -> Path:
     return _absolute_path_from_env("XDG_CONFIG_HOME") or Path.home() / ".config"
 
 
+def data_home() -> Path:
+    """Returns the base directory of the data files of the user."""
+    return _absolute_path_from_env("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+
+
 def state_home() -> Path:
     """Returns the base directory of the state files of the user."""
     return _absolute_path_from_env("XDG_STATE_HOME") or Path.home() / ".local" / "state"
