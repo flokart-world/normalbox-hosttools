@@ -116,13 +116,17 @@ def _render_launch_page(target_url: str) -> str:
 
 
 def _start_directory_of(program: str) -> str:
-    # A Windows process started from WSL inherits the working directory of
-    # WSL ("Working across file systems" in the WSL documentation). For a
-    # Linux directory, that is a UNC path, and a Windows program may not
-    # support a UNC working directory. The directory of the program is on a
-    # Windows drive.
-    # TODO: Check on Windows how cmd.exe and chrome.exe behave with a UNC
-    # working directory, and remove this when both work.
+    # XXX: A Windows program started from WSL keeps the working directory of
+    # WSL:
+    # https://learn.microsoft.com/en-us/windows/wsl/filesystems#run-windows-tools-from-linux
+    # For a Linux directory, that is a UNC path. cmd.exe does not support a
+    # UNC path as its working directory:
+    # https://devblogs.microsoft.com/oldnewthing/20070215-05/?p=28003
+    # Users of WSL 2 on Windows 10 and Windows 11 reported that a Windows
+    # program failed to start in a Linux directory. The issue was closed in
+    # 2023, and it does not state whether a version of WSL fixed the problem:
+    # https://github.com/microsoft/WSL/issues/6170
+    # The directory of the program is on a Windows drive.
     return os.path.dirname(program)
 
 
@@ -222,9 +226,6 @@ def _convert_to_windows_path(path: str) -> str:
 
 
 def _convert_to_windows_file_url(path: Path) -> str:
-    # TODO: Check on Windows that Chrome opens the page through the UNC path
-    # that wslpath gives, and that Windows reads the file as the Linux user
-    # that runs normalbox.
     windows_path = _convert_to_windows_path(os.fspath(path))
     try:
         return PureWindowsPath(windows_path).as_uri()
