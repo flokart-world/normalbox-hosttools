@@ -50,6 +50,14 @@ to `xdg-open`.
 | A URL typed in the address bar of a browser window that the person opens with "Open in browser window" in the menu of the title bar of the editor | The hook closes the window, and gives the URL to `xdg-open` without a warning. The window of the editor stays. | Chrome 158 on Windows |
 | A page that Chrome announces after the request of the page | The hook asks Chrome whether the frame is a page. | Tests only |
 
+A URL of a new page can also start a relay of a callback, before
+`xdg-open` opens the URL. "Callbacks of sign-ins" in the README describes
+when a relay starts and when it closes. Rule 2 limits these URLs too, so
+the editor can start a relay only immediately after an action of the
+person. While a relay runs, the programs and the pages on the host can
+connect to the port of the relay, and reach the program in the container
+that listens on the port.
+
 ## Ways that navigate a page of the editor
 
 Some of these ways, such as setting `location.href`, need no action of the

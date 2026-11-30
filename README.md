@@ -60,7 +60,9 @@ The command runs in the foreground and does the following steps:
    load another site, the page keeps the editor, and normalbox warns.
    Chrome itself gives a link of another scheme, such as mailto, to the
    handler of the scheme on the host. [docs/link-hook.md](docs/link-hook.md)
-   lists the ways in which a page can reach another site.
+   lists the ways in which a page can reach another site. Before
+   `xdg-open` opens a sign-in page that `trust.yaml` grants, normalbox
+   relays its callback to the container. See "Callbacks of sign-ins".
 4. Stops and removes the containers. Named volumes stay, so the editor
    server, the extensions and `~/.claude` are kept.
 
@@ -74,6 +76,37 @@ Options:
 |---|---|
 | `--rebuild` | Builds the images without the cache. |
 | `--down` | Only cleans up. Use it when a run stopped before its cleanup. |
+
+### Callbacks of sign-ins
+
+A program in the container, such as Claude Code, can sign in with OAuth.
+The program listens on a port in the container, and gives the sign-in
+page a URL such as `http://localhost:<port>/callback`. After the person
+signs in on the page in the default browser, the page sends the browser
+to that URL. The browser runs on the host, so it cannot reach the port in
+the container.
+
+normalbox relays the port when the editor opens a link that meets all of
+the following conditions:
+
+- The origin of the link is in a `callback_sites` entry that `trust.yaml`
+  grants to the workspace.
+- The query of the link holds a URL of `http` or `https` on `localhost` or
+  `127.0.0.1` with a port from 20000 to 29999. All such URLs in the query
+  must have the same port.
+- A program in the container listens on the port.
+
+The relay listens on `127.0.0.1` of the host on the same port, because
+the sign-in page sends the browser to that port. For each connection, the
+relay starts a new container from the `nginx:alpine` image that the run
+selected. The new container joins the network of the workspace container,
+and connects to the port. A run with a callback site pulls the image
+before the containers start.
+
+The relay closes when no program in the container listens on the port,
+when a later link asks for the same port, or when the run ends. normalbox
+warns when the relay cannot start, such as when another program on the
+host uses the port.
 
 ## Grants of the host
 
@@ -95,11 +128,14 @@ upstreams:
     type: bearer
     url: https://gitlab.example.com
     secret: ~/.config/normalbox/secrets/gitlab
+callback_sites:
+  claude-code: [https://claude.ai, https://platform.claude.com]
 workspaces:
   my-project:
     path: /home/me/src/my-project
     upstreams: [gitlab]
     ssh_agent: ai
+    callback_sites: [claude-code]
 ```
 
 | Key | Use |
@@ -109,7 +145,8 @@ workspaces:
 | `cooldown` | Optional. The minimum age of a release of VS Code and of the `nginx:alpine` image, as `<days>d` or `0`. The defaults are `3d` for `vscode` and `7d` for `nginx`. `0` selects the newest release. |
 | `ssh_agents` | Optional. Named sockets of ssh-agents that hold only the keys that an AI may use. Run each agent as a service on the host. |
 | `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
-| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `ssh_agent` name the entries above that the workspace may use. |
+| `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins". |
+| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams`, `ssh_agent` and `callback_sites` name the entries above that the workspace may use. |
 
 A name in the file must be a lowercase RFC 1123 label: 1 to 63 lowercase
 letters, digits and `-`, with no `-` at the start or the end. A path must
