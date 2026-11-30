@@ -14,6 +14,7 @@ from datetime import timedelta
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -99,6 +100,7 @@ class WorkspaceGrant:
     path: Path
     upstreams: Mapping[str, Upstream] = field(default_factory=dict)
     ssh_agent: Path | None = None
+    callback_origins: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "upstreams", MappingProxyType(dict(self.upstreams)))
@@ -227,6 +229,47 @@ def _named_entries(context: str, value: object) -> list[tuple[str, object]]:
     return [(_check_name(context, name), item) for name, item in value.items()]
 
 
+def _extract_https_origin(url: str) -> str | None:
+    """Returns the origin of `url` as `https://<host>` or `https://<host>:<port>`.
+
+    The host is in lowercase, an IPv6 address is in brackets, and the port is
+    omitted when it is 443. Returns
+    None when `url` is not an https URL, has no host, or has a port that is
+    not a number from 0 to 65535.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    # A callback carries a code that grants access, so only a page that is
+    # served over https may send it.
+    if parts.scheme != "https" or not parts.hostname:
+        return None
+    # hostname drops the brackets of an IPv6 address, which an origin keeps.
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    return f"https://{host}" + ("" if port in (None, 443) else f":{port}")
+
+
+def _parse_origin(context: str, value: object) -> str:
+    origin = _extract_https_origin(value) if isinstance(value, str) else None
+    # Only the form that _extract_https_origin returns is accepted, so 2
+    # origins that are the same are also the same text.
+    if origin is None or value != origin:
+        raise CommandError(
+            f"{context} must be an https origin such as 'https://example.com', in lowercase"
+            " and without a path, a '/' at the end or the port 443"
+        )
+    return origin
+
+
+def _parse_callback_site(name: str, value: object) -> frozenset[str]:
+    context = f"callback_site {name}"
+    if not isinstance(value, list):
+        raise CommandError(f"{context} must be a list of origins")
+    return frozenset(_parse_origin(f"origin of {context}", item) for item in value)
+
+
 def _parse_upstream(name: str, value: object) -> Upstream:
     context = f"upstream {name}"
     _check_keys(context, value, required={"type", "url", "secret"}, optional=set())
@@ -246,33 +289,66 @@ def _parse_upstream(name: str, value: object) -> Upstream:
     )
 
 
-def _parse_workspace(
-    name: str,
-    value: object,
-    *,
-    ssh_agents: Mapping[str, Path],
-    upstreams: Mapping[str, Upstream],
-) -> WorkspaceGrant:
-    context = f"workspace {name}"
-    _check_keys(context, value, required={"path"}, optional={"upstreams", "ssh_agent"})
-    granted = value.get("upstreams")
+def _parse_granted_names(
+    context: str, workspace: dict, *, key: str, defined: Mapping[str, object]
+) -> list[str]:
+    """Returns the names that `workspace` lists under `key`.
+
+    Raises CommandError unless the value is a list of names in `defined`, with
+    no name twice.
+    """
+    granted = workspace.get(key)
     if granted is None:
-        granted = []
+        return []
+    list_context = f"{key} of {context}"
     if not isinstance(granted, list):
-        raise CommandError(f"upstreams of {context} must be a list")
-    for index, upstream_name in enumerate(granted):
-        if not isinstance(upstream_name, str) or upstream_name not in upstreams:
-            raise CommandError(f"{context} has an undefined upstream: {upstream_name!r}")
-        if upstream_name in granted[:index]:
-            raise CommandError(f"{context} has the upstream {upstream_name!r} twice")
-    agent_name = value.get("ssh_agent")
-    if agent_name is not None and (not isinstance(agent_name, str) or agent_name not in ssh_agents):
-        raise CommandError(f"{context} has an undefined ssh_agent: {agent_name!r}")
+        raise CommandError(f"{list_context} must be a list")
+    for index, granted_name in enumerate(granted):
+        if not isinstance(granted_name, str) or granted_name not in defined:
+            raise CommandError(f"{list_context} has an undefined name: {granted_name!r}")
+        if granted_name in granted[:index]:
+            raise CommandError(f"{list_context} has the name {granted_name!r} twice")
+    return granted
+
+
+@dataclass(frozen=True)
+class _GrantableEntries:
+    """The named entries of `trust.yaml` that a workspace can be granted."""
+
+    ssh_agents: Mapping[str, Path]
+    upstreams: Mapping[str, Upstream]
+    callback_sites: Mapping[str, frozenset[str]]
+
+    def parse_upstreams(self, context: str, workspace: dict) -> dict[str, Upstream]:
+        names = _parse_granted_names(context, workspace, key="upstreams", defined=self.upstreams)
+        return {name: self.upstreams[name] for name in names}
+
+    def parse_callback_origins(self, context: str, workspace: dict) -> frozenset[str]:
+        names = _parse_granted_names(
+            context, workspace, key="callback_sites", defined=self.callback_sites
+        )
+        return frozenset().union(*(self.callback_sites[name] for name in names))
+
+    def parse_ssh_agent(self, context: str, workspace: dict) -> Path | None:
+        name = workspace.get("ssh_agent")
+        if name is None:
+            return None
+        if not isinstance(name, str) or name not in self.ssh_agents:
+            raise CommandError(f"{context} has an undefined ssh_agent: {name!r}")
+        return self.ssh_agents[name]
+
+
+def _parse_workspace(name: str, value: object, grantable: _GrantableEntries) -> WorkspaceGrant:
+    context = f"workspace {name}"
+    _check_keys(
+        context, value, required={"path"}, optional={"upstreams", "ssh_agent", "callback_sites"}
+    )
     return WorkspaceGrant(
         name=name,
         path=_parse_path(f"path of {context}", value["path"]),
-        upstreams={granted_name: upstreams[granted_name] for granted_name in granted},
-        ssh_agent=None if agent_name is None else ssh_agents[agent_name],
+        upstreams=grantable.parse_upstreams(context, value),
+        ssh_agent=grantable.parse_ssh_agent(context, value),
+        callback_origins=grantable.parse_callback_origins(context, value),
     )
 
 
@@ -295,21 +371,35 @@ def parse_trust(data: bytes) -> Trust:
         TRUST_FILE_NAME,
         document,
         required=set(),
-        optional={"home", "dind_root", "cooldown", "ssh_agents", "upstreams", "workspaces"},
+        optional={
+            "home",
+            "dind_root",
+            "cooldown",
+            "ssh_agents",
+            "upstreams",
+            "callback_sites",
+            "workspaces",
+        },
     )
 
     home = document.get("home")
     dind_root = document.get("dind_root")
-    ssh_agents = {
-        name: _parse_path(f"ssh_agent {name}", value)
-        for name, value in _named_entries("ssh_agents", document.get("ssh_agents"))
-    }
-    upstreams = {
-        name: _parse_upstream(name, value)
-        for name, value in _named_entries("upstreams", document.get("upstreams"))
-    }
+    grantable = _GrantableEntries(
+        ssh_agents={
+            name: _parse_path(f"ssh_agent {name}", value)
+            for name, value in _named_entries("ssh_agents", document.get("ssh_agents"))
+        },
+        upstreams={
+            name: _parse_upstream(name, value)
+            for name, value in _named_entries("upstreams", document.get("upstreams"))
+        },
+        callback_sites={
+            name: _parse_callback_site(name, value)
+            for name, value in _named_entries("callback_sites", document.get("callback_sites"))
+        },
+    )
     workspaces = {
-        name: _parse_workspace(name, value, ssh_agents=ssh_agents, upstreams=upstreams)
+        name: _parse_workspace(name, value, grantable)
         for name, value in _named_entries("workspaces", document.get("workspaces"))
     }
     owners: dict[Path, str] = {}

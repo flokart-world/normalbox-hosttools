@@ -25,11 +25,15 @@ upstreams:
     type: bearer
     url: http://rxkv.example.com:8080/api
     secret: /secrets/rxkv
+callback_sites:
+  claude-code: [https://claude.ai, https://platform.claude.com]
+  intranet: [https://login.example.com:8443, https://claude.ai]
 workspaces:
   rx-devcontainer:
     path: /src/rx-devcontainer
     upstreams: [rxkv, gitlab]
     ssh_agent: gundam
+    callback_sites: [claude-code, intranet]
   plain:
     path: /src/plain
 """
@@ -90,6 +94,27 @@ class ParseTrustTest(unittest.TestCase):
         self.assertEqual(dict(plain.upstreams), {})
         self.assertIsNone(plain.ssh_agent)
 
+    def test_grants_the_origins_of_the_callback_sites(self):
+        trust = parse_trust(FULL)
+        self.assertEqual(
+            trust.workspaces["rx-devcontainer"].callback_origins,
+            {"https://claude.ai", "https://platform.claude.com", "https://login.example.com:8443"},
+        )
+        self.assertEqual(trust.workspaces["plain"].callback_origins, frozenset())
+
+    def test_accepts_an_origin_with_an_ipv6_address(self):
+        data = b"""\
+callback_sites:
+  local: ['https://[::1]:8443']
+workspaces:
+  ws:
+    path: /a
+    callback_sites: [local]
+"""
+        self.assertEqual(
+            parse_trust(data).workspaces["ws"].callback_origins, {"https://[::1]:8443"}
+        )
+
     def test_accepts_names_of_1_to_63_characters(self):
         for name in ("a", "a" * 63, "rx-devcontainer", "0x"):
             with self.subTest(name):
@@ -125,6 +150,11 @@ class ParseTrustTest(unittest.TestCase):
             return b"workspaces:\n  ws:\n" + body
 
         upstream_head = b"upstreams:\n  gitlab:\n"
+
+        def callback_site_document(text):
+            return b"callback_sites:\n  site: [" + text + b"]\n"
+
+        origin_error = "origin of callback_site site must be an https origin"
         cases = {
             "not valid YAML": (b"home: [\n", "not valid YAML"),
             "not UTF-8": (b"home: \xff\n", "trust.yaml is not UTF-8"),
@@ -175,11 +205,11 @@ class ParseTrustTest(unittest.TestCase):
             ),
             "undefined upstream": (
                 workspace(b"    path: /a\n    upstreams: [gitlab]\n"),
-                "undefined upstream: 'gitlab'",
+                "upstreams of workspace ws has an undefined name: 'gitlab'",
             ),
             "upstream list item": (
                 workspace(b"    path: /a\n    upstreams: [[gitlab]]\n"),
-                r"undefined upstream: \['gitlab'\]",
+                r"upstreams of workspace ws has an undefined name: \['gitlab'\]",
             ),
             "grant upstreams not a list": (
                 workspace(b"    path: /a\n    upstreams: gitlab\n"),
@@ -187,7 +217,7 @@ class ParseTrustTest(unittest.TestCase):
             ),
             "upstream twice": (
                 FULL.replace(b"[rxkv, gitlab]", b"[rxkv, rxkv]"),
-                "workspace rx-devcontainer has the upstream 'rxkv' twice",
+                "upstreams of workspace rx-devcontainer has the name 'rxkv' twice",
             ),
             "grant upstreams false": (
                 workspace(b"    path: /a\n    upstreams: false\n"),
@@ -220,6 +250,47 @@ class ParseTrustTest(unittest.TestCase):
             "URL not a string": (
                 upstream_head + b"    type: bearer\n    url: [https://a]\n    secret: /s\n",
                 "url of upstream gitlab must be a string",
+            ),
+            "callback site not a list": (
+                b"callback_sites:\n  site: https://a.example\n",
+                "callback_site site must be a list of origins",
+            ),
+            "origin over http": (callback_site_document(b"http://a.example"), origin_error),
+            "origin with a path": (
+                callback_site_document(b"https://a.example/login"),
+                origin_error,
+            ),
+            "origin with a slash at the end": (
+                callback_site_document(b"https://a.example/"),
+                origin_error,
+            ),
+            "origin with a query": (
+                callback_site_document(b"'https://a.example?a=1'"),
+                origin_error,
+            ),
+            "origin with a user": (callback_site_document(b"https://me@a.example"), origin_error),
+            "origin with the port 443": (
+                callback_site_document(b"https://a.example:443"),
+                origin_error,
+            ),
+            "origin with an invalid port": (
+                callback_site_document(b"https://a.example:x"),
+                origin_error,
+            ),
+            "origin in capitals": (callback_site_document(b"https://A.example"), origin_error),
+            "origin without a host": (callback_site_document(b"https://"), origin_error),
+            "origin not a string": (callback_site_document(b"[https://a.example]"), origin_error),
+            "undefined callback site": (
+                workspace(b"    path: /a\n    callback_sites: [claude-code]\n"),
+                "callback_sites of workspace ws has an undefined name: 'claude-code'",
+            ),
+            "callback site twice": (
+                FULL.replace(b"[claude-code, intranet]", b"[intranet, intranet]"),
+                "callback_sites of workspace rx-devcontainer has the name 'intranet' twice",
+            ),
+            "grant callback sites not a list": (
+                workspace(b"    path: /a\n    callback_sites: claude-code\n"),
+                "callback_sites of workspace ws must be a list",
             ),
             "upstream without secret": (
                 upstream_head + b"    type: bearer\n    url: https://a\n",
