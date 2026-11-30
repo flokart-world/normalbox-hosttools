@@ -1,12 +1,16 @@
+import base64
+import gzip
+import io
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from normalbox import browser
+from normalbox import browser, windows_relay
 from normalbox.errors import CommandError
 from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
@@ -20,6 +24,19 @@ PROFILE_SETUP_ARGS = [
     "--accept-lang=en-US",
     "--virtual-time-budget=10000",
 ]
+
+
+def _decode_relay_script(command: list[str]) -> str:
+    """Returns the script that `command` gives to powershell.exe."""
+    return base64.b64decode(command[-1]).decode("utf-16-le")
+
+
+def _decode_relay_data(script: str, *, name: str) -> bytes:
+    """Returns the data that the line of `script` for the variable `name` assigns in Base64."""
+    encoded = re.search(
+        "^" + re.escape(f"${name} = '") + "([A-Za-z0-9+/=]*)'$", script, re.MULTILINE
+    )
+    return base64.b64decode(encoded[1])
 
 
 def _page(literal: str) -> str:
@@ -39,7 +56,7 @@ class _FakeWindows:
         variables=None,
         linux_paths=None,
         unc=None,
-        page_conversion_fails=False,
+        unconvertible_paths=(),
         wslpath_cannot_run=None,
         has_cmd=True,
         cmd_error=None,
@@ -48,16 +65,17 @@ class _FakeWindows:
         self.variables = {"LOCALAPPDATA": "C:\\Local"} if variables is None else variables
         self.linux_paths = linux_paths or {}
         self.unc = unc
-        self.page_conversion_fails = page_conversion_fails
+        self.unconvertible_paths = unconvertible_paths
         self.wslpath_cannot_run = wslpath_cannot_run
         self.cmd = str(base / "System32" / "cmd.exe") if has_cmd else None
+        self.powershell = str(base / "System32" / "WindowsPowerShell" / "powershell.exe")
         self.cmd_error = cmd_error
         self.cmd_output = cmd_output
         self.cmd_cwds = []
         self.read_names = []
 
     def which(self, name):
-        return self.cmd if name == "cmd.exe" else None
+        return {"cmd.exe": self.cmd, "powershell.exe": self.powershell}.get(name)
 
     def run(self, command, **kwargs):
         if command[0] == self.cmd:
@@ -75,7 +93,7 @@ class _FakeWindows:
                 raise subprocess.CalledProcessError(1, command)
             return mock.Mock(stdout=(self.linux_paths[command[2]] + "\n").encode())
         if command[:2] == ["wslpath", "-w"]:
-            if self.page_conversion_fails:
+            if command[2] in self.unconvertible_paths:
                 raise subprocess.CalledProcessError(1, command)
             unc = self.unc or "\\\\wsl.localhost\\My Distro" + command[2].replace("/", "\\")
             return mock.Mock(stdout=(unc + "\n").encode())
@@ -98,6 +116,9 @@ class _FakeProcess:
         self.wait_results = list(wait_results)
         self.timeouts = []
         self.running = True
+        # The pipe of the relay on WSL, which ends immediately.
+        self.stdin = io.BytesIO()
+        self.stdout = io.BytesIO()
 
     def wait(self, timeout=None):
         self.events.append(f"wait {self.name}")
@@ -159,39 +180,60 @@ class BrowserTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.base / "ws"))
         self.page = self.base / "run" / "normalbox" / "my-ws" / "launch.html"
+        self.warnings = []
 
-    def fake_popen(self, *, popen_error=None, headless_waits=(0,), window_waits=(0,)):
+    def fake_popen(
+        self,
+        *,
+        popen_errors=None,
+        headless_waits=(0,),
+        window_waits=(0,),
+        relay_errors=b"",
+    ):
         """Returns a mock of Popen that starts a _FakeProcess for each command.
 
         The starts and the waits are recorded in self.events, and the
         processes in self.processes by the names "headless" and "window".
+        `popen_errors` maps a name to the error that its start raises. A
+        window writes `relay_errors` to a standard error that is a file.
         """
         self.events = []
         self.processes = {}
 
         def start(command, **kwargs):
-            if popen_error:
-                raise popen_error
             name = "headless" if "--headless" in command else "window"
+            if name in (popen_errors or {}):
+                raise popen_errors[name]
             self.events.append(f"start {name}")
+            if name == "window" and hasattr(kwargs.get("stderr"), "write"):
+                kwargs["stderr"].write(relay_errors)
             waits = headless_waits if name == "headless" else window_waits
             self.processes[name] = _FakeProcess(name, self.events, waits)
             return self.processes[name]
 
         return mock.Mock(side_effect=start)
 
-    def run_editor(self, *, wsl: bool, popen_error=None, window_exit_status=0, headless_waits=(0,)):
+    def run_editor(
+        self,
+        *,
+        wsl: bool,
+        popen_errors=None,
+        window_exit_status=0,
+        headless_waits=(0,),
+        relay_errors=b"",
+    ):
         """Runs run_editor_window, and returns the mock of Popen."""
         popen = self.fake_popen(
-            popen_error=popen_error,
+            popen_errors=popen_errors,
             headless_waits=headless_waits,
             window_waits=(window_exit_status,),
+            relay_errors=relay_errors,
         )
         with (
             mock.patch.object(browser, "is_wsl", return_value=wsl),
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
-            browser.run_editor_window(self.ws, port=PORT, token=TOKEN)
+            browser.run_editor_window(self.ws, port=PORT, token=TOKEN, warn=self.warnings.append)
         return popen
 
     def open_another(self):
@@ -206,13 +248,13 @@ class BrowserTest(unittest.TestCase):
     def commands(self, popen):
         return [call.args[0] for call in popen.call_args_list]
 
-    def run_wsl(self, windows):
+    def run_wsl(self, windows, **kwargs):
         """Runs run_editor_window for WSL, with `windows` in place of Windows."""
         with (
             mock.patch.object(browser.shutil, "which", side_effect=windows.which),
             mock.patch.object(browser.subprocess, "run", side_effect=windows.run),
         ):
-            return self.run_editor(wsl=True)
+            return self.run_editor(wsl=True, **kwargs)
 
     def test_the_page_navigates_the_browser_to_the_url(self):
         self.run_editor(wsl=False)
@@ -238,9 +280,13 @@ class BrowserTest(unittest.TestCase):
         ]
         self.assertEqual(
             self.commands(popen),
-            [[*common, *PROFILE_SETUP_ARGS, self.page.as_uri()], [*common, f"--app={EDITOR_URL}"]],
+            [
+                [*common, *PROFILE_SETUP_ARGS, self.page.as_uri()],
+                [*common, f"--app={EDITOR_URL}", "--remote-debugging-pipe"],
+            ],
         )
-        self.assertEqual([call.kwargs["cwd"] for call in popen.call_args_list], [None, None])
+        self.assertEqual(popen.call_args_list[0].kwargs["cwd"], None)
+        self.assertEqual(popen.call_args_list[1].kwargs["pass_fds"], (3, 4))
         # The profile keeps the token cookie.
         self.assertEqual(os.stat(profile).st_mode & 0o777, 0o700)
 
@@ -248,20 +294,148 @@ class BrowserTest(unittest.TestCase):
         windows = _FakeWindows(self.base)
         with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "D:\\p\\normalbox"}):
             popen = self.run_wsl(windows)
-        common = [
-            str(self.chrome),
-            "--user-data-dir=D:\\p\\normalbox\\my-ws",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--deny-permission-prompts",
-        ]
         page_url = "file://wsl.localhost/My%20Distro" + self.page.as_uri()[len("file://") :]
+        headless = self.commands(popen)[0]
         self.assertEqual(
-            self.commands(popen),
-            [[*common, *PROFILE_SETUP_ARGS, page_url], [*common, f"--app={EDITOR_URL}"]],
+            headless,
+            [
+                str(self.chrome),
+                "--user-data-dir=D:\\p\\normalbox\\my-ws",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--deny-permission-prompts",
+                *PROFILE_SETUP_ARGS,
+                page_url,
+            ],
+        )
+        self.assertEqual(popen.call_args_list[0].kwargs["cwd"], str(self.base))
+
+    def test_the_window_of_windows_chrome_starts_through_the_relay(self):
+        windows = _FakeWindows(self.base)
+        with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "D:\\p q\\normalbox"}):
+            popen = self.run_wsl(windows)
+        window = self.commands(popen)[1]
+        self.assertEqual(
+            window[:-1], [windows.powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand"]
+        )
+        self.assertEqual(popen.call_args_list[1].kwargs["cwd"], os.path.dirname(windows.powershell))
+        script = _decode_relay_script(window)
+        self.assertEqual(
+            _decode_relay_data(script, name="ChromePathBase64").decode(),
+            "\\\\wsl.localhost\\My Distro" + str(self.chrome).replace("/", "\\"),
         )
         self.assertEqual(
-            [call.kwargs["cwd"] for call in popen.call_args_list], [str(self.base)] * 2
+            _decode_relay_data(script, name="ChromeArgumentsBase64").decode(),
+            '"--user-data-dir=D:\\p q\\normalbox\\my-ws" --no-first-run'
+            " --no-default-browser-check --deny-permission-prompts"
+            f" --app={EDITOR_URL}",
+        )
+        self.assertEqual(
+            gzip.decompress(_decode_relay_data(script, name="RelaySourceGzipBase64")),
+            windows_relay.RELAY_SOURCE_PATH.read_bytes(),
+        )
+        self.assertIn("exit ([Normalbox.ChromeRelay]::Run($chromeCommand))", script)
+
+    def test_the_relay_keeps_quotes_in_the_path_of_chrome(self):
+        # PowerShell reads U+2018 to U+201B as single quotes too.
+        for path in ("C:\\Users\\O'Neil\\chrome.exe", "C:\\Users\\O\u2019Neil\\chrome.exe"):
+            with (
+                self.subTest(path),
+                mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
+            ):
+                popen = self.run_wsl(_FakeWindows(self.base, unc=path))
+                script = _decode_relay_script(self.commands(popen)[-1])
+                self.assertEqual(_decode_relay_data(script, name="ChromePathBase64").decode(), path)
+                # The only quotes of the line are the 2 of the template.
+                path_line = next(
+                    candidate
+                    for candidate in script.splitlines()
+                    if candidate.startswith("$ChromePathBase64")
+                )
+                self.assertEqual(path_line.count("'"), 2)
+                self.assertFalse(set("\u2018\u2019\u201a\u201b") & set(path_line))
+
+    def test_the_relay_fits_in_a_command_line_of_windows(self):
+        # CreateProcess takes a command line of at most 32767 characters.
+        root = "C:\\" + "p" * 200
+        with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": root}):
+            popen = self.run_wsl(_FakeWindows(self.base))
+        self.assertLess(len(subprocess.list2cmdline(self.commands(popen)[-1])), 32767)
+
+    def test_reports_the_errors_of_the_relay(self):
+        status = 3
+        with (
+            mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
+            self.assertRaisesRegex(
+                CommandError, f"the relay of .*chrome exited with status {status}: no handle list$"
+            ),
+        ):
+            self.run_wsl(
+                _FakeWindows(self.base),
+                window_exit_status=status,
+                relay_errors=b"no handle list\r\n",
+            )
+
+    def test_reports_windows_chrome_that_fails_without_errors_of_the_relay(self):
+        status = 21
+        with (
+            mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
+            self.assertRaisesRegex(CommandError, f"^[^ ]*chrome exited with status {status}$"),
+        ):
+            self.run_wsl(_FakeWindows(self.base), window_exit_status=status)
+
+    def test_wsl_reports_a_missing_powershell(self):
+        windows = _FakeWindows(self.base)
+        windows.powershell = None
+        with (
+            mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
+            self.assertRaisesRegex(CommandError, "powershell.exe is not found"),
+        ):
+            self.run_wsl(windows)
+        self.assertFalse(self.page.exists())
+
+    def test_wsl_reports_a_relay_that_cannot_start(self):
+        with (
+            mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
+            self.assertRaisesRegex(CommandError, "cannot start .*powershell.exe: denied$"),
+        ):
+            self.run_wsl(
+                _FakeWindows(self.base), popen_errors={"window": PermissionError("denied")}
+            )
+        self.assertFalse(self.page.exists())
+
+    def test_wsl_reports_a_chrome_without_a_windows_path(self):
+        windows = _FakeWindows(self.base, unconvertible_paths=(str(self.chrome),))
+        with (
+            mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
+            self.assertRaisesRegex(CommandError, "cannot convert .*chrome to a Windows path"),
+        ):
+            self.run_wsl(windows)
+        self.assertFalse(self.page.exists())
+
+    def test_the_hook_gets_the_pipe_of_linux_chrome(self):
+        with mock.patch.object(browser, "start_link_hook") as start_link_hook:
+            self.run_editor(wsl=False)
+        reader, writer = start_link_hook.call_args.args
+        self.addCleanup(reader.close)
+        self.addCleanup(writer.close)
+        self.assertEqual((reader.mode, writer.mode), ("rb", "wb"))
+        self.assertEqual(
+            start_link_hook.call_args.kwargs,
+            {"editor_url": EDITOR_URL, "warn": self.warnings.append},
+        )
+
+    def test_the_hook_gets_the_pipe_of_the_relay(self):
+        with (
+            mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
+            mock.patch.object(browser, "start_link_hook") as start_link_hook,
+        ):
+            self.run_wsl(_FakeWindows(self.base))
+        relay = self.processes["window"]
+        self.assertEqual(start_link_hook.call_args.args, (relay.stdout, relay.stdin))
+        self.assertEqual(
+            start_link_hook.call_args.kwargs,
+            {"editor_url": EDITOR_URL, "warn": self.warnings.append},
         )
 
     def test_another_window_requires_the_profile_setup_marker(self):
@@ -327,7 +501,7 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser, "is_wsl", return_value=False),
             mock.patch.object(browser.subprocess, "Popen", side_effect=start),
         ):
-            browser.run_editor_window(self.ws, port=PORT, token=TOKEN)
+            browser.run_editor_window(self.ws, port=PORT, token=TOKEN, warn=self.warnings.append)
         self.assertEqual(marker_present_at_each_start, [False, True])
 
     def test_no_marker_stays_after_a_failed_start(self):
@@ -346,7 +520,7 @@ class BrowserTest(unittest.TestCase):
                     CommandError, "cannot start .*chrome: no file. Set NORMALBOX_CHROME"
                 ),
             ):
-                self.run_editor(wsl=wsl, popen_error=FileNotFoundError("no file"))
+                self.run_editor(wsl=wsl, popen_errors={"headless": FileNotFoundError("no file")})
             self.assertFalse(self.page.exists())
 
     def test_reports_a_browser_that_fails(self):
@@ -373,7 +547,7 @@ class BrowserTest(unittest.TestCase):
         windows = _FakeWindows(self.base, variables={"LOCALAPPDATA": "D:\\Users\\坂原\\Local"})
         popen = self.run_wsl(windows)
         self.assertIn(
-            "--user-data-dir=D:\\Users\\坂原\\Local\\normalbox\\my-ws", self.commands(popen)[-1]
+            "--user-data-dir=D:\\Users\\坂原\\Local\\normalbox\\my-ws", self.commands(popen)[0]
         )
         self.assertEqual(windows.cmd_cwds, [os.path.dirname(windows.cmd)])
 
@@ -396,8 +570,8 @@ class BrowserTest(unittest.TestCase):
                 )
                 with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}):
                     popen = self.run_wsl(windows)
-                self.assertEqual(self.commands(popen)[-1][0], str(chrome))
-                self.assertEqual(popen.call_args.kwargs["cwd"], str(chrome.parent))
+                self.assertEqual(self.commands(popen)[0][0], str(chrome))
+                self.assertEqual(popen.call_args_list[0].kwargs["cwd"], str(chrome.parent))
 
     def test_wsl_reports_that_no_chrome_is_found(self):
         os.environ.pop("NORMALBOX_CHROME")
@@ -484,14 +658,20 @@ class BrowserTest(unittest.TestCase):
 
     def test_wsl_reports_a_page_without_a_windows_path(self):
         cases = {
-            "failed": {"page_conversion_fails": True},
-            "relative": {"unc": "x\\launch.html"},
+            "failed": (
+                {"unconvertible_paths": (str(self.page),)},
+                "cannot convert .* to a Windows path",
+            ),
+            "relative": (
+                {"unc": "x\\launch.html"},
+                "cannot convert x\\\\launch.html to a file URL",
+            ),
         }
-        for label, case in cases.items():
+        for label, (case, message) in cases.items():
             with (
                 self.subTest(label),
                 mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
-                self.assertRaisesRegex(CommandError, "cannot convert .* to a Windows path"),
+                self.assertRaisesRegex(CommandError, message),
             ):
                 self.run_wsl(_FakeWindows(self.base, **case))
             self.assertFalse(self.page.exists())
@@ -504,6 +684,32 @@ class BrowserTest(unittest.TestCase):
 
     def test_remove_profile_setup_files_accepts_missing_files(self):
         browser.remove_profile_setup_files(self.ws)
+
+
+# Writes its last argument and what it read from fd 3 to fd 4. The last
+# argument shows that _FdPipedChrome.start appends the switch of the pipe.
+_PIPE_ECHO = """
+import os, sys
+data = os.read(3, 100)
+os.write(4, sys.argv[-1].encode() + b" " + data)
+"""
+
+
+class FdPipeTest(unittest.TestCase):
+    def test_gives_the_pipe_to_the_fds_3_and_4(self):
+        echo = browser._FdPipedChrome.start([sys.executable, "-c", _PIPE_ECHO])
+        echo.to_chrome.write(b"ping")
+        echo.to_chrome.flush()
+        self.assertEqual(echo.process.wait(), 0)
+        # The pipe ends when the process exits, because only the process
+        # had the other ends.
+        self.assertEqual(echo.from_chrome.read(), b"--remote-debugging-pipe ping")
+        echo.from_chrome.close()
+        echo.to_chrome.close()
+
+    def test_reports_a_command_that_cannot_start(self):
+        with self.assertRaisesRegex(CommandError, "cannot start /nonexistent"):
+            browser._FdPipedChrome.start(["/nonexistent"])
 
 
 if __name__ == "__main__":

@@ -275,7 +275,7 @@ class CliTest(unittest.TestCase):
         # The cleanup removes the token file, so the token comes from the
         # check that the editor responds.
         token = responds.call_args.args[1]
-        run_window.assert_called_once_with(self.ws, port=port, token=token)
+        run_window.assert_called_once_with(self.ws, port=port, token=token, warn=cli._warn)
         compose_calls = [call for call in run.call_args_list if call.args[0][1] == "compose"]
         self.assertEqual(
             [call.args[0][4:] for call in compose_calls],

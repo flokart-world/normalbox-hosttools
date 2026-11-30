@@ -21,19 +21,25 @@ observed with Chrome 158 on Linux and with Chrome 158.0.8127.88 on
 Windows.
 """
 
+import fcntl
 import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Callable
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from io import BufferedReader, BufferedWriter
 from pathlib import Path, PureWindowsPath
+from typing import IO, Self
 
-from . import APP_DIR_NAME
+from . import APP_DIR_NAME, windows_relay
 from .editor import editor_url, token_url
 from .errors import CommandError
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
+from .links import start_link_hook
 from .workspace import Workspace
 from .xdg import data_home
 
@@ -59,49 +65,12 @@ _EDITOR_LANGUAGE = "en-US"
 _PROFILE_SETUP_VIRTUAL_TIME_IN_MS = 10_000
 _PROFILE_SETUP_TIMEOUT_IN_SEC = 60
 
-
-@dataclass(frozen=True)
-class _WorkspaceChrome:
-    """The Chrome of this platform with the profile of a workspace."""
-
-    executable: str
-    user_data_dir: str
-    cwd: str | None
-    to_file_url: Callable[[Path], str]
-
-    def start(self, *args: str) -> subprocess.Popen:
-        """Starts Chrome with the profile and `args`.
-
-        Raises CommandError when Chrome cannot start.
-        """
-        command = [
-            self.executable,
-            f"--user-data-dir={self.user_data_dir}",
-            "--no-first-run",
-            "--no-default-browser-check",
-            # An extension in the box can read the clipboard of the host
-            # through the editor when Chrome gives the editor the permission.
-            # A paste by the person needs no permission. The switch denies the
-            # other permissions too, such as notifications, which the editor
-            # does not need.
-            "--deny-permission-prompts",
-            *args,
-        ]
-        try:
-            # The output of Chrome would mix with the messages of normalbox
-            # in the terminal, so a failure is reported only through the exit
-            # status.
-            return subprocess.Popen(
-                command,
-                cwd=self.cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except OSError as start_error:
-            raise CommandError(
-                f"cannot start {self.executable}: {start_error}. Set {_CHROME_VAR}."
-            ) from None
+# A debugging port would be reachable from the box, so Chrome gets a pipe.
+# Chrome reads the DevTools pipe from fd 3 and writes it to fd 4
+# (--remote-debugging-pipe in the Chromium source).
+_PIPE_SWITCH = "--remote-debugging-pipe"
+_CHROME_READ_FD = 3
+_CHROME_WRITE_FD = 4
 
 
 def is_wsl() -> bool:
@@ -241,16 +210,233 @@ def _find_windows_chrome(reader: _WindowsVariableReader) -> str:
     raise CommandError(f"Chrome is not found in {places}")
 
 
+def _convert_to_windows_path(path: str) -> str:
+    """Returns the Windows path of `path`.
+
+    Raises CommandError when wslpath fails.
+    """
+    try:
+        return _capture_stdout(["wslpath", "-w", path]).decode().strip()
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as convert_error:
+        raise CommandError(f"cannot convert {path} to a Windows path: {convert_error}") from None
+
+
 def _convert_to_windows_file_url(path: Path) -> str:
     # TODO: Check on Windows that Chrome opens the page through the UNC path
     # that wslpath gives, and that Windows reads the file as the Linux user
     # that runs normalbox.
+    windows_path = _convert_to_windows_path(os.fspath(path))
     try:
-        return PureWindowsPath(
-            _capture_stdout(["wslpath", "-w", os.fspath(path)]).decode().strip()
-        ).as_uri()
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError, ValueError) as convert_error:
-        raise CommandError(f"cannot convert {path} to a Windows path: {convert_error}") from None
+        return PureWindowsPath(windows_path).as_uri()
+    except ValueError as convert_error:
+        raise CommandError(
+            f"cannot convert {windows_path} to a file URL: {convert_error}"
+        ) from None
+
+
+def _build_chrome_start_error(program: str, start_error: Exception) -> CommandError:
+    return CommandError(f"cannot start {program}: {start_error}. Set {_CHROME_VAR}.")
+
+
+@dataclass(frozen=True)
+class _ChromeWithDevToolsPipe(ABC):
+    """A started Chrome and its DevTools pipe.
+
+    The with block releases the resources of the start other than the pipe,
+    so that the caller does not need to know the platform. The with block does
+    not close `from_chrome` and `to_chrome`, because the reader of the pipe
+    owns them.
+    """
+
+    executable: str
+    process: subprocess.Popen
+    from_chrome: BufferedReader
+    to_chrome: BufferedWriter
+
+    @classmethod
+    @abstractmethod
+    def start(cls, command: list[str]) -> Self:
+        """Starts `command` with a DevTools pipe that this method adds to it.
+
+        Raises CommandError when the command cannot start.
+        """
+
+    def describe_exit(self, status: int) -> str:
+        """Returns the message for an exit status of `process` other than 0."""
+        return f"{self.executable} exited with status {status}"
+
+    def __enter__(self) -> Self:
+        return self
+
+    @abstractmethod
+    def __exit__(self, *exception: object) -> None: ...
+
+
+@dataclass(frozen=True)
+class _FdPipedChrome(_ChromeWithDevToolsPipe):
+    """A Chrome of Linux that reads its DevTools pipe on the fds 3 and 4."""
+
+    @classmethod
+    def start(cls, command: list[str]) -> Self:
+        to_chrome_read, to_chrome_write = os.pipe()
+        from_chrome_read, from_chrome_write = os.pipe()
+        chrome_ends = []
+        try:
+            # The ends of Chrome move above fd 4. Otherwise the dup2 of one end
+            # onto fd 3 could replace the other end before its own dup2.
+            for end in (to_chrome_read, from_chrome_write):
+                chrome_ends.append(fcntl.fcntl(end, fcntl.F_DUPFD_CLOEXEC, _CHROME_WRITE_FD + 1))
+            chrome_read, chrome_write = chrome_ends
+
+            def map_pipe() -> None:
+                os.dup2(chrome_read, _CHROME_READ_FD)
+                os.dup2(chrome_write, _CHROME_WRITE_FD)
+
+            try:
+                # The fds 3 and 4 are kept, because the child closes the other
+                # fds after map_pipe.
+                process = subprocess.Popen(
+                    [*command, _PIPE_SWITCH],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    pass_fds=(_CHROME_READ_FD, _CHROME_WRITE_FD),
+                    preexec_fn=map_pipe,
+                )
+            except (OSError, subprocess.SubprocessError) as start_error:
+                raise _build_chrome_start_error(command[0], start_error) from None
+        except BaseException:
+            os.close(to_chrome_write)
+            os.close(from_chrome_read)
+            raise
+        finally:
+            # Only Chrome keeps its ends, so that the pipe ends when Chrome
+            # exits.
+            for end in (to_chrome_read, from_chrome_write, *chrome_ends):
+                os.close(end)
+        return cls(
+            executable=command[0],
+            process=process,
+            from_chrome=os.fdopen(from_chrome_read, "rb"),
+            to_chrome=os.fdopen(to_chrome_write, "wb"),
+        )
+
+    def __exit__(self, *exception: object) -> None:
+        # The start keeps no resource other than the pipe.
+        pass
+
+
+@dataclass(frozen=True)
+class _RelayedChrome(_ChromeWithDevToolsPipe):
+    """A Chrome of Windows that the relay of windows_relay started.
+
+    `process` is the relay, and `relay_errors` holds the standard error of the
+    relay.
+    """
+
+    relay_errors: IO[bytes]
+
+    @classmethod
+    def start(cls, command: list[str]) -> Self:
+        """Starts `command` of Chrome of Windows through the relay.
+
+        Raises CommandError when powershell.exe cannot start, or when the path
+        of Chrome cannot be converted to a Windows path.
+        """
+        # TODO: Check on Windows that the relay compiles in PowerShell 5.1, that
+        # Chrome inherits only the 2 ends of the pipes, that CommandLineToArgvW
+        # reads the arguments that list2cmdline writes, that the status of Chrome
+        # reaches normalbox, and that Chrome blocks a popup that no click started.
+        powershell = shutil.which("powershell.exe")
+        if powershell is None:
+            raise CommandError(
+                "powershell.exe is not found, so Chrome cannot start with the link hook"
+            )
+        script = windows_relay.compose_script(_convert_to_windows_path(command[0]), command[1:])
+        relay_errors = tempfile.TemporaryFile()  # noqa: SIM115 (the with block of the result closes it)
+        try:
+            process = subprocess.Popen(
+                windows_relay.build_powershell_command(powershell=powershell, script=script),
+                cwd=_start_directory_of(powershell),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=relay_errors,
+            )
+        except OSError as start_error:
+            relay_errors.close()
+            raise CommandError(f"cannot start {powershell}: {start_error}") from None
+        return cls(
+            executable=command[0],
+            process=process,
+            from_chrome=process.stdout,
+            to_chrome=process.stdin,
+            relay_errors=relay_errors,
+        )
+
+    def describe_exit(self, status: int) -> str:
+        # Chrome has no standard error, so a text means that the relay itself
+        # failed, and that the status is the status of the relay.
+        self.relay_errors.seek(0)
+        text = self.relay_errors.read().decode(errors="replace").strip()
+        if text:
+            return f"the relay of {self.executable} exited with status {status}: {text}"
+        return super().describe_exit(status)
+
+    def __exit__(self, *exception: object) -> None:
+        self.relay_errors.close()
+
+
+@dataclass(frozen=True)
+class _WorkspaceChrome:
+    """The Chrome of this platform with the profile of a workspace."""
+
+    executable: str
+    user_data_dir: str
+    cwd: str | None
+    to_file_url: Callable[[Path], str]
+    chrome_class: type[_ChromeWithDevToolsPipe]
+
+    def _build_command(self, args: tuple[str, ...]) -> list[str]:
+        return [
+            self.executable,
+            f"--user-data-dir={self.user_data_dir}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            # An extension in the box can read the clipboard of the host
+            # through the editor when Chrome gives the editor the permission.
+            # A paste by the person needs no permission. The switch denies the
+            # other permissions too, such as notifications, which the editor
+            # does not need.
+            "--deny-permission-prompts",
+            *args,
+        ]
+
+    def start(self, *args: str) -> subprocess.Popen:
+        """Starts Chrome with the profile and `args`.
+
+        Raises CommandError when Chrome cannot start.
+        """
+        command = self._build_command(args)
+        try:
+            # The output of Chrome would mix with the messages of normalbox
+            # in the terminal, so a failure is reported only through the exit
+            # status.
+            return subprocess.Popen(
+                command,
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as start_error:
+            raise _build_chrome_start_error(self.executable, start_error) from None
+
+    def start_with_devtools_pipe(self, *args: str) -> _ChromeWithDevToolsPipe:
+        """Starts Chrome with the profile, `args` and a DevTools pipe.
+
+        Raises CommandError when Chrome cannot start.
+        """
+        return self.chrome_class.start(self._build_command(args))
 
 
 def _with_hint(error: CommandError, variable: str) -> CommandError:
@@ -289,6 +475,7 @@ def _prepare_wsl_chrome(ws: Workspace) -> _WorkspaceChrome:
         user_data_dir=f"{root}\\{ws.name}",
         cwd=_start_directory_of(executable),
         to_file_url=_convert_to_windows_file_url,
+        chrome_class=_RelayedChrome,
     )
 
 
@@ -302,7 +489,11 @@ def _prepare_linux_chrome(ws: Workspace) -> _WorkspaceChrome:
     profile = data_home() / APP_DIR_NAME / ws.name / "chrome"
     make_private_directory(profile)
     return _WorkspaceChrome(
-        executable=executable, user_data_dir=os.fspath(profile), cwd=None, to_file_url=Path.as_uri
+        executable=executable,
+        user_data_dir=os.fspath(profile),
+        cwd=None,
+        to_file_url=Path.as_uri,
+        chrome_class=_FdPipedChrome,
     )
 
 
@@ -348,16 +539,39 @@ def _set_up_profile(chrome: _WorkspaceChrome, page_url: str) -> None:
         raise CommandError(f"headless {chrome.executable} exited with status {status}")
 
 
-def _open_window(chrome: _WorkspaceChrome, port: int) -> subprocess.Popen:
-    return chrome.start(f"--app={editor_url(port)}")
+def _build_app_switch(port: int) -> str:
+    return f"--app={editor_url(port)}"
 
 
-def run_editor_window(ws: Workspace, *, port: int, token: str) -> None:
+def _wait_with_link_hook(
+    editor_window: _ChromeWithDevToolsPipe, *, port: int, warn: Callable[[str], None]
+) -> None:
+    """Hooks the links of `editor_window`, and waits until its process exits.
+
+    Raises CommandError when the process exits with a status other than 0.
+    """
+    with editor_window:
+        start_link_hook(
+            editor_window.from_chrome,
+            editor_window.to_chrome,
+            editor_url=editor_url(port),
+            warn=warn,
+        )
+        status = editor_window.process.wait()
+        if status != 0:
+            raise CommandError(editor_window.describe_exit(status))
+
+
+def run_editor_window(ws: Workspace, *, port: int, token: str, warn: Callable[[str], None]) -> None:
     """Gives `token` to the editor on `port`, opens a window, and waits until Chrome exits.
 
-    `token` must be the token that the editor on `port` accepts. After
-    headless Chrome exits with 0, headless_chrome_exited_normally returns
-    True, so that another run can open a window with open_another_window.
+    `token` must be the token that the editor on `port` accepts. `warn`
+    receives the problems of the link hook, which handles the popups that the
+    window opens.
+
+    After headless Chrome exits with 0, headless_chrome_exited_normally
+    returns True, so that another run can open a window with
+    open_another_window.
     The launch page stays too, because a running Chrome of the same profile
     can get the request of headless Chrome (the ProcessSingleton of
     Chromium) and open the page later. The caller must remove both with
@@ -368,8 +582,10 @@ def run_editor_window(ws: Workspace, *, port: int, token: str) -> None:
     - Headless Chrome fails or does not exit in time.
     - The browser exits with a status other than 0.
     - On WSL, the profile root cannot be found or is not valid.
-    - On WSL, the path of the page cannot be converted to a Windows path.
-    - On WSL, cmd.exe or wslpath cannot run when it is needed.
+    - On WSL, the path of the page or of Chrome cannot be converted to a
+      Windows path.
+    - On WSL, cmd.exe, wslpath or powershell.exe cannot run when it is
+      needed.
     """
     profile_setup_marker_path(ws).unlink(missing_ok=True)
     page = launch_page_path(ws)
@@ -382,13 +598,11 @@ def run_editor_window(ws: Workspace, *, port: int, token: str) -> None:
         # missing and when the editor did not respond. In such a case, the
         # only sign is the error of the editor in the window.
         write_atomically(profile_setup_marker_path(ws), "", mode=PRIVATE_FILE_MODE)
-        process = _open_window(chrome, port)
+        editor_window = chrome.start_with_devtools_pipe(_build_app_switch(port))
     except BaseException:
         remove_profile_setup_files(ws)
         raise
-    status = process.wait()
-    if status != 0:
-        raise CommandError(f"{chrome.executable} exited with status {status}")
+    _wait_with_link_hook(editor_window, port=port, warn=warn)
 
 
 def open_another_window(ws: Workspace, *, port: int) -> None:
@@ -407,4 +621,6 @@ def open_another_window(ws: Workspace, *, port: int) -> None:
         raise CommandError(
             f"the profile of {ws.name} does not have the token yet. Try again later."
         )
-    _open_window(_prepare_chrome(ws), port)
+    # TODO: Check on Windows that the window is given to the running Chrome of
+    # the profile, and that the link hook of that Chrome covers the window.
+    _prepare_chrome(ws).start(_build_app_switch(port))

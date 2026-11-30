@@ -33,7 +33,11 @@ change the tools can therefore escape the container. Follow these rules:
 - Python 3.11 or later with PyYAML (`python3-yaml` on Debian and Ubuntu).
 - Docker Engine with the Compose and Buildx plugins. The containers run
   on this daemon without privileges.
-- Chrome or Chromium. In WSL, the tools start Chrome of Windows.
+- Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
+  the window of the editor through `powershell.exe`.
+- `xdg-open` that opens your default browser. Without it, a link that the
+  editor opens in a new window is not opened. In WSL, `xdg-open` must
+  open the browser of Windows.
 - For a workspace that requests dind, the per-workspace Docker daemon
   `dind@<name>`, which creates `<dind_root>/<name>/docker.sock`.
 
@@ -49,7 +53,10 @@ The command runs in the foreground and does the following steps:
    adds the editor to it.
 2. Starts the containers and waits until the editor responds.
 3. Opens the editor in a Chrome app window with a profile for this
-   workspace, and waits until the browser exits.
+   workspace, and waits until the browser exits. A link that the editor
+   opens in a new window stays in Chrome when it is on the editor. Another
+   http or https link is given to `xdg-open`. A link of another scheme is not
+   opened, and the tools print a warning.
 4. Stops and removes the containers. Named volumes stay, so the editor
    server, the extensions and `~/.claude` are kept.
 
@@ -114,9 +121,11 @@ of a workspace. The workspace takes its name from this registration.
 | `NORMALBOX_CHROME` | The path of Chrome. On Linux, the default is the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` in `PATH`. In WSL, the default is Chrome under `%ProgramFiles%`, `%ProgramFiles(x86)%` or `%LOCALAPPDATA%`. |
 | `NORMALBOX_PROFILE_ROOT` | WSL only. The Windows directory for the Chrome profiles, on a drive such as `C:\`. The default is `%LOCALAPPDATA%\normalbox`. |
 
-In WSL, the tools read the variables of Windows with `cmd.exe`, which WSL
-finds through the `PATH` of Windows by default. When `appendWindowsPath`
-is disabled, set both variables.
+In WSL, the tools read the variables of Windows with `cmd.exe` and start
+the window of the editor through `powershell.exe`. WSL finds the 2 programs
+through the `PATH` of Windows by default. When `appendWindowsPath` is
+disabled, set `NORMALBOX_CHROME` and `NORMALBOX_PROFILE_ROOT`, and add the
+directory of `powershell.exe` to `PATH`.
 
 ## Files of a workspace
 
@@ -157,4 +166,22 @@ requests an upstream that `trust.yaml` does not grant to it.
 python3 -m unittest discover -s tests -t .
 uvx ruff check . && uvx ruff format --check .
 uvx --from shellcheck-py shellcheck image/entrypoint.sh
+```
+
+The tests of the relay in `windows/` need `NORMALBOX_WINDOWS_TEST`. The
+tests do the same steps in each mode. The mode selects the commands of
+the steps, the directory where they run, and whether the test of the
+handle list runs. The tests fail when the variable is not set or when a tool
+of the mode is missing.
+
+| Mode | Compiler of C# 5 | Runner of programs | PowerShell |
+|---|---|---|---|
+| `native` (WSL) | `csc.exe` of .NET Framework 4 | Windows | `powershell.exe` |
+| `compat` | `mcs` | `wine` with Wine Mono | `pwsh` |
+
+`skip` skips the tests of the relay. Wine 10.0 ignored the handle list, so
+`compat` skips the test of the list.
+
+```
+env NORMALBOX_WINDOWS_TEST=native python3 -m unittest tests.test_relay
 ```

@@ -346,7 +346,7 @@ def _run_locked(ws: Workspace, *, trust: Trust, config: Config, port: int, rebui
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)
         _say(f"{ws.name} is ready on 127.0.0.1:{port}. Close the window to stop.")
-        browser.run_editor_window(ws, port=port, token=token)
+        browser.run_editor_window(ws, port=port, token=token, warn=_warn)
     except (_StopRequested, KeyboardInterrupt):
         _say("stopping", file=sys.stderr)
     finally:
