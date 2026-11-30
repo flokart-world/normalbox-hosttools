@@ -288,7 +288,9 @@ class RelayTest(unittest.TestCase):
         )
 
     def test_the_relay_reports_a_chrome_that_cannot_start(self):
-        started = self.start_relay("missing.exe")
+        # Chrome gets an absolute path, as from normalbox, in a directory that
+        # exists on Windows and in Wine.
+        started = self.start_relay("C:\\Windows\\normalbox-missing.exe")
         started.process.stdin.close()
         self.assertEqual(started.process.wait(timeout=_TIMEOUT_IN_SEC), RELAY_FAILURE_STATUS)
         # ERROR_FILE_NOT_FOUND of Windows.

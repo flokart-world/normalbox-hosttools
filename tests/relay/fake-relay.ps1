@@ -37,8 +37,15 @@ namespace Normalbox
                 throw new System.InvalidOperationException(
                     "the fake relay failed for " + chromeCommand.ExecutablePath);
             }
-            System.Console.Out.WriteLine("path=" + chromeCommand.ExecutablePath);
-            System.Console.Out.WriteLine("arguments=" + chromeCommand.Arguments);
+            // Console.Out of PowerShell 5.1 on Windows writes in the code page
+            // of the console, and the test reads the report as UTF-8.
+            byte[] report = System.Text.Encoding.UTF8.GetBytes(
+                "path=" + chromeCommand.ExecutablePath + "\n" +
+                "arguments=" + chromeCommand.Arguments + "\n");
+            using (var output = System.Console.OpenStandardOutput())
+            {
+                output.Write(report, 0, report.Length);
+            }
             return FakeRelayStatus;
         }
     }
