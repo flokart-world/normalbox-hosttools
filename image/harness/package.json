@@ -1,7 +1,7 @@
 {
   "name": "harness",
   "displayName": "normalbox harness",
-  "description": "Shows the problems of the start of the box, and makes the terminal paste without the permission to read the clipboard.",
+  "description": "Shows the problems of the start of the box, makes the terminal paste without the permission to read the clipboard, and sets the default of Claude Code to run in the terminal.",
   "publisher": "normalbox",
   "version": "0.0.1",
   "engines": {
@@ -18,7 +18,8 @@
     ],
     "configurationDefaults": {
       "terminal.integrated.rightClickBehavior": "nothing",
-      "terminal.integrated.enableKittyKeyboardProtocol": false
+      "terminal.integrated.enableKittyKeyboardProtocol": false,
+      "claudeCode.useTerminal": true
     }
   }
 }
