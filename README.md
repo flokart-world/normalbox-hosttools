@@ -35,8 +35,8 @@ change the tools can therefore escape the container. Follow these rules:
   on this daemon without privileges.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
   the window of the editor through `powershell.exe`.
-- `xdg-open` that opens your default browser. Without it, a link that the
-  editor opens in a new window is not opened. In WSL, `xdg-open` must
+- `xdg-open` that opens your default browser. Without it, a site that a
+  new window or a new tab of the editor tries to load is not opened. In WSL, `xdg-open` must
   open the browser of Windows.
 - For a workspace that requests dind, the per-workspace Docker daemon
   `dind@<name>`, which creates `<dind_root>/<name>/docker.sock`.
@@ -53,10 +53,14 @@ The command runs in the foreground and does the following steps:
    adds the editor to it.
 2. Starts the containers and waits until the editor responds.
 3. Opens the editor in a Chrome app window with a profile for this
-   workspace, and waits until the browser exits. A link that the editor
-   opens in a new window stays in Chrome when it is on the editor. Another
-   http or https link is given to `xdg-open`. A link of another scheme is not
-   opened, and the tools print a warning.
+   workspace, and waits until the browser exits. The pages of the profile
+   stay on the editor. When a new page, such as the new window of a link
+   or a new tab, tries to load another site, the page closes, and an http
+   or https URL is given to `xdg-open`. When a page of the editor tries to
+   load another site, the page keeps the editor, and normalbox warns.
+   Chrome itself gives a link of another scheme, such as mailto, to the
+   handler of the scheme on the host. [docs/link-hook.md](docs/link-hook.md)
+   lists the ways in which a page can reach another site.
 4. Stops and removes the containers. Named volumes stay, so the editor
    server, the extensions and `~/.claude` are kept.
 

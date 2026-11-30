@@ -1,0 +1,74 @@
+# Ways out of the editor
+
+The link hook of `normalbox/links.py` keeps the pages of the profile of the
+workspace on the editor. It gives the URL of some pages to `xdg-open`, and
+so to the default browser of the person. This file lists the ways in which
+a page can reach another site, and how each one is handled. Check a new
+feature of browsers against this list. Then add the feature to the list
+with the result of the check.
+
+## What the hook relies on
+
+The hook does not detect each way by itself. It relies on 2 rules of
+Chrome:
+
+1. **A page loads a site only with a request of a document.** The hook
+   pauses each request of a document in the whole browser. It loads a
+   document of the editor, and stops the other documents of a page. So a
+   new way to load a page is stopped when Chrome makes such a request for
+   it. A way that loads a site without such a request is outside the hook.
+2. **A new page opens only just after an action of the person.** The hook
+   gives the http or https URL of a new page to `xdg-open`, and does not
+   check that the person chose the URL. The popup
+   blocker of Chrome limits these URLs to 1 for each click or key press of
+   the person ("user activation" in the HTML standard). A way that opens a
+   new page without an action breaks this limit.
+
+## Ways that load a site without a request of a document
+
+These ways are outside rule 1.
+
+| Way | Handling | Checked with |
+|---|---|---|
+| A link of a scheme other than http and https, such as mailto | Chrome gives it to the handler of the scheme on the host. A page can do this 1 time without an action, and then 1 time for each input. The first one is accepted. | Chrome 158 on Linux, and the first one on Windows |
+| `<link rel=prefetch>`, `fetch()` and other requests that are not documents | The request reaches the site from the profile, but no page shows the site, so the person cannot sign in to it. | Chrome 158 on Linux |
+| Speculation rules (prerender and prefetch) | Chrome made no request. | Chrome 158 on Linux |
+
+## Ways that open a new page
+
+These ways rely on rule 2. The hook closes the new page, and gives the URL
+to `xdg-open`.
+
+| Way | Handling | Checked with |
+|---|---|---|
+| `window.open` or a link to `_blank` after an action | 1 page for each action. | Chrome 158 on Linux and on Windows |
+| `window.open` without an action, including after a delay of 10 seconds | The popup blocker opens no page. | Chrome 158 on Linux and on Windows |
+| A form to `_blank` without an action | The popup blocker opens no page. | Chrome 158 on Linux |
+| An opener that navigates its popup of `about:blank` many times without an action | 1 URL opens, because the hook closes the popup at its first request. | Chrome 158 on Linux |
+| A new page that an editor URL redirects to another site | The redirected request is paused too, and 1 URL opens. | Chrome 158 on Linux |
+| A new tab, such as one that the person opens with Ctrl+T in a window that became a browser window | The hook closes the tab, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Target.createTarget`. Ctrl+T is not checked. |
+| A page that Chrome announces after the request of the page | The hook asks Chrome whether the frame is a page. | Tests only |
+
+## Ways that navigate a page of the editor
+
+Some of these ways, such as setting `location.href`, need no action of the
+person. So the hook stops each of these ways and warns. It does not give
+the URL to `xdg-open`.
+
+| Way | Checked with |
+|---|---|
+| `location.href` set by a script without an action | Chrome 158 on Linux |
+| `window.open` to the name of a window that shows the editor | Chrome 158 on Linux |
+| An editor URL that redirects to another site | Chrome 158 on Linux |
+| A URL typed in the address bar, after "Open in browser window" in the menu of the title bar | Not checked |
+| A link dropped on the window | Not checked |
+
+## Frames inside a page
+
+A frame inside a page, such as a webview of the editor, loads a document of
+any site. Such a frame is not a page, so its URL is not given to
+`xdg-open`.
+
+`<link rel=prerender>` makes a request of a document from a frame that is
+not a target, and the hook loads it like a frame inside a page. With
+Chrome 158 on Linux, no page showed the site.

@@ -11,8 +11,8 @@ the workspace. That profile does not suit a site, for these reasons:
 - The profile asks sites for English pages, because normalbox sets the
   languages of the profile so that the editor is in English.
 
-So the hook drives Chrome through the DevTools protocol. When a popup leaves
-the editor, the hook gives the URL of the popup to xdg-open.
+So the hook drives Chrome through the DevTools protocol, keeps the pages of
+Chrome on the editor, and opens the sites of new pages with xdg-open.
 """
 
 import subprocess
@@ -25,11 +25,9 @@ from urllib.parse import urlsplit
 from .devtools_pipe import Connection, Message, ReplyHandler
 
 _OPENED_SCHEMES = frozenset({"http", "https"})
-
-# The code of the error for a command whose target has closed. Chrome 158
-# answered with it ("Session with given id not found.") when a popup closed
-# before a command reached it, and nothing stays paused then.
-_SESSION_GONE_CODE = -32001
+# The code of the error of Target.getTargetInfo for an id that is not a target
+# (Response::InvalidParams in the Chromium source).
+_NOT_A_TARGET_CODE = -32602
 
 
 class _Origin(NamedTuple):
@@ -49,11 +47,21 @@ def _parse_origin(url: str) -> _Origin:
     return _Origin(scheme=parts.scheme, host=parts.hostname, port=parts.port)
 
 
-class LinkHook:
-    """Handles the popups of Chrome.
+class _PausedRequest(NamedTuple):
+    """A request of a document that Chrome paused."""
 
-    A popup is a page that another page opened, such as the new window of a
-    link.
+    request_id: str
+    url: str
+    frame_id: str
+
+
+class LinkHook:
+    """Keeps the pages of Chrome on the editor.
+
+    A page is a tab or a window of Chrome. The hook pauses each request of a
+    document, and a page does not load a document of another origin. The
+    hook closes a new page that tries to load one, and gives the URL to
+    `open_url`. For a page that shows the editor, the hook only warns.
     """
 
     def __init__(
@@ -69,143 +77,159 @@ class LinkHook:
         self._editor_origin = _parse_origin(editor_url)
         self._open_url = open_url
         self._warn = warn
-        # Maps the session id of each popup to the target id of the popup.
-        self._popups: dict[str, str] = {}
+        # The hook records the URL of each page from the events of the
+        # targets. With Chrome 158 on Linux, Target.getTargetInfo gave the URL
+        # of the paused request, and not the URL that the page showed.
+        #
+        # The target id of a page is also the frame id of its main frame.
+        self._page_urls: dict[str, str] = {}
 
     def _build_rejection_handler(self, description: str) -> ReplyHandler:
         """Returns a reply handler that warns when Chrome rejects a command."""
 
         def report(reply: Message) -> None:
-            error = reply.get("error")
-            if error is not None and error.get("code") != _SESSION_GONE_CODE:
-                self._warn(f"Chrome rejected {description}: {error.get('message')}")
+            if "error" in reply:
+                self._warn(f"Chrome rejected {description}: {reply['error'].get('message')}")
 
         return report
 
-    def _on_auto_attach_set(self, reply: Message) -> None:
+    def _on_discovery_set(self, reply: Message) -> None:
+        # Without the discovery, the hook would close the page of the editor
+        # as a new page, so the failure ends the hook.
+        if "error" in reply:
+            raise RuntimeError(
+                f"Chrome rejected the discovery of pages: {reply['error'].get('message')}"
+            )
+
+    def _on_interception_started(self, reply: Message) -> None:
         if "error" in reply:
             self._warn(
                 "the links of the editor open in the profile of the workspace, because"
-                f" Chrome rejected the hook: {reply['error'].get('message')}"
+                f" Chrome rejected the interception of documents: {reply['error'].get('message')}"
             )
 
-    def _resume(self, session: str) -> None:
+    def _is_on_editor(self, url: str) -> bool:
+        return _parse_origin(url) == self._editor_origin
+
+    def _continue(self, request: _PausedRequest) -> None:
         self._connection.send(
-            "Runtime.runIfWaitingForDebugger",
-            session=session,
-            then=self._build_rejection_handler("the command that resumes a target"),
+            "Fetch.continueRequest",
+            {"requestId": request.request_id},
+            then=self._build_rejection_handler(f"the command that loads {request.url}"),
         )
 
-    def _on_fetch_enabled(self, session: str, reply: Message) -> None:
-        if "error" in reply:
-            self._warn(
-                "a popup may open in the profile of the workspace, because"
-                f" Chrome rejected the hook: {reply['error'].get('message')}"
-            )
-        self._resume(session)
-
-    def _on_attached(self, params: Message) -> None:
-        session = params["sessionId"]
-        target_info = params["targetInfo"]
-        if target_info["type"] == "page" and target_info.get("openerId"):
-            self._popups[session] = target_info["targetId"]
-            # The popup must stay paused until the hook intercepts its
-            # documents. Otherwise Chrome can send the first request before
-            # the interception starts.
-            self._connection.send(
-                "Fetch.enable",
-                {"patterns": [{"urlPattern": "*", "resourceType": "Document"}]},
-                session=session,
-                then=lambda reply: self._on_fetch_enabled(session, reply),
-            )
-        elif params["waitingForDebugger"]:
-            self._resume(session)
-
-    def _on_request_paused(self, session: str, params: Message) -> None:
-        url = params["request"]["url"]
-        request_id = params["requestId"]
-        if _parse_origin(url) == self._editor_origin:
-            # A popup on the editor stays in the profile, because it needs
-            # the token cookie. Its later documents are not intercepted.
-            self._connection.send(
-                "Fetch.continueRequest",
-                {"requestId": request_id},
-                session=session,
-                then=self._build_rejection_handler(
-                    "the command that lets a popup on the editor load"
-                ),
-            )
-            self._connection.send(
-                "Fetch.disable",
-                session=session,
-                then=self._build_rejection_handler(
-                    "the command that turns off the interception of the documents of a popup"
-                    " on the editor"
-                ),
-            )
-            return
-        # With Chrome 158 on Linux, the URL of the failed request did not
-        # reach the server from the profile of the workspace.
+    def _abort(self, request: _PausedRequest) -> None:
+        # The hook uses the error reason Aborted, because with Chrome 158 on
+        # Linux, a page that showed the editor still showed it after the
+        # request failed with Aborted. BlockedByClient replaced the editor with
+        # an error page. The server of the aborted URL received no request.
         self._connection.send(
             "Fetch.failRequest",
-            {"requestId": request_id, "errorReason": "BlockedByClient"},
-            session=session,
-            then=self._build_rejection_handler(f"the command that fails the request of {url}"),
+            {"requestId": request.request_id, "errorReason": "Aborted"},
+            then=self._build_rejection_handler(f"the command that stops the load of {request.url}"),
         )
-        # The entry of a popup is removed only when Chrome detaches the popup.
-        # With Chrome 158 on Linux, no paused request of a popup came after
-        # Chrome detached the popup that the hook had closed.
-        target_id = self._popups[session]
+
+    def _close_page(self, request: _PausedRequest) -> None:
         self._connection.send(
             "Target.closeTarget",
-            {"targetId": target_id},
-            then=self._build_rejection_handler(f"the command that closes the popup of {url}"),
+            {"targetId": request.frame_id},
+            then=self._build_rejection_handler(
+                f"the command that closes the page of {request.url}"
+            ),
         )
+
+    def _open_outside_profile(self, url: str) -> None:
         # On WSL, xdg-open of the host can give the URL to Windows, and Windows
         # starts the program that is registered for the scheme of a URL, such
         # as ms-settings ("Registering an Application to a URI Scheme" in the
-        # documentation of Windows).
+        # documentation of Windows). With Chrome 158 on Linux, the hook received
+        # only requests of http and https, but the scheme decides which program
+        # starts, so the hook checks the scheme itself.
         if urlsplit(url).scheme in _OPENED_SCHEMES:
-            # Nothing checks that the person chose the URL. Chrome opens a popup
-            # only just after an action of the person, such as any click or key
-            # press ("user activation" in the HTML standard). So the editor can
-            # open a URL of its choice after each action of the person. With
-            # Chrome 158 on Linux, a window.open without an action opened no page.
+            # Nothing checks that the person chose the URL. Chrome opens a new
+            # page only just after an action of the person, so the editor can
+            # open a URL of its choice after each action of the person.
             self._open_url(url)
         else:
             self._warn(f"{url} was not opened, because only http and https links are opened")
 
+    def _move_new_page_out(self, request: _PausedRequest) -> None:
+        self._abort(request)
+        self._close_page(request)
+        self._open_outside_profile(request.url)
+
+    def _on_frame_identified(self, request: _PausedRequest, target_info_reply: Message) -> None:
+        if "error" not in target_info_reply:
+            # A page that the hook does not know yet has not shown the editor.
+            if target_info_reply["result"]["targetInfo"]["type"] == "page":
+                self._move_new_page_out(request)
+            else:
+                self._continue(request)
+        # Chrome rejects the command for a frame inside a page, such as a
+        # webview of the editor, because such a frame is not a target.
+        elif target_info_reply["error"]["code"] == _NOT_A_TARGET_CODE:
+            self._continue(request)
+        else:
+            self._warn(
+                f"{request.url} was not loaded, because Chrome rejected the command that tells"
+                f" whether its frame is a page: {target_info_reply['error'].get('message')}"
+            )
+            self._abort(request)
+
+    def _on_request_paused(self, params: Message) -> None:
+        request = _PausedRequest(
+            request_id=params["requestId"], url=params["request"]["url"], frame_id=params["frameId"]
+        )
+        if self._is_on_editor(request.url):
+            self._continue(request)
+        elif request.frame_id in self._page_urls:
+            # A page that shows the editor can load another site without an
+            # action of the person, such as by setting location.href. With
+            # Chrome 158 on Linux, a script did that 10 times in 3 seconds, so
+            # the hook does not open such a URL.
+            if self._is_on_editor(self._page_urls[request.frame_id]):
+                self._abort(request)
+                self._warn(
+                    f"{request.url} was not opened, because the page of the editor tried to load it"
+                )
+            else:
+                self._move_new_page_out(request)
+        else:
+            # The events of the pages and the paused requests may arrive in any
+            # order, so Chrome tells whether the frame is a page.
+            self._connection.send(
+                "Target.getTargetInfo",
+                {"targetId": request.frame_id},
+                then=lambda reply: self._on_frame_identified(request, reply),
+            )
+
     def _on_event(self, message: Message) -> None:
         method = message["method"]
-        if method == "Target.attachedToTarget":
-            self._on_attached(message["params"])
-        elif method == "Target.detachedFromTarget":
-            self._popups.pop(message["params"]["sessionId"], None)
+        params = message["params"]
+        if method in ("Target.targetCreated", "Target.targetInfoChanged"):
+            target_info = params["targetInfo"]
+            if target_info["type"] == "page":
+                self._page_urls[target_info["targetId"]] = target_info["url"]
+        elif method == "Target.targetDestroyed":
+            self._page_urls.pop(params["targetId"], None)
         elif method == "Fetch.requestPaused":
-            self._on_request_paused(message["sessionId"], message["params"])
+            self._on_request_paused(params)
 
-    def _on_auto_attach_stopped(self, reply: Message) -> None:
+    def _on_interception_stopped(self, reply: Message) -> None:
         if "error" in reply:
             self._warn(
-                "new popups may stay blank, because Chrome rejected the command that turns off"
-                f" the pausing of new targets: {reply['error'].get('message')}"
+                "pages may stop loading, because Chrome rejected the command that ends the"
+                f" interception of documents: {reply['error'].get('message')}"
             )
         else:
-            # With Chrome 158 on Linux, the end of the auto-attach also
-            # released a popup that the hook had paused, and the popup opened
-            # in the profile.
+            # With Chrome 158 on Linux, the end of the interception also let a
+            # paused request load in the profile.
             self._warn("the links of the editor now open in the profile of the workspace")
 
-    def _stop_auto_attach_and_drain(self) -> None:
-        """Asks Chrome to stop pausing new targets, and reads the pipe until Chrome closes it."""
+    def _stop_interception_and_drain(self) -> None:
+        """Asks Chrome to stop pausing documents, and reads the pipe until Chrome closes it."""
         try:
-            self._connection.send(
-                "Target.setAutoAttach",
-                # Chrome 158 rejected the change of the auto-attach of the
-                # browser without flatten.
-                {"autoAttach": False, "waitForDebuggerOnStart": False, "flatten": True},
-                then=self._on_auto_attach_stopped,
-            )
+            self._connection.send("Fetch.disable", then=self._on_interception_stopped)
             # A write of Chrome waits when the buffer of the pipe is full, so
             # the hook reads the pipe until Chrome closes it.
             self._connection.drain_until_end()
@@ -215,17 +239,20 @@ class LinkHook:
         # Chrome may still run, so the pipe stays open.
         except OSError as pipe_error:
             self._warn(
-                "new popups may stay blank, because the link hook cannot use the pipe of"
-                f" Chrome: {pipe_error}"
+                "pages may stop loading, because the link hook cannot use the pipe of Chrome:"
+                f" {pipe_error}"
             )
 
     def run(self) -> None:
         """Hooks Chrome until the pipe ends."""
         try:
             self._connection.send(
-                "Target.setAutoAttach",
-                {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True},
-                then=self._on_auto_attach_set,
+                "Target.setDiscoverTargets", {"discover": True}, then=self._on_discovery_set
+            )
+            self._connection.send(
+                "Fetch.enable",
+                {"patterns": [{"urlPattern": "*", "resourceType": "Document"}]},
+                then=self._on_interception_started,
             )
             self._connection.dispatch_until_end(self._on_event)
         # Chrome closes the pipe when it exits, and then the hook has nothing
@@ -236,9 +263,9 @@ class LinkHook:
         # of the hook.
         except Exception as hook_error:
             self._warn(f"the link hook ended: {hook_error!r}")
-            # Chrome keeps each new target paused until the hook resumes it,
-            # so any failure must stop the auto-attach.
-            self._stop_auto_attach_and_drain()
+            # Chrome keeps each request of a document paused until the hook
+            # answers it, so any failure must end the interception.
+            self._stop_interception_and_drain()
 
 
 def _wait_for_opener(process: subprocess.Popen, url: str, warn: Callable[[str], None]) -> None:

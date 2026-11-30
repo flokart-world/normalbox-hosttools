@@ -40,7 +40,6 @@ class Connection:
         method: str,
         params: Message | None = None,
         *,
-        session: str | None = None,
         then: ReplyHandler,
     ) -> None:
         """Sends a command, and calls `then` with the reply when it arrives.
@@ -50,8 +49,6 @@ class Connection:
         """
         self._last_id += 1
         message: Message = {"id": self._last_id, "method": method, "params": params or {}}
-        if session is not None:
-            message["sessionId"] = session
         self._reply_handlers[self._last_id] = then
         try:
             self._to_chrome.write(json.dumps(message).encode() + _MESSAGE_END)

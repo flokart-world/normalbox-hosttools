@@ -343,10 +343,6 @@ class _RelayedChrome(_ChromeWithDevToolsPipe):
         Raises CommandError when powershell.exe cannot start, or when the path
         of Chrome cannot be converted to a Windows path.
         """
-        # TODO: Check on Windows that the relay compiles in PowerShell 5.1, that
-        # Chrome inherits only the 2 ends of the pipes, that CommandLineToArgvW
-        # reads the arguments that list2cmdline writes, that the status of Chrome
-        # reaches normalbox, and that Chrome blocks a popup that no click started.
         powershell = shutil.which("powershell.exe")
         if powershell is None:
             raise CommandError(
@@ -566,8 +562,8 @@ def run_editor_window(ws: Workspace, *, port: int, token: str, warn: Callable[[s
     """Gives `token` to the editor on `port`, opens a window, and waits until Chrome exits.
 
     `token` must be the token that the editor on `port` accepts. `warn`
-    receives the problems of the link hook, which handles the popups that the
-    window opens.
+    receives the problems of the link hook, which keeps the pages of Chrome on
+    the editor.
 
     After headless Chrome exits with 0, headless_chrome_exited_normally
     returns True, so that another run can open a window with

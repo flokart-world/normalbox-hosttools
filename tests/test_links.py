@@ -8,12 +8,18 @@ from unittest import mock
 from normalbox import links
 
 EDITOR_URL = "http://localhost:47100/"
-POPUP_SESSION = "popup-session"
-POPUP_TARGET = "popup-target"
+EDITOR_PAGE = "editor-page"
+NEW_PAGE = "new-page"
 _TIMEOUT_IN_SEC = 5
 READ_SIZE = 65536
 REQUEST_ID = "request-1"
-EDITOR_TARGET = "editor-target"
+DOCUMENT_PATTERNS = {"patterns": [{"urlPattern": "*", "resourceType": "Document"}]}
+ABORT = {"requestId": REQUEST_ID, "errorReason": "Aborted"}
+CONTINUE = {"requestId": REQUEST_ID}
+ACCEPTED = {"result": {}}
+REJECTED = {"error": {"code": -32000, "message": "no"}}
+# The reply of Chrome 158 to Target.getTargetInfo for a frame inside a page.
+NOT_A_TARGET = {"error": {"code": -32602, "message": "No target with given id found"}}
 
 
 class _FakeChrome:
@@ -62,14 +68,20 @@ class _FakeChrome:
         raw, self._pending = self._pending.split(b"\0", 1)
         return json.loads(raw)
 
-    def expect(self, method: str, params=None, *, session=None) -> dict:
-        """Receives the next message, and checks its method, params and session."""
+    def expect(self, method: str, params=None) -> dict:
+        """Receives the next message, and checks its method and params."""
         message = self.receive()
         self._test.assertEqual(
-            (message["method"], message["params"], message.get("sessionId")),
-            (method, {} if params is None else params, session),
+            (message["method"], message["params"]), (method, {} if params is None else params)
         )
         return message
+
+    def reply(self, method: str, params, reply: dict) -> None:
+        self.send({"id": self.expect(method, params)["id"], **reply})
+
+    def identify_frame(self, frame: str, reply: dict) -> None:
+        """Answers the command that asks whether `frame` is a page."""
+        self.reply("Target.getTargetInfo", {"targetId": frame}, reply)
 
     def close_pipe(self) -> None:
         """Closes the pipe to the hook, and waits until the hook returns."""
@@ -87,47 +99,23 @@ class _FakeChrome:
             self._pending += chunk
         self._test.fail(f"the hook sent {self._pending!r} more")
 
-    def finish_auto_attach(self) -> None:
-        message = self.expect(
-            "Target.setAutoAttach",
-            {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True},
-        )
-        self.send({"id": message["id"], "result": {}})
+    def finish_hook(self) -> None:
+        self.reply("Target.setDiscoverTargets", {"discover": True}, ACCEPTED)
+        self.reply("Fetch.enable", DOCUMENT_PATTERNS, ACCEPTED)
 
-    def attach(self, session, *, target_type="page", opener=None, waiting=True) -> None:
-        target = {"targetId": f"{session}-target", "type": target_type, "url": ""}
-        if session == POPUP_SESSION:
-            target["targetId"] = POPUP_TARGET
-        if opener is not None:
-            target["openerId"] = opener
+    def announce(self, target_id, url, *, event="Target.targetCreated", target_type="page"):
         self.send(
             {
-                "method": "Target.attachedToTarget",
-                "params": {
-                    "sessionId": session,
-                    "targetInfo": target,
-                    "waitingForDebugger": waiting,
-                },
+                "method": event,
+                "params": {"targetInfo": {"targetId": target_id, "type": target_type, "url": url}},
             }
         )
 
-    def attach_popup(self) -> None:
-        """Attaches a popup, and resumes it after the hook intercepts its documents."""
-        self.attach(POPUP_SESSION, opener=EDITOR_TARGET)
-        message = self.expect(
-            "Fetch.enable",
-            {"patterns": [{"urlPattern": "*", "resourceType": "Document"}]},
-            session=POPUP_SESSION,
-        )
-        self.send({"id": message["id"], "result": {}})
-        self.expect("Runtime.runIfWaitingForDebugger", session=POPUP_SESSION)
-
-    def send_paused_request(self, url: str) -> None:
+    def send_paused_request(self, url: str, *, frame: str = NEW_PAGE) -> None:
         self.send(
             {
                 "method": "Fetch.requestPaused",
-                "sessionId": POPUP_SESSION,
-                "params": {"requestId": REQUEST_ID, "request": {"url": url}},
+                "params": {"requestId": REQUEST_ID, "frameId": frame, "request": {"url": url}},
             }
         )
 
@@ -153,90 +141,117 @@ class LinkHookTest(unittest.TestCase):
     def setUp(self):
         self.chrome = _FakeChrome(self)
         self.chrome.start()
-        self.chrome.finish_auto_attach()
+        self.chrome.finish_hook()
+        self.chrome.announce(EDITOR_PAGE, EDITOR_URL)
 
-    def test_opens_a_popup_to_another_origin_in_the_default_browser(self):
-        self.chrome.attach_popup()
+    def test_opens_a_new_page_of_another_origin_in_the_default_browser(self):
+        self.chrome.announce(NEW_PAGE, "")
         self.chrome.send_paused_request("https://claude.ai/oauth?code=1")
-        self.chrome.expect(
-            "Fetch.failRequest",
-            {"requestId": REQUEST_ID, "errorReason": "BlockedByClient"},
-            session=POPUP_SESSION,
-        )
-        self.chrome.expect("Target.closeTarget", {"targetId": POPUP_TARGET})
+        self.chrome.expect("Fetch.failRequest", ABORT)
+        self.chrome.expect("Target.closeTarget", {"targetId": NEW_PAGE})
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, ["https://claude.ai/oauth?code=1"])
         self.assertEqual(self.chrome.warnings, [])
 
-    def test_resumes_a_popup_only_after_the_interception_of_its_documents(self):
-        self.chrome.attach(POPUP_SESSION, opener=EDITOR_TARGET)
-        enable = self.chrome.expect(
-            "Fetch.enable",
-            {"patterns": [{"urlPattern": "*", "resourceType": "Document"}]},
-            session=POPUP_SESSION,
-        )
-        # Another target is resumed immediately, and the popup still waits.
-        self.chrome.attach("worker", target_type="service_worker")
-        self.chrome.expect("Runtime.runIfWaitingForDebugger", session="worker")
-        self.chrome.send({"id": enable["id"], "result": {}})
-        self.chrome.expect("Runtime.runIfWaitingForDebugger", session=POPUP_SESSION)
-
-    def test_resumes_a_popup_that_cannot_be_hooked(self):
-        self.chrome.attach(POPUP_SESSION, opener=EDITOR_TARGET)
-        enable = self.chrome.receive()
-        self.chrome.send({"id": enable["id"], "error": {"code": -32000, "message": "gone"}})
-        self.chrome.expect("Runtime.runIfWaitingForDebugger", session=POPUP_SESSION)
+    def test_keeps_the_editor_in_a_page_that_tries_to_leave_it(self):
+        self.chrome.send_paused_request("https://example.com/", frame=EDITOR_PAGE)
+        self.chrome.expect("Fetch.failRequest", ABORT)
+        # The next command of the hook is for the next request, so the hook
+        # did not close the page.
+        self.chrome.send_paused_request(EDITOR_URL, frame=EDITOR_PAGE)
+        self.chrome.expect("Fetch.continueRequest", CONTINUE)
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
             self.chrome.warnings,
             [
-                "a popup may open in the profile of the workspace, because"
-                " Chrome rejected the hook: gone"
+                "https://example.com/ was not opened, because the page of the editor tried to"
+                " load it"
             ],
         )
 
-    def test_keeps_a_popup_on_the_origin_of_the_editor(self):
-        cases = ("http://localhost:47100/?folder=/w", "http://LOCALHOST:47100/x")
-        for url in cases:
+    def test_loads_a_document_of_the_editor_in_any_frame(self):
+        cases = {
+            "http://localhost:47100/?folder=/w": EDITOR_PAGE,
+            "http://LOCALHOST:47100/x": NEW_PAGE,
+        }
+        for url, frame in cases.items():
             with self.subTest(url):
-                self.chrome.attach_popup()
-                self.chrome.send_paused_request(url)
-                self.chrome.expect(
-                    "Fetch.continueRequest", {"requestId": REQUEST_ID}, session=POPUP_SESSION
-                )
-                self.chrome.expect("Fetch.disable", session=POPUP_SESSION)
+                self.chrome.send_paused_request(url, frame=frame)
+                self.chrome.expect("Fetch.continueRequest", CONTINUE)
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
 
-    def test_treats_another_port_or_scheme_as_another_origin(self):
-        for url in (
-            "http://localhost:47101/",
-            "https://localhost:47100/",
-            "http://127.0.0.1:47100/",
-        ):
-            with self.subTest(url):
-                self.chrome.attach_popup()
-                self.chrome.send_paused_request(url)
-                self.chrome.expect(
-                    "Fetch.failRequest",
-                    {"requestId": REQUEST_ID, "errorReason": "BlockedByClient"},
-                    session=POPUP_SESSION,
-                )
-                self.chrome.expect("Target.closeTarget", {"targetId": POPUP_TARGET})
+    def test_loads_a_document_of_a_frame_that_is_not_a_page(self):
+        iframe_target = {"result": {"targetInfo": {"type": "iframe"}}}
+        for reply in (NOT_A_TARGET, iframe_target):
+            with self.subTest(reply):
+                self.chrome.send_paused_request("https://example.com/", frame="webview-frame")
+                self.chrome.identify_frame("webview-frame", reply)
+                self.chrome.expect("Fetch.continueRequest", CONTINUE)
         self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [])
+
+    def test_stops_a_document_of_a_frame_that_chrome_cannot_identify(self):
+        self.chrome.send_paused_request("https://example.com/", frame="unknown-frame")
+        self.chrome.identify_frame("unknown-frame", REJECTED)
+        self.chrome.expect("Fetch.failRequest", ABORT)
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
-            self.chrome.opened,
-            ["http://localhost:47101/", "https://localhost:47100/", "http://127.0.0.1:47100/"],
+            self.chrome.warnings,
+            [
+                "https://example.com/ was not loaded, because Chrome rejected the command that"
+                " tells whether its frame is a page: no"
+            ],
         )
 
-    def test_drops_a_popup_with_a_scheme_other_than_http(self):
-        self.chrome.attach_popup()
+    def test_does_not_take_a_target_other_than_a_page_as_a_page(self):
+        # The id of the target of an iframe in another process is also the id
+        # of its frame.
+        self.chrome.announce("webview-frame", "", target_type="iframe")
+        self.chrome.send_paused_request("https://example.com/", frame="webview-frame")
+        self.chrome.identify_frame("webview-frame", {"result": {"targetInfo": {"type": "iframe"}}})
+        self.chrome.expect("Fetch.continueRequest", CONTINUE)
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [])
+
+    def test_closes_a_page_that_chrome_announces_after_its_request(self):
+        self.chrome.send_paused_request("https://example.com/")
+        self.chrome.identify_frame(NEW_PAGE, {"result": {"targetInfo": {"type": "page"}}})
+        self.chrome.expect("Fetch.failRequest", ABORT)
+        self.chrome.expect("Target.closeTarget", {"targetId": NEW_PAGE})
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, ["https://example.com/"])
+
+    def test_treats_another_port_or_scheme_as_another_origin(self):
+        urls = ["http://localhost:47101/", "https://localhost:47100/", "http://127.0.0.1:47100/"]
+        for url in urls:
+            with self.subTest(url):
+                self.chrome.announce(NEW_PAGE, "")
+                self.chrome.send_paused_request(url)
+                self.chrome.expect("Fetch.failRequest", ABORT)
+                self.chrome.expect("Target.closeTarget", {"targetId": NEW_PAGE})
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, urls)
+
+    def test_follows_the_url_and_the_end_of_a_page(self):
+        self.chrome.announce(NEW_PAGE, "")
+        self.chrome.announce(NEW_PAGE, EDITOR_URL, event="Target.targetInfoChanged")
+        self.chrome.send_paused_request("https://example.com/")
+        self.chrome.expect("Fetch.failRequest", ABORT)
+        # The page shows the editor now, so the hook does not close it, and
+        # after the end of the page, its id is no longer a page.
+        self.chrome.send({"method": "Target.targetDestroyed", "params": {"targetId": NEW_PAGE}})
+        self.chrome.send_paused_request("https://example.com/")
+        self.chrome.identify_frame(NEW_PAGE, NOT_A_TARGET)
+        self.chrome.expect("Fetch.continueRequest", CONTINUE)
+
+    def test_drops_a_url_with_a_scheme_other_than_http(self):
+        self.chrome.announce(NEW_PAGE, "")
         self.chrome.send_paused_request("ms-settings:privacy")
-        self.chrome.expect(
-            "Fetch.failRequest",
-            {"requestId": REQUEST_ID, "errorReason": "BlockedByClient"},
-            session=POPUP_SESSION,
-        )
-        self.chrome.expect("Target.closeTarget", {"targetId": POPUP_TARGET})
+        self.chrome.expect("Fetch.failRequest", ABORT)
+        self.chrome.expect("Target.closeTarget", {"targetId": NEW_PAGE})
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
@@ -244,49 +259,18 @@ class LinkHookTest(unittest.TestCase):
             ["ms-settings:privacy was not opened, because only http and https links are opened"],
         )
 
-    def test_resumes_the_other_targets_that_wait(self):
-        self.chrome.attach("page", target_type="page", waiting=True)
-        self.chrome.expect("Runtime.runIfWaitingForDebugger", session="page")
-        # A target that does not wait receives no command, and the next message
-        # of the hook is for the worker.
-        self.chrome.attach("running", target_type="page", waiting=False)
-        self.chrome.attach("worker", target_type="service_worker", waiting=True)
-        self.chrome.expect("Runtime.runIfWaitingForDebugger", session="worker")
-
-    def test_hook_ends_for_a_paused_request_of_a_popup_that_detached(self):
-        # The hook ends, because the popup is no longer in the table of popups
-        # of the hook.
-        self.chrome.attach_popup()
-        self.chrome.send(
-            {"method": "Target.detachedFromTarget", "params": {"sessionId": POPUP_SESSION}}
-        )
-        self.chrome.send_paused_request("https://example.com/")
-        self.chrome.expect(
-            "Fetch.failRequest",
-            {"requestId": REQUEST_ID, "errorReason": "BlockedByClient"},
-            session=POPUP_SESSION,
-        )
-        self.chrome.expect(
-            "Target.setAutoAttach",
-            {"autoAttach": False, "waitForDebuggerOnStart": False, "flatten": True},
-        )
-        self.chrome.close_pipe()
-        self.assertRegex(self.chrome.warnings[0], "^the link hook ended: KeyError")
-
     def test_reads_messages_that_are_split_or_joined(self):
-        attach = {
-            "method": "Target.attachedToTarget",
-            "params": {
-                "sessionId": "a",
-                "targetInfo": {"targetId": "t", "type": "worker", "url": ""},
-                "waitingForDebugger": True,
-            },
+        created = {
+            "method": "Target.targetCreated",
+            "params": {"targetInfo": {"targetId": NEW_PAGE, "type": "page", "url": ""}},
         }
-        raw = json.dumps(attach).encode() + b"\0"
+        raw = json.dumps(created).encode() + b"\0"
         self.chrome.write(raw[:10])
-        self.chrome.write(raw[10:] + raw.replace(b'"a"', b'"b"'))
-        self.chrome.expect("Runtime.runIfWaitingForDebugger", session="a")
-        self.chrome.expect("Runtime.runIfWaitingForDebugger", session="b")
+        self.chrome.write(raw[10:] + raw.replace(NEW_PAGE.encode(), b"other-page"))
+        for frame in (NEW_PAGE, "other-page"):
+            self.chrome.send_paused_request("https://example.com/", frame=frame)
+            self.chrome.expect("Fetch.failRequest", ABORT)
+            self.chrome.expect("Target.closeTarget", {"targetId": frame})
 
     def test_ends_without_a_warning_when_chrome_closes_the_pipe(self):
         self.chrome.close_pipe()
@@ -294,88 +278,80 @@ class LinkHookTest(unittest.TestCase):
 
 
 class RejectedCommandTest(unittest.TestCase):
-    def start_chrome_with_a_popup(self) -> _FakeChrome:
-        """Starts a hook with a fake Chrome of its own, and attaches a popup."""
-        chrome = _FakeChrome(self)
-        chrome.start()
-        chrome.finish_auto_attach()
-        chrome.attach_popup()
-        return chrome
+    def setUp(self):
+        self.chrome = _FakeChrome(self)
+        self.chrome.start()
+        self.chrome.finish_hook()
+        self.chrome.announce(NEW_PAGE, "")
 
-    def test_reports_a_rejected_command_unless_its_target_has_closed(self):
-        cases = {
-            -32000: ["Chrome rejected the command that fails the request of https://e/: no"],
-            -32001: [],
-        }
-        for code, expected in cases.items():
-            with self.subTest(code=code):
-                chrome = self.start_chrome_with_a_popup()
-                chrome.send_paused_request("https://e/")
-                fail = chrome.receive()
-                chrome.send({"id": fail["id"], "error": {"code": code, "message": "no"}})
-                chrome.close_pipe()
-                self.assertEqual(chrome.warnings, expected)
+    def test_reports_a_rejected_load(self):
+        self.chrome.send_paused_request(EDITOR_URL)
+        self.chrome.reply("Fetch.continueRequest", CONTINUE, REJECTED)
+        self.chrome.close_pipe()
+        self.assertEqual(
+            self.chrome.warnings,
+            ["Chrome rejected the command that loads http://localhost:47100/: no"],
+        )
 
-    def test_reports_each_rejected_command_of_a_popup(self):
-        rejection = {"code": -32000, "message": "no"}
-        with self.subTest("a popup on the editor"):
-            chrome = self.start_chrome_with_a_popup()
-            chrome.send_paused_request(EDITOR_URL)
-            for _command in ("Fetch.continueRequest", "Fetch.disable"):
-                chrome.send({"id": chrome.receive()["id"], "error": rejection})
-            chrome.close_pipe()
-            self.assertEqual(
-                chrome.warnings,
-                [
-                    "Chrome rejected the command that lets a popup on the editor load: no",
-                    "Chrome rejected the command that turns off the interception of the documents"
-                    " of a popup on the editor: no",
-                ],
-            )
-        with self.subTest("a popup of another origin"):
-            chrome = self.start_chrome_with_a_popup()
-            chrome.send_paused_request("https://e/")
-            chrome.send({"id": chrome.receive()["id"], "result": {}})
-            chrome.send({"id": chrome.receive()["id"], "error": rejection})
-            chrome.close_pipe()
-            self.assertEqual(
-                chrome.warnings,
-                ["Chrome rejected the command that closes the popup of https://e/: no"],
-            )
+    def test_reports_a_rejected_stop_and_close(self):
+        self.chrome.send_paused_request("https://e/")
+        self.chrome.reply("Fetch.failRequest", ABORT, REJECTED)
+        self.chrome.reply("Target.closeTarget", {"targetId": NEW_PAGE}, REJECTED)
+        self.chrome.close_pipe()
+        self.assertEqual(
+            self.chrome.warnings,
+            [
+                "Chrome rejected the command that stops the load of https://e/: no",
+                "Chrome rejected the command that closes the page of https://e/: no",
+            ],
+        )
 
 
 class LinkHookProblemTest(unittest.TestCase):
-    def test_reports_that_chrome_rejected_the_auto_attach(self):
+    def test_reports_that_chrome_rejected_the_hook(self):
         chrome = _FakeChrome(self)
         chrome.start()
-        message = chrome.receive()
-        chrome.send({"id": message["id"], "error": {"code": -32000, "message": "no"}})
+        chrome.reply("Target.setDiscoverTargets", {"discover": True}, ACCEPTED)
+        chrome.reply("Fetch.enable", DOCUMENT_PATTERNS, REJECTED)
         chrome.close_pipe()
         self.assertEqual(
             chrome.warnings,
             [
                 "the links of the editor open in the profile of the workspace, because"
-                " Chrome rejected the hook: no"
+                " Chrome rejected the interception of documents: no"
             ],
         )
 
-    def test_turns_off_the_pausing_when_the_hook_fails(self):
+    def test_ends_the_hook_when_chrome_rejects_the_discovery_of_pages(self):
+        chrome = _FakeChrome(self)
+        chrome.start()
+        chrome.reply("Target.setDiscoverTargets", {"discover": True}, REJECTED)
+        chrome.reply("Fetch.enable", DOCUMENT_PATTERNS, ACCEPTED)
+        chrome.reply("Fetch.disable", None, ACCEPTED)
+        chrome.close_pipe()
+        chrome.expect_closed()
+        self.assertEqual(
+            chrome.warnings,
+            [
+                "the link hook ended: RuntimeError('Chrome rejected the discovery of pages: no')",
+                "the links of the editor now open in the profile of the workspace",
+            ],
+        )
+
+    def test_ends_the_interception_when_the_hook_fails(self):
         cases = {
             "not JSON": b"{\0",
-            "unknown form": b'{"method": "Target.attachedToTarget", "params": {}}\0',
+            "unknown form": b'{"method": "Fetch.requestPaused", "params": {}}\0',
         }
         for label, data in cases.items():
             with self.subTest(label):
                 chrome = _FakeChrome(self)
                 chrome.start()
-                chrome.finish_auto_attach()
+                chrome.finish_hook()
                 chrome.write(data)
-                # Chrome then pauses no new target, and the hook keeps the
-                # pipe open until Chrome closes it.
-                chrome.expect(
-                    "Target.setAutoAttach",
-                    {"autoAttach": False, "waitForDebuggerOnStart": False, "flatten": True},
-                )
+                # Chrome then pauses no document, and the hook keeps the pipe
+                # open until Chrome closes it.
+                chrome.expect("Fetch.disable")
                 chrome.close_pipe()
                 chrome.expect_closed()
                 self.assertEqual(len(chrome.warnings), 1)
@@ -384,13 +360,9 @@ class LinkHookProblemTest(unittest.TestCase):
     def test_reports_that_the_links_open_in_the_profile_after_the_hook_ends(self):
         chrome = _FakeChrome(self)
         chrome.start()
-        chrome.finish_auto_attach()
+        chrome.finish_hook()
         chrome.write(b"{\0")
-        stop = chrome.expect(
-            "Target.setAutoAttach",
-            {"autoAttach": False, "waitForDebuggerOnStart": False, "flatten": True},
-        )
-        chrome.send({"id": stop["id"], "result": {}})
+        chrome.reply("Fetch.disable", None, ACCEPTED)
         chrome.close_pipe()
         chrome.expect_closed()
         self.assertEqual(
@@ -398,26 +370,23 @@ class LinkHookProblemTest(unittest.TestCase):
             ["the links of the editor now open in the profile of the workspace"],
         )
 
-    def test_reports_a_rejected_end_of_the_pausing_while_it_drains(self):
+    def test_reports_a_rejected_end_of_the_interception_while_it_drains(self):
         chrome = _FakeChrome(self)
         chrome.start()
-        chrome.finish_auto_attach()
+        chrome.finish_hook()
         chrome.write(b"{\0")
-        turn_off = chrome.expect(
-            "Target.setAutoAttach",
-            {"autoAttach": False, "waitForDebuggerOnStart": False, "flatten": True},
-        )
+        stop = chrome.expect("Fetch.disable")
         # The drain drops messages that are not JSON objects, and still
         # handles the reply.
         chrome.write(b"{\0" + b"1\0")
-        chrome.send({"id": turn_off["id"], "error": {"code": -32000, "message": "no"}})
+        chrome.send({"id": stop["id"], **REJECTED})
         chrome.close_pipe()
         chrome.expect_closed()
         self.assertEqual(
             chrome.warnings[1:],
             [
-                "new popups may stay blank, because Chrome rejected the command that turns off"
-                " the pausing of new targets: no"
+                "pages may stop loading, because Chrome rejected the command that ends the"
+                " interception of documents: no"
             ],
         )
 
@@ -434,7 +403,7 @@ class LinkHookProblemTest(unittest.TestCase):
         self.assertIn("the link hook ended: OSError('read failed')", warnings[0])
         self.assertEqual(
             warnings[1],
-            "new popups may stay blank, because the link hook cannot use the pipe of Chrome:"
+            "pages may stop loading, because the link hook cannot use the pipe of Chrome:"
             " read failed",
         )
         reader.close.assert_not_called()
@@ -442,9 +411,9 @@ class LinkHookProblemTest(unittest.TestCase):
 
     def test_closes_the_pipe_with_no_second_warning_when_chrome_exits_at_the_end(self):
         # The first message is not JSON, and Chrome has exited when the hook
-        # sends the command that turns off the pausing.
+        # sends the command that ends the interception.
         reader = mock.Mock(**{"read1.side_effect": [b"{\0", b""]})
-        writer = mock.Mock(**{"flush.side_effect": [None, BrokenPipeError()]})
+        writer = mock.Mock(**{"flush.side_effect": [None, None, BrokenPipeError()]})
         warnings = []
         hook = links.LinkHook(
             reader, writer, editor_url=EDITOR_URL, open_url=mock.Mock(), warn=warnings.append
@@ -466,15 +435,15 @@ class LinkHookProblemTest(unittest.TestCase):
 
 
 class StartLinkHookTest(unittest.TestCase):
-    def test_opens_a_popup_with_xdg_open(self):
+    def test_opens_a_page_of_another_origin_with_xdg_open(self):
         opened = threading.Event()
         chrome = _WiredFakeChrome(self)
         with mock.patch.object(
             links, "open_in_default_browser", side_effect=lambda *args, **kwargs: opened.set()
         ) as open_in_default_browser:
             chrome.start()
-            chrome.finish_auto_attach()
-            chrome.attach_popup()
+            chrome.finish_hook()
+            chrome.announce(NEW_PAGE, "")
             chrome.send_paused_request("https://example.com/")
             self.assertTrue(opened.wait(_TIMEOUT_IN_SEC))
         open_in_default_browser.assert_called_once_with(
