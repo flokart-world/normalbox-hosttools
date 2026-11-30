@@ -93,6 +93,14 @@ class BuildPlanTest(unittest.TestCase):
         box = self.build().document["services"]["box"]
         self.assertEqual(box["ports"], ["127.0.0.1:47100:8000"])
 
+    def test_box_has_a_new_tmp_at_each_start(self):
+        box = self.build().document["services"]["box"]
+        self.assertEqual(box["tmpfs"], ["/tmp:size=2g,mode=1777,exec"])
+
+    def test_box_takes_its_ports_from_the_callback_ports(self):
+        box = self.build().document["services"]["box"]
+        self.assertEqual(box["sysctls"], {"net.ipv4.ip_local_port_range": "20000 29999"})
+
     def test_box_has_no_extra_privileges(self):
         box = self.build().document["services"]["box"]
         for key in ("privileged", "cap_add", "devices", "network_mode", "pid", "ipc"):

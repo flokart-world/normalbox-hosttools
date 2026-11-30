@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import proxy, seccomp, tokens
+from . import callback_relay, proxy, seccomp, tokens
 from .config import CONFIG_FILE_NAME, Config, Feature, GeneratedSource
 from .errors import CommandError
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
@@ -28,6 +28,11 @@ PROXY_CONFIG_FILE_NAME = "proxy.conf"
 SECCOMP_PROFILE_FILE_NAME = "seccomp.json"
 
 _BOX_SERVICE = "box"
+# A new /tmp at each start of the box removes the files of the previous run,
+# such as the sockets of programs that stopped. Docker 29.10.1 mounted a tmpfs
+# with noexec when the options did not include exec, but tests in the box write
+# stub programs into a temporary directory and run them.
+_BOX_TMPFS = "/tmp:size=2g,mode=1777,exec"
 _PROXY_SERVICE = "proxy"
 _TOKEN_TARGET = "/run/normalbox/token"
 _SSH_AGENT_TARGET = "/run/normalbox/ssh-agent.sock"
@@ -319,6 +324,19 @@ def build_plan_draft(ws: Workspace, config: Config, *, trust: Trust, port: int) 
         "security_opt": [f"seccomp={seccomp_profile_path(ws)}"],
         "ports": [f"127.0.0.1:{port}:{EDITOR_PORT}"],
         "volumes": volumes,
+        "tmpfs": [_BOX_TMPFS],
+        # A program in the box that waits for a callback on port 0 gets a port
+        # in the range of the callback ports. Claude Code 2.1.332 calls
+        # `listen(0, "127.0.0.1")` for the callback of its sign-in. The range
+        # also limits the source ports of the connections that the box opens.
+        # When the box closes a connection first, the port stays in TIME_WAIT
+        # for 60 seconds, so such connections to 1 destination are limited to
+        # about 160 per second.
+        "sysctls": {
+            "net.ipv4.ip_local_port_range": (
+                f"{callback_relay.CALLBACK_PORT_FIRST} {callback_relay.CALLBACK_PORT_LAST}"
+            )
+        },
     }
     services = {_BOX_SERVICE: box}
 
