@@ -17,7 +17,8 @@
       {"key": "shift+insert", "command": "-workbench.action.terminal.pasteSelection"}
     ],
     "configurationDefaults": {
-      "terminal.integrated.rightClickBehavior": "nothing"
+      "terminal.integrated.rightClickBehavior": "nothing",
+      "terminal.integrated.enableKittyKeyboardProtocol": false
     }
   }
 }
