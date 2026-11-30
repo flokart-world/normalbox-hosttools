@@ -7,11 +7,13 @@ import struct
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from typing import BinaryIO
+from urllib.parse import parse_qsl, urlsplit
 
 from .commands import capture_checked
 from .errors import CommandError
+from .origins import extract_https_origin
 
 # The host must receive the callback on the same port as the box, because the
 # program in the box gave that port to the page in the browser. An OAuth server
@@ -20,6 +22,45 @@ from .errors import CommandError
 # 49152), so the port is rarely in use on the host.
 CALLBACK_PORT_FIRST = 20000
 CALLBACK_PORT_LAST = 29999
+
+_CALLBACK_SCHEMES = frozenset({"http", "https"})
+# The relay listens on 127.0.0.1 of the host, so the browser reaches it only
+# through these hosts.
+_CALLBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
+
+
+def _parse_callback_port(value: str) -> int | None:
+    """Returns the port of `value` when `value` is the URL of a callback, and None otherwise."""
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in _CALLBACK_SCHEMES or parts.hostname not in _CALLBACK_HOSTS:
+        return None
+    if port is None or not CALLBACK_PORT_FIRST <= port <= CALLBACK_PORT_LAST:
+        return None
+    return port
+
+
+def find_callback_port(url: str, *, origins: Set[str]) -> int | None:
+    """Returns the port of the callback that `url` asks for, or None when it asks for none.
+
+    `url` asks for a callback when its origin is in `origins`, and the values
+    in its query hold URLs of a callback on 1 port. An origin in `origins`
+    must have the form that extract_https_origin returns.
+    """
+    if extract_https_origin(url) not in origins:
+        return None
+    ports = {
+        port
+        for _, value in parse_qsl(urlsplit(url).query)
+        if (port := _parse_callback_port(value)) is not None
+    }
+    # The page sends the browser to only 1 of the ports, and nothing tells
+    # which one.
+    return ports.pop() if len(ports) == 1 else None
+
 
 # The state of a socket that listens, in /proc/net/tcp (TCP_LISTEN in the
 # source of Linux).

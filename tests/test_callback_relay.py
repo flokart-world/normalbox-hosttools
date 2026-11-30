@@ -10,6 +10,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlencode
 
 from normalbox import callback_relay
 from normalbox.errors import CommandError
@@ -40,6 +41,66 @@ def _row(*, local_address: str, state: str) -> str:
 
 def _open_directory(path):
     return os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+
+
+_SITE = "https://sign-in.example"
+_ORIGINS = frozenset({_SITE})
+
+
+def _sign_in_url(*redirect_uris: str, site: str = _SITE) -> str:
+    query = urlencode([("client_id", "box")] + [("redirect_uri", uri) for uri in redirect_uris])
+    return f"{site}/authorize?{query}"
+
+
+class FindCallbackPortTest(unittest.TestCase):
+    def find(self, url):
+        return callback_relay.find_callback_port(url, origins=_ORIGINS)
+
+    def test_finds_the_port_of_a_callback(self):
+        for host in ("localhost", "127.0.0.1", "LOCALHOST"):
+            for scheme in ("http", "https"):
+                with self.subTest(host=host, scheme=scheme):
+                    url = _sign_in_url(f"{scheme}://{host}:20000/callback")
+                    self.assertEqual(self.find(url), 20000)
+
+    def test_accepts_the_ends_of_the_range(self):
+        for port in (callback_relay.CALLBACK_PORT_FIRST, callback_relay.CALLBACK_PORT_LAST):
+            with self.subTest(port=port):
+                self.assertEqual(self.find(_sign_in_url(f"http://localhost:{port}/")), port)
+
+    def test_ignores_a_port_outside_the_range(self):
+        for port in (
+            callback_relay.CALLBACK_PORT_FIRST - 1,
+            callback_relay.CALLBACK_PORT_LAST + 1,
+        ):
+            with self.subTest(port=port):
+                self.assertIsNone(self.find(_sign_in_url(f"http://localhost:{port}/")))
+
+    def test_ignores_a_page_of_another_origin(self):
+        for site in ("https://other.example", "http://sign-in.example"):
+            with self.subTest(site=site):
+                url = _sign_in_url("http://localhost:20000/callback", site=site)
+                self.assertIsNone(self.find(url))
+
+    def test_ignores_a_value_that_is_not_a_callback(self):
+        for value in (
+            "http://localhost/callback",
+            "http://[::1]:20000/callback",
+            "http://192.0.2.1:20000/callback",
+            "ftp://localhost:20000/",
+            "localhost:20000",
+            "http://localhost:x/callback",
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(self.find(_sign_in_url(value)))
+
+    def test_ignores_different_ports(self):
+        url = _sign_in_url("http://localhost:20000/", "http://localhost:20001/")
+        self.assertIsNone(self.find(url))
+
+    def test_accepts_the_same_port_twice(self):
+        url = _sign_in_url("http://localhost:20000/", "http://127.0.0.1:20000/")
+        self.assertEqual(self.find(url), 20000)
 
 
 @unittest.skipUnless(sys.byteorder == "little", "the fixtures are of a little-endian CPU")

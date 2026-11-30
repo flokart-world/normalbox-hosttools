@@ -14,7 +14,6 @@ from datetime import timedelta
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from urllib.parse import urlsplit
 
 import yaml
 
@@ -22,6 +21,7 @@ from . import APP_DIR_NAME
 from .errors import CommandError
 from .files import read_regular_file
 from .names import NAME_RE, NAME_RULE
+from .origins import extract_https_origin
 from .xdg import config_home
 
 TRUST_FILE_NAME = "trust.yaml"
@@ -229,31 +229,11 @@ def _named_entries(context: str, value: object) -> list[tuple[str, object]]:
     return [(_check_name(context, name), item) for name, item in value.items()]
 
 
-def _extract_https_origin(url: str) -> str | None:
-    """Returns the origin of `url` as `https://<host>` or `https://<host>:<port>`.
-
-    The host is in lowercase, an IPv6 address is in brackets, and the port is
-    omitted when it is 443. Returns
-    None when `url` is not an https URL, has no host, or has a port that is
-    not a number from 0 to 65535.
-    """
-    try:
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
-        return None
+def _parse_origin(context: str, value: object) -> str:
     # A callback carries a code that grants access, so only a page that is
     # served over https may send it.
-    if parts.scheme != "https" or not parts.hostname:
-        return None
-    # hostname drops the brackets of an IPv6 address, which an origin keeps.
-    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
-    return f"https://{host}" + ("" if port in (None, 443) else f":{port}")
-
-
-def _parse_origin(context: str, value: object) -> str:
-    origin = _extract_https_origin(value) if isinstance(value, str) else None
-    # Only the form that _extract_https_origin returns is accepted, so 2
+    origin = extract_https_origin(value) if isinstance(value, str) else None
+    # Only the form that extract_https_origin returns is accepted, so 2
     # origins that are the same are also the same text.
     if origin is None or value != origin:
         raise CommandError(
