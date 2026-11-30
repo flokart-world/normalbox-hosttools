@@ -21,7 +21,7 @@ from normalbox.trust import Trust, Upstream, UpstreamType, WorkspaceGrant
 from normalbox.workspace import Workspace
 
 
-class FakeProxyImageSource:
+class FakeNginxImageSource:
     def __init__(self, image):
         self.image = image
         self.call_count = 0
@@ -42,7 +42,7 @@ class BuildPlanTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.upstreams = {name: self.upstream(name) for name in ("gitlab", "rxkv")}
-        self.proxy_image_source = FakeProxyImageSource("nginx:alpine@sha256:" + "d" * 64)
+        self.nginx_image_source = FakeNginxImageSource("nginx:alpine@sha256:" + "d" * 64)
 
     def upstream(self, name):
         path = self.base / f"{name}-secret"
@@ -66,8 +66,8 @@ class BuildPlanTest(unittest.TestCase):
     def build(self, config=None, *, ws=None, host_home=None):
         return self.finish(self.draft(config, ws=ws, host_home=host_home))
 
-    def finish(self, draft, proxy_image_source=None):
-        return draft.finish(proxy_image_source=proxy_image_source or self.proxy_image_source)
+    def finish(self, draft, nginx_image_source=None):
+        return draft.finish(nginx_image_source=nginx_image_source or self.nginx_image_source)
 
     def test_box_runs_the_image_of_the_workspace_as_the_user(self):
         box = self.build(Config(user="dev")).document["services"]["box"]
@@ -153,7 +153,26 @@ class BuildPlanTest(unittest.TestCase):
         plan = self.build()
         self.assertNotIn("proxy", plan.document["services"])
         self.assertIsNone(plan.proxy_config)
-        self.assertEqual(self.proxy_image_source.call_count, 0)
+        self.assertEqual(self.nginx_image_source.call_count, 0)
+        self.assertIsNone(plan.relay_image)
+
+    def test_relay_uses_the_selected_image_without_a_proxy(self):
+        plan = self.build(ws=self.workspace(callback_origins=frozenset({"https://a.example"})))
+        self.assertNotIn("proxy", plan.document["services"])
+        self.assertEqual(plan.relay_image, "nginx:alpine@sha256:" + "d" * 64)
+        self.assertEqual(self.nginx_image_source.call_count, 1)
+
+    def test_relay_and_proxy_use_1_selected_image(self):
+        ws = self.workspace(
+            upstreams=self.upstreams, callback_origins=frozenset({"https://a.example"})
+        )
+        plan = self.build(Config(upstreams=("rxkv",)), ws=ws)
+        self.assertEqual(plan.relay_image, plan.document["services"]["proxy"]["image"])
+        self.assertEqual(self.nginx_image_source.call_count, 1)
+
+    def test_no_relay_image_without_callback_sites(self):
+        plan = self.build(Config(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams))
+        self.assertIsNone(plan.relay_image)
 
     def test_missing_home_and_ssh_agent_each_warn(self):
         warnings = self.build().warnings
@@ -315,7 +334,7 @@ class BuildPlanTest(unittest.TestCase):
     def test_finish_leaves_the_draft_unchanged(self):
         draft = self.draft(Config(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams))
         images = ["nginx:alpine@sha256:" + digit * 64 for digit in "12"]
-        plans = [self.finish(draft, FakeProxyImageSource(image)) for image in images]
+        plans = [self.finish(draft, FakeNginxImageSource(image)) for image in images]
         for plan, image in zip(plans, images, strict=True):
             self.assertEqual(plan.document["services"]["proxy"]["image"], image)
 

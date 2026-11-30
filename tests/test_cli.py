@@ -10,6 +10,7 @@ import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import NamedTuple
 from unittest import mock
 
 from normalbox import browser, cli
@@ -34,6 +35,12 @@ def _response(status):
     response = mock.Mock()
     response.status = status
     return response
+
+
+class _RunMocks(NamedTuple):
+    responds: mock.Mock
+    run_window: mock.Mock
+    run: mock.Mock
 
 
 class CliTest(unittest.TestCase):
@@ -254,28 +261,33 @@ class CliTest(unittest.TestCase):
         with mock.patch("subprocess.run", return_value=_completed(returncode=1)):
             self.assertEqual(cli._down(self.ws, Trust()), 1)
 
-    def test_a_run_starts_the_editor_and_cleans_up_when_the_window_closes(self):
+    def run_with_plan(self, *, relay_image=None) -> _RunMocks:
+        """Runs the workspace with mocks in place of the commands, the plan and the browser."""
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
         draft = mock.Mock()
         draft.finish.return_value.warnings = ()
-        release = mock.Mock()
+        draft.finish.return_value.relay_image = relay_image
         layer = _layer_build_command(["docker", "build", "layer"])
         with (
             mock.patch.object(cli, "build_plan_draft", return_value=draft),
-            mock.patch.object(cli, "EditorReleaseSource") as release_source,
+            mock.patch.object(cli, "EditorReleaseSource"),
             mock.patch.object(cli, "layer_build_command", layer),
             mock.patch.object(cli, "write_plan", return_value=Path("/run/compose.json")),
             mock.patch.object(cli, "_editor_responds", return_value=True) as responds,
             mock.patch.object(cli.browser, "run_editor_window") as run_window,
             mock.patch("subprocess.run", return_value=_completed()) as run,
         ):
-            release_source.return_value.select.return_value = release
             self.assertEqual(cli._run(self.ws, Trust(), rebuild=False), 0)
+        return _RunMocks(responds=responds, run_window=run_window, run=run)
+
+    def test_a_run_starts_the_editor_and_cleans_up_when_the_window_closes(self):
+        mocks = self.run_with_plan()
+        run = mocks.run
         port = self.ws.reserve_port()
         # The cleanup removes the token file, so the token comes from the
         # check that the editor responds.
-        token = responds.call_args.args[1]
-        run_window.assert_called_once_with(self.ws, port=port, token=token, warn=cli._warn)
+        token = mocks.responds.call_args.args[1]
+        mocks.run_window.assert_called_once_with(self.ws, port=port, token=token, warn=cli._warn)
         compose_calls = [call for call in run.call_args_list if call.args[0][1] == "compose"]
         self.assertEqual(
             [call.args[0][4:] for call in compose_calls],
@@ -287,6 +299,16 @@ class CliTest(unittest.TestCase):
         for call in compose_calls:
             self.assertEqual(call.kwargs["cwd"], "/")
         self.assertFalse(self.ws.token_path.exists())
+        self.assertNotIn("pull", [call.args[0][1] for call in run.call_args_list])
+
+    def test_a_run_pulls_the_relay_image_before_the_box_starts(self):
+        image = "nginx:alpine@sha256:" + "d" * 64
+        commands = [
+            call.args[0] for call in self.run_with_plan(relay_image=image).run.call_args_list
+        ]
+        pull_position = commands.index(["docker", "pull", "--quiet", image])
+        up_position = commands.index(next(command for command in commands if "up" in command))
+        self.assertLess(pull_position, up_position)
 
     def test_cleanup_stops_the_services_on_dind(self):
         trust = self.make_trust_with_dind_socket()

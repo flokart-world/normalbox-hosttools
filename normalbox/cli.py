@@ -31,7 +31,7 @@ from .releases import (
     EditorRelease,
     EditorReleaseSource,
     ImageHistory,
-    ProxyImageSource,
+    NginxImageSource,
 )
 from .trust import TRUST_FILE_NAME, Trust, load_trust
 from .workspace import NORMALBOX_DIR_NAME, Workspace
@@ -333,7 +333,7 @@ def _run_locked(ws: Workspace, *, trust: Trust, config: Config, port: int, rebui
         now = datetime.now(UTC)
         release = EditorReleaseSource(cooldown=trust.cooldown.vscode, now=now).select()
         plan = draft.finish(
-            proxy_image_source=ProxyImageSource(
+            nginx_image_source=NginxImageSource(
                 cooldown=trust.cooldown.nginx,
                 history=ImageHistory(make_app_state_home() / NGINX_HISTORY_FILE_NAME),
                 now=now,
@@ -342,6 +342,10 @@ def _run_locked(ws: Workspace, *, trust: Trust, config: Config, port: int, rebui
         for warning in plan.warnings:
             _warn(warning)
         _build_images(ws, config, release, rebuild=rebuild)
+        if plan.relay_image is not None:
+            # The image must be on the host before a callback arrives, but
+            # Compose pulls only the images of its services.
+            run_checked(["docker", "pull", "--quiet", plan.relay_image])
         compose_file = write_plan(ws, plan)
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)

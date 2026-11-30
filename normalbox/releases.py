@@ -1,4 +1,4 @@
-"""Selects the releases of the editor and of the proxy for a run.
+"""Selects the releases of the editor and of nginx for a run.
 
 A run uses the newest release that is older than the cooldown of
 `trust.yaml`. For nginx, the releases are the images that runs saw. A
@@ -254,7 +254,7 @@ class EditorReleaseSource:
 
 
 @dataclass(frozen=True)
-class ProxyImageSource:
+class NginxImageSource:
     """Selects the image of nginx of a run from what runs saw on Docker Hub."""
 
     # TODO: Add an option that starts with the releases of the last run,

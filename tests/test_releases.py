@@ -131,7 +131,7 @@ class EditorReleaseTest(unittest.TestCase):
                 self.select(timedelta(), answers)
 
 
-class ProxyImageTest(unittest.TestCase):
+class NginxImageSourceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -149,7 +149,7 @@ class ProxyImageTest(unittest.TestCase):
             return self.source(cooldown).record_and_select()
 
     def source(self, cooldown):
-        return releases.ProxyImageSource(
+        return releases.NginxImageSource(
             cooldown=cooldown,
             history=releases.ImageHistory(self.history_path),
             now=NOW,
