@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import IO
 
 from . import browser
+from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
 from .config import Config, Feature
@@ -114,8 +115,8 @@ def _build_images(ws: Workspace, config: Config, release: EditorRelease, *, rebu
         run_checked(command)
 
 
-def _box_running(ws: Workspace) -> bool:
-    """Returns whether the box of `ws` runs.
+def _running_box_id(ws: Workspace) -> str | None:
+    """Returns the id of the container of the box of `ws`, or None when the box does not run.
 
     Raises CommandError when Compose fails.
     """
@@ -124,7 +125,27 @@ def _box_running(ws: Workspace) -> bool:
         ["ps", "-q", "--status", "running", _BOX_SERVICE],
         timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
-    return bool(output.strip())
+    return output.strip() or None
+
+
+def _box_running(ws: Workspace) -> bool:
+    """Returns whether the box of `ws` runs.
+
+    Raises CommandError when Compose fails.
+    """
+    return _running_box_id(ws) is not None
+
+
+def _open_box_process(ws: Workspace) -> BoxProcess:
+    """Returns the main process of the box of `ws`.
+
+    Raises CommandError when the box does not run, or when Compose or Docker
+    fails.
+    """
+    container_id = _running_box_id(ws)
+    if container_id is None:
+        raise CommandError("the box does not run")
+    return BoxProcess.open(container_id, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -325,8 +346,13 @@ def _open_another_window(ws: Workspace, port: int) -> int:
     return _SUCCESS_STATUS
 
 
+def _ignore_link(url: str) -> None:
+    pass
+
+
 def _run_locked(ws: Workspace, *, trust: Trust, config: Config, port: int, rebuild: bool) -> int:
     _install_signal_handlers()
+    relays: CallbackRelayRegistry | None = None
     try:
         token = ws.issue_token()
         draft = build_plan_draft(ws, config, trust=trust, port=port)
@@ -350,13 +376,27 @@ def _run_locked(ws: Workspace, *, trust: Trust, config: Config, port: int, rebui
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)
         _say(f"{ws.name} is ready on 127.0.0.1:{port}. Close the window to stop.")
-        browser.run_editor_window(ws, port=port, token=token, warn=_warn)
+        before_open = _ignore_link
+        if plan.relay_image is not None:
+            relays = CallbackRelayRegistry(
+                origins=ws.grant.callback_origins,
+                image=plan.relay_image,
+                open_box=lambda: _open_box_process(ws),
+                warn=_warn,
+            )
+            before_open = relays.start_relay_for
+        browser.run_editor_window(ws, port=port, token=token, before_open=before_open, warn=_warn)
     except (_StopRequested, KeyboardInterrupt):
         _say("stopping", file=sys.stderr)
     finally:
         _ignore_stop_signals()
+        # Compose does not manage the sidecars of the relays, so the relays
+        # end them before the cleanup.
+        relays_closed = relays is None or _run_cleanup_step(
+            "close the relays of the callbacks", relays.close
+        )
         cleaned = _cleanup(ws, config, trust)
-    return _SUCCESS_STATUS if cleaned else _FAILURE_STATUS
+    return _SUCCESS_STATUS if relays_closed and cleaned else _FAILURE_STATUS
 
 
 def _run(ws: Workspace, trust: Trust, *, rebuild: bool) -> int:

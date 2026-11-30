@@ -181,6 +181,7 @@ class BrowserTest(unittest.TestCase):
         self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.base / "ws"))
         self.page = self.base / "run" / "normalbox" / "my-ws" / "launch.html"
         self.warnings = []
+        self.before_open = mock.Mock()
 
     def fake_popen(
         self,
@@ -233,7 +234,13 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser, "is_wsl", return_value=wsl),
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
-            browser.run_editor_window(self.ws, port=PORT, token=TOKEN, warn=self.warnings.append)
+            browser.run_editor_window(
+                self.ws,
+                port=PORT,
+                token=TOKEN,
+                before_open=self.before_open,
+                warn=self.warnings.append,
+            )
         return popen
 
     def open_another(self):
@@ -422,7 +429,11 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual((reader.mode, writer.mode), ("rb", "wb"))
         self.assertEqual(
             start_link_hook.call_args.kwargs,
-            {"editor_url": EDITOR_URL, "warn": self.warnings.append},
+            {
+                "editor_url": EDITOR_URL,
+                "before_open": self.before_open,
+                "warn": self.warnings.append,
+            },
         )
 
     def test_the_hook_gets_the_pipe_of_the_relay(self):
@@ -435,7 +446,11 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(start_link_hook.call_args.args, (relay.stdout, relay.stdin))
         self.assertEqual(
             start_link_hook.call_args.kwargs,
-            {"editor_url": EDITOR_URL, "warn": self.warnings.append},
+            {
+                "editor_url": EDITOR_URL,
+                "before_open": self.before_open,
+                "warn": self.warnings.append,
+            },
         )
 
     def test_another_window_requires_the_profile_setup_marker(self):
@@ -501,7 +516,13 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser, "is_wsl", return_value=False),
             mock.patch.object(browser.subprocess, "Popen", side_effect=start),
         ):
-            browser.run_editor_window(self.ws, port=PORT, token=TOKEN, warn=self.warnings.append)
+            browser.run_editor_window(
+                self.ws,
+                port=PORT,
+                token=TOKEN,
+                before_open=self.before_open,
+                warn=self.warnings.append,
+            )
         self.assertEqual(marker_present_at_each_start, [False, True])
 
     def test_no_marker_stays_after_a_failed_start(self):

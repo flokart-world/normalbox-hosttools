@@ -300,16 +300,21 @@ def start_link_hook(
     to_chrome: BufferedWriter,
     *,
     editor_url: str,
+    before_open: Callable[[str], None],
     warn: Callable[[str], None],
 ) -> None:
-    """Starts a thread that runs a LinkHook with xdg-open."""
-    hook = LinkHook(
-        from_chrome,
-        to_chrome,
-        editor_url=editor_url,
-        open_url=lambda url: open_in_default_browser(url, warn=warn),
-        warn=warn,
-    )
+    """Starts a thread that runs a LinkHook with xdg-open.
+
+    `before_open` receives each URL before xdg-open starts for the URL. It
+    runs in the thread of the hook, and Chrome keeps the requests of
+    documents paused until it returns.
+    """
+
+    def open_url(url: str) -> None:
+        before_open(url)
+        open_in_default_browser(url, warn=warn)
+
+    hook = LinkHook(from_chrome, to_chrome, editor_url=editor_url, open_url=open_url, warn=warn)
     # The thread is a daemon, so that normalbox can exit while the thread
     # waits for a pipe that another process keeps open.
     threading.Thread(target=hook.run, daemon=True).start()

@@ -261,8 +261,12 @@ class CliTest(unittest.TestCase):
         with mock.patch("subprocess.run", return_value=_completed(returncode=1)):
             self.assertEqual(cli._down(self.ws, Trust()), 1)
 
-    def run_with_plan(self, *, relay_image=None) -> _RunMocks:
-        """Runs the workspace with mocks in place of the commands, the plan and the browser."""
+    def run_with_plan(self, *, relay_image=None, registry_class=None, status=0) -> _RunMocks:
+        """Runs the workspace with mocks in place of the commands, the plan and the browser.
+
+        `registry_class` replaces CallbackRelayRegistry when it is given.
+        Asserts that the run returns `status`.
+        """
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
         draft = mock.Mock()
         draft.finish.return_value.warnings = ()
@@ -275,9 +279,10 @@ class CliTest(unittest.TestCase):
             mock.patch.object(cli, "write_plan", return_value=Path("/run/compose.json")),
             mock.patch.object(cli, "_editor_responds", return_value=True) as responds,
             mock.patch.object(cli.browser, "run_editor_window") as run_window,
+            mock.patch.object(cli, "CallbackRelayRegistry", registry_class or mock.Mock()),
             mock.patch("subprocess.run", return_value=_completed()) as run,
         ):
-            self.assertEqual(cli._run(self.ws, Trust(), rebuild=False), 0)
+            self.assertEqual(cli._run(self.ws, Trust(), rebuild=False), status)
         return _RunMocks(responds=responds, run_window=run_window, run=run)
 
     def test_a_run_starts_the_editor_and_cleans_up_when_the_window_closes(self):
@@ -287,7 +292,9 @@ class CliTest(unittest.TestCase):
         # The cleanup removes the token file, so the token comes from the
         # check that the editor responds.
         token = mocks.responds.call_args.args[1]
-        mocks.run_window.assert_called_once_with(self.ws, port=port, token=token, warn=cli._warn)
+        mocks.run_window.assert_called_once_with(
+            self.ws, port=port, token=token, before_open=cli._ignore_link, warn=cli._warn
+        )
         compose_calls = [call for call in run.call_args_list if call.args[0][1] == "compose"]
         self.assertEqual(
             [call.args[0][4:] for call in compose_calls],
@@ -309,6 +316,64 @@ class CliTest(unittest.TestCase):
         pull_position = commands.index(["docker", "pull", "--quiet", image])
         up_position = commands.index(next(command for command in commands if "up" in command))
         self.assertLess(pull_position, up_position)
+
+    def test_a_run_relays_the_callbacks_of_the_links(self):
+        image = "nginx:alpine@sha256:" + "d" * 64
+        origins = frozenset({"https://claude.ai"})
+        self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.root, callback_origins=origins))
+        registry_class = mock.Mock()
+        mocks = self.run_with_plan(relay_image=image, registry_class=registry_class)
+        registry = registry_class.return_value
+        registry_class.assert_called_once_with(
+            origins=origins, image=image, open_box=mock.ANY, warn=cli._warn
+        )
+        self.assertEqual(mocks.run_window.call_args.kwargs["before_open"], registry.start_relay_for)
+        registry.close.assert_called_once_with()
+
+    def test_a_run_closes_the_relays_before_the_cleanup(self):
+        events = []
+        registry_class = mock.Mock()
+        registry_class.return_value.close.side_effect = lambda: events.append("close")
+
+        def cleanup(*args):
+            events.append("cleanup")
+            return True
+
+        with mock.patch.object(cli, "_cleanup", side_effect=cleanup):
+            self.run_with_plan(relay_image="nginx", registry_class=registry_class)
+        self.assertEqual(events, ["close", "cleanup"])
+
+    def test_a_run_reports_relays_that_cannot_close(self):
+        registry_class = mock.Mock()
+        registry_class.return_value.close.side_effect = OSError("a failed close")
+        mocks = self.run_with_plan(relay_image="nginx", registry_class=registry_class, status=1)
+        self.assertIn(
+            "cannot close the relays of the callbacks: a failed close", self.stderr.getvalue()
+        )
+        self.assertIn(
+            ["down", "--remove-orphans"], [call.args[0][4:] for call in mocks.run.call_args_list]
+        )
+
+    def test_the_relays_open_the_main_process_of_the_running_box(self):
+        registry_class = mock.Mock()
+        self.run_with_plan(relay_image="nginx", registry_class=registry_class)
+        open_box = registry_class.call_args.kwargs["open_box"]
+        with (
+            mock.patch("subprocess.run", return_value=_completed(stdout="box-id\n")) as run,
+            mock.patch.object(cli.BoxProcess, "open") as open_process,
+        ):
+            self.assertIs(open_box(), open_process.return_value)
+        self.assertEqual(run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "box"])
+        open_process.assert_called_once_with("box-id", timeout_in_seconds=mock.ANY)
+
+    def test_the_relays_do_not_open_a_box_that_does_not_run(self):
+        with (
+            mock.patch("subprocess.run", return_value=_completed(stdout="\n")),
+            mock.patch.object(cli.BoxProcess, "open") as open_process,
+            self.assertRaisesRegex(CommandError, "the box does not run"),
+        ):
+            cli._open_box_process(self.ws)
+        open_process.assert_not_called()
 
     def test_cleanup_stops_the_services_on_dind(self):
         trust = self.make_trust_with_dind_socket()

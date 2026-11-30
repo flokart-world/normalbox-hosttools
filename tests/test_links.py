@@ -3,6 +3,7 @@ import os
 import subprocess
 import threading
 import unittest
+from collections.abc import Callable
 from unittest import mock
 
 from normalbox import links
@@ -129,11 +130,19 @@ class _FakeChrome:
 class _WiredFakeChrome(_FakeChrome):
     """A _FakeChrome whose hook start_link_hook starts with open_in_default_browser."""
 
+    def __init__(self, test: unittest.TestCase, *, before_open: Callable[[str], None]) -> None:
+        super().__init__(test)
+        self._before_open = before_open
+
     def _run_hook(self) -> None:
         # start_link_hook starts a thread of its own, so this thread ends
         # immediately, and the hook keeps running.
         links.start_link_hook(
-            self._reader, self._writer, editor_url=EDITOR_URL, warn=self.warnings.append
+            self._reader,
+            self._writer,
+            editor_url=EDITOR_URL,
+            before_open=self._before_open,
+            warn=self.warnings.append,
         )
 
 
@@ -435,11 +444,17 @@ class LinkHookProblemTest(unittest.TestCase):
 
 
 class StartLinkHookTest(unittest.TestCase):
-    def test_opens_a_page_of_another_origin_with_xdg_open(self):
+    def test_opens_a_page_of_another_origin_with_xdg_open_after_before_open(self):
+        events = []
         opened = threading.Event()
-        chrome = _WiredFakeChrome(self)
+
+        def record_open(url, *, warn):
+            events.append(("open", url))
+            opened.set()
+
+        chrome = _WiredFakeChrome(self, before_open=lambda url: events.append(("before", url)))
         with mock.patch.object(
-            links, "open_in_default_browser", side_effect=lambda *args, **kwargs: opened.set()
+            links, "open_in_default_browser", side_effect=record_open
         ) as open_in_default_browser:
             chrome.start()
             chrome.finish_hook()
@@ -448,6 +463,9 @@ class StartLinkHookTest(unittest.TestCase):
             self.assertTrue(opened.wait(_TIMEOUT_IN_SEC))
         open_in_default_browser.assert_called_once_with(
             "https://example.com/", warn=chrome.warnings.append
+        )
+        self.assertEqual(
+            events, [("before", "https://example.com/"), ("open", "https://example.com/")]
         )
 
 

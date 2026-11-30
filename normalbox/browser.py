@@ -540,7 +540,11 @@ def _build_app_switch(port: int) -> str:
 
 
 def _wait_with_link_hook(
-    editor_window: _ChromeWithDevToolsPipe, *, port: int, warn: Callable[[str], None]
+    editor_window: _ChromeWithDevToolsPipe,
+    *,
+    port: int,
+    before_open: Callable[[str], None],
+    warn: Callable[[str], None],
 ) -> None:
     """Hooks the links of `editor_window`, and waits until its process exits.
 
@@ -551,6 +555,7 @@ def _wait_with_link_hook(
             editor_window.from_chrome,
             editor_window.to_chrome,
             editor_url=editor_url(port),
+            before_open=before_open,
             warn=warn,
         )
         status = editor_window.process.wait()
@@ -558,12 +563,21 @@ def _wait_with_link_hook(
             raise CommandError(editor_window.describe_exit(status))
 
 
-def run_editor_window(ws: Workspace, *, port: int, token: str, warn: Callable[[str], None]) -> None:
+def run_editor_window(
+    ws: Workspace,
+    *,
+    port: int,
+    token: str,
+    before_open: Callable[[str], None],
+    warn: Callable[[str], None],
+) -> None:
     """Gives `token` to the editor on `port`, opens a window, and waits until Chrome exits.
 
-    `token` must be the token that the editor on `port` accepts. `warn`
-    receives the problems of the link hook, which keeps the pages of Chrome on
-    the editor.
+    `token` must be the token that the editor on `port` accepts. The link
+    hook keeps the pages of Chrome on the editor, and opens the URLs of other
+    origins in the default browser. `before_open` receives each such URL
+    before the default browser opens it, as start_link_hook describes.
+    `warn` receives the problems of the link hook.
 
     After headless Chrome exits with 0, headless_chrome_exited_normally
     returns True, so that another run can open a window with
@@ -598,7 +612,7 @@ def run_editor_window(ws: Workspace, *, port: int, token: str, warn: Callable[[s
     except BaseException:
         remove_profile_setup_files(ws)
         raise
-    _wait_with_link_hook(editor_window, port=port, warn=warn)
+    _wait_with_link_hook(editor_window, port=port, before_open=before_open, warn=warn)
 
 
 def open_another_window(ws: Workspace, *, port: int) -> None:
