@@ -308,12 +308,20 @@ class CallbackRelay:
     """
 
     def __init__(
-        self, box: BoxProcess, *, image: str, port: int, warn: Callable[[str], None]
+        self,
+        box: BoxProcess,
+        *,
+        image: str,
+        port: int,
+        warn: Callable[[str], None],
+        on_closed: Callable[["CallbackRelay"], None],
     ) -> None:
         """Starts relaying.
 
         `image` must be an image of Alpine Linux with BusyBox. The relay owns
-        `box` after this returns.
+        `box` after this returns. The relay calls `on_closed` with itself
+        once, when the first close() ends, in the thread that closes the
+        relay.
 
         Raises OSError when the port cannot be bound on the host.
         """
@@ -324,6 +332,7 @@ class CallbackRelay:
             container_id=box.container_id, image=image, port=port
         )
         self._warn = warn
+        self._on_closed = on_closed
         self._lock = threading.Lock()
         self._closing = threading.Event()
         self._close_ended = threading.Event()
@@ -369,9 +378,10 @@ class CallbackRelay:
                 forwarder.join(max(0, deadline - time.monotonic()))
         finally:
             self._close_ended.set()
+            self._on_closed(self)
 
-    def _warn_stopped(self, error: Exception) -> None:
-        self._warn(f"the relay of port {self._port} stopped: {error}")
+    def _warn_stopped(self, reason: object) -> None:
+        self._warn(f"the relay of port {self._port} stopped: {reason}")
 
     def _start_sidecar(self) -> subprocess.Popen | None:
         """Returns a sidecar that runs, or None when the relay is closing.
@@ -477,7 +487,107 @@ class CallbackRelay:
                     listening = False
                 if not listening:
                     self.close()
+        # This thread is the only place that can report its own failure.
+        except Exception as unexpected_error:
+            # The repr names the type of the error, but the message of an
+            # unexpected error may not name its type.
+            self._warn_stopped(repr(unexpected_error))
         finally:
-            # Only this thread reads the tables of the box, so it closes the
-            # box after the last read.
-            self._box.close()
+            # Only this thread notices that the box stopped listening. When an
+            # error ends it, nothing else closes the relay, so the relay
+            # closes here.
+            try:
+                self.close()
+            finally:
+                # Only this thread reads the tables of the box, so it closes
+                # the box after the last read.
+                self._box.close()
+
+
+class CallbackRelayRegistry:
+    """Starts the relays of the callbacks that links ask for, and keeps 1 relay for each port."""
+
+    def __init__(
+        self,
+        *,
+        origins: Set[str],
+        image: str,
+        open_box: Callable[[], BoxProcess],
+        warn: Callable[[str], None],
+    ) -> None:
+        """Creates a registry that has no relay.
+
+        `open_box` must return the main process of the box, or raise
+        CommandError.
+        """
+        self._origins = origins
+        self._image = image
+        self._open_box = open_box
+        self._warn = warn
+        self._lock = threading.Lock()
+        self._closed = False
+        self._relays: dict[int, CallbackRelay] = {}
+
+    def _forget(self, port: int, relay: CallbackRelay) -> None:
+        with self._lock:
+            # A new relay of the port can replace the closed relay before the
+            # closed relay reports its close.
+            if self._relays.get(port) is relay:
+                del self._relays[port]
+
+    def _replace_relay(self, port: int) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            previous = self._relays.pop(port, None)
+        # A close can wait for the connections of the relay, so it runs
+        # without the lock. The previous relay holds the port on the host
+        # until it closes, so the close ends before the new relay binds.
+        if previous is not None:
+            previous.close()
+        box = self._open_box()
+        try:
+            if not box.has_listener(port=port):
+                raise CommandError(f"no program in the box listens on port {port}")
+            with self._lock:
+                if self._closed:
+                    box.close()
+                    return
+                # A relay that closes during this call waits for the lock in
+                # on_closed, so it is forgotten after it enters the dict.
+                self._relays[port] = CallbackRelay(
+                    box,
+                    image=self._image,
+                    port=port,
+                    warn=self._warn,
+                    on_closed=lambda closed: self._forget(port, closed),
+                )
+        except BaseException:
+            box.close()
+            raise
+
+    def start_relay_for(self, url: str) -> None:
+        """Starts the relay of the callback that `url` asks for, if `url` asks for one.
+
+        Replaces the relay of the same port. Warns when the relay cannot
+        start, such as when the port is in use on the host.
+        """
+        port = find_callback_port(url, origins=self._origins)
+        if port is None:
+            return
+        try:
+            self._replace_relay(port)
+        except (CommandError, OSError) as start_error:
+            self._warn(f"the callback on port {port} is not relayed: {start_error}")
+
+    def close(self) -> None:
+        """Closes the relays, and starts no relay after this."""
+        with self._lock:
+            self._closed = True
+            relays = list(self._relays.values())
+            self._relays.clear()
+        # A close that raises must not leave the later relays open, because
+        # they are no longer in the dict.
+        with contextlib.ExitStack() as closes:
+            for relay in relays:
+                closes.callback(relay.close)
