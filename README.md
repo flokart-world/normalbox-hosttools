@@ -129,7 +129,8 @@ upstreams:
     url: https://gitlab.example.com
     secret: ~/.config/normalbox/secrets/gitlab
 callback_sites:
-  claude-code: [https://claude.ai, https://platform.claude.com]
+  # The sign-in pages that Claude Code 2.1.332 opens
+  claude-code: [https://claude.com, https://platform.claude.com]
 workspaces:
   my-project:
     path: /home/me/src/my-project
