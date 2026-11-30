@@ -60,17 +60,21 @@ _ADDED_RULES = [
     },
 ]
 
-# socketcall takes its arguments through a pointer, so a rule cannot check
-# the family of a socket that a 32-bit process creates through it.
-_REMOVED_SYSCALLS = frozenset({"socketcall"})
-
 
 def build_profile() -> dict:
     """Returns the seccomp profile of the box."""
     profile = json.loads(DOCKER_DEFAULT_PROFILE.read_text())
-    rules = [
-        {**rule, "names": [name for name in rule["names"] if name not in _REMOVED_SYSCALLS]}
-        for rule in profile["syscalls"]
-    ]
-    profile["syscalls"] = rules + copy.deepcopy(_ADDED_RULES)
+    # The rules of socket deny AF_VSOCK. libseccomp 2.6.0 also applies them
+    # to socketcall(SYS_SOCKET) of the 32-bit ABIs of x86 and MIPS and of
+    # the 31-bit ABI of s390, but replaces the check of the family with the
+    # check of SYS_SOCKET (abi_rule_add in src/syscalls.c), because
+    # socketcall passes the family through a pointer. The box needs no ABI
+    # other than the native one, so the profile keeps only the native ABI of
+    # each architecture.
+    #
+    # FIXME: The 64-bit ABI of s390x also has socketcall, and libseccomp
+    # converts the rules in the same way there. So the profile does not
+    # prevent the creation of an AF_VSOCK socket on s390x.
+    profile["archMap"] = [{**arch, "subArchitectures": None} for arch in profile["archMap"]]
+    profile["syscalls"] += copy.deepcopy(_ADDED_RULES)
     return profile

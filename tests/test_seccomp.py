@@ -27,20 +27,22 @@ class BuildProfileTest(unittest.TestCase):
 
     def test_denies_what_it_does_not_list(self):
         self.assertEqual(self.profile["defaultAction"], "SCMP_ACT_ERRNO")
-        for name in ("io_uring_setup", "keyctl", "socketcall"):
+        for name in ("io_uring_setup", "keyctl"):
             with self.subTest(name):
                 self.assertEqual(rules_for(self.profile, name), [])
 
-    def test_keeps_every_rule_of_docker_except_socketcall(self):
+    def test_keeps_every_rule_of_docker(self):
         docker_rules = self.docker_default["syscalls"]
-        kept_rules = self.profile["syscalls"][: len(docker_rules)]
-        for docker_rule, kept_rule in zip(docker_rules, kept_rules, strict=True):
-            with self.subTest(docker_rule["names"][0]):
-                self.assertEqual(
-                    set(docker_rule["names"]) - set(kept_rule["names"]),
-                    {"socketcall"} & set(docker_rule["names"]),
-                )
-                self.assertEqual({**kept_rule, "names": []}, {**docker_rule, "names": []})
+        self.assertEqual(self.profile["syscalls"][: len(docker_rules)], docker_rules)
+
+    def test_keeps_only_the_native_abi_of_each_architecture(self):
+        self.assertEqual(
+            self.profile["archMap"],
+            [
+                {"architecture": arch["architecture"], "subArchitectures": None}
+                for arch in self.docker_default["archMap"]
+            ],
+        )
 
     def test_adds_3_rules_after_the_rules_of_docker(self):
         added = self.profile["syscalls"][len(self.docker_default["syscalls"]) :]
