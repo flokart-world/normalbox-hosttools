@@ -139,7 +139,8 @@ STUB_WAIT_IN_SEC = 60
 STARTUP_MARGIN_IN_SEC = 30
 ENTRYPOINT_RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
 # Replaces `code serve-web`. The stub has the following modes:
-# - It records NORMALBOX_STATUS_DIR of its environment.
+# - It records NORMALBOX_STATUS_DIR of its environment, and the mode of
+#   XDG_RUNTIME_DIR when the variable is set.
 # - By default, it makes a server CLI after the first request, and runs until
 #   the start script has run. The CLI records its arguments, and fails for
 #   bad.extension. Its list of the installed extensions has the following
@@ -159,6 +160,9 @@ ENTRYPOINT_RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
 STUB_EDITOR = """\
 #!/bin/sh
 echo "${NORMALBOX_STATUS_DIR:-}" >/tmp/editor-status-dir
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+    stat -c %a "$XDG_RUNTIME_DIR" >/tmp/editor-runtime-dir-mode
+fi
 if [ -n "${STUB_EDITOR_STATUS:-}" ]; then
     exit "$STUB_EDITOR_STATUS"
 fi
@@ -479,6 +483,20 @@ class BuildLayerTest(unittest.TestCase):
     def test_entrypoint_gives_the_editor_the_status_dir(self):
         _, read = self.run_built_entrypoint()
         self.assertEqual(read("/tmp/editor-status-dir"), "/tmp/normalbox\n")
+
+    def test_entrypoint_creates_the_runtime_dir_before_the_editor_starts(self):
+        _, read = self.run_built_entrypoint(
+            {**ENTRYPOINT_ENV, "XDG_RUNTIME_DIR": "/tmp/user/runtime"}
+        )
+        self.assertEqual(read("/tmp/editor-runtime-dir-mode"), "700\n")
+
+    def test_entrypoint_reports_a_runtime_dir_that_cannot_be_created(self):
+        result, read = self.run_built_entrypoint(
+            {**ENTRYPOINT_ENV, "XDG_RUNTIME_DIR": "/proc/runtime"}
+        )
+        problem = "cannot create the directory /proc/runtime of XDG_RUNTIME_DIR"
+        self.assertIn(problem, read("/tmp/normalbox/problems").splitlines())
+        self.assertIn(f"normalbox: {problem}", result.stderr)
 
     def test_entrypoint_reports_a_list_that_cannot_be_read(self):
         _, read = self.run_built_entrypoint(
