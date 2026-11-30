@@ -453,8 +453,7 @@ class BuildLayerTest(unittest.TestCase):
     def test_entrypoint_keeps_a_record_that_cannot_be_read(self):
         _, read = self.run_built_entrypoint(record=BrokenRecord.UNREADABLE)
         self.assertIn(
-            f"cannot read {RECORD_PATH}, so the extensions that the record lists were not"
-            " removed",
+            f"cannot read {RECORD_PATH}, so the extensions that the record lists were not removed",
             read("/tmp/normalbox/problems").splitlines(),
         )
         self.assertEqual(uninstall_calls(read), ["--uninstall-extension normalbox.status"])
