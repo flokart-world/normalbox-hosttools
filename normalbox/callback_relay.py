@@ -1,9 +1,10 @@
 """Ports on which a program in the box waits for a callback from the browser."""
 
+import os
 import socket
 import struct
-from pathlib import Path
 
+from .commands import capture_checked
 from .errors import CommandError
 
 # TODO: Relay a callback from the browser on the host to the box.
@@ -42,7 +43,8 @@ _REACHABLE_ADDRESSES = frozenset(
         _address_as_listed(socket.AF_INET6, "::"),
     }
 )
-_SOCKET_TABLE_NAMES = ("tcp", "tcp6")
+_IPV6_TABLE_NAME = "tcp6"
+_SOCKET_TABLE_NAMES = ("tcp", _IPV6_TABLE_NAME)
 
 
 def _table_has_listener(table: str, port: int) -> bool:
@@ -63,26 +65,94 @@ def _table_has_listener(table: str, port: int) -> bool:
     return False
 
 
-def box_has_listener(box_pid: int, *, port: int) -> bool:
-    """Returns whether a program in the box listens on `port` for 127.0.0.1.
+class BoxProcess:
+    """A process in the box, which shows the sockets of the box to the host.
 
-    `box_pid` is the host PID of a process in the box. Returns False when the
-    process does not exist.
-
-    Raises CommandError when a table of the sockets cannot be read.
+    The host holds the directory of the process in /proc open. The directory
+    stays bound to the process, so the host never reads the directory of
+    another process that later gets the same PID.
     """
-    # The tables of /proc/<pid>/net list the sockets of the network namespace
-    # of the process, so the host reads them without a command in the box.
-    for name in _SOCKET_TABLE_NAMES:
-        path = Path(f"/proc/{box_pid}/net/{name}")
+
+    def __init__(self, *, pid: int, proc_dir_fd: int) -> None:
+        self._pid = pid
+        self._proc_dir_fd = proc_dir_fd
+
+    @classmethod
+    def open(cls, container_id: str, *, timeout_in_seconds: float) -> "BoxProcess":
+        """Returns the main process of the container `container_id`.
+
+        Raises CommandError when Docker fails or does not finish in
+        `timeout_in_seconds` seconds, when the container does not run, or
+        when its directory in /proc cannot be opened.
+        """
+
+        def inspect_pid() -> int:
+            output = capture_checked(
+                ["docker", "inspect", "--format", "{{.State.Pid}}", "--", container_id],
+                timeout_in_seconds=timeout_in_seconds,
+            )
+            return int(output)
+
+        pid = inspect_pid()
+        # Docker gives the PID 0 for a container that does not run.
+        if pid == 0:
+            raise CommandError(f"the container {container_id} does not run")
+        path = f"/proc/{pid}"
         try:
-            table = path.read_text()
-        # A table does not exist when the process has ended, and tcp6 also
-        # does not exist when the kernel has no IPv6.
-        except FileNotFoundError:
-            continue
-        except OSError as read_error:
-            raise CommandError(f"cannot read {path}: {read_error}") from None
-        if _table_has_listener(table, port):
-            return True
-    return False
+            proc_dir_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError as open_error:
+            raise CommandError(f"cannot open {path}: {open_error}") from None
+        try:
+            # The process can end between the 2 steps above, and another
+            # process can get its PID. The container still has the PID after
+            # the open only when the opened directory is of the container.
+            if inspect_pid() != pid:
+                raise CommandError(f"the container {container_id} stopped or restarted")
+        except BaseException:
+            os.close(proc_dir_fd)
+            raise
+        return cls(pid=pid, proc_dir_fd=proc_dir_fd)
+
+    def close(self) -> None:
+        os.close(self._proc_dir_fd)
+
+    def __enter__(self) -> "BoxProcess":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def _read_table(self, name: str) -> str:
+        with open(
+            f"net/{name}",
+            opener=lambda path, flags: os.open(path, flags, dir_fd=self._proc_dir_fd),
+        ) as table:
+            return table.read()
+
+    def has_listener(self, *, port: int) -> bool:
+        """Returns whether a program in the box listens on `port` for 127.0.0.1.
+
+        Returns False when the process has ended.
+
+        Raises CommandError when a table of the sockets cannot be read.
+        """
+        # The tables in net/ of the process list the sockets of the network
+        # namespace of the process, so the host reads them without a command
+        # in the box.
+        for name in _SOCKET_TABLE_NAMES:
+            try:
+                table = self._read_table(name)
+            except ProcessLookupError:
+                return False
+            # tcp6 does not exist when the kernel has no IPv6.
+            except FileNotFoundError:
+                if name != _IPV6_TABLE_NAME:
+                    raise CommandError(f"/proc/{self._pid}/net/{name} does not exist") from None
+                continue
+            except OSError as read_error:
+                raise CommandError(
+                    f"cannot read /proc/{self._pid}/net/{name}: {read_error}"
+                ) from None
+            if _table_has_listener(table, port):
+                return True
+        return False
