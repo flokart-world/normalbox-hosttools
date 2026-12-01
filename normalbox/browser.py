@@ -632,6 +632,4 @@ def open_another_window(ws: Workspace, *, port: int) -> None:
         raise CommandError(
             f"the profile of {ws.name} does not have the token yet. Try again later."
         )
-    # TODO: Check on Windows that the window is given to the running Chrome of
-    # the profile, and that the link hook of that Chrome covers the window.
     _prepare_chrome(ws).start(_build_app_switch(port))
