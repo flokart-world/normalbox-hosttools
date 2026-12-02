@@ -596,14 +596,15 @@ class EditorChrome:
         exception again. Any thread can call this method, also while another
         thread waits in wait.
 
-        NOTE: Browser.close has not been checked with Chrome of Windows. On
-        WSL, the process that the method waits for and ends is the relay, and
-        it has not been checked whether Chrome exits when the relay ends.
+        NOTE: On WSL, the process that the method waits for and ends is the
+        relay, not Chrome of Windows.
         """
         process = self._piped_chrome.process
         try:
             self._send_command("Browser.close", then=self._report_rejected_close)
         except BrokenPipeError:
+            # FIXME: On WSL, the method returns True without a warning after a
+            # broken pipe, also when Chrome of Windows has not exited.
             pass
         except OSError as send_error:
             self._warn(f"cannot ask Chrome to close: {send_error}")

@@ -82,8 +82,13 @@ systemd removes that directory when the last session of the user ends,
 unless lingering is enabled with `loginctl enable-linger`. After the
 removal, no command can reach the supervisor, and `start` can start a
 second one. So keep a session open while the workspace runs, or enable
-lingering. The removal has not been checked with normalbox on any host
-yet.
+lingering.
+
+When the host or the WSL distribution stops without `stop`, the
+supervisor may not clean up. Then `status` reports what remains, and
+`stop` removes it. Chrome may also leave the windows of the editor open
+after the supervisor ends. Close such a window. The link hook runs in the
+supervisor, so no hook handles the links of that window.
 
 `open` asks the supervisor to start Chrome with an app window of the
 editor. The pages of the profile stay on the editor. When a new page, such
@@ -96,8 +101,8 @@ mailto, to the handler of the scheme on the host.
 reach another site. Before `xdg-open` opens a sign-in page that
 `trust.yaml` grants, normalbox relays its callback to the container. See
 "Callbacks of sign-ins". Closing the last window does not stop the
-workspace. `open` and `stop` have not been checked with Chrome of Windows
-yet.
+workspace. The link hook, and an `open` while Chrome runs, have not been
+checked with Chrome of Windows yet.
 
 `stop` asks the supervisor to close Chrome, to stop the relays, and to
 stop and remove the containers. Named volumes stay, so the editor server,

@@ -119,11 +119,14 @@ def _run_child(
 
 # FIXME: Run the child under the systemd user manager, for example as a
 # transient unit of `systemd-run --user`, so that systemd stops the child
-# when it stops the user manager. Then the child can keep its files in
-# $XDG_RUNTIME_DIR, because it can remove them before systemd removes that
-# directory. A child that only calls setsid seems to stay in the scope of
-# its session. The user manager does not stop that scope. This has not
-# been checked, on WSL or elsewhere.
+# when it stops the user manager. setsid starts a new POSIX session, but
+# the child stays in the cgroup of the logind session that started it,
+# because a child process inherits the cgroup of its parent (cgroups(7)).
+# systemd removes $XDG_RUNTIME_DIR when the last session of the user ends
+# (pam_systemd(8)), and the child keeps its files in that directory.
+# pam_systemd(8) and logind.conf(5) do not state that systemd stops such a
+# child before that removal. A run under the user manager helps only if
+# systemd stops the units of the user manager before that removal.
 def start_daemon(
     serve: Callable[[StartCompletion], int], *, log_path: Path, failure_status: int
 ) -> int | None:
