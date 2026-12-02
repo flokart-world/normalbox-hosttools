@@ -36,19 +36,21 @@ class _FakeChrome:
         self._writer = os.fdopen(from_hook_write, "wb")
         self.opened: list[str] = []
         self.warnings: list[str] = []
+        self._hook = links.LinkHook(
+            self._reader,
+            self._writer,
+            editor_url=EDITOR_URL,
+            open_url=self.opened.append,
+            warn=self.warnings.append,
+        )
+        self.send_command = self._hook.send
         self._thread = threading.Thread(target=self._run_hook, daemon=True)
         self._pending = b""
         self._test = test
         test.addCleanup(self._close)
 
     def _run_hook(self) -> None:
-        links.LinkHook(
-            self._reader,
-            self._writer,
-            editor_url=EDITOR_URL,
-            open_url=self.opened.append,
-            warn=self.warnings.append,
-        ).run()
+        self._hook.run()
 
     def start(self) -> None:
         self._thread.start()
@@ -161,6 +163,24 @@ class LinkHookTest(unittest.TestCase):
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, ["https://claude.ai/oauth?code=1"])
         self.assertEqual(self.chrome.warnings, [])
+
+    def test_another_thread_can_send_on_the_connection_of_the_hook(self):
+        replies = []
+        sending_thread = threading.Thread(
+            target=self.chrome.send_command,
+            args=("Browser.close",),
+            kwargs={"then": replies.append},
+        )
+        sending_thread.start()
+        sending_thread.join(_TIMEOUT_IN_SEC)
+        self.chrome.reply("Browser.close", None, REJECTED)
+        self.chrome.close_pipe()
+        self.assertEqual(replies, [{"id": mock.ANY, **REJECTED}])
+
+    def test_a_send_after_the_pipe_ends_fails(self):
+        self.chrome.close_pipe()
+        with self.assertRaises(BrokenPipeError):
+            self.chrome.send_command("Browser.close", then=mock.Mock())
 
     def test_keeps_the_editor_in_a_page_that_tries_to_leave_it(self):
         self.chrome.send_paused_request("https://example.com/", frame=EDITOR_PAGE)
@@ -433,6 +453,46 @@ class LinkHookProblemTest(unittest.TestCase):
         reader.close.assert_called_once_with()
         writer.close.assert_called_once_with()
 
+    def test_reads_the_pipe_to_its_end_after_chrome_closes_its_input(self):
+        reader = mock.Mock(**{"read1.return_value": b""})
+        writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
+        warnings = []
+        hook = links.LinkHook(
+            reader, writer, editor_url=EDITOR_URL, open_url=mock.Mock(), warn=warnings.append
+        )
+        hook.run()
+        self.assertEqual(warnings, [])
+        reader.read1.assert_called()
+        reader.close.assert_called_once_with()
+        writer.close.assert_called_once_with()
+
+    def test_reports_a_failure_of_the_drain_after_chrome_closes_its_input(self):
+        # The reply has no handler, so the drain fails.
+        reader = mock.Mock(**{"read1.side_effect": [b'{"id": 99}\0', b""]})
+        writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
+        warnings = []
+        hook = links.LinkHook(
+            reader, writer, editor_url=EDITOR_URL, open_url=mock.Mock(), warn=warnings.append
+        )
+        hook.run()
+        self.assertEqual(warnings, ["the link hook ended: KeyError(99)"])
+
+    def test_reports_a_pipe_that_the_drain_cannot_read(self):
+        reader = mock.Mock(**{"read1.side_effect": OSError("read failed")})
+        writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
+        warnings = []
+        hook = links.LinkHook(
+            reader, writer, editor_url=EDITOR_URL, open_url=mock.Mock(), warn=warnings.append
+        )
+        hook.run()
+        self.assertEqual(
+            warnings,
+            [
+                "pages may stop loading, because the link hook cannot use the pipe of Chrome:"
+                " read failed"
+            ],
+        )
+
     def test_ends_without_a_warning_when_chrome_has_exited(self):
         chrome = _FakeChrome(self)
         # Chrome reads nothing, so the first command of the hook fails.
@@ -444,6 +504,20 @@ class LinkHookProblemTest(unittest.TestCase):
 
 
 class StartLinkHookTest(unittest.TestCase):
+    def test_returns_the_send_of_the_hook(self):
+        with (
+            mock.patch.object(links, "LinkHook") as link_hook,
+            mock.patch.object(links.threading, "Thread"),
+        ):
+            send = links.start_link_hook(
+                mock.Mock(),
+                mock.Mock(),
+                editor_url=EDITOR_URL,
+                before_open=mock.Mock(),
+                warn=mock.Mock(),
+            )
+        self.assertIs(send, link_hook.return_value.send)
+
     def test_opens_a_page_of_another_origin_with_xdg_open_after_before_open(self):
         events = []
         opened = threading.Event()

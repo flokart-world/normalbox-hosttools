@@ -22,7 +22,7 @@ from io import BufferedReader, BufferedWriter
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from .devtools_pipe import Connection, Message, ReplyHandler
+from .devtools_pipe import CommandSender, Connection, Message, ReplyHandler
 
 _OPENED_SCHEMES = frozenset({"http", "https"})
 # The code of the error of Target.getTargetInfo for an id that is not a target
@@ -62,6 +62,9 @@ class LinkHook:
     document, and a page does not load a document of another origin. The
     hook closes a new page that tries to load one, and gives the URL to
     `open_url`. For a page that shows the editor, the hook only warns.
+
+    `send` sends another command on the pipe of the hook, and any thread can
+    call it. The hook calls the `then` of the command in its own thread.
     """
 
     def __init__(
@@ -74,6 +77,7 @@ class LinkHook:
         warn: Callable[[str], None],
     ) -> None:
         self._connection = Connection(from_chrome, to_chrome)
+        self.send: CommandSender = self._connection.send
         self._editor_origin = _parse_origin(editor_url)
         self._open_url = open_url
         self._warn = warn
@@ -226,22 +230,38 @@ class LinkHook:
             # paused request load in the profile.
             self._warn("the links of the editor now open in the profile of the workspace")
 
+    def _warn_of_pipe_error(self, pipe_error: OSError) -> None:
+        self._warn(
+            "pages may stop loading, because the link hook cannot use the pipe of Chrome:"
+            f" {pipe_error}"
+        )
+
+    def _drain(self) -> None:
+        """Reads the pipe until Chrome closes it.
+
+        A write of Chrome waits while the pipe is full, so the hook keeps
+        reading.
+        """
+        try:
+            self._connection.drain_until_end()
+        except OSError as pipe_error:
+            self._warn_of_pipe_error(pipe_error)
+        except Exception as drain_error:
+            self._warn(f"the link hook ended: {drain_error!r}")
+
     def _stop_interception_and_drain(self) -> None:
         """Asks Chrome to stop pausing documents, and reads the pipe until Chrome closes it."""
         try:
             self._connection.send("Fetch.disable", then=self._on_interception_stopped)
-            # A write of Chrome waits when the buffer of the pipe is full, so
-            # the hook reads the pipe until Chrome closes it.
-            self._connection.drain_until_end()
-        # Chrome closes the pipe when it exits, and then nothing is paused.
+        # Chrome has closed the end that it reads, as it does when it exits,
+        # and then nothing is paused. The drain below still reads the other end.
         except BrokenPipeError:
             pass
         # Chrome may still run, so the pipe stays open.
         except OSError as pipe_error:
-            self._warn(
-                "pages may stop loading, because the link hook cannot use the pipe of Chrome:"
-                f" {pipe_error}"
-            )
+            self._warn_of_pipe_error(pipe_error)
+            return
+        self._drain()
 
     def run(self) -> None:
         """Hooks Chrome until the pipe ends."""
@@ -255,10 +275,10 @@ class LinkHook:
                 then=self._on_interception_started,
             )
             self._connection.dispatch_until_end(self._on_event)
-        # Chrome closes the pipe when it exits, and then the hook has nothing
-        # to do.
+        # Chrome has closed the end that it reads, but it can write to the hook
+        # until it exits, so the hook reads that end to its close.
         except BrokenPipeError:
-            pass
+            self._drain()
         # The thread of the hook is the only place that can report a failure
         # of the hook.
         except Exception as hook_error:
@@ -302,8 +322,8 @@ def start_link_hook(
     editor_url: str,
     before_open: Callable[[str], None],
     warn: Callable[[str], None],
-) -> None:
-    """Starts a thread that runs a LinkHook with xdg-open.
+) -> CommandSender:
+    """Starts a thread that runs a LinkHook with xdg-open, and returns LinkHook.send of the hook.
 
     `before_open` receives each URL before xdg-open starts for the URL. It
     runs in the thread of the hook, and Chrome keeps the requests of
@@ -318,3 +338,4 @@ def start_link_hook(
     # The thread is a daemon, so that normalbox can exit while the thread
     # waits for a pipe that another process keeps open.
     threading.Thread(target=hook.run, daemon=True).start()
+    return hook.send
