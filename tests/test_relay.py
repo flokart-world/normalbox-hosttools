@@ -1,9 +1,21 @@
-"""Checks the relay of windows/ with the tools that NORMALBOX_WINDOWS_TEST selects."""
+"""Checks the relay of windows/ with the tools that NORMALBOX_WINDOWS_TEST selects.
 
+No test runs the branches of chrome-relay.cs for a failure of
+CreateJobObjectW, SetInformationJobObject, AssignProcessToJobObject,
+ResumeThread and TerminateJobObject, and for an IOException of a read of the
+standard input. The relay calls these functions with valid arguments, so a
+test would need to make Windows refuse a call, or a layer that replaces the
+functions. Either would cost more to maintain than the test would find in
+these short branches. When a cheap way to make these fail is found, this note
+no longer holds, and the branches need tests.
+"""
+
+import contextlib
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 import uuid
 from dataclasses import dataclass, field
@@ -21,8 +33,14 @@ RELAY_TEST_DIR = Path(__file__).resolve().parent / "relay"
 # The status of a relay that fails itself, as $RelayFailureStatus of
 # chrome-relay.ps1 and RelayFailureStatus of relay/relay-host.cs.
 RELAY_FAILURE_STATUS = 1
-# ExitStatus of relay/fake-chrome.cs.
+# ExitStatus and CloseStatus of relay/fake-chrome.cs.
 FAKE_CHROME_EXIT_STATUS = 42
+FAKE_CHROME_CLOSE_STATUS = 43
+# TerminationStatus of chrome-relay.cs, the status of a Chrome that the relay
+# ends.
+TERMINATED_CHROME_STATUS = 2
+# AbortStatus of relay/relay-host.cs.
+ABORTED_HOST_STATUS = 3
 RELAY_SOURCE_NAME = windows_relay.RELAY_SOURCE_PATH.name
 RELAY_LIBRARY = "relay.dll"
 RELAY_HOST_SOURCE = "relay-host.cs"
@@ -31,6 +49,17 @@ FAKE_CHROME_SOURCE = "fake-chrome.cs"
 FAKE_CHROME_PROGRAM = "fake-chrome.exe"
 LAYOUT_SOURCE = "layout.cs"
 LAYOUT_PROGRAM = "layout.exe"
+WAIT_PROCESS_SOURCE = "wait-process.cs"
+WAIT_PROCESS_PROGRAM = "wait-process.exe"
+# The file whose creation makes relay/relay-host.cs end its own process.
+HOST_ABORT_FILE = "abort-host"
+# More than the buffer of a pipe of Windows, so that a write of the relay to
+# a fake Chrome that stalls waits.
+STALLED_INPUT_SIZE = 1 << 20
+# The wait of relay/wait-process.cs for the end of the fake Chrome.
+PROCESS_END_TIMEOUT_IN_MS = 10000
+# StillRunningStatus of relay/wait-process.cs.
+STILL_RUNNING_STATUS = 1
 # The script text that replaces Add-Type with a fake. The text goes in the
 # script, and not as a file that the script loads, because the execution policy
 # of PowerShell can block a script file (windows_relay.py).
@@ -184,8 +213,12 @@ class RelayTest(unittest.TestCase):
             text=text,
         )
 
-    def start_relay(self, chrome_path: str) -> _StartedRelay:
-        """Starts the relay of relay/relay-host.cs with `chrome_path` as Chrome."""
+    def start_relay(self, chrome_path: str, *host_args: str) -> _StartedRelay:
+        """Starts the relay of relay/relay-host.cs with `chrome_path` as Chrome.
+
+        `host_args` follow the arguments of Chrome on the command line of the
+        host.
+        """
         self.compile(RELAY_SOURCE_NAME, output=RELAY_LIBRARY)
         self.compile(RELAY_HOST_SOURCE, output=RELAY_HOST_PROGRAM, references=(RELAY_LIBRARY,))
         errors = tempfile.TemporaryFile()  # noqa: SIM115 (the cleanup of the test closes it)
@@ -196,6 +229,7 @@ class RelayTest(unittest.TestCase):
                 f"./{RELAY_HOST_PROGRAM}",
                 chrome_path,
                 subprocess.list2cmdline(CHROME_ARGUMENTS),
+                *host_args,
             ],
             cwd=self.tools.work_dir,
             env=self.tools.env,
@@ -204,10 +238,14 @@ class RelayTest(unittest.TestCase):
             stderr=errors,
         )
         self.addCleanup(relay.stdout.close)
+        self.addCleanup(relay.stdin.close)
+        # A failed test can leave the relay running. The cleanups run in the
+        # reverse order, so the relay ends before its pipes close.
+        self.addCleanup(relay.kill)
         return _StartedRelay(process=relay, errors=errors)
 
-    def run_fake_chrome(self) -> dict[str, str]:
-        """Runs the fake Chrome through the relay, and returns its first report."""
+    def start_fake_chrome(self, *host_args: str) -> _StartedRelay:
+        """Starts the fake Chrome through the relay, with `host_args` for the host."""
         # The fake Chrome moves to its directory after the compile, so that the
         # compiler receives no path with quotes.
         self.compile(FAKE_CHROME_SOURCE, output=FAKE_CHROME_PROGRAM)
@@ -215,26 +253,46 @@ class RelayTest(unittest.TestCase):
         (self.tools.work_dir / FAKE_CHROME_PROGRAM).rename(
             self.tools.work_dir / FAKE_CHROME_DIR_NAME / FAKE_CHROME_PROGRAM
         )
-        started = self.start_relay(f"{FAKE_CHROME_DIR_NAME}\\{FAKE_CHROME_PROGRAM}")
+        return self.start_relay(f"{FAKE_CHROME_DIR_NAME}\\{FAKE_CHROME_PROGRAM}", *host_args)
+
+    def ask(self, started: _StartedRelay, text: str) -> dict[str, str]:
+        """Sends `text` to the fake Chrome as a message, and returns its report."""
         relay = started.process
+        relay.stdin.write(text.encode() + b"\0")
+        relay.stdin.flush()
+        data = b""
+        while not data.endswith(b"\0"):
+            chunk = relay.stdout.read1(READ_SIZE)
+            if not chunk:
+                errors = started.read_errors()
+                self.fail(f"the pipe ended after {data!r}. Errors of the relay: {errors}")
+            data += chunk
+        return _parse_report(data)
 
-        def ask(text: str) -> dict[str, str]:
-            relay.stdin.write(text.encode() + b"\0")
-            relay.stdin.flush()
-            data = b""
-            while not data.endswith(b"\0"):
-                chunk = relay.stdout.read1(READ_SIZE)
-                if not chunk:
-                    errors = started.read_errors()
-                    self.fail(f"the pipe ended after {data!r}. Errors of the relay: {errors}")
-                data += chunk
-            return _parse_report(data)
+    def wait_for_relay(self, started: _StartedRelay) -> int:
+        return started.process.wait(timeout=_TIMEOUT_IN_SEC)
 
-        report = ask("hello")
-        self.assertEqual(ask("exit")["got"], "exit")
-        relay.stdin.close()
+    def assert_process_runs(self, pid: str) -> None:
+        """Checks that relay/wait-process.cs finds the process `pid` running.
+
+        The check makes sure that a later assert_process_ends of `pid` can
+        fail.
+        """
+        result = self.run_program(f"./{WAIT_PROCESS_PROGRAM}", pid, "0")
+        self.assertEqual(result.returncode, STILL_RUNNING_STATUS, result.stdout + result.stderr)
+
+    def assert_process_ends(self, pid: str) -> None:
+        result = self.run_program(f"./{WAIT_PROCESS_PROGRAM}", pid, str(PROCESS_END_TIMEOUT_IN_MS))
+        self.check_status(result, WAIT_PROCESS_PROGRAM)
+
+    def run_fake_chrome(self) -> dict[str, str]:
+        """Runs the fake Chrome through the relay, and returns its first report."""
+        started = self.start_fake_chrome()
+        report = self.ask(started, "hello")
+        self.assertEqual(self.ask(started, "exit")["got"], "exit")
+        started.process.stdin.close()
         self.assertEqual(
-            relay.wait(timeout=_TIMEOUT_IN_SEC), FAKE_CHROME_EXIT_STATUS, started.read_errors()
+            self.wait_for_relay(started), FAKE_CHROME_EXIT_STATUS, started.read_errors()
         )
         return report
 
@@ -246,8 +304,9 @@ class RelayTest(unittest.TestCase):
         self.compile(LAYOUT_SOURCE, output=LAYOUT_PROGRAM, references=(RELAY_LIBRARY,))
         result = self.run_program(f"./{LAYOUT_PROGRAM}", RELAY_LIBRARY)
         self.check_status(result, LAYOUT_PROGRAM)
-        # The values of STARTUPINFOW, STARTUPINFOEXW and PROCESS_INFORMATION
-        # on x64.
+        # The values of STARTUPINFOW, STARTUPINFOEXW, PROCESS_INFORMATION,
+        # JOBOBJECT_BASIC_LIMIT_INFORMATION and
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on x64.
         self.assertEqual(
             _parse_report(result.stdout.encode()),
             {
@@ -260,6 +319,10 @@ class RelayTest(unittest.TestCase):
                 "StartupInfoEx": "112",
                 "StartupInfoEx.lpAttributeList": "104",
                 "ProcessInformation": "24",
+                "JobObjectBasicLimitInformation": "64",
+                "JobObjectBasicLimitInformation.LimitFlags": "16",
+                "JobObjectExtendedLimitInformation": "144",
+                "JobObjectExtendedLimitInformation.ProcessMemoryLimit": "112",
             },
         )
 
@@ -302,6 +365,65 @@ class RelayTest(unittest.TestCase):
         result = self.run_script(script, text=False)
         self.assertEqual(result.returncode, RELAY_FAILURE_STATUS)
         self.assertIn(f"the fake relay failed for {path}".encode(), result.stderr)
+
+    def test_the_relay_closes_chrome_when_the_input_ends(self):
+        started = self.start_fake_chrome()
+        self.ask(started, "hello")
+        # The input ends inside a message, so the relay must end the message
+        # before the command that closes Chrome.
+        started.process.stdin.write(b"partial")
+        started.process.stdin.close()
+        self.assertEqual(
+            self.wait_for_relay(started), FAKE_CHROME_CLOSE_STATUS, started.read_errors()
+        )
+
+    def test_the_relay_ends_a_chrome_that_does_not_close(self):
+        started = self.start_fake_chrome()
+        self.ask(started, "hold")
+        started.process.stdin.close()
+        self.assertEqual(
+            self.wait_for_relay(started), TERMINATED_CHROME_STATUS, started.read_errors()
+        )
+
+    def test_the_relay_ends_a_chrome_that_stops_reading(self):
+        started = self.start_fake_chrome()
+        self.ask(started, "stall")
+        # The relay must see the end of the input also while its write to
+        # Chrome waits. The input goes from another thread, because the write
+        # of the test waits too when the relay does not read.
+
+        def write_input() -> None:
+            with contextlib.suppress(BrokenPipeError):
+                started.process.stdin.write(b"x" * STALLED_INPUT_SIZE)
+                started.process.stdin.close()
+
+        threading.Thread(target=write_input, daemon=True).start()
+        self.assertEqual(
+            self.wait_for_relay(started), TERMINATED_CHROME_STATUS, started.read_errors()
+        )
+
+    def test_chrome_ends_with_the_relay(self):
+        self.compile(WAIT_PROCESS_SOURCE, output=WAIT_PROCESS_PROGRAM)
+        started = self.start_fake_chrome(HOST_ABORT_FILE)
+        # The fake Chrome stays also after the end of its pipe, so only the
+        # job can end it.
+        pid = self.ask(started, "hold")["pid"]
+        self.assert_process_runs(pid)
+        (self.tools.work_dir / HOST_ABORT_FILE).touch()
+        self.assertEqual(self.wait_for_relay(started), ABORTED_HOST_STATUS, started.read_errors())
+        self.assert_process_ends(pid)
+
+    def test_a_process_of_chrome_ends_after_chrome(self):
+        self.compile(WAIT_PROCESS_SOURCE, output=WAIT_PROCESS_PROGRAM)
+        started = self.start_fake_chrome()
+        child_pid = self.ask(started, "spawn")["child_pid"]
+        self.assert_process_runs(child_pid)
+        self.ask(started, "exit")
+        started.process.stdin.close()
+        self.assertEqual(
+            self.wait_for_relay(started), FAKE_CHROME_EXIT_STATUS, started.read_errors()
+        )
+        self.assert_process_ends(child_pid)
 
     # Wine 10.0 gave the fake Chrome the handles that are not in the handle list.
     @unittest.skipIf(os.environ.get(MODE_VAR) == COMPAT_MODE, "Wine ignores the handle list")

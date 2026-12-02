@@ -27,6 +27,16 @@ static class Layout
         Console.WriteLine(
             "StartupInfoEx.lpAttributeList=" + Marshal.OffsetOf(startupInfoEx, "lpAttributeList"));
         Console.WriteLine("ProcessInformation=" + Marshal.SizeOf(Nested(relay, "ProcessInformation")));
+        Type basicLimit = Nested(relay, "JobObjectBasicLimitInformation");
+        Type extendedLimit = Nested(relay, "JobObjectExtendedLimitInformation");
+        Console.WriteLine("JobObjectBasicLimitInformation=" + Marshal.SizeOf(basicLimit));
+        Console.WriteLine(
+            "JobObjectBasicLimitInformation.LimitFlags="
+            + Marshal.OffsetOf(basicLimit, "LimitFlags"));
+        Console.WriteLine("JobObjectExtendedLimitInformation=" + Marshal.SizeOf(extendedLimit));
+        Console.WriteLine(
+            "JobObjectExtendedLimitInformation.ProcessMemoryLimit="
+            + Marshal.OffsetOf(extendedLimit, "ProcessMemoryLimit"));
         return 0;
     }
 }

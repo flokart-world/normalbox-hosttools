@@ -84,11 +84,22 @@ removal, no command can reach the supervisor, and `start` can start a
 second one. So keep a session open while the workspace runs, or enable
 lingering.
 
-When the host or the WSL distribution stops without `stop`, the
-supervisor may not clean up. Then `status` reports what remains, and
-`stop` removes it. Chrome may also leave the windows of the editor open
-after the supervisor ends. Close such a window. The link hook runs in the
+When the host or the WSL distribution stops without `stop`, normalbox
+tries to clean up, but the cleanup can fail. When the host ends the
+processes of normalbox before the cleanup ends, for example with a forced
+stop, nothing cleans up. Then `status` reports what remains, and `stop`
+removes it. Chrome may also leave the windows of the editor open after the
+supervisor ends. Close such a window. The link hook runs in the
 supervisor, so no hook handles the links of that window.
+
+On WSL, a relay in Windows starts Chrome of Windows, and Windows ends that
+Chrome when the relay ends. When the standard input of the relay ends, the
+relay asks Chrome to close, and ends Chrome when it does not exit within
+10 seconds. For `wsl --shutdown`, the page "Basic commands for WSL" of the
+documentation of WSL states only that the command terminates the
+distributions and the virtual machine. The page does not state whether
+the relay or its standard input ends. So the windows of Chrome of Windows
+can stay open after such a stop.
 
 `open` asks the supervisor to start Chrome with an app window of the
 editor. The pages of the profile stay on the editor. When a new page, such
