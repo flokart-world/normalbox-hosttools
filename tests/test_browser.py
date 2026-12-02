@@ -214,6 +214,15 @@ class BrowserTest(unittest.TestCase):
 
         return mock.Mock(side_effect=start)
 
+    def assert_page_kept_for_the_cleanup(self):
+        """Asserts that the launch page exists, because set_up_profile keeps it for the cleanup."""
+        self.assertTrue(self.page.exists())
+
+    def start_window(self, launcher):
+        return browser.start_editor_window(
+            launcher, port=PORT, before_open=self.before_open, warn=self.warnings.append
+        )
+
     def run_editor(
         self,
         *,
@@ -223,7 +232,7 @@ class BrowserTest(unittest.TestCase):
         headless_waits=(0,),
         relay_errors=b"",
     ):
-        """Runs run_editor_window, and returns the mock of Popen."""
+        """Sets up the profile, starts a window and waits for it, and returns the mock of Popen."""
         popen = self.fake_popen(
             popen_errors=popen_errors,
             headless_waits=headless_waits,
@@ -234,29 +243,16 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser, "is_wsl", return_value=wsl),
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
-            browser.run_editor_window(
-                self.ws,
-                port=PORT,
-                token=TOKEN,
-                before_open=self.before_open,
-                warn=self.warnings.append,
-            )
-        return popen
-
-    def open_another(self):
-        popen = self.fake_popen()
-        with (
-            mock.patch.object(browser, "is_wsl", return_value=False),
-            mock.patch.object(browser.subprocess, "Popen", popen),
-        ):
-            browser.open_another_window(self.ws, port=PORT)
+            launcher = browser.prepare_launcher(self.ws)
+            browser.set_up_profile(launcher, port=PORT, token=TOKEN)
+            self.start_window(launcher).wait()
         return popen
 
     def commands(self, popen):
         return [call.args[0] for call in popen.call_args_list]
 
     def run_wsl(self, windows, **kwargs):
-        """Runs run_editor_window for WSL, with `windows` in place of Windows."""
+        """Runs run_editor for WSL, with `windows` in place of Windows."""
         with (
             mock.patch.object(browser.shutil, "which", side_effect=windows.which),
             mock.patch.object(browser.subprocess, "run", side_effect=windows.run),
@@ -399,7 +395,7 @@ class BrowserTest(unittest.TestCase):
             self.assertRaisesRegex(CommandError, "powershell.exe is not found"),
         ):
             self.run_wsl(windows)
-        self.assertFalse(self.page.exists())
+        self.assert_page_kept_for_the_cleanup()
 
     def test_wsl_reports_a_relay_that_cannot_start(self):
         with (
@@ -409,7 +405,7 @@ class BrowserTest(unittest.TestCase):
             self.run_wsl(
                 _FakeWindows(self.base), popen_errors={"window": PermissionError("denied")}
             )
-        self.assertFalse(self.page.exists())
+        self.assert_page_kept_for_the_cleanup()
 
     def test_wsl_reports_a_chrome_without_a_windows_path(self):
         windows = _FakeWindows(self.base, unconvertible_paths=(str(self.chrome),))
@@ -418,7 +414,34 @@ class BrowserTest(unittest.TestCase):
             self.assertRaisesRegex(CommandError, "cannot convert .*chrome to a Windows path"),
         ):
             self.run_wsl(windows)
-        self.assertFalse(self.page.exists())
+        self.assert_page_kept_for_the_cleanup()
+
+    def test_the_window_sends_through_its_link_hook(self):
+        piped_chrome = mock.MagicMock()
+        launcher = mock.Mock()
+        launcher.start_with_devtools_pipe.return_value = piped_chrome
+        with (
+            mock.patch.object(browser, "start_link_hook") as start_link_hook,
+            mock.patch.object(browser, "EditorChrome") as editor_chrome,
+        ):
+            self.start_window(launcher)
+        editor_chrome.assert_called_once_with(
+            piped_chrome, start_link_hook.return_value, warn=self.warnings.append
+        )
+
+    def test_ends_chrome_when_the_link_hook_cannot_start(self):
+        piped_chrome = mock.MagicMock()
+        launcher = mock.Mock()
+        launcher.start_with_devtools_pipe.return_value = piped_chrome
+        with (
+            mock.patch.object(browser, "start_link_hook", side_effect=RuntimeError("no thread")),
+            self.assertRaisesRegex(RuntimeError, "no thread"),
+        ):
+            self.start_window(launcher)
+        piped_chrome.process.kill.assert_called_once_with()
+        piped_chrome.from_chrome.close.assert_called_once_with()
+        piped_chrome.to_chrome.close.assert_called_once_with()
+        piped_chrome.__exit__.assert_called_once()
 
     def test_the_hook_gets_the_pipe_of_linux_chrome(self):
         with mock.patch.object(browser, "start_link_hook") as start_link_hook:
@@ -453,17 +476,18 @@ class BrowserTest(unittest.TestCase):
             },
         )
 
-    def test_another_window_requires_the_profile_setup_marker(self):
-        with self.assertRaisesRegex(CommandError, "the profile of my-ws does not have the token"):
-            self.open_another()
-        self.assertEqual(self.events, [])
-
-    def test_another_window_opens_the_editor_without_the_page(self):
-        browser.profile_setup_marker_path(self.ws).parent.mkdir(parents=True)
-        browser.profile_setup_marker_path(self.ws).write_text("")
-        popen = self.open_another()
-        self.assertEqual([command[-1] for command in self.commands(popen)], [f"--app={EDITOR_URL}"])
-        self.assertEqual(self.events, ["start window"])
+    def test_a_window_opens_the_editor_without_the_page(self):
+        popen = self.fake_popen()
+        with (
+            mock.patch.object(browser, "is_wsl", return_value=False),
+            mock.patch.object(browser.subprocess, "Popen", popen),
+        ):
+            self.start_window(browser.prepare_launcher(self.ws)).wait()
+        self.assertEqual(
+            [command[-2:] for command in self.commands(popen)],
+            [[f"--app={EDITOR_URL}", "--remote-debugging-pipe"]],
+        )
+        self.assertEqual(self.events, ["start window", "wait window"])
         self.assertFalse(self.page.exists())
 
     def test_the_window_opens_after_headless_chrome_exits(self):
@@ -497,38 +521,9 @@ class BrowserTest(unittest.TestCase):
             )
             self.assertFalse(self.page.exists())
 
-    def test_the_files_stay_for_the_browser_that_opens_the_page_later(self):
+    def test_the_page_stays_for_the_browser_that_opens_it_later(self):
         self.run_editor(wsl=False)
         self.assertTrue(self.page.exists())
-        self.assertTrue(browser.headless_chrome_exited_normally(self.ws))
-
-    def test_the_marker_of_a_killed_run_is_removed_before_the_profile_setup(self):
-        browser.profile_setup_marker_path(self.ws).parent.mkdir(parents=True)
-        browser.profile_setup_marker_path(self.ws).write_text("")
-        popen = self.fake_popen()
-        marker_present_at_each_start = []
-
-        def start(command, **kwargs):
-            marker_present_at_each_start.append(browser.headless_chrome_exited_normally(self.ws))
-            return popen(command, **kwargs)
-
-        with (
-            mock.patch.object(browser, "is_wsl", return_value=False),
-            mock.patch.object(browser.subprocess, "Popen", side_effect=start),
-        ):
-            browser.run_editor_window(
-                self.ws,
-                port=PORT,
-                token=TOKEN,
-                before_open=self.before_open,
-                warn=self.warnings.append,
-            )
-        self.assertEqual(marker_present_at_each_start, [False, True])
-
-    def test_no_marker_stays_after_a_failed_start(self):
-        with self.assertRaises(CommandError):
-            self.run_editor(wsl=False, headless_waits=(3,))
-        self.assertFalse(browser.headless_chrome_exited_normally(self.ws))
 
     def test_reports_a_browser_that_cannot_start_and_removes_the_page(self):
         windows = _FakeWindows(self.base)
@@ -697,14 +692,71 @@ class BrowserTest(unittest.TestCase):
                 self.run_wsl(_FakeWindows(self.base, **case))
             self.assertFalse(self.page.exists())
 
-    def test_remove_profile_setup_files_deletes_the_files(self):
+    def test_remove_launch_page_deletes_the_page(self):
         self.run_editor(wsl=False)
-        browser.remove_profile_setup_files(self.ws)
+        browser.remove_launch_page(self.ws)
         self.assertFalse(self.page.exists())
-        self.assertFalse(browser.headless_chrome_exited_normally(self.ws))
 
-    def test_remove_profile_setup_files_accepts_missing_files(self):
-        browser.remove_profile_setup_files(self.ws)
+    def test_remove_launch_page_accepts_a_missing_page(self):
+        browser.remove_launch_page(self.ws)
+
+
+class EditorChromeTest(unittest.TestCase):
+    def make_editor_chrome(self, *, exits_in_time=True):
+        self.process = mock.Mock()
+        if not exits_in_time:
+            self.process.wait.side_effect = subprocess.TimeoutExpired("chrome", 10)
+        self.piped_chrome = mock.MagicMock(process=self.process)
+        self.send_command = mock.Mock()
+        self.warnings = []
+        return browser.EditorChrome(self.piped_chrome, self.send_command, warn=self.warnings.append)
+
+    def test_close_asks_running_chrome_to_close_and_waits(self):
+        editor_chrome = self.make_editor_chrome()
+        self.assertTrue(editor_chrome.close(timeout_in_seconds=10))
+        self.assertEqual(self.send_command.call_args.args, ("Browser.close",))
+        self.process.wait.assert_called_once_with(timeout=10)
+        self.process.kill.assert_not_called()
+
+    def test_close_warns_when_chrome_rejects_the_request(self):
+        self.make_editor_chrome().close(timeout_in_seconds=10)
+        report = self.send_command.call_args.kwargs["then"]
+        report({"id": 1, "error": {"message": "no"}})
+        self.assertEqual(self.warnings, ["Chrome rejected the command that closes it: no"])
+
+    def test_close_ends_chrome_that_does_not_exit_in_time(self):
+        editor_chrome = self.make_editor_chrome(exits_in_time=False)
+        self.assertFalse(editor_chrome.close(timeout_in_seconds=10))
+        self.process.kill.assert_called_once_with()
+
+    def test_close_waits_when_the_pipe_is_broken(self):
+        editor_chrome = self.make_editor_chrome()
+        self.send_command.side_effect = BrokenPipeError()
+        self.assertTrue(editor_chrome.close(timeout_in_seconds=10))
+        self.process.wait.assert_called_once_with(timeout=10)
+        self.assertEqual(self.warnings, [])
+
+    def test_close_warns_about_a_request_that_cannot_be_sent(self):
+        editor_chrome = self.make_editor_chrome(exits_in_time=False)
+        self.send_command.side_effect = OSError("write failed")
+        self.assertFalse(editor_chrome.close(timeout_in_seconds=10))
+        self.assertEqual(self.warnings, ["cannot ask Chrome to close: write failed"])
+        self.process.kill.assert_called_once_with()
+
+    def test_close_ends_chrome_when_the_request_fails_unexpectedly(self):
+        editor_chrome = self.make_editor_chrome()
+        self.send_command.side_effect = ValueError("bad state")
+        with self.assertRaisesRegex(ValueError, "bad state"):
+            editor_chrome.close(timeout_in_seconds=10)
+        self.process.kill.assert_called_once_with()
+
+    def test_wait_reports_chrome_that_fails_and_releases_the_start(self):
+        editor_chrome = self.make_editor_chrome()
+        self.process.wait.return_value = 21
+        self.piped_chrome.describe_exit.return_value = "chrome exited with status 21"
+        with self.assertRaisesRegex(CommandError, "chrome exited with status 21"):
+            editor_chrome.wait()
+        self.piped_chrome.__exit__.assert_called_once()
 
 
 # Writes its last argument and what it read from fd 3 to fd 4. The last

@@ -31,6 +31,8 @@ change the tools can therefore escape the container. Follow these rules:
 ## Requirements on the host
 
 - Python 3.11 or later with PyYAML (`python3-yaml` on Debian and Ubuntu).
+- systemd with the user manager. A host without systemd is not supported,
+  and in WSL, systemd must be enabled.
 - Docker Engine with the Compose and Buildx plugins. The containers run
   on this daemon without privileges.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
@@ -44,38 +46,74 @@ change the tools can therefore escape the container. Follow these rules:
 ## Usage
 
 ```
-bin/normalbox <dir>
+bin/normalbox start|stop|restart|status|open <dir>
 ```
 
-The command runs in the foreground and does the following steps:
+The subcommands follow `systemctl`:
+
+| Subcommand | Effect |
+|---|---|
+| `start <dir>` | Starts the workspace, and returns when the editor is ready. It opens no window. |
+| `open <dir>` | Opens a window of the editor of a running workspace. Returns after Chrome has started, and does not wait for the window to close. |
+| `stop <dir>` | Closes the windows and cleans up, and returns when the cleanup ends. |
+| `restart <dir>` | Stops the workspace if it runs, and starts it. |
+| `status <dir>` | Shows whether the workspace runs. |
+
+`start` does the following steps:
 
 1. Builds the image of the workspace from `.normalbox/Dockerfile`, and
    adds the editor to it.
 2. Starts the containers and waits until the editor responds.
-3. Opens the editor in a Chrome app window with a profile for this
-   workspace, and waits until the browser exits. The pages of the profile
-   stay on the editor. When a new page, such as the new window of a link
-   or a new tab, tries to load another site, the page closes, and an http
-   or https URL is given to `xdg-open`. When a page of the editor tries to
-   load another site, the page keeps the editor, and normalbox warns.
-   Chrome itself gives a link of another scheme, such as mailto, to the
-   handler of the scheme on the host. [docs/link-hook.md](docs/link-hook.md)
-   lists the ways in which a page can reach another site. Before
-   `xdg-open` opens a sign-in page that `trust.yaml` grants, normalbox
-   relays its callback to the container. See "Callbacks of sign-ins".
-4. Stops and removes the containers. Named volumes stay, so the editor
-   server, the extensions and `~/.claude` are kept.
+3. Gives the token of the editor to a Chrome profile for this workspace.
 
-The command also cleans up when you press Ctrl+C or close the terminal.
-When the command runs again for a workspace that is running, it only
-opens another window.
+`start` forks a supervisor, which does these steps and keeps running
+after `start` returns. Ctrl+C or closing the terminal during the steps
+stops the start, and the supervisor cleans up. After the start, closing
+the terminal does not stop the workspace. After the start, the supervisor
+writes its messages to `supervisor.log` in the state directory of the
+workspace, and no terminal shows them. The warnings in this README that
+normalbox gives after the start, such as those of the link hook and of the
+relays, are in this log. `open`, `status` and a `start` that finds the
+workspace running show the number of these warnings and the last one.
+
+The files of the run, such as the lock and the socket of the supervisor,
+are in `$XDG_RUNTIME_DIR`. The manual page of `pam_systemd` states that
+systemd removes that directory when the last session of the user ends,
+unless lingering is enabled with `loginctl enable-linger`. After the
+removal, no command can reach the supervisor, and `start` can start a
+second one. So keep a session open while the workspace runs, or enable
+lingering. The removal has not been checked with normalbox on any host
+yet.
+
+`open` asks the supervisor to start Chrome with an app window of the
+editor. The pages of the profile stay on the editor. When a new page, such
+as the new window of a link or a new tab, tries to load another site, the
+page closes, and an http or https URL is given to `xdg-open`. When a page
+of the editor tries to load another site, the page keeps the editor, and
+normalbox warns. Chrome itself gives a link of another scheme, such as
+mailto, to the handler of the scheme on the host.
+[docs/link-hook.md](docs/link-hook.md) lists the ways in which a page can
+reach another site. Before `xdg-open` opens a sign-in page that
+`trust.yaml` grants, normalbox relays its callback to the container. See
+"Callbacks of sign-ins". Closing the last window does not stop the
+workspace. `open` and `stop` have not been checked with Chrome of Windows
+yet.
+
+`stop` asks the supervisor to close Chrome, to stop the relays, and to
+stop and remove the containers. Named volumes stay, so the editor server,
+the extensions and `~/.claude` are kept. When no supervisor runs, `stop`
+cleans up what a failed run left.
+
+`status` exits with 0 while the workspace starts, runs or stops, and with
+3 when the workspace does not run. For a running workspace, it also shows
+whether the editor responds. The supervisor checks the container of the
+editor every 30 seconds, and warns when it has stopped.
 
 Options:
 
-| Option | Effect |
-|---|---|
-| `--rebuild` | Builds the images without the cache. |
-| `--down` | Only cleans up. Use it when a run stopped before its cleanup. |
+| Option | Subcommands | Effect |
+|---|---|---|
+| `--rebuild` | `start`, `restart` | Builds the images without the cache. |
 
 ### Callbacks of sign-ins
 
@@ -104,7 +142,7 @@ and connects to the port. A run with a callback site pulls the image
 before the containers start.
 
 The relay closes when no program in the container listens on the port,
-when a later link asks for the same port, or when the run ends. normalbox
+when a later link asks for the same port, or when the workspace stops. normalbox
 warns when the relay cannot start, such as when another program on the
 host uses the port.
 
@@ -153,7 +191,7 @@ A name in the file must be a lowercase RFC 1123 label: 1 to 63 lowercase
 letters, digits and `-`, with no `-` at the start or the end. A path must
 be absolute, and `~` is expanded.
 
-`normalbox <dir>` starts only when the real path of `<dir>` is the `path`
+A subcommand accepts `<dir>` only when the real path of `<dir>` is the `path`
 of a workspace. The workspace takes its name from this registration.
 
 ## Environment variables
