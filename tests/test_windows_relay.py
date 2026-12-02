@@ -1,0 +1,62 @@
+"""Checks the command of windows_relay without Windows."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from normalbox import browser, windows_relay
+from normalbox.errors import CommandError
+from normalbox.workspace import Workspace, WorkspaceGrant
+
+# MAX_PATH of the Windows SDK, as a long path of a test. A path of Windows can
+# be longer.
+LONG_PATH_LENGTH = 260
+LONG_PATH = "C:\\" + "p" * (LONG_PATH_LENGTH - len("C:\\"))
+# A port of 5 digits, the most digits that a port has.
+FIVE_DIGIT_PORT = 65535
+
+
+class _CommandRecorder:
+    """Takes the place of the Chrome class of a launcher, and keeps the command of the start."""
+
+    command: list[str] = []
+
+    @classmethod
+    def start(cls, command: list[str]) -> None:
+        cls.command = command
+
+
+class CommandLengthTest(unittest.TestCase):
+    def test_the_command_of_the_editor_window_fits_the_limit(self):
+        """Checks the command of the editor window with long paths.
+
+        build_powershell_command raises CommandError over the limit, so the
+        test fails when the relay grows too large for this command.
+        """
+        with tempfile.TemporaryDirectory() as base:
+            launcher = browser.ChromeLauncher(
+                ws=Workspace(WorkspaceGrant(name="ws", path=Path(base).resolve())),
+                executable=LONG_PATH,
+                user_data_dir=LONG_PATH,
+                cwd=None,
+                to_file_url=Path.as_uri,
+                chrome_class=_CommandRecorder,
+            )
+            launcher.start_with_devtools_pipe(browser._build_app_switch(FIVE_DIGIT_PORT))
+        chrome_path, *chrome_arguments = _CommandRecorder.command
+        windows_relay.build_powershell_command(
+            powershell=LONG_PATH,
+            script=windows_relay.compose_script(chrome_path, chrome_arguments),
+        )
+
+    def test_a_command_over_the_limit_raises(self):
+        # Each character of the script takes more than 1 character of the
+        # command line, so the script alone exceeds the limit.
+        with self.assertRaisesRegex(CommandError, "Windows accepts fewer than 32767"):
+            windows_relay.build_powershell_command(
+                powershell="powershell.exe", script="x" * windows_relay.COMMAND_LINE_LIMIT
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

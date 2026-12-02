@@ -60,10 +60,15 @@ STALLED_INPUT_SIZE = 1 << 20
 PROCESS_END_TIMEOUT_IN_MS = 10000
 # StillRunningStatus of relay/wait-process.cs.
 STILL_RUNNING_STATUS = 1
-# The script text that replaces Add-Type with a fake. The text goes in the
-# script, and not as a file that the script loads, because the execution policy
-# of PowerShell can block a script file (windows_relay.py).
-FAKE_RELAY_SCRIPT = (RELAY_TEST_DIR / "fake-relay.ps1").read_text() + "\n"
+FAKE_RELAY_FILE = "fake-relay.ps1"
+# Runs FAKE_RELAY_FILE as a script block, because the execution policy can
+# block a script file (windows_relay.py). setUp copies the file from relay/
+# into the work directory, where PowerShell starts. The fake stays out of the
+# command line, so that the command line of a test differs from the command
+# line of normalbox only by this line.
+FAKE_RELAY_SCRIPT = (
+    f". ([scriptblock]::Create([System.IO.File]::ReadAllText('{FAKE_RELAY_FILE}')))\n"
+)
 # The fake relay of relay/fake-relay.ps1 returns this status.
 FAKE_RELAY_STATUS = 7
 # The arguments have a space, a quote and backslashes before a quote and at

@@ -5,9 +5,13 @@ import gzip
 import subprocess
 
 from . import HOSTTOOLS_ROOT
+from .errors import CommandError
 
 POWERSHELL_SCRIPT_PATH = HOSTTOOLS_ROOT / "windows" / "chrome-relay.ps1"
 RELAY_SOURCE_PATH = HOSTTOOLS_ROOT / "windows" / "chrome-relay.cs"
+# The limit of the command line of CreateProcessW, with its terminating NUL
+# character ("CreateProcessW" in the documentation of Windows).
+COMMAND_LINE_LIMIT = 32767
 
 
 def _format_base64_assignment(name: str, data: bytes) -> str:
@@ -43,17 +47,34 @@ def compose_script(chrome_path: str, arguments: list[str]) -> str:
 
 
 def build_powershell_command(*, powershell: str, script: str) -> list[str]:
-    """Returns the command that runs `script` in the PowerShell at `powershell`."""
+    """Returns the command that runs `script` in the PowerShell at `powershell`.
+
+    Raises CommandError when the command line exceeds COMMAND_LINE_LIMIT.
+    """
     # The script goes as the text of a command, and not as a file. The
     # execution policy of PowerShell applies only to a script file, and the
     # default policy of a Windows client, Restricted, blocks every script file
     # ("about_Execution_Policies" in the documentation of PowerShell). A file
     # in a directory of Windows would also need a cleanup, and another process
     # could change it before powershell.exe reads it.
-    return [
+    command = [
         powershell,
         "-NoProfile",
         "-NonInteractive",
         "-EncodedCommand",
         base64.b64encode(script.encode("utf-16-le")).decode(),
     ]
+    # The check names the cause before Windows refuses the command.
+    #
+    # The length is an estimate. list2cmdline joins the arguments by the rules
+    # that compose_script cites for CommandLineToArgvW, and the Base64 argument
+    # needs no quotes by those rules. The length counts `powershell` as this
+    # function receives it, and the command line that Windows receives may
+    # hold another form of the path.
+    length = len(subprocess.list2cmdline(command))
+    if length >= COMMAND_LINE_LIMIT:
+        raise CommandError(
+            f"the command of {powershell} has {length} characters,"
+            f" and Windows accepts fewer than {COMMAND_LINE_LIMIT}"
+        )
+    return command

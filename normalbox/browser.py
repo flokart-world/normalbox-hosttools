@@ -338,8 +338,9 @@ class _RelayedChrome(_ChromeWithDevToolsPipe):
     def start(cls, command: list[str]) -> Self:
         """Starts `command` of Chrome of Windows through the relay.
 
-        Raises CommandError when powershell.exe cannot start, or when the path
-        of Chrome cannot be converted to a Windows path.
+        Raises CommandError when powershell.exe cannot start, when its command
+        line is too long for Windows, or when the path of Chrome cannot be
+        converted to a Windows path.
         """
         powershell = shutil.which("powershell.exe")
         if powershell is None:
@@ -680,6 +681,7 @@ def start_editor_window(
     - The browser cannot start.
     - On WSL, the path of Chrome cannot be converted to a Windows path.
     - On WSL, wslpath or powershell.exe cannot run when it is needed.
+    - On WSL, the command line of powershell.exe is too long for Windows.
     """
     piped_chrome = launcher.start_with_devtools_pipe(_build_app_switch(port))
     try:
