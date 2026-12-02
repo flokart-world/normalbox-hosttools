@@ -35,6 +35,13 @@ class ControlTest(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         return server
 
+    @staticmethod
+    def reply_empty(connection):
+        # The reply waits for the request, because a server that closes the
+        # connection first can make the send of the request fail.
+        connection.read_request()
+        connection.reply({})
+
     def test_carries_a_request_and_its_reply(self):
         requests = []
 
@@ -69,7 +76,7 @@ class ControlTest(unittest.TestCase):
         self.path.parent.mkdir(parents=True)
         with socket.socket(socket.AF_UNIX) as left:
             left.bind(str(self.path))
-        self.start_server(lambda connection: connection.reply({}))
+        self.start_server(self.reply_empty)
         self.assertEqual(control.send_request(self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC), {})
 
     def test_reports_a_socket_that_cannot_be_reached(self):
@@ -144,7 +151,7 @@ class ControlTest(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_refuses_to_take_the_socket_of_a_running_server(self):
-        self.start_server(lambda connection: connection.reply({}))
+        self.start_server(self.reply_empty)
         with self.assertRaisesRegex(
             control.ControlServerExists, "another server holds .*control.lock"
         ):
