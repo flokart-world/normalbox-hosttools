@@ -4,6 +4,7 @@ The image is `sidecar/` of this repository, and every workspace shares it.
 """
 
 import tempfile
+import threading
 from pathlib import Path
 
 from . import HOSTTOOLS_ROOT
@@ -45,3 +46,24 @@ def build(*, no_cache: bool) -> str:
         image_id_file = Path(id_dir) / _IMAGE_ID_FILE_NAME
         run_checked(build_command(image_id_file=image_id_file, no_cache=no_cache))
         return image_id_file.read_text()
+
+
+class OnDemandImage:
+    """The sidecar image of a run, which is built when its ID is requested for the first time."""
+
+    def __init__(self, *, no_cache: bool) -> None:
+        self._no_cache = no_cache
+        self._lock = threading.Lock()
+        self._image_id: str | None = None
+
+    def get_id(self) -> str:
+        """Returns the ID of the image.
+
+        Builds the image when no build has succeeded in the run, so a call
+        after a failed build builds again. A call waits until the build of
+        another thread ends. Raises CommandError when the build fails.
+        """
+        with self._lock:
+            if self._image_id is None:
+                self._image_id = build(no_cache=self._no_cache)
+            return self._image_id

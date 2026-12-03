@@ -364,10 +364,9 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         for warning in plan.warnings:
             warn(warning)
         _build_images(ws, config, release, rebuild=spec.rebuild)
+        on_demand_sidecar_image = sidecar_image.OnDemandImage(no_cache=spec.rebuild)
         # The image must be on the host before a callback arrives.
-        sidecar_image_id = (
-            sidecar_image.build(no_cache=spec.rebuild) if ws.grant.callback_origins else None
-        )
+        sidecar_image_id = on_demand_sidecar_image.get_id() if ws.grant.callback_origins else None
         compose_file = write_plan(ws, plan)
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)
