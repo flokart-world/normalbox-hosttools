@@ -28,6 +28,7 @@ from .dind import stop_dind_containers
 from .editor import editor_responds
 from .errors import CommandError
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
+from .forward import ForwardRegistry
 from .image import base_build_command, layer_build_command
 from .messages import say, warn
 from .paths import make_app_state_home
@@ -52,8 +53,8 @@ _SHORT_COMMAND_TIMEOUT_IN_SECONDS = 30
 _CLEANUP_COMMAND_TIMEOUT_IN_SECONDS = 300
 # The supervisor replies to a stop request after the cleanup, so this limit
 # covers the steps of the stop. Each step has a limit, such as
-# _CLEANUP_COMMAND_TIMEOUT_IN_SECONDS, but the number of the Chromes and of
-# the relays changes the sum, so this limit leaves a margin.
+# _CLEANUP_COMMAND_TIMEOUT_IN_SECONDS, but the number of the Chromes, of the
+# forwards and of the relays changes the sum, so this limit leaves a margin.
 STOP_REPLY_TIMEOUT_IN_SECONDS = 1200
 _BOX_LOG_FILE_NAME = "box.log"
 _SUPERVISOR_LOG_FILE_NAME = "supervisor.log"
@@ -131,16 +132,26 @@ def _box_running(ws: Workspace) -> bool:
     return _running_box_id(ws) is not None
 
 
+def _require_box_id(ws: Workspace) -> str:
+    """Returns the ID of the container of the box of `ws`.
+
+    Raises CommandError when the box does not run, or when Compose fails.
+    """
+    container_id = _running_box_id(ws)
+    if container_id is None:
+        raise CommandError("the box does not run")
+    return container_id
+
+
 def _open_box_process(ws: Workspace) -> BoxProcess:
     """Returns the main process of the box of `ws`.
 
     Raises CommandError when the box does not run, or when Compose or Docker
     fails.
     """
-    container_id = _running_box_id(ws)
-    if container_id is None:
-        raise CommandError("the box does not run")
-    return BoxProcess.open(container_id, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS)
+    return BoxProcess.open(
+        _require_box_id(ws), timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+    )
 
 
 def _save_box_log(ws: Workspace) -> Path:
@@ -345,6 +356,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
     _install_signal_handlers()
     context: SupervisorContext | None = None
     relays: CallbackRelayRegistry | None = None
+    forwards: ForwardRegistry | None = None
     ready = False
     try:
         context = SupervisorContext(
@@ -365,12 +377,19 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             warn(warning)
         _build_images(ws, config, release, rebuild=spec.rebuild)
         on_demand_sidecar_image = sidecar_image.OnDemandImage(no_cache=spec.rebuild)
-        # The image must be on the host before a callback arrives.
+        # The image must be on the host before a callback arrives. The forwards
+        # build it when a person first creates a forward.
         sidecar_image_id = on_demand_sidecar_image.get_id() if ws.grant.callback_origins else None
         compose_file = write_plan(ws, plan)
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)
         launcher = browser.prepare_launcher(ws)
+        forwards = ForwardRegistry(
+            project=ws.project,
+            find_box_id=lambda: _require_box_id(ws),
+            provide_image=on_demand_sidecar_image.get_id,
+            warn=context.warn,
+        )
         before_open = _ignore_link
         if sidecar_image_id is not None:
             relays = CallbackRelayRegistry(
@@ -392,19 +411,24 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
     finally:
         _ignore_stop_signals()
 
-        def close_relays_and_clean_up() -> bool:
-            # The relays close before the cleanup, because the cleanup
-            # removes only the sidecars that exist when it lists them, and a
-            # relay that is open can start another sidecar.
+        def close_connections_and_clean_up() -> bool:
+            # The forwards and the relays close before the cleanup, because
+            # the cleanup removes only the sidecars that exist when it lists
+            # them. While they are open, a change of the forwards starts a
+            # sidecar for each forward that it creates, and a relay starts a
+            # sidecar for each connection.
+            forwards_closed = forwards is None or _run_cleanup_step(
+                "close the forwards", forwards.close
+            )
             relays_closed = relays is None or _run_cleanup_step(
                 "close the relays of the callbacks", relays.close
             )
-            return _cleanup(ws, config, trust) and relays_closed
+            return _cleanup(ws, config, trust) and forwards_closed and relays_closed
 
         all_steps_succeeded = (
-            close_relays_and_clean_up()
+            close_connections_and_clean_up()
             if context is None
-            else context.stop(close_relays_and_clean_up)
+            else context.stop(close_connections_and_clean_up)
         )
     if not all_steps_succeeded:
         return exit_status.FAILURE

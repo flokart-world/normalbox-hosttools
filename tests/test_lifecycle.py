@@ -300,7 +300,8 @@ class LifecycleTest(WorkspaceTestCase):
         *,
         relays_callbacks=False,
         rebuild=False,
-        registry_class=None,
+        callback_registry_class=None,
+        forward_registry_class=None,
         status=0,
         events=None,
         profile_error=None,
@@ -308,11 +309,12 @@ class LifecycleTest(WorkspaceTestCase):
         """Runs the supervisor with mocks in place of the commands, the plan and the browser.
 
         A stop request arrives when the workspace is ready. The workspace has
-        a callback site when `relays_callbacks` is set. `registry_class`
-        replaces CallbackRelayRegistry when it is given. `events` receives
-        the steps of the supervisor in order. The setup of the profile raises
-        `profile_error` when it is given. Asserts that the run returns
-        `status`.
+        a callback site when `relays_callbacks` is set.
+        `callback_registry_class` replaces CallbackRelayRegistry when it is
+        given, and `forward_registry_class` replaces ForwardRegistry.
+        `events` receives the steps of the supervisor in order. The setup of
+        the profile raises `profile_error` when it is given. Asserts that the
+        run returns `status`.
         """
         events = [] if events is None else events
         context_class = _context_class(events)
@@ -358,7 +360,10 @@ class LifecycleTest(WorkspaceTestCase):
             ) as set_up_profile_mock,
             mock.patch.object(lifecycle, "SupervisorContext", context_class),
             mock.patch.object(lifecycle, "_watch_box", side_effect=watch_box_until_stop),
-            mock.patch.object(lifecycle, "CallbackRelayRegistry", registry_class or mock.Mock()),
+            mock.patch.object(
+                lifecycle, "CallbackRelayRegistry", callback_registry_class or mock.Mock()
+            ),
+            mock.patch.object(lifecycle, "ForwardRegistry", forward_registry_class or mock.Mock()),
             mock.patch("subprocess.run", side_effect=run_command) as run,
         ):
             self.assertEqual(
@@ -445,10 +450,12 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertFalse(any("normalbox-sidecar" in command for command in commands))
 
     def test_a_run_relays_the_callbacks_of_the_links(self):
-        registry_class = mock.Mock()
-        mocks = self.run_with_plan(relays_callbacks=True, registry_class=registry_class)
-        registry = registry_class.return_value
-        registry_class.assert_called_once_with(
+        callback_registry_class = mock.Mock()
+        mocks = self.run_with_plan(
+            relays_callbacks=True, callback_registry_class=callback_registry_class
+        )
+        registry = callback_registry_class.return_value
+        callback_registry_class.assert_called_once_with(
             origins=_CALLBACK_ORIGINS,
             image=_SIDECAR_IMAGE_ID,
             project="normalbox-my-ws",
@@ -461,26 +468,89 @@ class LifecycleTest(WorkspaceTestCase):
         )
         registry.close.assert_called_once_with()
 
-    def test_a_start_closes_the_relays_before_the_cleanup(self):
+    def test_a_start_closes_the_forwards_and_the_relays_before_the_cleanup(self):
         events = []
-        registry_class = mock.Mock()
-        registry_class.return_value.close.side_effect = lambda: events.append("close relays")
+        callback_registry_class = mock.Mock()
+        callback_registry_class.return_value.close.side_effect = lambda: events.append(
+            "close relays"
+        )
+        forward_registry_class = mock.Mock()
+        forward_registry_class.return_value.close.side_effect = lambda: events.append(
+            "close forwards"
+        )
 
         def cleanup(*args):
             events.append("cleanup")
             return True
 
         with mock.patch.object(lifecycle, "_cleanup", side_effect=cleanup):
-            self.run_with_plan(relays_callbacks=True, registry_class=registry_class, events=events)
+            self.run_with_plan(
+                relays_callbacks=True,
+                callback_registry_class=callback_registry_class,
+                forward_registry_class=forward_registry_class,
+                events=events,
+            )
         self.assertEqual(
-            events[-4:],
-            ["stop", "close relays", "cleanup", ("cleanup returns", True)],
+            events[-5:],
+            ["stop", "close forwards", "close relays", "cleanup", ("cleanup returns", True)],
         )
 
+    def test_a_run_reports_forwards_that_cannot_close(self):
+        forward_registry_class = mock.Mock()
+        forward_registry_class.return_value.close.side_effect = CommandError("docker rm failed")
+        mocks = self.run_with_plan(forward_registry_class=forward_registry_class, status=1)
+        self.assertIn("cannot close the forwards: docker rm failed", self.stderr.getvalue())
+        self.assertIn(
+            ["down", "--remove-orphans"], [call.args[0][4:] for call in mocks.run.call_args_list]
+        )
+
+    def test_the_forwards_build_the_sidecar_image_when_they_first_need_it(self):
+        forward_registry_class = mock.Mock()
+        mocks = self.run_with_plan(forward_registry_class=forward_registry_class, rebuild=True)
+        registry_arguments = forward_registry_class.call_args.kwargs
+        self.assertEqual(registry_arguments["project"], "normalbox-my-ws")
+        self.assertEqual(registry_arguments["warn"], mocks.context.warn)
+        commands = []
+
+        def run_command(command, **_options):
+            commands.append(command)
+            Path(command[command.index("--iidfile") + 1]).write_text(_SIDECAR_IMAGE_ID)
+            return completed()
+
+        provide_image = registry_arguments["provide_image"]
+        with mock.patch("subprocess.run", side_effect=run_command):
+            self.assertEqual(provide_image(), _SIDECAR_IMAGE_ID)
+            self.assertEqual(provide_image(), _SIDECAR_IMAGE_ID)
+        self.assertEqual(len(commands), 1)
+        self.assertIn("--no-cache", commands[0])
+
+    def test_the_forwards_use_the_sidecar_image_of_the_callbacks(self):
+        forward_registry_class = mock.Mock()
+        self.run_with_plan(relays_callbacks=True, forward_registry_class=forward_registry_class)
+        with mock.patch("subprocess.run") as run:
+            provided = forward_registry_class.call_args.kwargs["provide_image"]()
+        self.assertEqual(provided, _SIDECAR_IMAGE_ID)
+        run.assert_not_called()
+
+    def test_the_forwards_find_the_running_box(self):
+        forward_registry_class = mock.Mock()
+        self.run_with_plan(forward_registry_class=forward_registry_class)
+        find_box = forward_registry_class.call_args.kwargs["find_box_id"]
+        with mock.patch("subprocess.run", return_value=completed(stdout="box-id\n")) as run:
+            self.assertEqual(find_box(), "box-id")
+        self.assertEqual(run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "box"])
+        with (
+            mock.patch("subprocess.run", return_value=completed(stdout="\n")),
+            self.assertRaisesRegex(CommandError, "the box does not run"),
+        ):
+            find_box()
+
     def test_a_run_reports_relays_that_cannot_close(self):
-        registry_class = mock.Mock()
-        registry_class.return_value.close.side_effect = OSError("a failed close")
-        mocks = self.run_with_plan(relays_callbacks=True, registry_class=registry_class, status=1)
+        callback_registry_class = mock.Mock()
+        callback_registry_class.return_value.close.side_effect = OSError("a failed close")
+        mocks = self.run_with_plan(
+            relays_callbacks=True, callback_registry_class=callback_registry_class, status=1
+        )
         self.assertIn(
             "cannot close the relays of the callbacks: a failed close", self.stderr.getvalue()
         )
@@ -489,9 +559,9 @@ class LifecycleTest(WorkspaceTestCase):
         )
 
     def test_the_relays_open_the_main_process_of_the_running_box(self):
-        registry_class = mock.Mock()
-        self.run_with_plan(relays_callbacks=True, registry_class=registry_class)
-        open_box = registry_class.call_args.kwargs["open_box"]
+        callback_registry_class = mock.Mock()
+        self.run_with_plan(relays_callbacks=True, callback_registry_class=callback_registry_class)
+        open_box = callback_registry_class.call_args.kwargs["open_box"]
         with (
             mock.patch("subprocess.run", return_value=completed(stdout="box-id\n")) as run,
             mock.patch.object(lifecycle.BoxProcess, "open") as open_process,

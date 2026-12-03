@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from .commands import capture_checked, run_checked
 
 # The user and the group nobody of Alpine Linux, on which the image is based.
-_NOBODY = "65534:65534"
+SIDECAR_USER = "65534:65534"
 _PROJECT_LABEL = "world.flokart.normalbox.project"
 
 
@@ -40,7 +40,7 @@ def build_sidecar_options(*, box_id: str, project: str) -> list[str]:
         "no-new-privileges",
         "--read-only",
         "--user",
-        _NOBODY,
+        SIDECAR_USER,
     ]
 
 
