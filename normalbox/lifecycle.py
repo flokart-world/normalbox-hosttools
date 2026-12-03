@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import browser, exit_status, sidecar_image, workspace_lock
+from . import browser, exit_status, sidecar_container, sidecar_image, workspace_lock
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
@@ -236,6 +236,15 @@ def _run_cleanup_step(description: str, step: Callable[[], None]) -> bool:
     return True
 
 
+def _remove_sidecars(ws: Workspace) -> None:
+    sidecar_ids = sidecar_container.find_sidecars(
+        ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+    )
+    sidecar_container.remove_sidecars(
+        sidecar_ids, timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS
+    )
+
+
 def _cleanup(ws: Workspace, config: Config, trust: Trust) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded."""
     say("cleaning up")
@@ -255,6 +264,9 @@ def _cleanup(ws: Workspace, config: Config, trust: Trust) -> bool:
                 lambda: _stop_granted_dind(ws, trust),
             )
         )
+    # Compose does not manage the sidecars, and a supervisor that was killed
+    # leaves them.
+    steps.append(("remove the sidecars", lambda: _remove_sidecars(ws)))
     steps.append(
         (
             "remove the containers",
@@ -365,6 +377,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             relays = CallbackRelayRegistry(
                 origins=ws.grant.callback_origins,
                 image=sidecar_image_id,
+                project=ws.project,
                 open_box=lambda: _open_box_process(ws),
                 warn=context.warn,
             )
@@ -381,8 +394,9 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         _ignore_stop_signals()
 
         def close_relays_and_clean_up() -> bool:
-            # Compose does not manage the sidecars of the relays, so the
-            # relays end them before the cleanup.
+            # The relays close before the cleanup, because the cleanup
+            # removes only the sidecars that exist when it lists them, and a
+            # relay that is open can start another sidecar.
             relays_closed = relays is None or _run_cleanup_step(
                 "close the relays of the callbacks", relays.close
             )
@@ -445,11 +459,19 @@ def find_leftover(ws: Workspace) -> str | None:
         )
     except CommandError as list_error:
         return f"the containers cannot be listed: {list_error}"
+    try:
+        sidecars = sidecar_container.find_sidecars(
+            ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        )
+    except CommandError as list_error:
+        return f"the sidecars cannot be listed: {list_error}"
     # The cleanup removes the files of the run first, and the containers
     # last. A cleanup that stopped therefore leaves containers. A run that
     # was killed before the containers started leaves the token.
     if containers.strip():
         return "a run left containers"
+    if sidecars:
+        return "a run left sidecars"
     if ws.token_path.exists():
         return "a run left files"
     return None

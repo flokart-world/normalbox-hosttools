@@ -80,23 +80,6 @@ class CopyTest(unittest.TestCase):
         self.assertLess(sidecar_output.tell(), len(sidecar_output.getvalue()))
 
 
-class BuildSidecarOptionsTest(unittest.TestCase):
-    def test_runs_in_the_network_of_the_box_without_privileges(self):
-        options = sidecar_relay.build_sidecar_options(container_id="c0ffee")
-        for option in (
-            ["--network", "container:c0ffee"],
-            ["--cap-drop", "ALL"],
-            ["--security-opt", "no-new-privileges"],
-            ["--read-only"],
-            ["--user", "65534:65534"],
-            ["--log-driver", "none"],
-            ["--init"],
-        ):
-            with self.subTest(option=option):
-                start = options.index(option[0])
-                self.assertEqual(options[start : start + len(option)], option)
-
-
 class BuildConnectCommandTest(unittest.TestCase):
     def test_connects_to_the_port_on_the_loopback_address_of_the_box(self):
         self.assertEqual(

@@ -20,8 +20,6 @@ _KEPT_ERROR_SIZE = 4096
 # normalbox exits after release() even when the docker client of a sidecar
 # does not end.
 _RELEASE_WAIT_IN_SECONDS = 10
-# The user and the group nobody of Alpine Linux, on which the image is based.
-_NOBODY = "65534:65534"
 # accept(2) of Linux man-pages 6.19 gives these errors when the process or
 # the system has no free descriptor or memory. The relay expects such a
 # shortage to end, for example when connections close, so it waits and
@@ -52,39 +50,13 @@ _IMMEDIATELY_RETRIED_ACCEPT_ERRORS = frozenset(
 )
 
 
-def build_sidecar_options(*, container_id: str) -> list[str]:
-    """Returns the options of `docker run` that put a sidecar in the box without privileges.
-
-    `container_id` is the container of the box. The image of the sidecar
-    must be an image that has ncat in its path.
-    """
-    return [
-        # The output of the sidecar carries the data of the connections,
-        # which can hold secrets.
-        "--log-driver",
-        "none",
-        # The command is PID 1 without --init, and the kernel does not
-        # deliver to it a signal that it does not handle. A sidecar is ended
-        # with SIGTERM.
-        "--init",
-        "--network",
-        f"container:{container_id}",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "--read-only",
-        "--user",
-        _NOBODY,
-    ]
-
-
 def build_connect_command(*, port: int) -> list[str]:
     """Returns the command in a sidecar that connects its input and output to `port` in the box.
 
-    The caller must run the command with the -i of docker run or of docker
-    exec. Then the command passes the end of its input to the box, and ends
-    when the box closes the connection.
+    The image of the sidecar must have ncat in its path. The caller must run
+    the command with the -i of docker run or of docker exec. Then the command
+    passes the end of its input to the box, and ends when the box closes the
+    connection.
     """
     # The reference of ncat states that ncat shuts down its side of the
     # connection when the end of its input reaches it, unless --no-shutdown is

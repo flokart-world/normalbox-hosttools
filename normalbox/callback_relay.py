@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Set
 from urllib.parse import parse_qsl, urlsplit
 
-from . import sidecar_relay
+from . import sidecar_container, sidecar_relay
 from .commands import capture_checked
 from .errors import CommandError
 from .origins import extract_https_origin
@@ -205,7 +205,7 @@ class BoxProcess:
 _POLL_INTERVAL_IN_SECONDS = 2
 
 
-def _build_sidecar_command(*, container_id: str, image: str, port: int) -> list[str]:
+def _build_sidecar_command(*, box_id: str, project: str, image: str, port: int) -> list[str]:
     """Returns the command that connects its input and output to `port` in the container."""
     # Defaults --sig-proxy to true, because the client must forward the
     # incoming signals to the sidecar, in order to make
@@ -215,7 +215,7 @@ def _build_sidecar_command(*, container_id: str, image: str, port: int) -> list[
         "run",
         "-i",
         "--rm",
-        *sidecar_relay.build_sidecar_options(container_id=container_id),
+        *sidecar_container.build_sidecar_options(box_id=box_id, project=project),
         image,
         *sidecar_relay.build_connect_command(port=port),
     ]
@@ -235,16 +235,17 @@ class CallbackRelay:
         box: BoxProcess,
         *,
         image: str,
+        project: str,
         port: int,
         warn: Callable[[str], None],
         on_closed: Callable[["CallbackRelay"], None],
     ) -> None:
         """Starts relaying.
 
-        `image` must be an image that has ncat in its path. The relay owns
-        `box` after this returns. The relay calls `on_closed` with itself
-        once, when the first close() ends, in the thread that closes the
-        relay.
+        `image` must be an image that has ncat in its path. `project` is the
+        Compose project of the box. The relay owns `box` after this returns.
+        The relay calls `on_closed` with itself once, when the first close()
+        ends, in the thread that closes the relay.
 
         Raises OSError when the port cannot be bound on the host, or when the
         thread that watches the box cannot start.
@@ -257,7 +258,7 @@ class CallbackRelay:
         self._sidecar_relay = sidecar_relay.SidecarRelay(
             sidecar_relay.ListeningPort(port),
             sidecar_command=_build_sidecar_command(
-                container_id=box.container_id, image=image, port=port
+                box_id=box.container_id, project=project, image=image, port=port
             ),
             name=f"the relay of port {port}",
             warn=warn,
@@ -325,16 +326,18 @@ class CallbackRelayRegistry:
         *,
         origins: Set[str],
         image: str,
+        project: str,
         open_box: Callable[[], BoxProcess],
         warn: Callable[[str], None],
     ) -> None:
         """Creates a registry that has no relay.
 
-        `open_box` must return the main process of the box, or raise
-        CommandError.
+        `project` is the Compose project of the box. `open_box` must return
+        the main process of the box, or raise CommandError.
         """
         self._origins = origins
         self._image = image
+        self._project = project
         self._open_box = open_box
         self._warn = warn
         self._lock = threading.Lock()
@@ -371,6 +374,7 @@ class CallbackRelayRegistry:
                 self._relays[port] = CallbackRelay(
                     box,
                     image=self._image,
+                    project=self._project,
                     port=port,
                     warn=self._warn,
                     on_closed=lambda closed: self._forget(port, closed),

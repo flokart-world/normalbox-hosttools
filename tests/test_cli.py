@@ -87,7 +87,9 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "_cleanup") as cleanup,
         ):
             self.assertEqual(cli._stop(self.ws, Trust()), 0)
-        self.assertEqual(run.call_args.args[0][4:], ["ps", "-a", "-q"])
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[0][4:], ["ps", "-a", "-q"])
+        self.assertEqual(commands[1][:4], ["docker", "ps", "-a", "-q"])
         cleanup.assert_not_called()
 
     def assert_stop_cleans_up(self, *, containers):

@@ -300,6 +300,7 @@ class OpenBoxProcessTest(unittest.TestCase):
 
 
 _IMAGE = "sha256:" + "0" * 64
+_PROJECT = "normalbox-test"
 # A test that replaces threading.Lock creates the real locks with this.
 _REAL_LOCK = threading.Lock
 # Represents the box. It has nginx and nc of BusyBox.
@@ -339,6 +340,7 @@ class CallbackRelayTest(unittest.TestCase):
             relay = callback_relay.CallbackRelay(
                 self.box,
                 image=_IMAGE,
+                project=_PROJECT,
                 port=self.port,
                 warn=self.warnings.append,
                 on_closed=self.on_closed,
@@ -510,9 +512,10 @@ class CallbackRelayTest(unittest.TestCase):
 class _FakeRelay:
     """Records the arguments of a CallbackRelay in place of starting one."""
 
-    def __init__(self, box, *, image, port, warn, on_closed):
+    def __init__(self, box, *, image, project, port, warn, on_closed):
         self.box = box
         self.image = image
+        self.project = project
         self.port = port
         self.closed = False
         self.during_close = lambda: None
@@ -556,7 +559,11 @@ class CallbackRelayRegistryTest(unittest.TestCase):
 
     def make_registry(self, open_box):
         return callback_relay.CallbackRelayRegistry(
-            origins=_ORIGINS, image=_IMAGE, open_box=open_box, warn=self.warnings.append
+            origins=_ORIGINS,
+            image=_IMAGE,
+            project=_PROJECT,
+            open_box=open_box,
+            warn=self.warnings.append,
         )
 
     def open_box(self):
@@ -577,7 +584,7 @@ class CallbackRelayRegistryTest(unittest.TestCase):
         self.start_relay_for_port(20000)
         [relay] = self.started
         self.assertIs(relay.box, self.boxes[0])
-        self.assertEqual((relay.image, relay.port), (_IMAGE, 20000))
+        self.assertEqual((relay.image, relay.project, relay.port), (_IMAGE, _PROJECT, 20000))
         self.assertEqual(self.warnings, [])
 
     def test_ignores_a_link_of_another_origin(self):
@@ -729,12 +736,16 @@ class CallbackRelayRegistryTest(unittest.TestCase):
 class BuildSidecarCommandTest(unittest.TestCase):
     def test_runs_a_sidecar_in_the_network_of_the_box(self):
         command = callback_relay._build_sidecar_command(
-            container_id="c0ffee", image=_IMAGE, port=20000
+            box_id="c0ffee", project=_PROJECT, image=_IMAGE, port=20000
         )
         self.assertEqual(command[:4], ["docker", "run", "-i", "--rm"])
         options = command[4 : command.index(_IMAGE)]
         start = options.index("--network")
         self.assertEqual(options[start : start + 2], ["--network", "container:c0ffee"])
+        label = options.index("--label")
+        self.assertEqual(
+            options[label : label + 2], ["--label", f"world.flokart.normalbox.project={_PROJECT}"]
+        )
         self.assertEqual(command[command.index(_IMAGE) + 1 :], ["ncat", "127.0.0.1", "20000"])
 
 
@@ -788,6 +799,7 @@ class SidecarOnDockerTest(unittest.TestCase):
         relay = callback_relay.CallbackRelay(
             box,
             image=self.sidecar_image_id,
+            project=_PROJECT,
             port=port,
             warn=self.warnings.append,
             on_closed=lambda _closed_relay: None,
