@@ -16,6 +16,9 @@ from normalbox.workspace import Workspace
 from tests.process_results import completed
 from tests.workspace_case import WorkspaceTestCase
 
+_CALLBACK_ORIGINS = frozenset({"https://claude.ai"})
+_SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
+
 
 def _layer_build_command(command):
     layer = mock.MagicMock()
@@ -65,9 +68,9 @@ class LifecycleTest(WorkspaceTestCase):
         server.bind(str(dind_dir / "docker.sock"))
         return Trust(dind_root=self.base / "dind")
 
-    def start_spec(self, *, port=47100):
+    def start_spec(self, *, port=47100, rebuild=False):
         return lifecycle.StartSpec(
-            ws=self.ws, trust=Trust(), config=Config(), port=port, rebuild=False
+            ws=self.ws, trust=Trust(), config=Config(), port=port, rebuild=rebuild
         )
 
     def start(self, *, if_lock_taken_by_other=None):
@@ -295,7 +298,8 @@ class LifecycleTest(WorkspaceTestCase):
     def run_with_plan(
         self,
         *,
-        relay_image=None,
+        relays_callbacks=False,
+        rebuild=False,
         registry_class=None,
         status=0,
         events=None,
@@ -303,7 +307,8 @@ class LifecycleTest(WorkspaceTestCase):
     ) -> _RunMocks:
         """Runs the supervisor with mocks in place of the commands, the plan and the browser.
 
-        A stop request arrives when the workspace is ready. `registry_class`
+        A stop request arrives when the workspace is ready. The workspace has
+        a callback site when `relays_callbacks` is set. `registry_class`
         replaces CallbackRelayRegistry when it is given. `events` receives
         the steps of the supervisor in order. The setup of the profile raises
         `profile_error` when it is given. Asserts that the run returns
@@ -329,7 +334,17 @@ class LifecycleTest(WorkspaceTestCase):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
         draft = mock.Mock()
         draft.finish.return_value.warnings = ()
-        draft.finish.return_value.relay_image = relay_image
+        if relays_callbacks:
+            self.ws = Workspace(
+                WorkspaceGrant(name="my-ws", path=self.root, callback_origins=_CALLBACK_ORIGINS)
+            )
+
+        def run_command(command, **kwargs):
+            # The build of the sidecar image writes the ID of the image.
+            if "--iidfile" in command:
+                Path(command[command.index("--iidfile") + 1]).write_text(_SIDECAR_IMAGE_ID)
+            return completed()
+
         layer = _layer_build_command(["docker", "build", "layer"])
         with (
             mock.patch.object(lifecycle, "build_plan_draft", return_value=draft),
@@ -344,11 +359,12 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "SupervisorContext", context_class),
             mock.patch.object(lifecycle, "_watch_box", side_effect=watch_box_until_stop),
             mock.patch.object(lifecycle, "CallbackRelayRegistry", registry_class or mock.Mock()),
-            mock.patch("subprocess.run", return_value=completed()) as run,
+            mock.patch("subprocess.run", side_effect=run_command) as run,
         ):
             self.assertEqual(
                 lifecycle._run_supervisor(
-                    self.start_spec(port=self.ws.reserve_port()), completion=completion
+                    self.start_spec(port=self.ws.reserve_port(), rebuild=rebuild),
+                    completion=completion,
                 ),
                 status,
             )
@@ -402,24 +418,41 @@ class LifecycleTest(WorkspaceTestCase):
             self.run_with_plan(events=events, profile_error=CommandError("headless chrome failed"))
         self.assertEqual(events, ["profile", "stop", ("cleanup returns", True)])
 
-    def test_a_run_pulls_the_relay_image_before_the_box_starts(self):
-        image = "nginx:alpine@sha256:" + "d" * 64
-        commands = [
-            call.args[0] for call in self.run_with_plan(relay_image=image).run.call_args_list
-        ]
-        pull_position = commands.index(["docker", "pull", "--quiet", image])
+    def run_commands(self, **kwargs):
+        return [call.args[0] for call in self.run_with_plan(**kwargs).run.call_args_list]
+
+    def find_sidecar_build(self, commands):
+        """Returns the position of the build of the sidecar image in `commands`."""
+        return next(
+            position
+            for position, command in enumerate(commands)
+            if command[:2] == ["docker", "build"] and "normalbox-sidecar" in command
+        )
+
+    def test_a_run_builds_the_sidecar_image_before_the_box_starts(self):
+        commands = self.run_commands(relays_callbacks=True)
+        build_position = self.find_sidecar_build(commands)
         up_position = commands.index(next(command for command in commands if "up" in command))
-        self.assertLess(pull_position, up_position)
+        self.assertLess(build_position, up_position)
+        self.assertNotIn("--no-cache", commands[build_position])
+
+    def test_rebuild_builds_the_sidecar_image_without_the_cache(self):
+        commands = self.run_commands(relays_callbacks=True, rebuild=True)
+        self.assertIn("--no-cache", commands[self.find_sidecar_build(commands)])
+
+    def test_a_run_without_callback_sites_builds_no_sidecar_image(self):
+        commands = self.run_commands()
+        self.assertFalse(any("normalbox-sidecar" in command for command in commands))
 
     def test_a_run_relays_the_callbacks_of_the_links(self):
-        image = "nginx:alpine@sha256:" + "d" * 64
-        origins = frozenset({"https://claude.ai"})
-        self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.root, callback_origins=origins))
         registry_class = mock.Mock()
-        mocks = self.run_with_plan(relay_image=image, registry_class=registry_class)
+        mocks = self.run_with_plan(relays_callbacks=True, registry_class=registry_class)
         registry = registry_class.return_value
         registry_class.assert_called_once_with(
-            origins=origins, image=image, open_box=mock.ANY, warn=mocks.context.warn
+            origins=_CALLBACK_ORIGINS,
+            image=_SIDECAR_IMAGE_ID,
+            open_box=mock.ANY,
+            warn=mocks.context.warn,
         )
         self.assertEqual(
             mocks.context.accept_windows.call_args.kwargs["before_open"],
@@ -437,7 +470,7 @@ class LifecycleTest(WorkspaceTestCase):
             return True
 
         with mock.patch.object(lifecycle, "_cleanup", side_effect=cleanup):
-            self.run_with_plan(relay_image="nginx", registry_class=registry_class, events=events)
+            self.run_with_plan(relays_callbacks=True, registry_class=registry_class, events=events)
         self.assertEqual(
             events[-4:],
             ["stop", "close relays", "cleanup", ("cleanup returns", True)],
@@ -446,7 +479,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_a_run_reports_relays_that_cannot_close(self):
         registry_class = mock.Mock()
         registry_class.return_value.close.side_effect = OSError("a failed close")
-        mocks = self.run_with_plan(relay_image="nginx", registry_class=registry_class, status=1)
+        mocks = self.run_with_plan(relays_callbacks=True, registry_class=registry_class, status=1)
         self.assertIn(
             "cannot close the relays of the callbacks: a failed close", self.stderr.getvalue()
         )
@@ -456,7 +489,7 @@ class LifecycleTest(WorkspaceTestCase):
 
     def test_the_relays_open_the_main_process_of_the_running_box(self):
         registry_class = mock.Mock()
-        self.run_with_plan(relay_image="nginx", registry_class=registry_class)
+        self.run_with_plan(relays_callbacks=True, registry_class=registry_class)
         open_box = registry_class.call_args.kwargs["open_box"]
         with (
             mock.patch("subprocess.run", return_value=completed(stdout="box-id\n")) as run,

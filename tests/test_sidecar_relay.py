@@ -89,8 +89,10 @@ class BuildSidecarOptionsTest(unittest.TestCase):
 
 
 class BuildConnectCommandTest(unittest.TestCase):
-    def test_reads_the_port_as_the_first_argument_of_the_script(self):
-        self.assertEqual(sidecar_relay.build_connect_command(port=20000)[-2:], ["sh", "20000"])
+    def test_connects_to_the_port_on_the_loopback_address_of_the_box(self):
+        self.assertEqual(
+            sidecar_relay.build_connect_command(port=20000), ["ncat", "127.0.0.1", "20000"]
+        )
 
 
 class SidecarRelayTest(unittest.TestCase):

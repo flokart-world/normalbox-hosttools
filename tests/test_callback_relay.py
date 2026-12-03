@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from normalbox import callback_relay
+from normalbox import callback_relay, sidecar_image
 from normalbox.errors import CommandError
 from tests.connections import RECEIVE_SIZE, WAIT_IN_SECONDS, free_port, open_connection, receive_all
 
@@ -292,11 +292,11 @@ class OpenBoxProcessTest(unittest.TestCase):
             self.open_with_pids(self.child.pid)
 
 
-_IMAGE = "nginx:alpine@sha256:0"
+_IMAGE = "sha256:" + "0" * 64
 # A test that replaces threading.Lock creates the real locks with this.
 _REAL_LOCK = threading.Lock
-# An image of Alpine Linux with BusyBox, as the sidecar requires.
-_SIDECAR_TEST_IMAGE = "nginx:alpine"
+# Represents the box. It has nginx and nc of BusyBox.
+_BOX_TEST_IMAGE = "nginx:alpine"
 
 
 class _FakeBox:
@@ -667,10 +667,7 @@ class BuildSidecarCommandTest(unittest.TestCase):
         options = command[4 : command.index(_IMAGE)]
         start = options.index("--network")
         self.assertEqual(options[start : start + 2], ["--network", "container:c0ffee"])
-        # The script after the image reads the port as its first argument.
-        script = command[command.index(_IMAGE) + 1 :]
-        self.assertEqual(script[:2], ["sh", "-c"])
-        self.assertEqual(script[-2:], ["sh", "20000"])
+        self.assertEqual(command[command.index(_IMAGE) + 1 :], ["ncat", "127.0.0.1", "20000"])
 
 
 def _run_docker(*args):
@@ -682,38 +679,54 @@ def _run_docker(*args):
     "set NORMALBOX_DOCKER_TESTS=1 to run the sidecar with Docker and the network",
 )
 class SidecarOnDockerTest(unittest.TestCase):
-    """Runs the real sidecar against nginx in a container that represents the box."""
+    """Runs the real sidecar against programs in a container that represents the box."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sidecar_image_id = sidecar_image.build(no_cache=False)
 
     def setUp(self):
         self.port = free_port()
+        self.eof_port = free_port()
         # nginx listens as the program in the box, on 127.0.0.1 and on the
         # port that the relay binds on the host. The pattern matches the
-        # default.conf of nginx:alpine 1.31.10.
+        # default.conf of nginx:alpine 1.31.10. On the other port, nc reads
+        # each connection to its end, and then answers and closes it.
         listen = f"s/listen  *80;/listen 127.0.0.1:{self.port};/"
+        answer_after_the_end = (
+            f"while true; do nc -l -s 127.0.0.1 -p {self.eof_port}"
+            " -e sh -c 'cat >/dev/null; echo got-eof'; done"
+        )
         self.container_id = _run_docker(
             "run",
             "-d",
             "--rm",
-            _SIDECAR_TEST_IMAGE,
+            _BOX_TEST_IMAGE,
             "sh",
             "-c",
-            f"sed -i '{listen}' /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'",
+            f"sed -i '{listen}' /etc/nginx/conf.d/default.conf"
+            f" && {{ {answer_after_the_end} & }}"
+            " && exec nginx -g 'daemon off;'",
         ).strip()
         self.addCleanup(_run_docker, "rm", "-f", self.container_id)
         self.wait_until_nginx_answers()
         # Other containers of the image can run on the daemon.
         self.other_ids = set(self.running_ids())
-        self.box = _FakeBox()
-        self.box.container_id = self.container_id
         self.warnings = []
-        self.relay = callback_relay.CallbackRelay(
-            self.box,
-            image=_SIDECAR_TEST_IMAGE,
-            port=self.port,
+        self.relay = self.start_relay(self.port)
+
+    def start_relay(self, port):
+        box = _FakeBox()
+        box.container_id = self.container_id
+        relay = callback_relay.CallbackRelay(
+            box,
+            image=self.sidecar_image_id,
+            port=port,
             warn=self.warnings.append,
-            on_closed=lambda relay: None,
+            on_closed=lambda _closed_relay: None,
         )
-        self.addCleanup(self.relay.close)
+        self.addCleanup(relay.close)
+        return relay
 
     def wait_until_nginx_answers(self):
         probe = ["exec", self.container_id, "wget", "-q", "-O", "/dev/null"]
@@ -729,7 +742,7 @@ class SidecarOnDockerTest(unittest.TestCase):
             time.sleep(0.1)
 
     def running_ids(self):
-        return _run_docker("ps", "-q", "--filter", f"ancestor={_SIDECAR_TEST_IMAGE}").split()
+        return _run_docker("ps", "-q", "--filter", f"ancestor={self.sidecar_image_id}").split()
 
     def sidecar_ids(self):
         return [
@@ -737,6 +750,12 @@ class SidecarOnDockerTest(unittest.TestCase):
             for container_id in self.running_ids()
             if container_id not in self.other_ids
         ]
+
+    def wait_until_sidecar_count(self, count):
+        deadline = time.monotonic() + WAIT_IN_SECONDS
+        while len(self.sidecar_ids()) != count and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(len(self.sidecar_ids()), count)
 
     def connect(self):
         return open_connection(self, self.port)
@@ -773,8 +792,24 @@ class SidecarOnDockerTest(unittest.TestCase):
         self.assertEqual(len(self.sidecar_ids()), 1)
         self.relay.close()
         self.assertEqual(receive_all(connection), b"")
-        deadline = time.monotonic() + WAIT_IN_SECONDS
-        while self.sidecar_ids() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        self.assertEqual(self.sidecar_ids(), [])
+        self.wait_until_sidecar_count(0)
+        self.assertEqual(self.warnings, [])
+
+    def test_passes_the_end_of_the_request_to_the_box(self):
+        self.start_relay(self.eof_port)
+        connection = open_connection(self, self.eof_port)
+        connection.sendall(b"request")
+        connection.shutdown(socket.SHUT_WR)
+        self.assertEqual(receive_all(connection), b"got-eof\n")
+        self.assertEqual(self.warnings, [])
+
+    def test_ends_the_sidecar_when_the_client_closes_first(self):
+        self.start_relay(self.eof_port)
+        connection = open_connection(self, self.eof_port)
+        connection.sendall(b"request")
+        self.wait_until_sidecar_count(1)
+        connection.close()
+        # The box closes the connection after it reads the end, and the
+        # sidecar ends with it.
+        self.wait_until_sidecar_count(0)
         self.assertEqual(self.warnings, [])

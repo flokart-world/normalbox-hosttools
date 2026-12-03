@@ -19,38 +19,22 @@ _KEPT_ERROR_SIZE = 4096
 _CLOSE_WAIT_IN_SECONDS = 10
 # The user and the group nobody of Alpine Linux, on which the image is based.
 _NOBODY = "65534:65534"
-_CONNECT_SCRIPT = (
-    # nc runs the shell of -e with the connection as the input and the output
-    # of the shell. So the shell saves the input and the output of the sidecar
-    # as fd 7 and 8 before nc starts. The fds are above 3, because nc 1.37.0
-    # closed fd 3.
-    "exec 7<&0 8>&1; "
-    # XXX: BusyBox nc 1.37.0 continued to run after the program in the box
-    # closed the connection, until the input of nc ended. A client would then
-    # wait for the end of a response that ends with the connection. The shell
-    # of -e ends when the copy from the box ends, and the sidecar ends with
-    # it.
-    'exec nc 127.0.0.1 "$1" -e sh -c '
-    # XXX: BusyBox cat 1.37.0 held the data from the connection until the
-    # connection ended, so tee copies the data.
-    '"tee <&7 8>&- & tee >&8"'
-)
 
 
 def build_sidecar_options(*, container_id: str) -> list[str]:
     """Returns the options of `docker run` that put a sidecar in the box without privileges.
 
     `container_id` is the container of the box. The image of the sidecar
-    must be an image of Alpine Linux with BusyBox.
+    must be an image that has ncat in its path.
     """
     return [
         # The output of the sidecar carries the data of the connections,
         # which can hold secrets.
         "--log-driver",
         "none",
-        # The shell is PID 1 without --init, and the kernel does not deliver
-        # to it a signal that it does not handle. A sidecar is ended with
-        # SIGTERM.
+        # The command is PID 1 without --init, and the kernel does not
+        # deliver to it a signal that it does not handle. A sidecar is ended
+        # with SIGTERM.
         "--init",
         "--network",
         f"container:{container_id}",
@@ -65,8 +49,12 @@ def build_sidecar_options(*, container_id: str) -> list[str]:
 
 
 def build_connect_command(*, port: int) -> list[str]:
-    """Returns the command in a sidecar that connects its input and output to `port` in the box."""
-    return ["sh", "-c", _CONNECT_SCRIPT, "sh", str(port)]
+    """Returns the command in a sidecar that connects its input and output to `port` in the box.
+
+    The command passes the end of its input to the box, and ends when the box
+    closes the connection.
+    """
+    return ["ncat", "127.0.0.1", str(port)]
 
 
 def _copy_to_sidecar(connection: socket.socket, sidecar_input: BinaryIO) -> None:
@@ -81,10 +69,6 @@ def _copy_to_sidecar(connection: socket.socket, sidecar_input: BinaryIO) -> None
     except OSError:
         pass
     finally:
-        # FIXME: When the client closes the connection first, the end does
-        # not reach the box, and the sidecar runs until the program in the box
-        # closes the connection. The relay ends the sidecar at the latest when
-        # it closes.
         with contextlib.suppress(OSError):
             sidecar_input.close()
 

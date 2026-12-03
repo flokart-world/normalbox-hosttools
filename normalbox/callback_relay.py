@@ -238,7 +238,7 @@ class CallbackRelay:
     ) -> None:
         """Starts relaying.
 
-        `image` must be an image of Alpine Linux with BusyBox. The relay owns
+        `image` must be an image that has ncat in its path. The relay owns
         `box` after this returns. The relay calls `on_closed` with itself
         once, when the first close() ends, in the thread that closes the
         relay.

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import browser, exit_status, workspace_lock
+from . import browser, exit_status, sidecar_image, workspace_lock
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
@@ -352,19 +352,19 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         for warning in plan.warnings:
             warn(warning)
         _build_images(ws, config, release, rebuild=spec.rebuild)
-        if plan.relay_image is not None:
-            # The image must be on the host before a callback arrives, but
-            # Compose pulls only the images of its services.
-            run_checked(["docker", "pull", "--quiet", plan.relay_image])
+        # The image must be on the host before a callback arrives.
+        sidecar_image_id = (
+            sidecar_image.build(no_cache=spec.rebuild) if ws.grant.callback_origins else None
+        )
         compose_file = write_plan(ws, plan)
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)
         launcher = browser.prepare_launcher(ws)
         before_open = _ignore_link
-        if plan.relay_image is not None:
+        if sidecar_image_id is not None:
             relays = CallbackRelayRegistry(
                 origins=ws.grant.callback_origins,
-                image=plan.relay_image,
+                image=sidecar_image_id,
                 open_box=lambda: _open_box_process(ws),
                 warn=context.warn,
             )

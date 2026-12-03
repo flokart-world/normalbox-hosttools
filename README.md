@@ -152,10 +152,15 @@ the following conditions:
 
 The relay listens on `127.0.0.1` of the host on the same port, because
 the sign-in page sends the browser to that port. For each connection, the
-relay starts a new container from the `nginx:alpine` image that the run
-selected. The new container joins the network of the workspace container,
-and connects to the port. A run with a callback site pulls the image
-before the containers start.
+relay starts a new container from the `normalbox-sidecar` image. The new
+container joins the network of the workspace container, and connects to the
+port. A run with a callback site builds the image from `sidecar/Dockerfile`
+before the containers start. The build pulls the newest `alpine:3` image,
+and installs packages of Alpine Linux. A build reuses its cache until the
+`alpine:3` image changes, so the packages are those of the last build that
+did not reuse the cache. `--rebuild` builds the image without the cache,
+and so installs the newest packages. The cooldown of `trust.yaml` does not
+apply to the image.
 
 The relay closes when no program in the container listens on the port,
 when a later link asks for the same port, or when the workspace stops. normalbox

@@ -154,25 +154,10 @@ class BuildPlanTest(unittest.TestCase):
         self.assertNotIn("proxy", plan.document["services"])
         self.assertIsNone(plan.proxy_config)
         self.assertEqual(self.nginx_image_source.call_count, 0)
-        self.assertIsNone(plan.relay_image)
 
-    def test_relay_uses_the_selected_image_without_a_proxy(self):
-        plan = self.build(ws=self.workspace(callback_origins=frozenset({"https://a.example"})))
-        self.assertNotIn("proxy", plan.document["services"])
-        self.assertEqual(plan.relay_image, "nginx:alpine@sha256:" + "d" * 64)
-        self.assertEqual(self.nginx_image_source.call_count, 1)
-
-    def test_relay_and_proxy_use_1_selected_image(self):
-        ws = self.workspace(
-            upstreams=self.upstreams, callback_origins=frozenset({"https://a.example"})
-        )
-        plan = self.build(Config(upstreams=("rxkv",)), ws=ws)
-        self.assertEqual(plan.relay_image, plan.document["services"]["proxy"]["image"])
-        self.assertEqual(self.nginx_image_source.call_count, 1)
-
-    def test_no_relay_image_without_callback_sites(self):
-        plan = self.build(Config(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams))
-        self.assertIsNone(plan.relay_image)
+    def test_callback_sites_select_no_image_of_nginx(self):
+        self.build(ws=self.workspace(callback_origins=frozenset({"https://a.example"})))
+        self.assertEqual(self.nginx_image_source.call_count, 0)
 
     def test_missing_home_and_ssh_agent_each_warn(self):
         warnings = self.build().warnings

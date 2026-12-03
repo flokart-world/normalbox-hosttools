@@ -70,8 +70,6 @@ class ProjectPlan:
     `document` holds the values as the containers must get them, without the
     escape of Compose. `proxy_config` is None when no proxy runs.
     `host_directories` must exist on the host before the project starts.
-    `relay_image` is the image of the callback relay, or None when the grant
-    has no callback site.
     """
 
     document: dict
@@ -79,12 +77,11 @@ class ProjectPlan:
     proxy_config: str | None
     host_directories: tuple[Path, ...]
     warnings: tuple[str, ...]
-    relay_image: str | None = None
 
 
 @dataclass(frozen=True)
 class PlanDraft:
-    """A plan that does not yet name the image of the proxy and of the callback relay.
+    """A plan that does not yet name the image of the proxy.
 
     Selecting the image needs the network, so it is a step of its own after
     the draft, and a mistake in the configuration is reported without the
@@ -93,32 +90,20 @@ class PlanDraft:
 
     # The plan is private, because its document cannot start the containers.
     _plan: ProjectPlan
-    _has_callback_sites: bool
 
     def finish(self, *, nginx_image_source: NginxImageSource) -> ProjectPlan:
-        """Returns the plan with the selected image of the proxy and of the callback relay.
+        """Returns the plan with the selected image of the proxy.
 
         Uses `nginx_image_source`, which records the current image of nginx,
-        only when the run starts a proxy or the grant has a callback site.
+        only when the run starts a proxy.
 
         Raises CommandError when the image cannot be selected.
         """
         document = copy.deepcopy(self._plan.document)
         services = document["services"]
-        has_proxy = _PROXY_SERVICE in services
-        if not has_proxy and not self._has_callback_sites:
-            return replace(self._plan, document=document)
-        # The sidecars of the relay need BusyBox. The image of the proxy is
-        # based on Alpine Linux, so it has BusyBox. The relay and the proxy
-        # share the image, so a run selects and pulls only 1 image.
-        image = nginx_image_source.record_and_select()
-        if has_proxy:
-            services[_PROXY_SERVICE]["image"] = image
-        return replace(
-            self._plan,
-            document=document,
-            relay_image=image if self._has_callback_sites else None,
-        )
+        if _PROXY_SERVICE in services:
+            services[_PROXY_SERVICE]["image"] = nginx_image_source.record_and_select()
+        return replace(self._plan, document=document)
 
 
 def compose_file_path(ws: Workspace) -> Path:
@@ -377,8 +362,7 @@ def build_plan_draft(ws: Workspace, config: Config, *, trust: Trust, port: int) 
             proxy_config=proxy_config,
             host_directories=tuple(host_directories),
             warnings=tuple(warnings),
-        ),
-        _has_callback_sites=bool(ws.grant.callback_origins),
+        )
     )
 
 
