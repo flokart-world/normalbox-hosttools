@@ -207,6 +207,9 @@ _POLL_INTERVAL_IN_SECONDS = 2
 
 def _build_sidecar_command(*, container_id: str, image: str, port: int) -> list[str]:
     """Returns the command that connects its input and output to `port` in the container."""
+    # Defaults --sig-proxy to true, because the client must forward the
+    # incoming signals to the sidecar, in order to make
+    # `SidecarRelay.release()` finish waiting before its timeout.
     return [
         "docker",
         "run",
@@ -243,21 +246,30 @@ class CallbackRelay:
         once, when the first close() ends, in the thread that closes the
         relay.
 
-        Raises OSError when the port cannot be bound on the host.
+        Raises OSError when the port cannot be bound on the host, or when the
+        thread that watches the box cannot start.
         """
         self._box = box
         self._port = port
+        self._on_closed = on_closed
+        self._close_lock = threading.Lock()
+        self._closed = False
         self._sidecar_relay = sidecar_relay.SidecarRelay(
-            port=port,
+            sidecar_relay.ListeningPort(port),
             sidecar_command=_build_sidecar_command(
                 container_id=box.container_id, image=image, port=port
             ),
             name=f"the relay of port {port}",
             warn=warn,
-            on_closed=lambda: on_closed(self),
         )
         # The thread is a daemon, so that normalbox can exit while it waits.
-        threading.Thread(target=self._close_when_unused, daemon=True).start()
+        try:
+            threading.Thread(target=self._close_when_unused, daemon=True).start()
+        except RuntimeError as start_error:
+            self._sidecar_relay.release().close()
+            raise OSError(
+                f"cannot start the thread of the relay of port {port}: {start_error}"
+            ) from start_error
 
     def close(self) -> None:
         """Stops accepting connections, and ends the sidecars.
@@ -266,17 +278,24 @@ class CallbackRelay:
         time, so that normalbox can exit. A later call waits for the same end.
         A sidecar that this ends gives no warning.
         """
-        self._sidecar_relay.close()
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+            try:
+                self._sidecar_relay.release().close()
+            finally:
+                self._on_closed(self)
 
     def _close_when_unused(self) -> None:
         try:
-            while not self._sidecar_relay.wait_until_closing(_POLL_INTERVAL_IN_SECONDS):
+            while not self._sidecar_relay.wait_until_stopped(_POLL_INTERVAL_IN_SECONDS):
                 try:
                     listening = self._box.has_listener(port=self._port)
                 except CommandError as read_error:
                     # The tables cannot be read after close() when the box
                     # stops at the same time.
-                    if not self._sidecar_relay.is_closing():
+                    if not self._sidecar_relay.is_stopped():
                         self._sidecar_relay.warn_stopped(read_error)
                     listening = False
                 if not listening:

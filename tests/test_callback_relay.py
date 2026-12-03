@@ -13,7 +13,14 @@ from urllib.parse import urlencode
 
 from normalbox import callback_relay, sidecar_image
 from normalbox.errors import CommandError
-from tests.connections import RECEIVE_SIZE, WAIT_IN_SECONDS, free_port, open_connection, receive_all
+from tests.connections import (
+    RECEIVE_SIZE,
+    WAIT_IN_SECONDS,
+    free_port,
+    free_ports,
+    open_connection,
+    receive_all,
+)
 
 _HEADER = (
     "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt"
@@ -387,6 +394,48 @@ class CallbackRelayTest(unittest.TestCase):
         relay.close()
         self.assertEqual(self.closed_relays, [relay])
 
+    def test_a_later_close_waits_until_the_first_close_ends(self):
+        in_on_closed = threading.Event()
+        first_close_may_end = threading.Event()
+
+        def wait_in_on_closed(closed_relay):
+            self.closed_relays.append(closed_relay)
+            in_on_closed.set()
+            first_close_may_end.wait(WAIT_IN_SECONDS)
+
+        self.on_closed = wait_in_on_closed
+        relay = self.start_relay(["cat"])
+        close_lock = relay._close_lock
+        at_the_lock = threading.Event()
+        later_close = threading.Thread(target=relay.close)
+
+        class _SignalingLock:
+            """Signals when the later close arrives at the lock of the close."""
+
+            def __enter__(self):
+                # The thread that watches the box can also close the relay.
+                if threading.current_thread() is later_close:
+                    at_the_lock.set()
+                return close_lock.__enter__()
+
+            def __exit__(self, *exc_info):
+                return close_lock.__exit__(*exc_info)
+
+        first_close = threading.Thread(target=relay.close)
+        first_close.start()
+        self.assertTrue(in_on_closed.wait(WAIT_IN_SECONDS))
+        relay._close_lock = _SignalingLock()
+        later_close.start()
+        self.assertTrue(at_the_lock.wait(WAIT_IN_SECONDS))
+        # The first close holds the lock, so the later close cannot pass it.
+        self.assertTrue(close_lock.locked())
+        self.assertTrue(later_close.is_alive())
+        first_close_may_end.set()
+        later_close.join(WAIT_IN_SECONDS)
+        self.assertFalse(later_close.is_alive())
+        first_close.join(WAIT_IN_SECONDS)
+        self.assertEqual(self.closed_relays, [relay])
+
     def test_calls_on_closed_when_the_relay_closes_itself(self):
         relay = self.start_relay(["cat"])
         self.box.listening.clear()
@@ -419,14 +468,16 @@ class CallbackRelayTest(unittest.TestCase):
         self.assertEqual(self.warnings, [])
 
     def test_closes_the_box_when_the_accept_fails(self):
-        too_many_files = OSError(errno.EMFILE, "Too many open files")
-        with mock.patch.object(socket.socket, "accept", side_effect=too_many_files):
+        not_permitted = OSError(errno.EPERM, "Operation not permitted")
+        with mock.patch.object(socket.socket, "accept", side_effect=not_permitted):
             relay = self.start_relay(["cat"])
+            # The relay accepts when a client waits.
+            self.connect()
             self.assertTrue(self.box.closed.wait(WAIT_IN_SECONDS))
         self.assertEqual(self.closed_relays, [relay])
         self.assertEqual(
             self.warnings,
-            [f"the relay of port {self.port} stopped: [Errno 24] Too many open files"],
+            [f"the relay of port {self.port} stopped: [Errno 1] Operation not permitted"],
         )
 
     def test_refuses_a_port_in_use_on_the_host(self):
@@ -437,6 +488,23 @@ class CallbackRelayTest(unittest.TestCase):
             self.start_relay(["cat"])
         self.assertEqual(raised.exception.errno, errno.EADDRINUSE)
         self.assertFalse(self.box.closed.is_set())
+
+    def test_frees_the_port_when_the_relay_cannot_start(self):
+        # The relay of the port stops at its start and keeps the port, so the
+        # relay of the callback has to free it.
+        with (
+            mock.patch.object(
+                threading.Thread, "start", side_effect=RuntimeError("can't start new thread")
+            ),
+            self.assertRaisesRegex(OSError, "cannot start the thread"),
+        ):
+            self.start_relay(["cat"])
+        with socket.create_server(("127.0.0.1", self.port)):
+            pass
+        self.assertEqual(
+            self.warnings,
+            [f"the relay of port {self.port} stopped: cannot start: can't start new thread"],
+        )
 
 
 class _FakeRelay:
@@ -686,8 +754,7 @@ class SidecarOnDockerTest(unittest.TestCase):
         cls.sidecar_image_id = sidecar_image.build(no_cache=False)
 
     def setUp(self):
-        self.port = free_port()
-        self.eof_port = free_port()
+        self.port, self.eof_port = free_ports(2)
         # nginx listens as the program in the box, on 127.0.0.1 and on the
         # port that the relay binds on the host. The pattern matches the
         # default.conf of nginx:alpine 1.31.10. On the other port, nc reads
