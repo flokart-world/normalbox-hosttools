@@ -124,11 +124,8 @@ class _EditorChromeRegistry:
         return all(results)
 
 
-# FIXME: Rename the class after its role, which is to answer the control
-# requests and to open the windows, because "Supervisor" also names the
-# whole process, of which this class is 1 part.
-class Supervisor:
-    """Answers the commands of normalbox for a workspace, and opens the windows of its editor."""
+class SupervisorContext:
+    """Holds the state of the run of a supervisor, and answers the requests on its socket."""
 
     def __init__(
         self,
@@ -141,9 +138,12 @@ class Supervisor:
         """Starts to answer on the socket of `ws` in the state STARTING.
 
         `request_stop` must start the stop of the workspace, and that stop must
-        call Supervisor.stop. Otherwise each stop request waits for its reply
-        without an end. The supervisor calls `request_stop` from a thread of
-        its server, and calls it 1 time at most.
+        call SupervisorContext.stop. Otherwise each stop request waits for its
+        reply without an end. The context calls `request_stop` from a thread of
+        its server, and calls it 1 time at most. The caller calls stop, and not
+        this class, because the caller must prepare the process for the stop
+        first. For example, it ignores the stop signals, so that the cleanup
+        runs to the end.
 
         Raises CommandError when the socket cannot be created.
         """
@@ -250,22 +250,13 @@ class Supervisor:
         except Exception as request_error:
             self.warn(f"cannot answer a request: {request_error!r}")
 
-    def set_up_profile_and_accept_windows(
-        self,
-        *,
-        launcher: browser.ChromeLauncher,
-        token: str,
-        before_open: Callable[[str], None],
+    def accept_windows(
+        self, *, launcher: browser.ChromeLauncher, before_open: Callable[[str], None]
     ) -> None:
-        """Gives `token` to the profile of `launcher`, and moves to the state RUNNING.
+        """Moves to the state RUNNING, in which an open request starts Chrome with `launcher`.
 
-        In the state RUNNING, an open request starts Chrome with `launcher`.
-        `token` must be the token that the editor accepts.
-
-        Raises CommandError when browser.set_up_profile fails, and the state
-        stays STARTING then.
+        The profile of `launcher` must hold the token that the editor accepts.
         """
-        browser.set_up_profile(launcher, port=self._port, token=token)
         self._editor_chromes.accept_windows(launcher, port=self._port, before_open=before_open)
         with self._state_lock:
             self._started_at = datetime.now(UTC)

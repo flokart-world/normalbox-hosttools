@@ -1,5 +1,4 @@
 import socket
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,10 +6,7 @@ from unittest import mock
 
 from normalbox.dind import stop_dind_containers
 from normalbox.errors import CommandError
-
-
-def _completed(stdout=""):
-    return subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr="")
+from tests.process_results import completed
 
 
 class DindTest(unittest.TestCase):
@@ -27,7 +23,9 @@ class DindTest(unittest.TestCase):
 
     def test_docker_reaches_the_opened_socket_through_its_descriptor(self):
         self.bind_socket(self.dind_dir / "docker.sock")
-        with mock.patch("subprocess.run", side_effect=[_completed("a\nb\n"), _completed()]) as run:
+        with mock.patch(
+            "subprocess.run", side_effect=[completed(stdout="a\nb\n"), completed()]
+        ) as run:
             stop_dind_containers("my-ws", self.base / "dind", timeout_in_seconds=5)
         for call in run.call_args_list:
             (socket_fd,) = call.kwargs["pass_fds"]

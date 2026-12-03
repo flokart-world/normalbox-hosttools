@@ -1,0 +1,700 @@
+import os
+import socket
+import subprocess
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import NamedTuple
+from unittest import mock
+
+from normalbox import browser, lifecycle, workspace_lock
+from normalbox.compose import compose_file_path
+from normalbox.config import Config, Feature
+from normalbox.errors import CommandError
+from normalbox.trust import Trust, WorkspaceGrant
+from normalbox.workspace import Workspace
+from tests.process_results import completed
+from tests.workspace_case import WorkspaceTestCase
+
+
+def _layer_build_command(command):
+    layer = mock.MagicMock()
+    layer.return_value.__enter__.return_value = command
+    return layer
+
+
+def _context_class(events=None, *, stop_result=None):
+    """Returns a mock of SupervisorContext whose stop runs the cleanup that stop receives.
+
+    The stop adds "stop" and then ("cleanup returns", <result>) to `events`.
+    It returns `stop_result`, or the result of the cleanup when
+    `stop_result` is None.
+    """
+    events = [] if events is None else events
+    context_class = mock.Mock()
+
+    def stop(clean_up):
+        events.append("stop")
+        cleanup_result = clean_up()
+        events.append(("cleanup returns", cleanup_result))
+        return cleanup_result if stop_result is None else stop_result
+
+    context_class.return_value.stop.side_effect = stop
+    return context_class
+
+
+class _RunMocks(NamedTuple):
+    responds: mock.Mock
+    context: mock.Mock
+    launcher: mock.Mock
+    set_up_profile: mock.Mock
+    run: mock.Mock
+
+
+class LifecycleTest(WorkspaceTestCase):
+    def write_run_files(self):
+        self.ws.issue_token()
+        browser.launch_page_path(self.ws).write_text("page")
+        compose_file_path(self.ws).write_text("{}")
+        (self.ws.runtime_dir / ".context-old").mkdir()
+
+    def make_trust_with_dind_socket(self):
+        dind_dir = self.base / "dind" / "my-ws"
+        dind_dir.mkdir(parents=True)
+        server = self.enterContext(socket.socket(socket.AF_UNIX))
+        server.bind(str(dind_dir / "docker.sock"))
+        return Trust(dind_root=self.base / "dind")
+
+    def start_spec(self, *, port=47100):
+        return lifecycle.StartSpec(
+            ws=self.ws, trust=Trust(), config=Config(), port=port, rebuild=False
+        )
+
+    def start(self, *, if_lock_taken_by_other=None):
+        """Runs lifecycle.start, and returns the exit status."""
+        return lifecycle.start(
+            self.start_spec(), if_lock_taken_by_other=if_lock_taken_by_other or mock.Mock()
+        )
+
+    def test_start_does_not_start_while_another_process_holds_the_lock(self):
+        self.hold_lock()
+        with mock.patch.object(lifecycle, "start_daemon") as start_daemon:
+            self.assertEqual(self.start(if_lock_taken_by_other=lambda: 7), 7)
+        start_daemon.assert_not_called()
+
+    def test_start_holds_the_lock_while_it_starts_the_daemon(self):
+        def start_daemon(serve, *, log_path, failure_status):
+            self.assertFalse(workspace_lock.lock_is_free(self.ws))
+            return 0
+
+        with mock.patch.object(lifecycle, "start_daemon", side_effect=start_daemon):
+            self.assertEqual(self.start(), 0)
+
+    def test_cleanup_of_a_leftover_does_not_run_while_another_process_holds_the_lock(self):
+        self.hold_lock()
+        with mock.patch.object(lifecycle, "find_leftover") as find_leftover:
+            self.assertEqual(
+                lifecycle.clean_up_leftover(self.ws, Trust(), if_lock_taken_by_other=lambda: 7), 7
+            )
+        find_leftover.assert_not_called()
+
+    def run_supervisor(self):
+        return lifecycle._run_supervisor(self.start_spec(), completion=mock.Mock())
+
+    def test_start_returns_the_status_of_a_failed_daemon(self):
+        with mock.patch.object(lifecycle, "start_daemon", return_value=130):
+            self.assertEqual(self.start(), 130)
+
+    def test_the_supervisor_reports_a_failed_start_with_status_1(self):
+        def start_daemon(serve, *, log_path, failure_status):
+            return serve(mock.Mock())
+
+        with (
+            mock.patch.object(lifecycle, "start_daemon", side_effect=start_daemon),
+            mock.patch.object(lifecycle, "_run_supervisor", side_effect=CommandError("bad plan")),
+        ):
+            self.assertEqual(self.start(), 1)
+        self.assertIn("normalbox: bad plan", self.stderr.getvalue())
+
+    def test_cleanup_removes_the_files_when_docker_fails(self):
+        self.write_run_files()
+        with mock.patch("subprocess.run", return_value=completed(returncode=1)):
+            lifecycle._cleanup(self.ws, Config(), Trust())
+        self.assertFalse(self.ws.token_path.exists())
+        self.assertFalse(browser.launch_page_path(self.ws).exists())
+        self.assertFalse(compose_file_path(self.ws).exists())
+        self.assertFalse((self.ws.runtime_dir / ".context-old").exists())
+        self.assertIn("cannot remove the containers", self.stderr.getvalue())
+
+    def test_cleanup_continues_when_a_removal_fails(self):
+        self.write_run_files()
+        with (
+            mock.patch.object(
+                lifecycle, "remove_plan_files", side_effect=PermissionError("denied")
+            ),
+            mock.patch("subprocess.run", return_value=completed()) as run,
+        ):
+            lifecycle._cleanup(self.ws, Config(), Trust())
+        self.assertFalse(self.ws.token_path.exists())
+        self.assertIn("cannot remove the files of the run: denied", self.stderr.getvalue())
+        self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
+
+    def test_cleanup_continues_when_docker_cannot_start(self):
+        self.write_run_files()
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError("docker")):
+            lifecycle._cleanup(self.ws, Config(), Trust())
+        self.assertFalse(self.ws.token_path.exists())
+        self.assertIn("cannot run docker", self.stderr.getvalue())
+
+    def test_the_stop_signals_raise_a_stop_request(self):
+        lifecycle._install_signal_handlers()
+        handlers = {call.args[0]: call.args[1] for call in lifecycle.signal.signal.call_args_list}
+        self.assertEqual(set(handlers), {lifecycle.signal.SIGHUP, lifecycle.signal.SIGTERM})
+        for signum, handler in handlers.items():
+            lifecycle.signal.signal.reset_mock()
+            with self.subTest(signum.name), self.assertRaises(lifecycle._StopRequested):
+                handler(signum, None)
+            self.assertEqual(
+                self.ignored_signals(),
+                {lifecycle.signal.SIGINT, lifecycle.signal.SIGHUP, lifecycle.signal.SIGTERM},
+            )
+
+    def test_a_stop_request_of_the_supervisor_signals_the_main_thread(self):
+        context_class = _context_class()
+        with (
+            mock.patch.object(lifecycle, "SupervisorContext", context_class),
+            mock.patch.object(lifecycle, "build_plan_draft", side_effect=lifecycle._StopRequested),
+            mock.patch.object(lifecycle, "_cleanup", return_value=True),
+        ):
+            self.run_supervisor()
+        request_stop = context_class.call_args.kwargs["request_stop"]
+        with mock.patch.object(lifecycle.os, "kill") as kill:
+            request_stop()
+        kill.assert_called_once_with(os.getpid(), lifecycle.signal.SIGTERM)
+
+    def test_a_stop_request_during_the_start_cleans_up(self):
+        with (
+            mock.patch.object(lifecycle, "SupervisorContext", _context_class()),
+            mock.patch.object(lifecycle, "build_plan_draft", side_effect=lifecycle._StopRequested),
+            mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
+        ):
+            self.assertEqual(self.run_supervisor(), 130)
+        cleanup.assert_called_once()
+        self.assertIn("normalbox: stopping", self.stderr.getvalue())
+        self.assertEqual(
+            self.ignored_signals(),
+            {lifecycle.signal.SIGINT, lifecycle.signal.SIGHUP, lifecycle.signal.SIGTERM},
+        )
+
+    def test_a_start_reports_a_stop_with_problems(self):
+        with (
+            mock.patch.object(lifecycle, "SupervisorContext", _context_class(stop_result=False)),
+            mock.patch.object(lifecycle, "build_plan_draft", side_effect=lifecycle._StopRequested),
+            mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
+        ):
+            self.assertEqual(self.run_supervisor(), 1)
+        cleanup.assert_called_once()
+
+    def watch_box(self, check_results):
+        """Runs _watch_box with `check_results` for the checks, and returns the warnings.
+
+        A result that is an exception is raised. After the results, the
+        watch ends as a stop request ends it.
+        """
+        warnings = []
+        with (
+            mock.patch.object(
+                lifecycle, "_box_running", side_effect=[*check_results, lifecycle._StopRequested()]
+            ),
+            mock.patch.object(lifecycle.time, "sleep"),
+            self.assertRaises(lifecycle._StopRequested),
+        ):
+            lifecycle._watch_box(self.ws, report_warning=warnings.append)
+        return warnings
+
+    def test_watch_box_warns_1_time_when_the_box_stops(self):
+        self.assertEqual(
+            self.watch_box([True, False, False, True, False]), ["the box of my-ws has stopped"]
+        )
+
+    def test_watch_box_warns_1_time_for_each_kind_of_failed_check(self):
+        failure = CommandError("daemon is down")
+        self.assertEqual(
+            self.watch_box([failure, failure, False]),
+            ["cannot check the box of my-ws: daemon is down", "the box of my-ws has stopped"],
+        )
+
+    def test_a_start_reports_a_failed_cleanup(self):
+        with (
+            mock.patch.object(lifecycle, "SupervisorContext", _context_class()),
+            mock.patch.object(lifecycle, "build_plan_draft", side_effect=lifecycle._StopRequested),
+            mock.patch.object(lifecycle, "_cleanup", return_value=False),
+        ):
+            self.assertEqual(self.run_supervisor(), 1)
+
+    def test_cleanup_reports_a_missing_dind_socket(self):
+        (self.base / "dind" / "my-ws").mkdir(parents=True)
+        config = Config(features=frozenset({Feature.DIND}))
+        with mock.patch("subprocess.run", return_value=completed()):
+            self.assertFalse(
+                lifecycle._cleanup(self.ws, config, Trust(dind_root=self.base / "dind"))
+            )
+        self.assertIn("cannot open", self.stderr.getvalue())
+        self.assertIn("Check that dind@my-ws has stopped its containers", self.stderr.getvalue())
+
+    def test_cleanup_refuses_a_linked_dind_socket(self):
+        dind_dir = self.base / "dind" / "my-ws"
+        dind_dir.mkdir(parents=True)
+        other = self.base / "other.sock"
+        server = self.enterContext(socket.socket(socket.AF_UNIX))
+        server.bind(str(other))
+        (dind_dir / "docker.sock").symlink_to(other)
+        config = Config(features=frozenset({Feature.DIND}))
+        with mock.patch("subprocess.run", return_value=completed()) as run:
+            self.assertFalse(
+                lifecycle._cleanup(self.ws, config, Trust(dind_root=self.base / "dind"))
+            )
+        self.assertIn("docker.sock is not a socket", self.stderr.getvalue())
+        self.assertFalse(any(call.args[0][1] == "-H" for call in run.call_args_list))
+
+    def test_cleanup_reports_a_missing_dind_root(self):
+        config = Config(features=frozenset({Feature.DIND}))
+        with mock.patch("subprocess.run", return_value=completed()):
+            self.assertFalse(lifecycle._cleanup(self.ws, config, Trust()))
+        self.assertIn("trust.yaml has no dind_root", self.stderr.getvalue())
+
+    def test_cleanup_continues_when_the_terminal_is_gone(self):
+        self.write_run_files()
+        broken = mock.Mock()
+        broken.write.side_effect = OSError(5, "Input/output error")
+        with (
+            redirect_stdout(broken),
+            redirect_stderr(broken),
+            mock.patch("subprocess.run", return_value=completed(returncode=1)) as run,
+        ):
+            self.assertFalse(lifecycle._cleanup(self.ws, Config(), Trust()))
+        self.assertFalse(self.ws.token_path.exists())
+        self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
+
+    def test_cleanup_ends_a_command_that_hangs(self):
+        hung = subprocess.TimeoutExpired(cmd="docker", timeout=300)
+        with mock.patch("subprocess.run", side_effect=hung) as run:
+            self.assertFalse(lifecycle._cleanup(self.ws, Config(), Trust()))
+        self.assertEqual(run.call_args.kwargs["timeout"], 300)
+        self.assertIn("did not finish in 300 seconds", self.stderr.getvalue())
+
+    def test_cleanup_removes_a_copy_with_a_read_only_directory(self):
+        copy_dir = self.ws.runtime_dir / ".context-old"
+        (copy_dir / "sub").mkdir(parents=True)
+        (copy_dir / "sub" / "file").write_text("x")
+        os.chmod(copy_dir / "sub", 0o555)
+        with mock.patch("subprocess.run", return_value=completed()):
+            self.assertTrue(lifecycle._cleanup(self.ws, Config(), Trust()))
+        self.assertFalse(copy_dir.exists())
+
+    def run_with_plan(
+        self,
+        *,
+        relay_image=None,
+        registry_class=None,
+        status=0,
+        events=None,
+        profile_error=None,
+    ) -> _RunMocks:
+        """Runs the supervisor with mocks in place of the commands, the plan and the browser.
+
+        A stop request arrives when the workspace is ready. `registry_class`
+        replaces CallbackRelayRegistry when it is given. `events` receives
+        the steps of the supervisor in order. The setup of the profile raises
+        `profile_error` when it is given. Asserts that the run returns
+        `status`.
+        """
+        events = [] if events is None else events
+        context_class = _context_class(events)
+        context = context_class.return_value
+        context.accept_windows.side_effect = lambda **kwargs: events.append("running")
+        completion = mock.Mock()
+        completion.move_output_and_report_ready.side_effect = lambda: events.append("ready")
+
+        def set_up_profile(launcher, *, port, token):
+            events.append("profile")
+            if profile_error is not None:
+                raise profile_error
+
+        def watch_box_until_stop(ws, *, report_warning):
+            self.assertEqual(report_warning, context.warn)
+            events.append("wait")
+            raise lifecycle._StopRequested()
+
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        draft = mock.Mock()
+        draft.finish.return_value.warnings = ()
+        draft.finish.return_value.relay_image = relay_image
+        layer = _layer_build_command(["docker", "build", "layer"])
+        with (
+            mock.patch.object(lifecycle, "build_plan_draft", return_value=draft),
+            mock.patch.object(lifecycle, "EditorReleaseSource"),
+            mock.patch.object(lifecycle, "layer_build_command", layer),
+            mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
+            mock.patch.object(lifecycle, "editor_responds", return_value=True) as responds,
+            mock.patch.object(lifecycle.browser, "prepare_launcher") as prepare_launcher,
+            mock.patch.object(
+                lifecycle.browser, "set_up_profile", side_effect=set_up_profile
+            ) as set_up_profile_mock,
+            mock.patch.object(lifecycle, "SupervisorContext", context_class),
+            mock.patch.object(lifecycle, "_watch_box", side_effect=watch_box_until_stop),
+            mock.patch.object(lifecycle, "CallbackRelayRegistry", registry_class or mock.Mock()),
+            mock.patch("subprocess.run", return_value=completed()) as run,
+        ):
+            self.assertEqual(
+                lifecycle._run_supervisor(
+                    self.start_spec(port=self.ws.reserve_port()), completion=completion
+                ),
+                status,
+            )
+        return _RunMocks(
+            responds=responds,
+            context=context,
+            launcher=prepare_launcher.return_value,
+            set_up_profile=set_up_profile_mock,
+            run=run,
+        )
+
+    def test_a_start_serves_the_editor_and_cleans_up_after_a_stop_request(self):
+        events = []
+        mocks = self.run_with_plan(events=events)
+        run = mocks.run
+        # The cleanup removes the token file, so the token comes from the
+        # check that the editor responds.
+        token = mocks.responds.call_args.args[1]
+        port = self.ws.reserve_port()
+        mocks.set_up_profile.assert_called_once_with(mocks.launcher, port=port, token=token)
+        mocks.context.accept_windows.assert_called_once_with(
+            launcher=mocks.launcher, before_open=lifecycle._ignore_link
+        )
+        self.assertEqual(
+            events,
+            [
+                "profile",
+                "running",
+                "ready",
+                "wait",
+                "stop",
+                ("cleanup returns", True),
+            ],
+        )
+        compose_calls = [call for call in run.call_args_list if call.args[0][1] == "compose"]
+        self.assertEqual(
+            [call.args[0][4:] for call in compose_calls],
+            [
+                ["-f", "/run/compose.json", "up", "-d", "--remove-orphans"],
+                ["down", "--remove-orphans"],
+            ],
+        )
+        for call in compose_calls:
+            self.assertEqual(call.kwargs["cwd"], "/")
+        self.assertFalse(self.ws.token_path.exists())
+        self.assertNotIn("pull", [call.args[0][1] for call in run.call_args_list])
+
+    def test_a_start_does_not_accept_windows_when_the_profile_cannot_get_the_token(self):
+        events = []
+        with self.assertRaisesRegex(CommandError, "headless chrome failed"):
+            self.run_with_plan(events=events, profile_error=CommandError("headless chrome failed"))
+        self.assertEqual(events, ["profile", "stop", ("cleanup returns", True)])
+
+    def test_a_run_pulls_the_relay_image_before_the_box_starts(self):
+        image = "nginx:alpine@sha256:" + "d" * 64
+        commands = [
+            call.args[0] for call in self.run_with_plan(relay_image=image).run.call_args_list
+        ]
+        pull_position = commands.index(["docker", "pull", "--quiet", image])
+        up_position = commands.index(next(command for command in commands if "up" in command))
+        self.assertLess(pull_position, up_position)
+
+    def test_a_run_relays_the_callbacks_of_the_links(self):
+        image = "nginx:alpine@sha256:" + "d" * 64
+        origins = frozenset({"https://claude.ai"})
+        self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.root, callback_origins=origins))
+        registry_class = mock.Mock()
+        mocks = self.run_with_plan(relay_image=image, registry_class=registry_class)
+        registry = registry_class.return_value
+        registry_class.assert_called_once_with(
+            origins=origins, image=image, open_box=mock.ANY, warn=mocks.context.warn
+        )
+        self.assertEqual(
+            mocks.context.accept_windows.call_args.kwargs["before_open"],
+            registry.start_relay_for,
+        )
+        registry.close.assert_called_once_with()
+
+    def test_a_start_closes_the_relays_before_the_cleanup(self):
+        events = []
+        registry_class = mock.Mock()
+        registry_class.return_value.close.side_effect = lambda: events.append("close relays")
+
+        def cleanup(*args):
+            events.append("cleanup")
+            return True
+
+        with mock.patch.object(lifecycle, "_cleanup", side_effect=cleanup):
+            self.run_with_plan(relay_image="nginx", registry_class=registry_class, events=events)
+        self.assertEqual(
+            events[-4:],
+            ["stop", "close relays", "cleanup", ("cleanup returns", True)],
+        )
+
+    def test_a_run_reports_relays_that_cannot_close(self):
+        registry_class = mock.Mock()
+        registry_class.return_value.close.side_effect = OSError("a failed close")
+        mocks = self.run_with_plan(relay_image="nginx", registry_class=registry_class, status=1)
+        self.assertIn(
+            "cannot close the relays of the callbacks: a failed close", self.stderr.getvalue()
+        )
+        self.assertIn(
+            ["down", "--remove-orphans"], [call.args[0][4:] for call in mocks.run.call_args_list]
+        )
+
+    def test_the_relays_open_the_main_process_of_the_running_box(self):
+        registry_class = mock.Mock()
+        self.run_with_plan(relay_image="nginx", registry_class=registry_class)
+        open_box = registry_class.call_args.kwargs["open_box"]
+        with (
+            mock.patch("subprocess.run", return_value=completed(stdout="box-id\n")) as run,
+            mock.patch.object(lifecycle.BoxProcess, "open") as open_process,
+        ):
+            self.assertIs(open_box(), open_process.return_value)
+        self.assertEqual(run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "box"])
+        open_process.assert_called_once_with("box-id", timeout_in_seconds=mock.ANY)
+
+    def test_the_relays_do_not_open_a_box_that_does_not_run(self):
+        with (
+            mock.patch("subprocess.run", return_value=completed(stdout="\n")),
+            mock.patch.object(lifecycle.BoxProcess, "open") as open_process,
+            self.assertRaisesRegex(CommandError, "the box does not run"),
+        ):
+            lifecycle._open_box_process(self.ws)
+        open_process.assert_not_called()
+
+    def test_cleanup_stops_the_services_on_dind(self):
+        trust = self.make_trust_with_dind_socket()
+        results = [
+            completed(stdout="box-id\n"),
+            completed(),
+            completed(stdout="a\nb\n"),
+            completed(),
+            completed(),
+        ]
+        config = Config(features=frozenset({Feature.DIND}))
+        with mock.patch("subprocess.run", side_effect=results) as run:
+            lifecycle._cleanup(self.ws, config, trust)
+        commands = [call.args[0] for call in run.call_args_list]
+        compose_cwds = {
+            call.kwargs.get("cwd") for call in run.call_args_list if call.args[0][1] == "compose"
+        }
+        self.assertEqual(compose_cwds, {"/"})
+        self.assertEqual(commands[1][4:6], ["exec", "-T"])
+        self.assertIn("/workspaces/my-ws/.normalbox/stop.sh", commands[1])
+        self.assertEqual(commands[2][-2:], ["ps", "-q"])
+        self.assertEqual(commands[2][2], commands[3][2])
+        self.assertRegex(commands[3][2], r"^unix:///proc/self/fd/[0-9]+$")
+        self.assertEqual(commands[3][-4:], ["stop", "--", "a", "b"])
+        self.assertEqual(commands[4][-2:], ["down", "--remove-orphans"])
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_cleanup_skips_stop_script_when_the_box_is_not_running(self):
+        trust = self.make_trust_with_dind_socket()
+        results = [completed(stdout=""), completed(stdout=""), completed()]
+        config = Config(features=frozenset({Feature.DIND}))
+        with mock.patch("subprocess.run", side_effect=results) as run:
+            self.assertTrue(lifecycle._cleanup(self.ws, config, trust))
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[1][-2:], ["ps", "-q"])
+        self.assertEqual(commands[2][-2:], ["down", "--remove-orphans"])
+
+    def test_cleanup_warns_when_stop_script_fails(self):
+        trust = self.make_trust_with_dind_socket()
+        results = [
+            completed(stdout="box-id\n"),
+            completed(returncode=3),
+            completed(),
+            completed(),
+        ]
+        config = Config(features=frozenset({Feature.DIND}))
+        with mock.patch("subprocess.run", side_effect=results):
+            lifecycle._cleanup(self.ws, config, trust)
+        self.assertRegex(
+            self.stderr.getvalue(), r"cannot run stop\.sh: .*stop\.sh .* failed with status 3"
+        )
+
+    def test_cleanup_warns_when_stop_script_does_not_finish(self):
+        trust = self.make_trust_with_dind_socket()
+        results = [
+            completed(stdout="box-id\n"),
+            subprocess.TimeoutExpired(cmd="docker", timeout=120),
+            completed(),
+            completed(),
+        ]
+        config = Config(features=frozenset({Feature.DIND}))
+        with mock.patch("subprocess.run", side_effect=results):
+            lifecycle._cleanup(self.ws, config, trust)
+        self.assertRegex(self.stderr.getvalue(), r"stop\.sh .* did not finish in 120 seconds")
+
+    def test_cleanup_warns_when_dind_cannot_list_its_containers(self):
+        trust = self.make_trust_with_dind_socket()
+        results = [
+            completed(),
+            completed(returncode=1, stderr="cannot connect"),
+            completed(),
+        ]
+        config = Config(features=frozenset({Feature.DIND}))
+        with mock.patch("subprocess.run", side_effect=results):
+            lifecycle._cleanup(self.ws, config, trust)
+        self.assertIn("cannot stop the containers on dind: docker -H", self.stderr.getvalue())
+        self.assertIn("cannot connect", self.stderr.getvalue())
+
+    def test_a_failed_start_cleans_up_through_the_context(self):
+        events = []
+        with (
+            mock.patch.object(lifecycle, "SupervisorContext", _context_class(events)),
+            mock.patch.object(lifecycle, "build_plan_draft", side_effect=CommandError("bad plan")),
+            mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
+            self.assertRaisesRegex(CommandError, "bad plan"),
+        ):
+            self.run_supervisor()
+        cleanup.assert_called_once()
+        self.assertEqual(events[-1], ("cleanup returns", True))
+
+    def test_a_start_without_a_socket_cleans_up(self):
+        with (
+            mock.patch.object(
+                lifecycle, "SupervisorContext", side_effect=CommandError("cannot listen")
+            ),
+            mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
+            self.assertRaisesRegex(CommandError, "cannot listen"),
+        ):
+            self.run_supervisor()
+        cleanup.assert_called_once()
+
+    def test_an_interrupted_start_cleans_up(self):
+        with (
+            mock.patch.object(lifecycle, "SupervisorContext", _context_class()),
+            mock.patch.object(lifecycle, "build_plan_draft", side_effect=KeyboardInterrupt),
+            mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
+        ):
+            self.assertEqual(self.run_supervisor(), 130)
+        cleanup.assert_called_once()
+        self.assertIn("normalbox: stopping", self.stderr.getvalue())
+
+    def test_the_base_image_is_built_from_a_copy(self):
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        builds = []
+
+        def build(command, **kwargs):
+            context_dir = Path(command[-1])
+            dockerfile = Path(command[command.index("-f") + 1])
+            builds.append((context_dir, dockerfile, dockerfile.read_text()))
+            return completed()
+
+        layer = _layer_build_command(["docker", "build", "-f", "/dev/null", "/"])
+        with (
+            mock.patch("subprocess.run", side_effect=build),
+            mock.patch.object(lifecycle, "layer_build_command", layer),
+        ):
+            lifecycle._build_images(self.ws, Config(), mock.Mock(), rebuild=False)
+        context_dir, dockerfile, text = builds[0]
+        self.assertEqual(context_dir.parent, self.ws.runtime_dir)
+        self.assertEqual(dockerfile, context_dir / "Dockerfile")
+        self.assertEqual(text, "FROM scratch\n")
+        self.assertFalse(context_dir.exists())
+        self.assertEqual(len(builds), 2)
+
+    def test_build_requires_a_dockerfile(self):
+        with (
+            mock.patch("subprocess.run") as run,
+            self.assertRaisesRegex(CommandError, r"\.normalbox/Dockerfile does not exist"),
+        ):
+            lifecycle._build_images(self.ws, Config(), mock.Mock(), rebuild=False)
+        run.assert_not_called()
+
+    def test_build_refuses_a_linked_normalbox_dir(self):
+        (self.root / ".normalbox" / "config.yaml").unlink()
+        (self.root / ".normalbox").rmdir()
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "Dockerfile").write_text("FROM scratch\n")
+        (self.root / ".normalbox").symlink_to(outside)
+        with (
+            mock.patch("subprocess.run") as run,
+            self.assertRaisesRegex(CommandError, "must be a directory and not a symbolic link"),
+        ):
+            lifecycle._build_images(self.ws, Config(), mock.Mock(), rebuild=False)
+        run.assert_not_called()
+
+    def test_rebuild_builds_both_images_without_the_cache(self):
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        layer = _layer_build_command(["docker", "build", "layer"])
+        with (
+            mock.patch("subprocess.run", return_value=completed()) as run,
+            mock.patch.object(lifecycle, "layer_build_command", layer),
+        ):
+            lifecycle._build_images(self.ws, Config(), mock.Mock(), rebuild=True)
+        self.assertEqual(run.call_args_list[0].args[0][:3], ["docker", "build", "--no-cache"])
+        self.assertTrue(layer.call_args.kwargs["no_cache"])
+
+    def test_wait_ready_saves_the_log_of_a_stopped_box(self):
+        results = [completed(stdout=""), completed(stdout="box failed\n")]
+        log = self.ws.state_dir / "box.log"
+        with (
+            mock.patch.object(lifecycle, "editor_responds", return_value=False),
+            mock.patch("subprocess.run", side_effect=results) as run,
+            self.assertRaisesRegex(CommandError, f"the container stopped. See its log in {log}"),
+        ):
+            lifecycle._wait_ready(self.ws, 47100, "t")
+        self.assertEqual(run.call_args.args[0][4:], ["logs", "--no-color", "box"])
+        self.assertEqual(run.call_args.kwargs["errors"], "replace")
+        self.assertTrue(run.call_args.kwargs["start_new_session"])
+        self.assertEqual(log.read_text(), "box failed\n")
+        self.assertEqual(os.stat(log).st_mode & 0o777, 0o600)
+
+    def test_wait_ready_reports_a_log_that_cannot_be_written(self):
+        results = [completed(stdout=""), completed(stdout="box failed\n")]
+        self.ws.state_dir.parent.mkdir(parents=True)
+        self.ws.state_dir.write_text("not a directory")
+        with (
+            mock.patch.object(lifecycle, "editor_responds", return_value=False),
+            mock.patch("subprocess.run", side_effect=results),
+            self.assertRaisesRegex(CommandError, "Its log cannot be saved: cannot write"),
+        ):
+            lifecycle._wait_ready(self.ws, 47100, "t")
+
+    def test_wait_ready_reports_a_log_that_cannot_be_saved(self):
+        results = [completed(stdout=""), completed(returncode=1, stderr="no such service")]
+        with (
+            mock.patch.object(lifecycle, "editor_responds", return_value=False),
+            mock.patch("subprocess.run", side_effect=results),
+            self.assertRaisesRegex(CommandError, "Its log cannot be saved: .*no such service"),
+        ):
+            lifecycle._wait_ready(self.ws, 47100, "t")
+
+    def test_wait_ready_reports_a_failure_of_compose(self):
+        failed = completed(returncode=1, stderr="daemon is down")
+        with (
+            mock.patch.object(lifecycle, "editor_responds", return_value=False),
+            mock.patch("subprocess.run", return_value=failed),
+            self.assertRaisesRegex(CommandError, "daemon is down"),
+        ):
+            lifecycle._wait_ready(self.ws, 47100, "t")
+
+    def test_wait_ready_gives_up_at_the_deadline(self):
+        with (
+            mock.patch.object(lifecycle, "editor_responds", return_value=False),
+            mock.patch("subprocess.run", return_value=completed(stdout="id\n")),
+            mock.patch.object(lifecycle.time, "monotonic", side_effect=[0, 0, 601]),
+            mock.patch.object(lifecycle.time, "sleep"),
+            self.assertRaisesRegex(CommandError, "did not start in time"),
+        ):
+            lifecycle._wait_ready(self.ws, 47100, "t")
+
+
+if __name__ == "__main__":
+    unittest.main()

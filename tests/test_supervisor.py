@@ -14,7 +14,6 @@ from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
 
 PORT = 47100
-TOKEN = "the-token"
 _TIMEOUT_IN_SEC = 5
 
 
@@ -42,7 +41,7 @@ class _FakeChrome:
         return self.exits_on_close
 
 
-class SupervisorTest(unittest.TestCase):
+class SupervisorContextTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -60,16 +59,13 @@ class SupervisorTest(unittest.TestCase):
                 supervisor.browser, "start_editor_window", side_effect=self.new_chrome
             )
         )
-        self.set_up_profile = self.enterContext(
-            mock.patch.object(supervisor.browser, "set_up_profile")
-        )
         self.launcher = mock.Mock()
         self.before_open = mock.Mock()
         self.stopped = False
-        self.supervisor = self.make_supervisor()
+        self.context = self.make_context()
 
-    def make_supervisor(self):
-        made = supervisor.Supervisor(
+    def make_context(self):
+        made = supervisor.SupervisorContext(
             self.ws, port=PORT, request_stop=self.request_stop, print_warning=self.warnings.append
         )
         self.addCleanup(self.stop_once)
@@ -83,7 +79,7 @@ class SupervisorTest(unittest.TestCase):
     def stop_once(self, *, all_steps_succeeded=True):
         if not self.stopped:
             self.stopped = True
-            self.supervisor.stop(lambda: all_steps_succeeded)
+            self.context.stop(lambda: all_steps_succeeded)
 
     def request(self, command):
         return control.send_request(
@@ -105,15 +101,13 @@ class SupervisorTest(unittest.TestCase):
         timer.start()
         self.addCleanup(timer.cancel)
         while self.request("status")["chrome_running"]:
-            self.assertFalse(deadline.wait(0.01), "the supervisor kept the Chrome")
+            self.assertFalse(deadline.wait(0.01), "the context kept the Chrome")
 
-    def set_up_profile_and_accept_windows(self):
-        self.supervisor.set_up_profile_and_accept_windows(
-            launcher=self.launcher, token=TOKEN, before_open=self.before_open
-        )
+    def accept_windows(self):
+        self.context.accept_windows(launcher=self.launcher, before_open=self.before_open)
 
     def answers_during_the_cleanup(self):
-        """Stops the supervisor, and returns the answers to an open and a status in its cleanup."""
+        """Stops the context, and returns the answers to an open and a status in its cleanup."""
         answers = []
 
         def clean_up():
@@ -122,7 +116,7 @@ class SupervisorTest(unittest.TestCase):
             return True
 
         self.stopped = True
-        self.assertTrue(self.supervisor.stop(clean_up))
+        self.assertTrue(self.context.stop(clean_up))
         return answers
 
     def test_reports_the_state_and_the_port(self):
@@ -136,28 +130,17 @@ class SupervisorTest(unittest.TestCase):
                 "warnings": {"count": 0, "last": None},
             },
         )
-        self.set_up_profile_and_accept_windows()
+        self.accept_windows()
         status = control.StatusReply.from_message(self.request("status"))
         self.assertEqual(status.state, control.WorkspaceState.RUNNING)
         self.assertIsNotNone(status.started_at)
 
-    def test_gives_the_token_to_the_profile_when_it_starts_running(self):
-        self.set_up_profile_and_accept_windows()
-        self.set_up_profile.assert_called_once_with(self.launcher, port=PORT, token=TOKEN)
-
-    def test_stays_starting_when_the_profile_cannot_get_the_token(self):
-        self.set_up_profile.side_effect = CommandError("headless chrome failed")
-        with self.assertRaisesRegex(CommandError, "headless chrome failed"):
-            self.set_up_profile_and_accept_windows()
-        self.assertEqual(self.request("open"), {"error": "my-ws is starting. Try again later."})
-        self.assertEqual(self.request("status")["state"], "starting")
-
     def test_opens_a_window_only_while_running(self):
         self.assertEqual(self.request("open"), {"error": "my-ws is starting. Try again later."})
-        self.set_up_profile_and_accept_windows()
+        self.accept_windows()
         self.assertEqual(self.request("open"), {"warnings": {"count": 0, "last": None}})
         self.start_window.assert_called_once_with(
-            self.launcher, port=PORT, before_open=self.before_open, warn=self.supervisor.warn
+            self.launcher, port=PORT, before_open=self.before_open, warn=self.context.warn
         )
         self.assertTrue(self.request("status")["chrome_running"])
 
@@ -166,13 +149,13 @@ class SupervisorTest(unittest.TestCase):
         self.start_window.assert_not_called()
 
     def test_reports_a_window_that_cannot_start(self):
-        self.set_up_profile_and_accept_windows()
+        self.accept_windows()
         self.start_window.side_effect = CommandError("cannot start chrome")
         self.assertEqual(self.request("open"), {"error": "cannot start chrome"})
         self.assertFalse(self.request("status")["chrome_running"])
 
     def test_removes_a_chrome_that_exits_and_warns_about_a_failure(self):
-        self.set_up_profile_and_accept_windows()
+        self.accept_windows()
         chrome = _FakeChrome(exit_error=CommandError("chrome exited with status 21"))
         self.chromes.append(chrome)
         self.request("open")
@@ -181,7 +164,7 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(self.warnings, ["chrome exited with status 21"])
 
     def test_stop_closes_each_chrome_and_reports_a_failure(self):
-        self.set_up_profile_and_accept_windows()
+        self.accept_windows()
         chromes = [
             _FakeChrome(close_error=ValueError("closed pipe")),
             _FakeChrome(exits_on_close=False),
@@ -191,7 +174,7 @@ class SupervisorTest(unittest.TestCase):
         for _ in chromes:
             self.request("open")
         self.stopped = True
-        self.assertFalse(self.supervisor.stop(lambda: True))
+        self.assertFalse(self.context.stop(lambda: True))
         self.assertEqual(sorted(len(chrome.closes) for chrome in chromes), [1, 1, 1])
         self.assertEqual(len(self.warnings), 2)
         self.assertIn(
@@ -210,21 +193,21 @@ class SupervisorTest(unittest.TestCase):
         self.assertTrue(self.stop_requested.wait(_TIMEOUT_IN_SEC))
         self.stopped = True
         with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
-            self.supervisor.stop(mock.Mock(side_effect=RuntimeError("cleanup failed")))
+            self.context.stop(mock.Mock(side_effect=RuntimeError("cleanup failed")))
         self.assertEqual(client.makefile("rb").readline(), b'{"all_steps_succeeded": false}\n')
 
     def test_stop_returns_the_result_of_the_cleanup(self):
         self.stopped = True
-        self.assertFalse(self.supervisor.stop(lambda: False))
+        self.assertFalse(self.context.stop(lambda: False))
 
     def test_stop_closes_the_chromes_before_the_cleanup(self):
-        self.set_up_profile_and_accept_windows()
+        self.accept_windows()
         chrome = _FakeChrome()
         self.chromes.append(chrome)
         self.request("open")
         closed_at_cleanup = []
         self.stopped = True
-        self.supervisor.stop(lambda: closed_at_cleanup.append(chrome.closes == [10]) or True)
+        self.context.stop(lambda: closed_at_cleanup.append(chrome.closes == [10]) or True)
         self.assertEqual(closed_at_cleanup, [True])
 
     def test_stop_requests_get_their_reply_after_the_stop(self):
@@ -232,7 +215,7 @@ class SupervisorTest(unittest.TestCase):
         # requests that have arrived.
         arrivals = self.enterContext(
             mock.patch.object(
-                self.supervisor, "_request_stop_once", wraps=self.supervisor._request_stop_once
+                self.context, "_request_stop_once", wraps=self.context._request_stop_once
             )
         )
         first = self.send_raw_request("stop")
@@ -250,14 +233,14 @@ class SupervisorTest(unittest.TestCase):
         # server_close waits for the thread of each request while
         # block_on_close is true and daemon_threads is false (socketserver).
         # The thread of a stop request replies after _stopped is set.
-        server = self.supervisor._server
+        server = self.context._server
         self.assertTrue(server.block_on_close)
         self.assertFalse(server.daemon_threads)
         stopped_at_close = []
         close = server.server_close
 
         def record_and_close():
-            stopped_at_close.append(self.supervisor._stopped.is_set())
+            stopped_at_close.append(self.context._stopped.is_set())
             close()
 
         self.enterContext(mock.patch.object(server, "server_close", record_and_close))
@@ -265,9 +248,9 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(stopped_at_close, [True])
 
     def test_counts_the_warnings_for_the_status_and_the_open(self):
-        self.set_up_profile_and_accept_windows()
-        self.supervisor.warn("the relay cannot start")
-        self.supervisor.warn("the link hook ended")
+        self.accept_windows()
+        self.context.warn("the relay cannot start")
+        self.context.warn("the link hook ended")
         for command in ("status", "open"):
             with self.subTest(command):
                 reply = self.request(command)
@@ -275,7 +258,7 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(self.warnings, ["the relay cannot start", "the link hook ended"])
 
     def test_answers_each_command_other_than_stop(self):
-        self.set_up_profile_and_accept_windows()
+        self.accept_windows()
         commands = set(control.ControlCommand) - {control.ControlCommand.STOP}
         for command in commands:
             with self.subTest(command):
@@ -339,7 +322,7 @@ class SupervisorTest(unittest.TestCase):
         control.control_socket_path(other).mkdir(parents=True)
         (control.control_socket_path(other) / "entry").write_text("")
         with self.assertRaisesRegex(CommandError, "cannot listen on .*control.sock"):
-            supervisor.Supervisor(
+            supervisor.SupervisorContext(
                 other, port=PORT, request_stop=mock.Mock(), print_warning=mock.Mock()
             )
 

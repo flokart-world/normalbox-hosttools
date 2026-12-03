@@ -1,0 +1,482 @@
+"""Starts, runs and stops a workspace.
+
+start and clean_up_leftover change the workspace only as the owner of its
+run, through workspace_lock.run_as_owner. start runs the supervisor of the
+run in a child process that daemon.py starts, and the supervisor keeps the
+workspace running until a stop. A stop of a workspace without a supervisor
+cleans up what an earlier run left.
+"""
+
+import os
+import shutil
+import signal
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from . import browser, exit_status, workspace_lock
+from .callback_relay import BoxProcess, CallbackRelayRegistry
+from .commands import capture_compose, run_checked, run_compose
+from .compose import build_plan_draft, remove_plan_files, write_plan
+from .config import Config, Feature
+from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
+from .dind import stop_dind_containers
+from .editor import editor_responds
+from .errors import CommandError
+from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
+from .image import base_build_command, layer_build_command
+from .messages import say, warn
+from .paths import make_app_state_home
+from .releases import (
+    NGINX_HISTORY_FILE_NAME,
+    EditorRelease,
+    EditorReleaseSource,
+    ImageHistory,
+    NginxImageSource,
+)
+from .supervisor import SupervisorContext
+from .trust import TRUST_FILE_NAME, Trust
+from .workspace import NORMALBOX_DIR_NAME, Workspace
+
+
+_READY_TIMEOUT_IN_SECONDS = 600
+_READY_POLL_INTERVAL_IN_SECONDS = 2
+_STOP_SCRIPT_TIMEOUT_IN_SECONDS = 120
+_SHORT_COMMAND_TIMEOUT_IN_SECONDS = 30
+# Ctrl+C cannot interrupt the commands, so a command that hangs in the
+# cleanup is ended by this deadline.
+_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS = 300
+# The supervisor replies to a stop request after the cleanup, so this limit
+# covers the steps of the stop. Each step has a limit, such as
+# _CLEANUP_COMMAND_TIMEOUT_IN_SECONDS, but the number of the Chromes and of
+# the relays changes the sum, so this limit leaves a margin.
+STOP_REPLY_TIMEOUT_IN_SECONDS = 1200
+_BOX_LOG_FILE_NAME = "box.log"
+_SUPERVISOR_LOG_FILE_NAME = "supervisor.log"
+_BOX_CHECK_INTERVAL_IN_SECONDS = 30
+_BUILD_CONTEXT_PREFIX = ".context-"
+_DOCKERFILE_NAME = "Dockerfile"
+_STOP_SCRIPT_NAME = "stop.sh"
+_BOX_SERVICE = "box"
+
+
+class _StopRequested(Exception):
+    """Raised by a signal handler to run the cleanup."""
+
+
+def supervisor_log_path(ws: Workspace) -> Path:
+    """Returns the path of the log that the supervisor of `ws` writes."""
+    return ws.state_dir / _SUPERVISOR_LOG_FILE_NAME
+
+
+def _ignore_stop_signals() -> None:
+    # The cleanup must finish even when the person presses Ctrl+C again or
+    # closes the terminal.
+    for sig in STOP_SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
+
+
+def _install_signal_handlers() -> None:
+    def handler(signum, frame):
+        # A second signal before the cleanup would end the stop without the
+        # cleanup.
+        _ignore_stop_signals()
+        raise _StopRequested()
+
+    signal.signal(signal.SIGHUP, handler)
+    signal.signal(signal.SIGTERM, handler)
+
+
+def _build_images(ws: Workspace, config: Config, release: EditorRelease, *, rebuild: bool) -> None:
+    # The Docker client follows a symbolic link in the path of the build
+    # context and of the Dockerfile (Docker Buildx v0.39.1), and an AI can
+    # make such a link at any time. The build therefore reads a copy that
+    # only this user can write.
+    make_private_directory(ws.runtime_dir)
+    with tempfile.TemporaryDirectory(dir=ws.runtime_dir, prefix=_BUILD_CONTEXT_PREFIX) as name:
+        context_dir = Path(name)
+        ws.copy_normalbox_dir(context_dir)
+        dockerfile = context_dir / _DOCKERFILE_NAME
+        if not dockerfile.is_file():
+            raise CommandError(f"{ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME} does not exist")
+        run_checked(
+            base_build_command(ws, dockerfile=dockerfile, context_dir=context_dir, no_cache=rebuild)
+        )
+    with layer_build_command(ws, config, release, no_cache=rebuild) as command:
+        run_checked(command)
+
+
+def _running_box_id(ws: Workspace) -> str | None:
+    """Returns the id of the container of the box of `ws`, or None when the box does not run.
+
+    Raises CommandError when Compose fails.
+    """
+    output = capture_compose(
+        ws.project,
+        ["ps", "-q", "--status", "running", _BOX_SERVICE],
+        timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
+    )
+    return output.strip() or None
+
+
+def _box_running(ws: Workspace) -> bool:
+    """Returns whether the box of `ws` runs.
+
+    Raises CommandError when Compose fails.
+    """
+    return _running_box_id(ws) is not None
+
+
+def _open_box_process(ws: Workspace) -> BoxProcess:
+    """Returns the main process of the box of `ws`.
+
+    Raises CommandError when the box does not run, or when Compose or Docker
+    fails.
+    """
+    container_id = _running_box_id(ws)
+    if container_id is None:
+        raise CommandError("the box does not run")
+    return BoxProcess.open(container_id, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS)
+
+
+def _save_box_log(ws: Workspace) -> Path:
+    """Saves the log of the box in the state directory, and returns the path of the file.
+
+    Raises CommandError when the log cannot be read or written.
+    """
+    log = capture_compose(
+        ws.project,
+        ["logs", "--no-color", _BOX_SERVICE],
+        timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
+    )
+    path = ws.state_dir / _BOX_LOG_FILE_NAME
+    try:
+        make_private_directory(ws.state_dir)
+        # The log holds whatever the box printed, which can include the
+        # token.
+        write_atomically(path, log, mode=PRIVATE_FILE_MODE)
+    except OSError as write_error:
+        raise CommandError(f"cannot write {path}: {write_error}") from None
+    return path
+
+
+def _wait_ready(ws: Workspace, port: int, token: str) -> None:
+    deadline = time.monotonic() + _READY_TIMEOUT_IN_SECONDS
+    say("waiting for the editor")
+    while time.monotonic() < deadline:
+        if editor_responds(port, token):
+            return
+        if not _box_running(ws):
+            # The cleanup removes the container and its log, so the log is
+            # saved first.
+            try:
+                log_note = f"See its log in {_save_box_log(ws)}"
+            except CommandError as save_error:
+                log_note = f"Its log cannot be saved: {save_error}"
+            raise CommandError(f"the container stopped. {log_note}")
+        time.sleep(_READY_POLL_INTERVAL_IN_SECONDS)
+    raise CommandError("the editor did not start in time")
+
+
+def _run_stop_script(ws: Workspace) -> None:
+    # The script runs in the box, so it cannot run when the box has stopped.
+    # The step after it stops the containers on dind in any case.
+    if not _box_running(ws):
+        return
+    stop_script = f"{ws.container_root}/{NORMALBOX_DIR_NAME}/{_STOP_SCRIPT_NAME}"
+    args = [
+        "exec",
+        "-T",
+        _BOX_SERVICE,
+        "bash",
+        "-c",
+        'if [ -f "$1" ]; then cd "$2" && bash "$1"; fi',
+        "bash",
+        stop_script,
+        ws.container_root,
+    ]
+    # The services on dind are defined by files that the AI can write. Those
+    # files are used only inside the container, because the Compose client
+    # reads build contexts on the machine that runs it.
+    run_compose(ws.project, args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS)
+
+
+def _stop_granted_dind(ws: Workspace, trust: Trust) -> None:
+    if trust.dind_root is None:
+        raise CommandError(f"{TRUST_FILE_NAME} has no dind_root")
+    stop_dind_containers(
+        ws.name, trust.dind_root, timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS
+    )
+
+
+def _remove_build_contexts(ws: Workspace) -> None:
+    # A run that is killed during the build leaves its copy.
+    for context_dir in ws.runtime_dir.glob(f"{_BUILD_CONTEXT_PREFIX}*"):
+        # The copy keeps the modes of the directories, and rmtree cannot
+        # empty a directory without the write permission.
+        for directory, _, _ in os.walk(context_dir):
+            os.chmod(directory, PRIVATE_DIR_MODE)
+        shutil.rmtree(context_dir)
+
+
+def _run_cleanup_step(description: str, step: Callable[[], None]) -> bool:
+    """Runs `step`, and returns whether it succeeded.
+
+    A failure becomes a warning, so that the later steps still run.
+    """
+    try:
+        step()
+    except (CommandError, OSError) as step_error:
+        warn(f"cannot {description}: {step_error}")
+        return False
+    return True
+
+
+def _cleanup(ws: Workspace, config: Config, trust: Trust) -> bool:
+    """Removes the files and the containers of a run, and returns whether every step succeeded."""
+    say("cleaning up")
+    # The files hold the tokens. They are removed first, so that a cleanup
+    # that stops in a later step leaves no token.
+    steps: list[tuple[str, Callable[[], None]]] = [
+        ("remove the files of the run", lambda: remove_plan_files(ws)),
+        ("remove the token", ws.remove_token),
+        ("remove the launch page", lambda: browser.remove_launch_page(ws)),
+        ("remove the copies of the build context", lambda: _remove_build_contexts(ws)),
+    ]
+    if Feature.DIND in config.features:
+        steps.append((f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws)))
+        steps.append(
+            (
+                "stop the containers on dind",
+                lambda: _stop_granted_dind(ws, trust),
+            )
+        )
+    steps.append(
+        (
+            "remove the containers",
+            lambda: run_compose(
+                ws.project,
+                ["down", "--remove-orphans"],
+                timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
+            ),
+        )
+    )
+    results = [_run_cleanup_step(description, step) for description, step in steps]
+    return all(results)
+
+
+def _down_locked(ws: Workspace, trust: Trust) -> int:
+    try:
+        config = ws.load_config()
+        config_loaded = True
+    except CommandError as config_error:
+        warn(f"{config_error}. Cleaning up without dind.")
+        config = Config()
+        config_loaded = False
+    _ignore_stop_signals()
+    cleaned = _cleanup(ws, config, trust)
+    # Without the configuration, the steps of dind were skipped, so the
+    # cleanup is not complete.
+    return exit_status.SUCCESS if cleaned and config_loaded else exit_status.FAILURE
+
+
+def _ignore_link(url: str) -> None:
+    pass
+
+
+def _request_own_stop() -> None:
+    """Sends SIGTERM to this process, which stops the workspace."""
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _watch_box(ws: Workspace, *, report_warning: Callable[[str], None]) -> None:
+    """Checks the box of `ws` until a stop request ends the call, and warns 1 time when it stops.
+
+    A failure of the check becomes a warning too, 1 time for each kind.
+    """
+    reported: set[str] = set()
+    while True:
+        time.sleep(_BOX_CHECK_INTERVAL_IN_SECONDS)
+        try:
+            problem = None if _box_running(ws) else f"the box of {ws.name} has stopped"
+        except CommandError as check_error:
+            problem = f"cannot check the box of {ws.name}: {check_error}"
+        # The status shows the count of the warnings, which a repeated
+        # warning would inflate.
+        if problem is not None and problem not in reported:
+            reported.add(problem)
+            report_warning(problem)
+
+
+@dataclass(frozen=True)
+class StartSpec:
+    """What a start of `ws` runs with."""
+
+    ws: Workspace
+    trust: Trust
+    config: Config
+    port: int
+    rebuild: bool
+
+
+def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
+    """Starts the workspace, completes the start with `completion`, and serves until a stop.
+
+    Returns the exit status. Raises CommandError when the start fails, after
+    the cleanup.
+    """
+    ws, trust, config, port = spec.ws, spec.trust, spec.config, spec.port
+    _install_signal_handlers()
+    context: SupervisorContext | None = None
+    relays: CallbackRelayRegistry | None = None
+    ready = False
+    try:
+        context = SupervisorContext(
+            ws, port=port, request_stop=_request_own_stop, print_warning=warn
+        )
+        token = ws.issue_token()
+        draft = build_plan_draft(ws, config, trust=trust, port=port)
+        now = datetime.now(UTC)
+        release = EditorReleaseSource(cooldown=trust.cooldown.vscode, now=now).select()
+        plan = draft.finish(
+            nginx_image_source=NginxImageSource(
+                cooldown=trust.cooldown.nginx,
+                history=ImageHistory(make_app_state_home() / NGINX_HISTORY_FILE_NAME),
+                now=now,
+            ),
+        )
+        for warning in plan.warnings:
+            warn(warning)
+        _build_images(ws, config, release, rebuild=spec.rebuild)
+        if plan.relay_image is not None:
+            # The image must be on the host before a callback arrives, but
+            # Compose pulls only the images of its services.
+            run_checked(["docker", "pull", "--quiet", plan.relay_image])
+        compose_file = write_plan(ws, plan)
+        run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
+        _wait_ready(ws, port, token)
+        launcher = browser.prepare_launcher(ws)
+        before_open = _ignore_link
+        if plan.relay_image is not None:
+            relays = CallbackRelayRegistry(
+                origins=ws.grant.callback_origins,
+                image=plan.relay_image,
+                open_box=lambda: _open_box_process(ws),
+                warn=context.warn,
+            )
+            before_open = relays.start_relay_for
+        browser.set_up_profile(launcher, port=port, token=token)
+        context.accept_windows(launcher=launcher, before_open=before_open)
+        completion.move_output_and_report_ready()
+        ready = True
+        say(f"{ws.name} is ready on 127.0.0.1:{port}")
+        _watch_box(ws, report_warning=context.warn)
+    except (_StopRequested, KeyboardInterrupt):
+        say("stopping", file=sys.stderr)
+    finally:
+        _ignore_stop_signals()
+
+        def close_relays_and_clean_up() -> bool:
+            # Compose does not manage the sidecars of the relays, so the
+            # relays end them before the cleanup.
+            relays_closed = relays is None or _run_cleanup_step(
+                "close the relays of the callbacks", relays.close
+            )
+            return _cleanup(ws, config, trust) and relays_closed
+
+        all_steps_succeeded = (
+            close_relays_and_clean_up()
+            if context is None
+            else context.stop(close_relays_and_clean_up)
+        )
+    if not all_steps_succeeded:
+        return exit_status.FAILURE
+    # A start that a stop request ended did not start the workspace.
+    return exit_status.SUCCESS if ready else exit_status.INTERRUPTED
+
+
+def _start_locked(spec: StartSpec) -> int:
+    ws = spec.ws
+
+    def serve(completion: StartCompletion) -> int:
+        try:
+            return _run_supervisor(spec, completion=completion)
+        except CommandError as error:
+            say(str(error), file=sys.stderr)
+            return exit_status.FAILURE
+
+    child_exit_status = start_daemon(
+        serve, log_path=supervisor_log_path(ws), failure_status=exit_status.FAILURE
+    )
+    if child_exit_status is not None:
+        return child_exit_status
+    say(f"{ws.name} is ready. Open a window with `normalbox open`.")
+    say(f"The log of the supervisor is in {supervisor_log_path(ws)}")
+    return exit_status.SUCCESS
+
+
+def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
+    """Runs the supervisor of `spec.ws` in a child process, and returns the exit status.
+
+    Calls `if_lock_taken_by_other` in place of the start when another process
+    holds the lock of `spec.ws`, and returns the status that it returns.
+    Otherwise the child keeps the lock until it exits, which is after its
+    cleanup. Returns when the workspace is ready, or when the child exits
+    before that.
+    """
+    return workspace_lock.run_as_owner(
+        spec.ws, lambda: _start_locked(spec), if_lock_taken_by_other=if_lock_taken_by_other
+    )
+
+
+def find_leftover(ws: Workspace) -> str | None:
+    """Returns what a run of `ws` left, or None when it left nothing.
+
+    When the containers cannot be listed, the result says so, because they
+    may remain.
+    """
+    try:
+        containers = capture_compose(
+            ws.project, ["ps", "-a", "-q"], timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        )
+    except CommandError as list_error:
+        return f"the containers cannot be listed: {list_error}"
+    # The cleanup removes the files of the run first, and the containers
+    # last. A cleanup that stopped therefore leaves containers. A run that
+    # was killed before the containers started leaves the token.
+    if containers.strip():
+        return "a run left containers"
+    if ws.token_path.exists():
+        return "a run left files"
+    return None
+
+
+def _clean_up_leftover_locked(ws: Workspace, trust: Trust) -> int:
+    leftover = find_leftover(ws)
+    if leftover is None:
+        say(f"{ws.name} is not running")
+        return exit_status.SUCCESS
+    # Each step of the cleanup runs even when Docker fails, so the files are
+    # removed also when the containers cannot be listed.
+    say(f"{ws.name} is not running, but {leftover}")
+    warn(browser.build_orphan_window_warning(ws.name))
+    return _down_locked(ws, trust)
+
+
+def clean_up_leftover(
+    ws: Workspace, trust: Trust, *, if_lock_taken_by_other: Callable[[], int]
+) -> int:
+    """Cleans up what a run of `ws` left, and returns the exit status.
+
+    Calls `if_lock_taken_by_other` in place of the cleanup when another
+    process holds the lock of `ws`, and returns the status that it returns.
+    """
+    return workspace_lock.run_as_owner(
+        ws,
+        lambda: _clean_up_leftover_locked(ws, trust),
+        if_lock_taken_by_other=if_lock_taken_by_other,
+    )
