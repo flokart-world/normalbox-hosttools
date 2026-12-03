@@ -1,15 +1,16 @@
-// Shows each problem that the entrypoint of the box writes, because the
-// person works in the editor and does not read the log of the container.
 const fs = require("fs");
 const path = require("path");
 const vscode = require("vscode");
+const { watchOsc52Copies } = require("./osc52");
 
 // The file grows while the extension runs, because the start script can
 // fail after the window opens.
 const POLL_INTERVAL_IN_MS = 2000;
 const SHOW_LOG = "Show log";
 
-function activate(context) {
+// Shows each problem that the entrypoint of the box writes, because the
+// person works in the editor and does not read the log of the container.
+function watchProblems(context) {
   // The entrypoint sets the variable and creates the files before it starts
   // the editor, so a missing variable or file is a broken box and is shown.
   const statusDir = process.env.NORMALBOX_STATUS_DIR;
@@ -54,6 +55,11 @@ function activate(context) {
   showNewProblems();
   fs.watchFile(problemsFile, { interval: POLL_INTERVAL_IN_MS }, showNewProblems);
   context.subscriptions.push({ dispose: () => fs.unwatchFile(problemsFile, showNewProblems) });
+}
+
+function activate(context) {
+  watchOsc52Copies(context);
+  watchProblems(context);
 }
 
 module.exports = { activate };

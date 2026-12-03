@@ -1,11 +1,11 @@
 {
   "name": "harness",
   "displayName": "normalbox harness",
-  "description": "Shows the problems of the start of the box, makes the terminal paste without the permission to read the clipboard, and sets the default of Claude Code to run in the terminal.",
+  "description": "The extension that normalbox installs in the editor of each box.",
   "publisher": "normalbox",
   "version": "0.0.1",
   "engines": {
-    "vscode": "^1.63.0"
+    "vscode": "^1.93.0"
   },
   "extensionKind": ["workspace"],
   "activationEvents": ["onStartupFinished"],

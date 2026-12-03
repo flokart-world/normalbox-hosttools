@@ -37,6 +37,17 @@ RUN group=$(id -gn "${USER}") \
         "/home/${USER}/.vscode-server" \
     && install -d -o "${USER}" -g "${group}" -m 0700 "/home/${USER}/.ssh"
 
+# With copyOnSelect on, Claude Code 2.1.335 copies when the mouse button is
+# released. Chromium refuses that write when the button was pressed more
+# than 5 seconds before (kActivationLifespan,
+# https://chromium.googlesource.com/chromium/src/+/34405967ec5e88b04d0374c76af145717674aabc/third_party/blink/public/common/frame/user_activation_state.h#23).
+# With copyOnSelect off, ctrl+c copies. The mode is 0600 because Claude Code
+# 2.1.335 writes the file with that mode.
+RUN group=$(id -gn "${USER}") \
+    && printf '{\n  "copyOnSelect": false\n}\n' \
+    | install -o "${USER}" -g "${group}" -m 0600 /dev/stdin \
+        "/home/${USER}/.claude/.claude.json"
+
 COPY entrypoint.sh /usr/local/lib/normalbox/entrypoint.sh
 COPY --from=harness harness.vsix /usr/local/lib/normalbox/harness.vsix
 ARG HARNESS_ID

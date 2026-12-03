@@ -1,5 +1,6 @@
 import enum
 import io
+import json
 import os
 import re
 import subprocess
@@ -382,6 +383,19 @@ class BuildLayerTest(unittest.TestCase):
             check=True,
         ).stdout.splitlines()
         self.assertEqual(output, [f"dev {VOLUME_DIRS[name]} {name}" for name in VOLUME_DIRS])
+
+    def test_turns_off_copy_on_select_of_claude_code(self):
+        ws, result = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        script = 'cd "$HOME" && stat -c "%U %a" .claude/.claude.json && cat .claude/.claude.json'
+        stat_line, file_content = subprocess.run(
+            ["docker", "run", "--rm", "--entrypoint", "sh", image.image_name(ws), "-c", script],
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.split("\n", 1)
+        self.assertEqual(stat_line, "dev 600")
+        self.assertEqual(json.loads(file_content), {"copyOnSelect": False})
 
     def test_stops_when_the_user_has_another_uid(self):
         _, result = self.build(base_uid=os.getuid() + 1)

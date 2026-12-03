@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import shutil
@@ -29,6 +30,7 @@ fs.unwatchFile = () => {};
 const vscode = {
   Uri: {file: (path) => ({path})},
   window: {
+    onDidStartTerminalShellExecution: () => ({dispose: () => {}}),
     showErrorMessage: (message, ...items) => {
       shown.push([message, ...items]);
       return Promise.resolve(items.length ? process.env.CHOICE : undefined);
@@ -126,6 +128,166 @@ class HarnessScriptTest(unittest.TestCase):
         self.assertEqual(result["shown"], [["normalbox: NORMALBOX_STATUS_DIR is not set"]])
 
 
+# Runs extension.js with a fake vscode module that has the API of shell
+# executions. EXECUTIONS_FILE is a JSON file with 1 list of output chunks
+# for each execution. A file is used because a test sends more output than
+# an environment variable can hold. The runner starts each execution, waits
+# until the extension has read all of them, and prints the texts that the
+# extension wrote to the clipboard and the messages that it showed.
+# WRITE_FAILS makes each write fail. READ_FAILS makes each stream fail after
+# its chunks.
+_OSC52_RUNNER = """
+const Module = require("module");
+const written = [];
+const shown = [];
+let startListener;
+const vscode = {
+  Uri: {file: (path) => ({path})},
+  env: {
+    clipboard: {
+      writeText: (text) => {
+        if (process.env.WRITE_FAILS) {
+          return Promise.reject(new Error("lost"));
+        }
+        written.push(text);
+        return Promise.resolve();
+      },
+    },
+  },
+  window: {
+    onDidStartTerminalShellExecution: (listener) => {
+      startListener = listener;
+      return {dispose: () => {}};
+    },
+    showErrorMessage: (message) => {
+      shown.push(message);
+      return Promise.resolve(undefined);
+    },
+  },
+};
+const load = Module._load;
+Module._load = (request, ...rest) => request === "vscode" ? vscode : load(request, ...rest);
+const context = {subscriptions: []};
+require(process.env.SCRIPT).activate(context);
+const fs = require("fs");
+const executions = JSON.parse(fs.readFileSync(process.env.EXECUTIONS_FILE, "utf8"));
+const reads = executions.map((chunks) => new Promise((resolve) => {
+  startListener({
+    execution: {
+      read: () => (async function* () {
+        for (const chunk of chunks) {
+          yield chunk;
+        }
+        resolve();
+        if (process.env.READ_FAILS) {
+          throw new Error("closed");
+        }
+      })(),
+    },
+  });
+}));
+// The watch of the problems file keeps node running until it is disposed.
+Promise.all(reads).then(() => setImmediate(() => {
+  context.subscriptions.forEach((item) => item.dispose());
+  console.log(JSON.stringify({written, shown}));
+}));
+"""
+
+
+_BEL = "\x07"
+_ST = "\x1b\\"
+
+
+def _osc52(text, terminator=_BEL, selection="c"):
+    return f"\x1b]52;{selection};{base64.b64encode(text.encode()).decode()}{terminator}"
+
+
+class HarnessOsc52Test(unittest.TestCase):
+    def setUp(self):
+        if shutil.which("node") is None:
+            self.fail("node is required to test the harness")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        # The problems of the start are empty, so the messages are only
+        # those of the copy.
+        self.status_dir = Path(self.tmp.name)
+        (self.status_dir / "problems").write_text("")
+
+    def run_executions(self, executions, **overrides):
+        executions_file = self.status_dir / "executions.json"
+        executions_file.write_text(json.dumps(executions))
+        process_env = {
+            **os.environ,
+            "SCRIPT": str(harness.SOURCE_DIR / "extension.js"),
+            "EXECUTIONS_FILE": str(executions_file),
+            "NORMALBOX_STATUS_DIR": str(self.status_dir),
+            **overrides,
+        }
+        output = subprocess.run(
+            ["node", "-e", _OSC52_RUNNER],
+            env=process_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        return json.loads(output)
+
+    def test_writes_the_text_of_each_sequence(self):
+        result = self.run_executions([[f"a{_osc52('first')}b{_osc52('second', terminator=_ST)}c"]])
+        self.assertEqual(result["written"], ["first", "second"])
+
+    def test_writes_for_any_selection(self):
+        executions = [[_osc52("text", selection=selection)] for selection in ("p", "s", "")]
+        result = self.run_executions(executions)
+        self.assertEqual(result["written"], ["text"] * 3)
+
+    def test_decodes_utf_8(self):
+        result = self.run_executions([[_osc52("日本語 ✓")]])
+        self.assertEqual(result["written"], ["日本語 ✓"])
+
+    def test_finds_a_sequence_split_at_any_position(self):
+        for terminator in (_BEL, _ST):
+            output = f"x{_osc52('text', terminator=terminator)}y"
+            executions = [
+                [output[:split_position], output[split_position:]]
+                for split_position in range(len(output) + 1)
+            ]
+            with self.subTest(terminator=terminator):
+                result = self.run_executions(executions)
+                self.assertEqual(result["written"], ["text"] * len(executions))
+
+    def test_keeps_the_output_of_each_execution_apart(self):
+        sequence = _osc52("text")
+        result = self.run_executions([[sequence[:4]], [sequence[4:]]])
+        self.assertEqual(result["written"], [])
+
+    def test_ignores_a_query_and_a_sequence_without_a_selection(self):
+        result = self.run_executions([["\x1b]52;c;?\x07", "\x1b]52;dGV4dA==\x07"]])
+        self.assertEqual(result["written"], [])
+
+    def test_ignores_other_sequences(self):
+        result = self.run_executions([["\x1b]0;title\x07\x1b]520;c;dGV4dA==\x07"]])
+        self.assertEqual(result["written"], [])
+
+    def test_shows_a_failed_write(self):
+        result = self.run_executions([[_osc52("text")]], WRITE_FAILS="1")
+        self.assertIn("normalbox: cannot write the clipboard: lost", result["shown"])
+
+    def test_drops_a_long_sequence_without_an_end_and_reads_the_next_one(self):
+        unterminated = "\x1b]52;c;" + "A" * (8 * 1024 * 1024)
+        result = self.run_executions([[unterminated, _osc52("text")]])
+        self.assertEqual(result["written"], ["text"])
+        self.assertEqual(
+            result["shown"],
+            ["normalbox: dropped an OSC 52 copy that did not end within 8388608 chars"],
+        )
+
+    def test_shows_a_failed_read(self):
+        result = self.run_executions([[_osc52("text")]], READ_FAILS="1")
+        self.assertEqual(result["written"], ["text"])
+        self.assertEqual(result["shown"], ["normalbox: cannot read the terminal: closed"])
+
+
 class VsixTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -153,6 +315,7 @@ class VsixTest(unittest.TestCase):
                 "[Content_Types].xml",
                 "extension/package.json",
                 "extension/extension.js",
+                "extension/osc52.js",
             },
         )
         namespace = {"vsx": "http://schemas.microsoft.com/developer/vsx-schema/2011"}
