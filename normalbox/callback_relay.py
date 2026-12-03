@@ -4,13 +4,11 @@ import contextlib
 import os
 import socket
 import struct
-import subprocess
 import threading
-import time
 from collections.abc import Callable, Set
-from typing import BinaryIO
 from urllib.parse import parse_qsl, urlsplit
 
+from . import sidecar_relay
 from .commands import capture_checked
 from .errors import CommandError
 from .origins import extract_https_origin
@@ -205,29 +203,6 @@ class BoxProcess:
 
 
 _POLL_INTERVAL_IN_SECONDS = 2
-_COPY_BUFFER_SIZE = 65536
-_KEPT_ERROR_SIZE = 4096
-# normalbox exits after close() even when the docker client of a sidecar does
-# not end.
-_CLOSE_WAIT_IN_SECONDS = 10
-# The user and the group nobody of Alpine Linux, on which the image is based.
-_NOBODY = "65534:65534"
-_SIDECAR_SCRIPT = (
-    # nc runs the shell of -e with the connection as the input and the output
-    # of the shell. So the shell saves the input and the output of the sidecar
-    # as fd 7 and 8 before nc starts. The fds are above 3, because nc 1.37.0
-    # closed fd 3.
-    "exec 7<&0 8>&1; "
-    # XXX: BusyBox nc 1.37.0 continued to run after the program in the box
-    # closed the connection, until the input of nc ended. A browser would then
-    # wait for the end of a response that ends with the connection. The shell
-    # of -e ends when the copy from the box ends, and the sidecar ends with
-    # it.
-    'exec nc 127.0.0.1 "$1" -e sh -c '
-    # XXX: BusyBox cat 1.37.0 held the data from the connection until the
-    # connection ended, so tee copies the data.
-    '"tee <&7 8>&- & tee >&8"'
-)
 
 
 def _build_sidecar_command(*, container_id: str, image: str, port: int) -> list[str]:
@@ -237,65 +212,10 @@ def _build_sidecar_command(*, container_id: str, image: str, port: int) -> list[
         "run",
         "-i",
         "--rm",
-        # The output of the sidecar can carry the code of the callback.
-        "--log-driver",
-        "none",
-        # The shell is PID 1 without --init, and the kernel does not deliver
-        # to it a signal that it does not handle. close() ends a sidecar with
-        # SIGTERM.
-        "--init",
-        "--network",
-        f"container:{container_id}",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "--read-only",
-        "--user",
-        _NOBODY,
+        *sidecar_relay.build_sidecar_options(container_id=container_id),
         image,
-        "sh",
-        "-c",
-        _SIDECAR_SCRIPT,
-        "sh",
-        str(port),
+        *sidecar_relay.build_connect_command(port=port),
     ]
-
-
-def _copy_to_sidecar(connection: socket.socket, sidecar_input: BinaryIO) -> None:
-    try:
-        while data := connection.recv(_COPY_BUFFER_SIZE):
-            # The input is not buffered, and such a write can write a part of
-            # the data.
-            unwritten = memoryview(data)
-            while unwritten:
-                unwritten = unwritten[sidecar_input.write(unwritten) :]
-    # The sidecar has ended, or the connection was reset.
-    except OSError:
-        pass
-    finally:
-        # FIXME: When the browser closes the connection first, the end does
-        # not reach the box, and the sidecar runs until the program in the box
-        # closes the connection. The relay closes and ends the sidecar at the
-        # latest when the program stops listening.
-        with contextlib.suppress(OSError):
-            sidecar_input.close()
-
-
-def _keep_errors(sidecar_errors: BinaryIO, kept: bytearray) -> None:
-    """Reads `sidecar_errors` to its end, and keeps the first bytes in `kept`."""
-    # The sidecar would wait to write an error when nothing reads the pipe.
-    while data := sidecar_errors.read(_COPY_BUFFER_SIZE):
-        kept += data[: _KEPT_ERROR_SIZE - len(kept)]
-
-
-def _copy_from_sidecar(sidecar_output: BinaryIO, connection: socket.socket) -> None:
-    try:
-        while data := sidecar_output.read(_COPY_BUFFER_SIZE):
-            connection.sendall(data)
-    # The browser closed the connection.
-    except OSError:
-        pass
 
 
 class CallbackRelay:
@@ -325,165 +245,39 @@ class CallbackRelay:
 
         Raises OSError when the port cannot be bound on the host.
         """
-        self._listener = socket.create_server(("127.0.0.1", port))
         self._box = box
         self._port = port
-        self._sidecar_command = _build_sidecar_command(
-            container_id=box.container_id, image=image, port=port
+        self._sidecar_relay = sidecar_relay.SidecarRelay(
+            port=port,
+            sidecar_command=_build_sidecar_command(
+                container_id=box.container_id, image=image, port=port
+            ),
+            name=f"the relay of port {port}",
+            warn=warn,
+            on_closed=lambda: on_closed(self),
         )
-        self._warn = warn
-        self._on_closed = on_closed
-        self._lock = threading.Lock()
-        self._closing = threading.Event()
-        self._close_ended = threading.Event()
-        self._sidecars: set[subprocess.Popen] = set()
-        self._sidecars_ended_by_close: set[subprocess.Popen] = set()
-        self._forwarders: set[threading.Thread] = set()
-        # The threads are daemons, so that normalbox can exit while a thread
-        # waits for the browser.
-        threading.Thread(target=self._accept_until_closed, daemon=True).start()
+        # The thread is a daemon, so that normalbox can exit while it waits.
         threading.Thread(target=self._close_when_unused, daemon=True).start()
 
     def close(self) -> None:
         """Stops accepting connections, and ends the sidecars.
 
-        Waits until each connection has ended, for at most
-        _CLOSE_WAIT_IN_SECONDS. A later call waits for the same end. A sidecar
-        that this ends gives no warning.
+        Waits until each connection has ended, but stops waiting after a fixed
+        time, so that normalbox can exit. A later call waits for the same end.
+        A sidecar that this ends gives no warning.
         """
-        with self._lock:
-            first_call = not self._closing.is_set()
-            if first_call:
-                self._closing.set()
-                # A sidecar that has ended by itself still warns of its
-                # status.
-                sidecars = [sidecar for sidecar in self._sidecars if sidecar.poll() is None]
-                self._sidecars_ended_by_close.update(sidecars)
-                forwarders = list(self._forwarders)
-        if not first_call:
-            self._close_ended.wait()
-            return
-        try:
-            # On Linux, a close alone does not wake a thread that waits in
-            # accept, but a shutdown does.
-            with contextlib.suppress(OSError):
-                self._listener.shutdown(socket.SHUT_RDWR)
-            self._listener.close()
-            # The docker client of Docker 29.10.1 sent its SIGTERM to the
-            # sidecar, and the sidecar ended and was removed.
-            for sidecar in sidecars:
-                sidecar.terminate()
-            deadline = time.monotonic() + _CLOSE_WAIT_IN_SECONDS
-            for forwarder in forwarders:
-                forwarder.join(max(0, deadline - time.monotonic()))
-        finally:
-            self._close_ended.set()
-            self._on_closed(self)
-
-    def _warn_stopped(self, reason: object) -> None:
-        self._warn(f"the relay of port {self._port} stopped: {reason}")
-
-    def _start_sidecar(self) -> subprocess.Popen | None:
-        """Returns a sidecar that runs, or None when the relay is closing.
-
-        Raises OSError when the sidecar cannot start.
-        """
-        with self._lock:
-            # close() ends only the sidecars that are in the set.
-            if self._closing.is_set():
-                return None
-            sidecar = subprocess.Popen(
-                self._sidecar_command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                bufsize=0,
-                # Ctrl+C in the terminal of normalbox reaches only normalbox,
-                # and close() ends the sidecar.
-                start_new_session=True,
-            )
-            self._sidecars.add(sidecar)
-        return sidecar
-
-    def _forward_through_sidecar(self, connection: socket.socket) -> None:
-        with connection:
-            try:
-                sidecar = self._start_sidecar()
-            except OSError as start_error:
-                self._warn(f"cannot start the relay of port {self._port}: {start_error}")
-                return
-            if sidecar is None:
-                return
-            errors = bytearray()
-            try:
-                with sidecar:
-                    upload = threading.Thread(
-                        target=_copy_to_sidecar, args=(connection, sidecar.stdin), daemon=True
-                    )
-                    error_reader = threading.Thread(
-                        target=_keep_errors, args=(sidecar.stderr, errors), daemon=True
-                    )
-                    upload.start()
-                    error_reader.start()
-                    _copy_from_sidecar(sidecar.stdout, connection)
-                    # A close alone does not wake the thread that waits in
-                    # recv.
-                    with contextlib.suppress(OSError):
-                        connection.shutdown(socket.SHUT_RDWR)
-                    upload.join()
-                    error_reader.join()
-            finally:
-                with self._lock:
-                    self._sidecars.discard(sidecar)
-                    ended_by_close = sidecar in self._sidecars_ended_by_close
-            if sidecar.returncode != 0 and not ended_by_close:
-                details = errors.decode(errors="replace").strip()
-                self._warn(
-                    f"the relay of port {self._port} exited with status {sidecar.returncode}"
-                    + (f": {details}" if details else "")
-                )
-
-    def _run_forwarder(self, connection: socket.socket) -> None:
-        try:
-            self._forward_through_sidecar(connection)
-        finally:
-            with self._lock:
-                self._forwarders.discard(threading.current_thread())
-
-    def _accept_until_closed(self) -> None:
-        while True:
-            try:
-                connection, _ = self._listener.accept()
-            except OSError as accept_error:
-                if not self._closing.is_set():
-                    self._warn_stopped(accept_error)
-                    self.close()
-                return
-            forwarder = threading.Thread(
-                target=self._run_forwarder, args=(connection,), daemon=True
-            )
-            with self._lock:
-                # close() waits only for the threads that are in the set.
-                if self._closing.is_set():
-                    connection.close()
-                    return
-                # The thread is started before it enters the set, because
-                # close() cannot wait for a thread that has not started. The
-                # thread leaves the set under the same lock, so it leaves the
-                # set after it enters.
-                forwarder.start()
-                self._forwarders.add(forwarder)
+        self._sidecar_relay.close()
 
     def _close_when_unused(self) -> None:
         try:
-            while not self._closing.wait(_POLL_INTERVAL_IN_SECONDS):
+            while not self._sidecar_relay.wait_until_closing(_POLL_INTERVAL_IN_SECONDS):
                 try:
                     listening = self._box.has_listener(port=self._port)
                 except CommandError as read_error:
                     # The tables cannot be read after close() when the box
                     # stops at the same time.
-                    if not self._closing.is_set():
-                        self._warn_stopped(read_error)
+                    if not self._sidecar_relay.is_closing():
+                        self._sidecar_relay.warn_stopped(read_error)
                     listening = False
                 if not listening:
                     self.close()
@@ -491,7 +285,7 @@ class CallbackRelay:
         except Exception as unexpected_error:
             # The repr names the type of the error, but the message of an
             # unexpected error may not name its type.
-            self._warn_stopped(repr(unexpected_error))
+            self._sidecar_relay.warn_stopped(repr(unexpected_error))
         finally:
             # Only this thread notices that the box stopped listening. When an
             # error ends it, nothing else closes the relay, so the relay
