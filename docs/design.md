@@ -1,0 +1,213 @@
+# Design decisions
+
+This document records the following things, which the code and the
+README do not show:
+
+- The threat model.
+- The risks that normalbox accepts.
+- The alternatives that normalbox did not take, and the reasons.
+
+This document uses the terms that the README defines, such as the box.
+
+## Threat model
+
+### What normalbox protects
+
+An AI in the box can be compromised, for example by a prompt injection or
+by a malicious dependency. Such an AI must not be able to do the
+following:
+
+- Run code on the host.
+- Read the credentials that the host keeps, such as the credentials of
+  git, Docker and SSH, and the tokens of services.
+- Reach the containers, the databases and the editor of another
+  workspace.
+
+### Assumptions
+
+- The box shares the kernel with the host.
+- The containers run without privileges on the rootful Docker Engine of
+  the host. The daemon does not grant the entitlement
+  `security.insecure` of BuildKit, so a build of a workspace cannot run
+  a privileged step.
+- The host runs systemd with the user manager.
+- The editor is `code serve-web` in the box, and the person uses it in an
+  app window of Chrome.
+
+### What normalbox does not protect
+
+- A vulnerability of the kernel.
+- A vulnerability of the browser, because the browser is the last
+  boundary.
+- Data that leaves through a granted upstream or a granted site.
+- What the person handles in the editor, such as an open file or a secret
+  that the person types in the terminal. The AI can see it.
+- What the person takes out of the browser, such as a downloaded file or
+  the clipboard.
+- A link of an external scheme that the person allows in the dialog of
+  Chrome.
+
+## Accepted risks
+
+- A program in the terminal of the box can write any text to the
+  clipboard of the host with OSC 52, just after the person presses a key
+  or a button of the mouse. If the person pastes that text into a
+  terminal of the host, the text can run there. The box still cannot read
+  the clipboard.
+- A page that the box changed can open 1 URL of its choice in the default
+  browser for each action of the person. normalbox does not show the URL
+  for a check.
+- A page can open 1 link of an external scheme, such as mailto, without
+  an action of the person.
+- While a relay of a callback runs, any program or page on the host can
+  reach the program in the box that listens on the port.
+- A page of a forwarded port can read the cookies of the other ports of
+  `127.0.0.1` in the default browser. The person opens such a port
+  explicitly.
+- An AI can do on a Git hosting service, such as GitLab, whatever the
+  keys in its ssh-agent allow. Put in the agent only the keys of the
+  services that the AI may use.
+- The harness (the extension that normalbox installs in the editor of
+  each box) requires VS Code 1.93 or later, but the first release that
+  accepts the removal of a key binding with a command that starts with
+  `-` is not known. On a release of 1.93 or later that does not accept
+  the removal, the paste keys of the terminal stay bound, and nothing
+  reports it. A higher minimum could reject the server that the
+  cooldown selects.
+- The harness can miss the output that arrives at the same time as the
+  start of a command. Claude Code copies text after an action of the
+  person, and that action comes after the start of Claude Code.
+- When Chrome is a child process of the supervisor, nothing ends Chrome
+  when the supervisor is killed.
+- The cleanup after a stop of the host without `stop` is best effort. A
+  logout stops the workspace, because normalbox does not enable
+  lingering.
+
+## Alternatives not taken
+
+### Containers and grants
+
+- A compose file of the workspace. A rootful daemon mounts any path of
+  the host that a compose file names.
+- A name of a workspace from the name of its directory. An AI could
+  create a directory with the name of another workspace elsewhere and
+  receive its grants, such as its upstreams, its dind and its directory in
+  `projects/`.
+- A grant of dind in `trust.yaml`. The person who enables the unit
+  `dind@<name>` grants dind already.
+- Syntax of substitution in a string of `env`. A generated value is a
+  mapping, such as `{from: proxy_token}`, so no value needs an escape.
+- Names of variables in `trust.yaml`. The proxy relays only to the
+  granted upstreams, so the name of the variable that holds the proxy
+  token does not change what the token reaches.
+- Checks of the form of a value in the reader of `trust.yaml`. The part
+  that writes a value into a configuration decides what the configuration
+  accepts, so the part that writes the value checks the form.
+
+### Releases
+
+- Pinned releases of the editor and of nginx. A pinned release does not
+  receive the fixes of vulnerabilities. The cooldown prevents the tools
+  from using a malicious release until the publisher can withdraw it.
+- A mode that works offline. Most of the work in a box needs the
+  network.
+- The commit of the editor in the environment that Compose sets. The CLI
+  and the server must take their release from the same value, which is
+  the `ENV` of the image.
+
+### Secrets
+
+- The secrets of Compose, because of the following reasons:
+  - A secret from a file is a bind mount, and the container sees the
+    owner and the mode of the file on the host. So a worker of nginx
+    that does not run as the owner cannot read a file with mode 0600.
+  - A secret from an environment variable is a file in the writable
+    layer of the container. The copy stays on the disk until the
+    container is removed.
+- A shared `~/.claude` that every workspace can write. A workspace that
+  writes `CLAUDE.md`, the transcripts of another workspace or
+  `.gitconfig` can give instructions to the AI of another workspace, or
+  run code in git of another workspace with `core.hooksPath` or
+  `core.fsmonitor`.
+- `ssh-add -h`. The keys in the agent are already limited to the hosts
+  that the AI may use.
+
+### The editor
+
+- A language other than English for the UI. A language pack can fail to
+  match the release of the server.
+- Changes to the files of the Chrome profile, such as `Preferences`.
+  Chrome manages these files, and their form can change between releases.
+- 2 extensions in place of the harness. They would need 2 of each of the
+  following: the VSIX, the install step, the report of a failure, the
+  tests and the reason of `engines.vscode`.
+- An image that builds the VSIX. That image would need a cooldown too.
+- A VSIX in the repository. A VSIX cannot be reviewed.
+- The settings of the workspace (`.vscode/settings.json`) for the
+  defaults of the harness. They override the user settings, and the
+  person could not change them back.
+- A step in the container that writes `"copyOnSelect": false` at each
+  start of the container. It would overwrite the choice of the person,
+  or would need a tool that edits JSON in the image of the workspace.
+
+### Links
+
+- An extension of Chrome for the link hook. Branded Chrome 137 and later
+  has no `--load-extension`.
+- The port of remote debugging for the link hook. The box can reach the
+  port.
+- The opener of VS Code for the links of the editor. The box can change
+  it.
+- Giving the URL to `xdg-open` when a page of the editor navigates to
+  another site. A page can change `location.href` many times without an
+  action of the person.
+- `docker exec` for the relay of a callback. It enters every namespace
+  of the box.
+- A published port of Docker for the relay of a callback. It reaches only
+  `eth0` of the box, and a callback listens on `127.0.0.1`.
+
+### Forwards of ports
+
+- A forward that runs in the foreground. The benefit of such a forward is
+  that it closes when the person stops the command. A forward stays open
+  while the workspace is in use, so this benefit does not apply. Such a
+  forward also gives no way to delete or to list the forwards.
+- A column of the state of the relay in the list. While the workspace
+  runs, a relay stops only on a failure, and the warning of each
+  connection reports the failure.
+- Monitoring of the sidecars. When the box stops, the workspace stops.
+  When only a sidecar ends, the warning of each connection tells the
+  person, and the person deletes the forward with `-d` and then creates it
+  again with `-c`.
+- Exit status 3 of `forward` for a workspace that does not run. Exit
+  status 3 of `status` reports the result of a query, and not the failure
+  of an operation.
+- A summary of the warnings in the reply of `forward`. `status` and the
+  log show them.
+- A sidecar that waits with a finite `sleep` or with `tail -f /dev/null`.
+  POSIX.1-2024 requires `sleep` to accept values up to 2147483647 seconds
+  (the RATIONALE of `sleep`), and leaves it unspecified whether `tail`
+  ignores `-f` for a file that is not a FIFO, a pipe or a regular file
+  (the option `-f` of `tail`).
+
+### Commands
+
+- A service of the user manager for the supervisor. Its output goes to
+  the journal. A parent that follows the log and shows it can show the
+  progress of Docker only in the plain mode, and not in the mode for a
+  terminal.
+- `systemd-run` with `--pipe` or `--pty`. `systemd-run` waits until the
+  service ends, so `start` cannot return when the workspace is ready.
+- An exec into `systemd-run --scope`. After the exec, the process is
+  `systemd-run`, so normalbox cannot receive the error when the scope is
+  not created, and the person sees only the error text of systemd. The
+  lock of the workspace is a lock on an open file description, so the
+  exec would also have to pass its file descriptor to the command.
+  systemd-run(1) of systemd v257.13 does not state that the command
+  inherits the file descriptors.
+- The supervisor as a child of `systemd-run --scope`. It receives the
+  error, but `start`, which uses a fork and a pipe for the ready state,
+  would need a new process and a way to pass its conditions.
+- `KillMode=mixed`. systemd.kill(5) defines that this mode sends SIGTERM
+  to the main process, and a scope has no main process. So no process
+  receives SIGTERM, and every process receives SIGKILL.

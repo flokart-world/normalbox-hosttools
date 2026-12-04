@@ -167,7 +167,10 @@ def _build_home_mounts(ws: Workspace, host_home: Path, container_home: str) -> l
             mounts.append(_build_bind_mount(source, target, read_only=True))
 
     # Only the directory of this workspace is shared, so that an AI cannot
-    # change the transcripts that the AI of another workspace reads.
+    # change the transcripts that the AI of another workspace reads. The
+    # transcripts of a working directory outside the workspace, such as the
+    # working directory of a `claude -p` run, stay in the volume of
+    # ~/.claude, and the host does not receive them.
     mounts.append(
         _build_bind_mount(
             _shared_projects_dir(ws, host_home),

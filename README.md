@@ -3,9 +3,9 @@
 The host tools of normalbox.
 
 normalbox runs an AI agent and its editor (`code serve-web`) in 1
-container. A person uses the editor in a browser window on the host.
-The editor therefore reaches the host only through the browser, which
-treats the page as untrusted.
+container, which is called the box. A person uses the editor in a browser
+window on the host. The editor therefore reaches the host only through
+the browser, which treats the page as untrusted.
 
 normalbox is named after the normal suit of the Universal Century. The
 normal suit protects a pilot in vacuum. In the same way, normalbox
@@ -13,6 +13,9 @@ protects a person who works in a hostile environment, which is the
 container of an AI agent. The agent works in the container as in a
 normal development environment. The name does not mean that the
 container is not isolated.
+
+[docs/design.md](docs/design.md) describes the threat model, the risks
+that normalbox accepts, and the alternatives that it did not take.
 
 ## Where to run the tools
 
@@ -27,6 +30,13 @@ change the tools can therefore escape the container. Follow these rules:
 - Do not run a file of a workspace on the host. The tools read
   `.normalbox/config.yaml` of a workspace only as data, and they
   validate it.
+
+## Supported platforms
+
+- Linux, including WSL2 on Windows.
+
+normalbox does not use a virtual machine, so it does not need KVM. The
+containers share the kernel of the host.
 
 ## Requirements on the host
 
@@ -130,8 +140,7 @@ mailto, to the handler of the scheme on the host.
 reach another site. Before `xdg-open` opens a sign-in page that
 `trust.yaml` grants, normalbox relays its callback to the container. See
 "Callbacks of sign-ins". Closing the last window does not stop the
-workspace. The link hook, and an `open` while Chrome runs, have not been
-checked with Chrome of Windows yet.
+workspace.
 
 `stop` asks the supervisor to close Chrome, to stop the relays, and to
 stop and remove the containers. Named volumes stay, so the editor server,
