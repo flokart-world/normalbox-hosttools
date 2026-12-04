@@ -18,7 +18,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import browser, exit_status, sidecar_container, sidecar_image, user_scope, workspace_lock
+from . import (
+    browser,
+    exit_status,
+    sidecar_container,
+    sidecar_image,
+    user_scope,
+    workspace_lock,
+    wsl_interop,
+)
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
@@ -402,6 +410,11 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         compose_file = write_plan(ws, plan)
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)
+        if browser.is_wsl():
+            # The window of the editor must stay open after the terminal of
+            # the start closes. The search of Chrome also starts programs of
+            # Windows.
+            wsl_interop.start_interop_keeper()
         launcher = browser.prepare_launcher(ws)
         forward_registry = ForwardRegistry(
             project=ws.project,

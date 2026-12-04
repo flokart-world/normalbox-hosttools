@@ -52,6 +52,9 @@ class _RunMocks(NamedTuple):
     launcher: mock.Mock
     set_up_profile: mock.Mock
     run: mock.Mock
+    start_interop_keeper: mock.Mock
+    # The calls of prepare_launcher and start_interop_keeper in order.
+    browser_steps: mock.Mock
 
 
 class LifecycleTest(WorkspaceTestCase):
@@ -340,6 +343,7 @@ class LifecycleTest(WorkspaceTestCase):
         status=0,
         events=None,
         profile_error=None,
+        wsl=False,
     ) -> _RunMocks:
         """Runs the supervisor with mocks in place of the commands, the plan and the browser.
 
@@ -348,8 +352,9 @@ class LifecycleTest(WorkspaceTestCase):
         `callback_registry_class` replaces CallbackRelayRegistry when it is
         given, and `forward_registry_class` replaces ForwardRegistry.
         `events` receives the steps of the supervisor in order. The setup of
-        the profile raises `profile_error` when it is given. Asserts that the
-        run returns `status`.
+        the profile raises `profile_error` when it is given. The supervisor
+        runs as on WSL when `wsl` is set. Asserts that the run returns
+        `status`.
         """
         events = [] if events is None else events
         context_class = _context_class(events)
@@ -383,13 +388,18 @@ class LifecycleTest(WorkspaceTestCase):
             return completed()
 
         layer = _layer_build_command(["docker", "build", "layer"])
+        browser_steps = mock.Mock()
         with (
             mock.patch.object(lifecycle, "build_plan_draft", return_value=draft),
             mock.patch.object(lifecycle, "EditorReleaseSource"),
             mock.patch.object(lifecycle, "layer_build_command", layer),
             mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
             mock.patch.object(lifecycle, "editor_responds", return_value=True) as responds,
+            mock.patch.object(lifecycle.browser, "is_wsl", return_value=wsl),
             mock.patch.object(lifecycle.browser, "prepare_launcher") as prepare_launcher,
+            mock.patch.object(
+                lifecycle.wsl_interop, "start_interop_keeper"
+            ) as start_interop_keeper,
             mock.patch.object(
                 lifecycle.browser, "set_up_profile", side_effect=set_up_profile
             ) as set_up_profile_mock,
@@ -401,6 +411,8 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "ForwardRegistry", forward_registry_class or mock.Mock()),
             mock.patch("subprocess.run", side_effect=run_command) as run,
         ):
+            browser_steps.attach_mock(prepare_launcher, "prepare_launcher")
+            browser_steps.attach_mock(start_interop_keeper, "start_interop_keeper")
             self.assertEqual(
                 lifecycle._run_supervisor(
                     self.start_spec(port=self.ws.reserve_port(), rebuild=rebuild),
@@ -414,7 +426,25 @@ class LifecycleTest(WorkspaceTestCase):
             launcher=prepare_launcher.return_value,
             set_up_profile=set_up_profile_mock,
             run=run,
+            start_interop_keeper=start_interop_keeper,
+            browser_steps=browser_steps,
         )
+
+    def test_the_supervisor_on_wsl_starts_the_keeper_of_the_interop_server_before_the_launcher(
+        self,
+    ):
+        mocks = self.run_with_plan(wsl=True)
+        self.assertEqual(
+            mocks.browser_steps.mock_calls,
+            [
+                mock.call.start_interop_keeper(),
+                mock.call.prepare_launcher(self.ws),
+            ],
+        )
+
+    def test_the_supervisor_on_linux_starts_no_keeper_of_the_interop_server(self):
+        mocks = self.run_with_plan(wsl=False)
+        mocks.start_interop_keeper.assert_not_called()
 
     def test_a_start_serves_the_editor_and_cleans_up_after_a_stop_request(self):
         events = []

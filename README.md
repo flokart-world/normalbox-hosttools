@@ -48,6 +48,9 @@ containers share the kernel of the host.
   on this daemon without privileges.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
   the window of the editor through `powershell.exe`.
+- In WSL, `wsl.exe` and `setpriv` of util-linux. The tools start a
+  `wsl.exe` of their own, so that the window of the editor stays open after
+  the terminal that ran `start` closes.
 - `xdg-open` that opens your default browser. Without it, a site that a
   new window or a new tab of the editor tries to load is not opened. In WSL, `xdg-open` must
   open the browser of Windows.
@@ -297,11 +300,12 @@ of a workspace. The workspace takes its name from this registration.
 | `NORMALBOX_CHROME` | The path of Chrome. On Linux, the default is the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` in `PATH`. In WSL, the default is Chrome under `%ProgramFiles%`, `%ProgramFiles(x86)%` or `%LOCALAPPDATA%`. |
 | `NORMALBOX_PROFILE_ROOT` | WSL only. The Windows directory for the Chrome profiles, on a drive such as `C:\`. The default is `%LOCALAPPDATA%\normalbox`. |
 
-In WSL, the tools read the variables of Windows with `cmd.exe` and start
-the window of the editor through `powershell.exe`. WSL finds the 2 programs
-through the `PATH` of Windows by default. When `appendWindowsPath` is
-disabled, set `NORMALBOX_CHROME` and `NORMALBOX_PROFILE_ROOT`, and add the
-directory of `powershell.exe` to `PATH`.
+In WSL, the tools read the variables of Windows with `cmd.exe`, start
+their own `wsl.exe`, and start the window of the editor through
+`powershell.exe`. WSL finds the 3 programs through the `PATH` of Windows by
+default. When `appendWindowsPath` is disabled, set `NORMALBOX_CHROME` and
+`NORMALBOX_PROFILE_ROOT`, and add the directories of `wsl.exe` and
+`powershell.exe` to `PATH`.
 
 ## Files of a workspace
 

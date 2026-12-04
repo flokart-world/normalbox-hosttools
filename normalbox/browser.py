@@ -35,7 +35,7 @@ from io import BufferedReader, BufferedWriter
 from pathlib import Path, PureWindowsPath
 from typing import IO, Self
 
-from . import APP_DIR_NAME, windows_relay
+from . import APP_DIR_NAME, windows_relay, wsl_interop
 from .devtools_pipe import CommandSender, Message
 from .editor import editor_url, token_url
 from .errors import CommandError
@@ -112,21 +112,6 @@ def _render_launch_page(target_url: str) -> str:
     )
 
 
-def _start_directory_of(program: str) -> str:
-    # XXX: A Windows program started from WSL keeps the working directory of
-    # WSL:
-    # https://learn.microsoft.com/en-us/windows/wsl/filesystems#run-windows-tools-from-linux
-    # For a Linux directory, that is a UNC path. cmd.exe does not support a
-    # UNC path as its working directory:
-    # https://devblogs.microsoft.com/oldnewthing/20070215-05/?p=28003
-    # Users of WSL 2 on Windows 10 and Windows 11 reported that a Windows
-    # program failed to start in a Linux directory. The issue was closed in
-    # 2023, and it does not state whether a version of WSL fixed the problem:
-    # https://github.com/microsoft/WSL/issues/6170
-    # The directory of the program is on a Windows drive.
-    return os.path.dirname(program)
-
-
 def _capture_stdout(command: list[str], *, cwd: str | None = None) -> bytes:
     """Returns the output of `command`, which must exit with 0 in time.
 
@@ -153,7 +138,7 @@ def _read_windows_variable(name: str) -> str | None:
         # writes the code page of the console, and a user name outside ASCII
         # would not decode.
         output = _capture_stdout(
-            [cmd, "/d", "/u", "/c", f"echo %{name}%"], cwd=_start_directory_of(cmd)
+            [cmd, "/d", "/u", "/c", f"echo %{name}%"], cwd=wsl_interop.start_directory_of(cmd)
         )
         value = output.decode("utf-16-le").strip()
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as run_error:
@@ -352,7 +337,7 @@ class _RelayedChrome(_ChromeWithDevToolsPipe):
         try:
             process = subprocess.Popen(
                 windows_relay.build_powershell_command(powershell=powershell, script=script),
-                cwd=_start_directory_of(powershell),
+                cwd=wsl_interop.start_directory_of(powershell),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=relay_errors,
@@ -473,7 +458,7 @@ def _prepare_wsl_launcher(ws: Workspace) -> ChromeLauncher:
         ws=ws,
         executable=executable,
         user_data_dir=f"{root}\\{ws.name}",
-        cwd=_start_directory_of(executable),
+        cwd=wsl_interop.start_directory_of(executable),
         to_file_url=_convert_to_windows_file_url,
         chrome_class=_RelayedChrome,
     )

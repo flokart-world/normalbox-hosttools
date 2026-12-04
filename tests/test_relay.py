@@ -115,7 +115,7 @@ def _find_native_tools(test: unittest.TestCase) -> _Toolset:
     if compiler is None or not os.path.isfile(compiler):
         test.fail(f"{MODE_VAR}={NATIVE_MODE} needs csc.exe of .NET Framework 4")
     # A program of Windows may not support a working directory on the UNC
-    # path of a directory of WSL, as _start_directory_of of browser.py says.
+    # path of a directory of WSL, as start_directory_of of wsl_interop.py says.
     temp = browser._read_windows_variable("TEMP")
     work_dir = browser._convert_to_linux_path(
         f"{temp}\\normalbox-relay-test-{uuid.uuid4().hex[:12]}"
