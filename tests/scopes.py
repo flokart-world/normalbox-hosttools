@@ -60,6 +60,13 @@ class ChildInScope:
     def cgroup(self) -> str:
         return Path(f"/proc/{self._pid}/cgroup").read_text()
 
+    def wait(self) -> int:
+        """Waits until the child exits, and returns its exit code as Popen.returncode gives it."""
+        assert self._pid is not None
+        _, status = os.waitpid(self._pid, 0)
+        self._pid = None
+        return os.waitstatus_to_exitcode(status)
+
     def end(self) -> None:
         if self._pid is None:
             return

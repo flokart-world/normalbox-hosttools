@@ -1,4 +1,5 @@
 import os
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -149,7 +150,9 @@ class UserScopeTest(unittest.TestCase):
         with (
             mock.patch("subprocess.run", return_value=completed(stdout="loaded\n")),
             mock.patch.object(user_scope.time, "monotonic", side_effect=[0, 0, 30]),
-            self.assertRaisesRegex(CommandError, f"^{_SCOPE} still exists after 30 seconds"),
+            self.assertRaisesRegex(
+                user_scope.ScopeRemainsError, f"^{_SCOPE} still exists after 30 seconds"
+            ),
         ):
             user_scope.wait_until_scope_is_gone(_SCOPE, timeout_in_seconds=30)
 
@@ -159,6 +162,25 @@ class UserScopeTest(unittest.TestCase):
             self.assertRaisesRegex(CommandError, "failed with status 1: no bus$"),
         ):
             user_scope.wait_until_scope_is_gone(_SCOPE, timeout_in_seconds=30)
+
+    def test_stop_scope_stops_the_scope_with_systemctl(self):
+        with mock.patch("subprocess.run", return_value=completed()) as run:
+            user_scope.stop_scope(_SCOPE)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "stop", _SCOPE])
+
+    def test_stop_scope_returns_when_the_scope_is_gone_after_a_failed_stop(self):
+        results = [completed(returncode=5, stderr="not loaded"), completed(stdout="not-found\n")]
+        with mock.patch("subprocess.run", side_effect=results):
+            user_scope.stop_scope(_SCOPE)
+
+    def test_stop_scope_reports_a_failed_stop_of_a_scope_that_exists(self):
+        results = [completed(returncode=1, stderr="no bus"), completed(stdout="loaded\n")]
+        with (
+            mock.patch("subprocess.run", side_effect=results),
+            self.assertRaisesRegex(CommandError, "failed with status 1: no bus$"),
+        ):
+            user_scope.stop_scope(_SCOPE)
 
 
 @needs_systemd
@@ -178,6 +200,18 @@ class UserScopeSystemdTest(ScopeTestCase):
             self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
         )
         self.assertEqual(self.enter_child().result, "entered")
+
+    def test_stop_scope_ends_the_processes_of_the_scope(self):
+        child = self.enter_child()
+        self.assertEqual(child.result, "entered")
+        user_scope.stop_scope(self.name)
+        user_scope.wait_until_scope_is_gone(
+            self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
+        )
+        self.assertEqual(child.wait(), -signal.SIGTERM)
+
+    def test_stop_scope_returns_for_a_unit_that_never_existed(self):
+        user_scope.stop_scope(self.name)
 
     def test_wait_until_scope_is_gone_returns_for_a_unit_that_never_existed(self):
         user_scope.wait_until_scope_is_gone(self.name, timeout_in_seconds=0)

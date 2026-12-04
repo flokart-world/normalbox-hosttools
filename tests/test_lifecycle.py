@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from normalbox import browser, lifecycle, workspace_lock
+from normalbox import browser, lifecycle, user_scope, workspace_lock
 from normalbox.compose import compose_file_path
 from normalbox.config import Config, Feature
 from normalbox.errors import CommandError
@@ -180,6 +180,64 @@ class LifecycleTest(WorkspaceTestCase):
                 self.start()
             start_daemon.assert_not_called()
             failing_mock.side_effect = None
+
+    def make_scope_remain_once(self, events):
+        """Makes the first wait for the removal of the scope fail, and records the calls."""
+        results = iter([user_scope.ScopeRemainsError("the scope remains")])
+
+        def wait_until_scope_is_gone(name, *, timeout_in_seconds):
+            events.append(("wait", name))
+            error = next(results, None)
+            if error is not None:
+                raise error
+
+        def stop_scope(name):
+            self.assertFalse(workspace_lock.lock_is_free(self.ws))
+            events.append(("stop", name))
+
+        self.wait_until_scope_is_gone.side_effect = wait_until_scope_is_gone
+        self.stop_scope.side_effect = stop_scope
+
+    def test_start_stops_the_scope_of_an_earlier_run_that_remains(self):
+        events = []
+        self.make_scope_remain_once(events)
+        self.enter_scope.side_effect = lambda name: events.append(("enter", name))
+        with mock.patch.object(
+            lifecycle, "start_daemon", side_effect=lambda *args, **kwargs: events.append("fork")
+        ):
+            self.assertEqual(self.start(), 0)
+        scope = "normalbox-my-ws.scope"
+        self.assertEqual(
+            events,
+            [("wait", scope), ("stop", scope), ("wait", scope), ("enter", scope), "fork"],
+        )
+        self.assertIn(
+            f"A process of an earlier run of my-ws remains in {scope}. Stopping the scope.",
+            self.stdout.getvalue(),
+        )
+
+    def test_start_does_not_start_when_the_scope_of_an_earlier_run_cannot_be_stopped(self):
+        self.make_scope_remain_once([])
+        self.stop_scope.side_effect = CommandError("cannot stop")
+        with (
+            mock.patch.object(lifecycle, "start_daemon") as start_daemon,
+            self.assertRaisesRegex(CommandError, "^cannot stop$"),
+        ):
+            self.start()
+        start_daemon.assert_not_called()
+        self.enter_scope.assert_not_called()
+
+    def test_cleanup_of_a_leftover_stops_the_scope_of_an_earlier_run_that_remains(self):
+        events = []
+        self.make_scope_remain_once(events)
+        with mock.patch.object(lifecycle, "find_leftover", return_value=None):
+            self.assertEqual(
+                lifecycle.clean_up_leftover(self.ws, Trust(), if_lock_taken_by_other=mock.Mock()),
+                lifecycle.exit_status.SUCCESS,
+            )
+        scope = "normalbox-my-ws.scope"
+        self.assertEqual(events, [("wait", scope), ("stop", scope), ("wait", scope)])
+        self.assertIn("my-ws is not running", self.stdout.getvalue())
 
     def test_cleanup_of_a_leftover_does_not_run_while_another_process_holds_the_lock(self):
         self.hold_lock()

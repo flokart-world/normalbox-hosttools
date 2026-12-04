@@ -1,4 +1,4 @@
-"""Moves this process into a scope of the systemd user manager, and waits until a scope is gone.
+"""Moves this process into a scope of systemd, stops a scope, and waits until a scope is gone.
 
 The user manager stops the units of the user when the last session of the
 user ends, and a scope is such a unit. A process in a logind session stays
@@ -149,6 +149,10 @@ def enter_scope(name: str) -> None:
         time.sleep(_MOVE_POLL_INTERVAL_IN_SECONDS)
 
 
+class ScopeRemainsError(CommandError):
+    """The error that reports a scope that remains after the wait for its removal."""
+
+
 def wait_until_scope_is_gone(name: str, *, timeout_in_seconds: float) -> None:
     """Waits until the user manager has no unit `name`.
 
@@ -156,14 +160,33 @@ def wait_until_scope_is_gone(name: str, *, timeout_in_seconds: float) -> None:
     it after that. So the scope can remain for a short time after its last
     process has exited.
 
-    Raises CommandError when the unit remains after `timeout_in_seconds`, or
-    when systemctl fails.
+    Raises ScopeRemainsError when the unit remains after
+    `timeout_in_seconds`. Raises CommandError when systemctl fails.
     """
     deadline = time.monotonic() + timeout_in_seconds
     while _scope_exists(name):
         if time.monotonic() >= deadline:
-            raise CommandError(
+            raise ScopeRemainsError(
                 f"{name} still exists after {timeout_in_seconds} seconds, so a process can"
                 f" remain in it. {_status_hint(name)}"
             )
         time.sleep(_REMOVAL_POLL_INTERVAL_IN_SECONDS)
+
+
+def stop_scope(name: str) -> None:
+    """Stops the scope `name`, and returns when the user manager has stopped it.
+
+    The user manager sends SIGTERM to the processes of the scope. It sends
+    SIGKILL to the processes that remain after the stop timeout of the
+    scope (systemd.kill(5)), so the function sets no time limit of its own.
+    Returns also when the user manager has no unit `name`.
+
+    Raises CommandError when systemctl fails for a scope that exists.
+    """
+    try:
+        capture_checked(["systemctl", "--user", "stop", name])
+    except CommandError:
+        # The scope ends by itself when its last process exits, so it can be
+        # gone before the stop.
+        if _scope_exists(name):
+            raise

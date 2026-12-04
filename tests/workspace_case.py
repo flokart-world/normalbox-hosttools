@@ -21,8 +21,8 @@ class WorkspaceTestCase(unittest.TestCase):
     The test keeps the standard output and the standard error in
     self.stdout and self.stderr. It replaces signal.signal with a mock for
     the whole process during the test. It also replaces the functions of
-    user_scope with the mocks self.enter_scope and
-    self.wait_until_scope_is_gone.
+    user_scope with the mocks self.enter_scope,
+    self.wait_until_scope_is_gone and self.stop_scope.
     """
 
     def setUp(self):
@@ -48,6 +48,7 @@ class WorkspaceTestCase(unittest.TestCase):
         self.wait_until_scope_is_gone = self.enterContext(
             mock.patch.object(user_scope, "wait_until_scope_is_gone")
         )
+        self.stop_scope = self.enterContext(mock.patch.object(user_scope, "stop_scope"))
 
     def hold_lock(self):
         """Takes the lock of the workspace until the end of the test."""

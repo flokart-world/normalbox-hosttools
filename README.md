@@ -110,9 +110,12 @@ The manual pages do not state that the removal waits until the user
 manager has stopped, but logind of systemd v257 removes the directory
 after that stop.
 
-The scope ends when its last process exits. While a process of an earlier
-run remains in it, `start` fails and names the scope. Stop such a process,
-for example with `systemctl --user stop normalbox-<name>.scope`.
+The scope ends when its last process exits. A process of an earlier run
+can remain in it, for example after the supervisor was killed. When no
+supervisor runs, `start` and `stop` stop such a scope with
+`systemctl --user stop normalbox-<name>.scope`. Before the stop, they wait
+up to 30 seconds, because the user manager removes the scope of a run
+shortly after the run ends.
 
 When the host or the WSL distribution stops without `stop`, normalbox
 tries to clean up, but the cleanup can fail. When the host ends the

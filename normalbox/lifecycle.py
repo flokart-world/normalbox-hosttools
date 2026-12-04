@@ -101,6 +101,28 @@ def wait_until_scope_is_gone(ws: Workspace) -> None:
     )
 
 
+def _wait_for_or_stop_scope_of_earlier_run_locked(ws: Workspace) -> None:
+    """Waits until the scope of the last run of `ws` is gone, and stops it when it remains.
+
+    Raises CommandError when the scope cannot be stopped, or when systemctl
+    fails.
+    """
+    try:
+        wait_until_scope_is_gone(ws)
+    except user_scope.ScopeRemainsError:
+        scope_name = _scope_name(ws)
+        # A run keeps the lock until its cleanup ends, and the caller holds
+        # the lock. So what a run left comes from a run that ended without its
+        # cleanup, such as a killed supervisor.
+        say(
+            f"A process of an earlier run of {ws.name} remains in {scope_name}. Stopping the scope."
+        )
+        user_scope.stop_scope(scope_name)
+        # stop_scope returns when the scope has stopped, and the user manager
+        # removes the scope after that.
+        wait_until_scope_is_gone(ws)
+
+
 def _ignore_stop_signals() -> None:
     # The cleanup must finish even when the person presses Ctrl+C again or
     # closes the terminal.
@@ -520,13 +542,12 @@ def _start_locked(spec: StartSpec) -> int:
 
     # The name of the scope stays taken until the user manager has removed
     # the scope of an earlier run.
-    wait_until_scope_is_gone(ws)
-    # A run keeps the lock until its cleanup ends, and this process holds the
-    # lock. So what a run left comes from a run that ended without its
-    # cleanup, such as a killed supervisor. A container that it left would
-    # keep the configuration of that run, because `docker compose up`
-    # recreates the containers of a service only when the configuration or
-    # the image of the service changed
+    _wait_for_or_stop_scope_of_earlier_run_locked(ws)
+    # For the reason in _wait_for_or_stop_scope_of_earlier_run_locked, what a run left
+    # comes from a run that ended without its cleanup. A container that it
+    # left would keep the configuration of that run, because
+    # `docker compose up` recreates the containers of a service only when the
+    # configuration or the image of the service changed
     # (https://docs.docker.com/reference/cli/docker/compose/up/). The proxy
     # gets its token from a file, so its configuration does not change.
     leftover = find_leftover(ws)
@@ -554,7 +575,8 @@ def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
     holds the lock of `spec.ws`, and returns the status that it returns.
     Otherwise the function first cleans up what an earlier run left, as
     stop does, and returns the status of that cleanup when it fails. The
-    child keeps the lock until it exits, which is after its cleanup.
+    cleanup stops the scope of the earlier run when a process remains in it.
+    The child keeps the lock until it exits, which is after its cleanup.
     Returns when the workspace is ready, or when the child exits before
     that.
     """
@@ -564,6 +586,7 @@ def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
 
 
 def _clean_up_leftover_locked(ws: Workspace, trust: Trust) -> int:
+    _wait_for_or_stop_scope_of_earlier_run_locked(ws)
     leftover = find_leftover(ws)
     if leftover is None:
         say(f"{ws.name} is not running")
@@ -576,8 +599,9 @@ def clean_up_leftover(
 ) -> int:
     """Cleans up what a run of `ws` left, and returns the exit status.
 
-    Calls `if_lock_taken_by_other` in place of the cleanup when another
-    process holds the lock of `ws`, and returns the status that it returns.
+    Stops the scope of the run when a process remains in it. Calls
+    `if_lock_taken_by_other` in place of the cleanup when another process
+    holds the lock of `ws`, and returns the status that it returns.
     """
     return workspace_lock.run_as_owner(
         ws,
