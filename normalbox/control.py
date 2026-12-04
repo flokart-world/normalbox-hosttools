@@ -22,6 +22,7 @@ from typing import Self
 
 from .errors import CommandError
 from .files import PRIVATE_FILE_MODE, make_private_directory
+from .forward import Forward, ForwardChange
 from .workspace import Workspace
 
 CONTROL_SOCKET_NAME = "control.sock"
@@ -33,6 +34,7 @@ _LISTEN_BACKLOG = 8
 _IO_TIMEOUT_IN_SECONDS = 5
 _ACCEPT_RETRY_DELAY_IN_SECONDS = 1
 _COMMAND_KEY = "command"
+_CHANGE_KEY = "change"
 _ERROR_KEY = "error"
 
 ControlMessage = dict
@@ -56,6 +58,7 @@ class ControlCommand(StrEnum):
     STATUS = "status"
     OPEN = "open"
     STOP = "stop"
+    FORWARD = "forward"
 
 
 class WorkspaceState(StrEnum):
@@ -81,6 +84,31 @@ def parse_command(request: ControlMessage) -> ControlCommand:
         return ControlCommand(name)
     except ValueError:
         raise ValueError(f"unknown command {name!r}") from None
+
+
+def build_forward_request(change: ForwardChange) -> ControlMessage:
+    """Returns the message of a forward request that carries `change`."""
+    return {**build_request(ControlCommand.FORWARD), _CHANGE_KEY: dataclasses.asdict(change)}
+
+
+def _parse_forwards(items: list[dict]) -> tuple[Forward, ...]:
+    return tuple(Forward(**item) for item in items)
+
+
+def parse_forward_change(request: ControlMessage) -> ForwardChange:
+    """Returns the change that the forward request `request` carries.
+
+    Both ends of the socket come from this module, so the request is not
+    checked.
+    """
+    change = request[_CHANGE_KEY]
+    return ForwardChange(
+        **{
+            **change,
+            "host_ports_to_delete": tuple(change["host_ports_to_delete"]),
+            "forwards_to_create": _parse_forwards(change["forwards_to_create"]),
+        }
+    )
 
 
 def build_error_reply(text: str) -> ControlMessage:
@@ -127,6 +155,9 @@ class StatusReply(_Reply):
     started_at: str | None
     chrome_running: bool
     warnings: WarningSummary
+    # In the order of the host ports. The forwards are empty until the
+    # workspace runs.
+    forwards: tuple[Forward, ...]
 
     @classmethod
     def from_message(cls, message: ControlMessage) -> Self:
@@ -135,6 +166,7 @@ class StatusReply(_Reply):
                 **message,
                 "state": WorkspaceState(message["state"]),
                 "warnings": WarningSummary(**message["warnings"]),
+                "forwards": _parse_forwards(message["forwards"]),
             }
         )
 
@@ -160,6 +192,18 @@ class StopReply(_Reply):
     """
 
     all_steps_succeeded: bool
+
+
+@dataclass(frozen=True)
+class ForwardReply(_Reply):
+    """The reply to a forward request."""
+
+    # The forwards right after the change, in the order of the host ports.
+    forwards: tuple[Forward, ...]
+
+    @classmethod
+    def from_message(cls, message: ControlMessage) -> Self:
+        return cls(forwards=_parse_forwards(message["forwards"]))
 
 
 def control_socket_path(ws: Workspace) -> Path:

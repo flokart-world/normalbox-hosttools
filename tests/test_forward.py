@@ -191,17 +191,49 @@ class ForwardRegistryTest(unittest.TestCase):
     def test_relays_a_connection_through_the_sidecar_of_the_forward(self):
         host_port = free_port()
         self.create(Forward(host_port=host_port, box_port=3000))
-        self.assertEqual(self.registry.snapshot(), [Forward(host_port=host_port, box_port=3000)])
+        self.assertEqual(self.registry.snapshot(), (Forward(host_port=host_port, box_port=3000),))
         self.assertEqual(self.answer(open_connection(self, host_port)), b"sidecar-1 3000\n")
         self.assertEqual(self.warnings, [])
 
     def test_lists_the_forwards_in_the_order_of_the_host_ports(self):
         low, high = sorted(free_ports(2))
-        self.create(Forward(host_port=high, box_port=3000), Forward(host_port=low, box_port=4000))
+        forwards = (Forward(host_port=low, box_port=4000), Forward(host_port=high, box_port=3000))
+        created = self.registry.apply(ForwardChange(forwards_to_create=tuple(reversed(forwards))))
+        self.assertEqual(created, forwards)
+        self.assertEqual(self.registry.snapshot(), forwards)
+
+    def test_a_change_returns_the_forwards_after_it(self):
+        low, high = sorted(free_ports(2))
+        self.create(Forward(host_port=low, box_port=4000), Forward(host_port=high, box_port=3000))
         self.assertEqual(
-            self.registry.snapshot(),
-            [Forward(host_port=low, box_port=4000), Forward(host_port=high, box_port=3000)],
+            self.registry.apply(ForwardChange(host_ports_to_delete=(low,))),
+            (Forward(host_port=high, box_port=3000),),
         )
+
+    def test_a_snapshot_does_not_wait_for_a_change_that_runs(self):
+        kept_port, new_port = free_ports(2)
+        box_requested = threading.Event()
+        box_released = threading.Event()
+        self.addCleanup(box_released.set)
+
+        def find_box_id():
+            # The change after the first one waits in its preparation.
+            if self.started_sidecars:
+                box_requested.set()
+                box_released.wait(WAIT_IN_SECONDS)
+            return _BOX_ID
+
+        self.use_registry(find_box_id=find_box_id, provide_image=self.provide_image)
+        kept = Forward(host_port=kept_port, box_port=3000)
+        new = Forward(host_port=new_port, box_port=4000)
+        self.create(kept)
+        change = threading.Thread(target=self.create, args=(new,))
+        change.start()
+        self.assertTrue(box_requested.wait(WAIT_IN_SECONDS))
+        self.assertEqual(self.registry.snapshot(), (kept,))
+        box_released.set()
+        change.join(WAIT_IN_SECONDS)
+        self.assertEqual(self.registry.snapshot(), tuple(sorted([kept, new])))
 
     def test_a_change_without_a_create_needs_no_image_and_no_box(self):
         host_port = free_port()
@@ -235,7 +267,7 @@ class ForwardRegistryTest(unittest.TestCase):
         self.registry.apply(ForwardChange(host_ports_to_delete=(host_port,)))
         self.assertEqual(receive_all(connection), b"")
         self.assertEqual(self.removed_sidecars, ["sidecar-1"])
-        self.assertEqual(self.registry.snapshot(), [])
+        self.assertEqual(self.registry.snapshot(), ())
         self.assert_port_is_free(host_port)
 
     def test_a_new_forward_takes_the_port_of_a_deleted_forward(self):
@@ -252,7 +284,7 @@ class ForwardRegistryTest(unittest.TestCase):
         self.assertEqual(receive_all(old_connection), b"")
         self.assertEqual(self.answer(open_connection(self, host_port)), b"sidecar-2 4000\n")
         self.assertEqual(self.removed_sidecars, ["sidecar-1"])
-        self.assertEqual(self.registry.snapshot(), [Forward(host_port=host_port, box_port=4000)])
+        self.assertEqual(self.registry.snapshot(), (Forward(host_port=host_port, box_port=4000),))
 
     def test_a_forward_that_is_deleted_and_created_again_keeps_its_connections(self):
         host_port = free_port()
@@ -318,7 +350,7 @@ class ForwardRegistryTest(unittest.TestCase):
             find_box_id=self.find_box_id, provide_image=build_while_another_change_creates
         )
         self.create(forward_to_create)
-        self.assertEqual(self.registry.snapshot(), [forward_to_create])
+        self.assertEqual(self.registry.snapshot(), (forward_to_create,))
         self.assertEqual(self.started_sidecars, ["sidecar-1"])
         self.assertEqual(self.box_request_count, 1)
 
@@ -336,11 +368,11 @@ class ForwardRegistryTest(unittest.TestCase):
         self.create(Forward(host_port=host_port, box_port=3000))
         self.stop_relay(host_port)
         assert_port_in_use(self, host_port)
-        self.assertEqual(self.registry.snapshot(), [Forward(host_port=host_port, box_port=3000)])
+        self.assertEqual(self.registry.snapshot(), (Forward(host_port=host_port, box_port=3000),))
         self.create(Forward(host_port=host_port, box_port=3000))
         self.assertEqual(self.started_sidecars, ["sidecar-1", "sidecar-2"])
         self.assertEqual(self.removed_sidecars, ["sidecar-1"])
-        self.assertEqual(self.registry.snapshot(), [Forward(host_port=host_port, box_port=3000)])
+        self.assertEqual(self.registry.snapshot(), (Forward(host_port=host_port, box_port=3000),))
         self.assertEqual(self.answer(open_connection(self, host_port)), b"sidecar-2 3000\n")
         self.assertEqual(
             self.warnings,
@@ -381,7 +413,7 @@ class ForwardRegistryTest(unittest.TestCase):
                 )
             )
         self.assertRegex(str(raised.exception), f"cannot listen on 127.0.0.1:{used}: ")
-        self.assertEqual(self.registry.snapshot(), [Forward(host_port=kept_port, box_port=3000)])
+        self.assertEqual(self.registry.snapshot(), (Forward(host_port=kept_port, box_port=3000),))
         # The ports are bound before any sidecar starts.
         self.assertEqual(self.started_sidecars, ["sidecar-1"])
         self.assert_port_is_free(free)
@@ -402,7 +434,7 @@ class ForwardRegistryTest(unittest.TestCase):
                     ),
                 )
             )
-        self.assertEqual(self.registry.snapshot(), [Forward(host_port=kept_port, box_port=3000)])
+        self.assertEqual(self.registry.snapshot(), (Forward(host_port=kept_port, box_port=3000),))
         self.assertEqual(self.removed_sidecars, ["sidecar-2"])
         self.assert_port_is_free(first)
         self.assert_port_is_free(second)
@@ -416,7 +448,7 @@ class ForwardRegistryTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(CommandError, "the box does not run"):
             self.create(Forward(host_port=host_port, box_port=3000))
-        self.assertEqual(self.registry.snapshot(), [])
+        self.assertEqual(self.registry.snapshot(), ())
         self.assert_port_is_free(host_port)
 
     def test_warns_when_the_sidecar_of_a_deleted_forward_cannot_be_removed(self):
@@ -424,7 +456,7 @@ class ForwardRegistryTest(unittest.TestCase):
         self.create(Forward(host_port=host_port, box_port=3000))
         self.remove_error = CommandError("docker rm failed")
         self.registry.apply(ForwardChange(host_ports_to_delete=(host_port,)))
-        self.assertEqual(self.registry.snapshot(), [])
+        self.assertEqual(self.registry.snapshot(), ())
         self.assertEqual(
             self.warnings, ["cannot remove the sidecars of the deleted forwards: docker rm failed"]
         )
@@ -436,6 +468,7 @@ class ForwardRegistryTest(unittest.TestCase):
         connection = open_connection(self, host_port)
         self.assertEqual(self.answer(connection), b"sidecar-1 3000\n")
         self.registry.close()
+        self.assertEqual(self.registry.snapshot(), ())
         self.assertEqual(receive_all(connection), b"")
         self.assertEqual(self.removed_sidecars, ["sidecar-1"])
         self.assert_port_is_free(host_port)

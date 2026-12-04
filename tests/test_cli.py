@@ -25,6 +25,7 @@ def _status_message(state, **fields):
         "started_at": None,
         "chrome_running": False,
         "warnings": {"count": 0, "last": None},
+        "forwards": [],
         **fields,
     }
 

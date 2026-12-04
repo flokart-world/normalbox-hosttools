@@ -10,10 +10,13 @@ from unittest import mock
 
 from normalbox import control, supervisor
 from normalbox.errors import CommandError
+from normalbox.forward import Forward, ForwardChange, ForwardRegistry
 from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
 
 PORT = 47100
+_FORWARD = Forward(host_port=8080, box_port=3000)
+_CHANGE = ForwardChange(forwards_to_create=(_FORWARD,))
 _TIMEOUT_IN_SEC = 5
 
 
@@ -61,6 +64,8 @@ class SupervisorContextTest(unittest.TestCase):
         )
         self.launcher = mock.Mock()
         self.before_open = mock.Mock()
+        self.forward_registry = mock.Mock(spec=ForwardRegistry)
+        self.forward_registry.snapshot.return_value = ()
         self.stopped = False
         self.context = self.make_context()
 
@@ -86,6 +91,11 @@ class SupervisorContextTest(unittest.TestCase):
             self.ws, {"command": command}, timeout_in_seconds=_TIMEOUT_IN_SEC
         )
 
+    def request_forward(self, change=_CHANGE):
+        return control.send_request(
+            self.ws, control.build_forward_request(change), timeout_in_seconds=_TIMEOUT_IN_SEC
+        )
+
     def send_raw_request(self, command):
         """Sends a request on a socket of the test, and returns the socket for the reply."""
         client = self.enterContext(socket.socket(socket.AF_UNIX))
@@ -103,15 +113,23 @@ class SupervisorContextTest(unittest.TestCase):
         while self.request("status")["chrome_running"]:
             self.assertFalse(deadline.wait(0.01), "the context kept the Chrome")
 
-    def accept_windows(self):
-        self.context.accept_windows(launcher=self.launcher, before_open=self.before_open)
+    def enter_running(self):
+        self.context.enter_running(
+            launcher=self.launcher,
+            before_open=self.before_open,
+            forward_registry=self.forward_registry,
+        )
 
     def answers_during_the_cleanup(self):
-        """Stops the context, and returns the answers to an open and a status in its cleanup."""
+        """Stops the context, and returns the answers to 3 requests in its cleanup.
+
+        The requests are an open, a forward and a status, in this order.
+        """
         answers = []
 
         def clean_up():
             answers.append(control.find_error(self.request("open")))
+            answers.append(control.find_error(self.request_forward()))
             answers.append(self.request("status")["state"])
             return True
 
@@ -128,34 +146,65 @@ class SupervisorContextTest(unittest.TestCase):
                 "started_at": None,
                 "chrome_running": False,
                 "warnings": {"count": 0, "last": None},
+                "forwards": [],
             },
         )
-        self.accept_windows()
+        self.enter_running()
+        self.forward_registry.snapshot.return_value = (_FORWARD,)
         status = control.StatusReply.from_message(self.request("status"))
         self.assertEqual(status.state, control.WorkspaceState.RUNNING)
         self.assertIsNotNone(status.started_at)
+        self.assertEqual(status.forwards, (_FORWARD,))
 
     def test_opens_a_window_only_while_running(self):
         self.assertEqual(self.request("open"), {"error": "my-ws is starting. Try again later."})
-        self.accept_windows()
+        self.enter_running()
         self.assertEqual(self.request("open"), {"warnings": {"count": 0, "last": None}})
         self.start_window.assert_called_once_with(
             self.launcher, port=PORT, before_open=self.before_open, warn=self.context.warn
         )
         self.assertTrue(self.request("status")["chrome_running"])
 
-    def test_refuses_a_window_during_a_stop_before_the_start_ends(self):
-        self.assertEqual(self.answers_during_the_cleanup(), ["my-ws is stopping", "stopping"])
+    def test_refuses_a_window_and_a_forward_during_a_stop_before_the_start_ends(self):
+        self.assertEqual(
+            self.answers_during_the_cleanup(),
+            ["my-ws is stopping", "my-ws is stopping", "stopping"],
+        )
         self.start_window.assert_not_called()
 
+    def test_changes_the_forwards_only_while_running(self):
+        self.assertEqual(self.request_forward(), {"error": "my-ws is starting. Try again later."})
+        self.enter_running()
+        self.forward_registry.apply.return_value = (_FORWARD,)
+        self.assertEqual(
+            control.ForwardReply.from_message(self.request_forward()),
+            control.ForwardReply(forwards=(_FORWARD,)),
+        )
+        self.forward_registry.apply.assert_called_once_with(_CHANGE)
+
+    def test_refuses_a_change_of_the_forwards_during_a_stop(self):
+        self.enter_running()
+        self.assertEqual(
+            self.answers_during_the_cleanup(),
+            ["my-ws is stopping", "my-ws is stopping", "stopping"],
+        )
+        self.forward_registry.apply.assert_not_called()
+
+    def test_reports_a_change_of_the_forwards_that_fails(self):
+        self.enter_running()
+        self.forward_registry.apply.side_effect = CommandError(
+            "no forward uses port 8080 on the host"
+        )
+        self.assertEqual(self.request_forward(), {"error": "no forward uses port 8080 on the host"})
+
     def test_reports_a_window_that_cannot_start(self):
-        self.accept_windows()
+        self.enter_running()
         self.start_window.side_effect = CommandError("cannot start chrome")
         self.assertEqual(self.request("open"), {"error": "cannot start chrome"})
         self.assertFalse(self.request("status")["chrome_running"])
 
     def test_removes_a_chrome_that_exits_and_warns_about_a_failure(self):
-        self.accept_windows()
+        self.enter_running()
         chrome = _FakeChrome(exit_error=CommandError("chrome exited with status 21"))
         self.chromes.append(chrome)
         self.request("open")
@@ -164,7 +213,7 @@ class SupervisorContextTest(unittest.TestCase):
         self.assertEqual(self.warnings, ["chrome exited with status 21"])
 
     def test_stop_closes_each_chrome_and_reports_a_failure(self):
-        self.accept_windows()
+        self.enter_running()
         chromes = [
             _FakeChrome(close_error=ValueError("closed pipe")),
             _FakeChrome(exits_on_close=False),
@@ -201,7 +250,7 @@ class SupervisorContextTest(unittest.TestCase):
         self.assertFalse(self.context.stop(lambda: False))
 
     def test_stop_closes_the_chromes_before_the_cleanup(self):
-        self.accept_windows()
+        self.enter_running()
         chrome = _FakeChrome()
         self.chromes.append(chrome)
         self.request("open")
@@ -248,7 +297,7 @@ class SupervisorContextTest(unittest.TestCase):
         self.assertEqual(stopped_at_close, [True])
 
     def test_counts_the_warnings_for_the_status_and_the_open(self):
-        self.accept_windows()
+        self.enter_running()
         self.context.warn("the relay cannot start")
         self.context.warn("the link hook ended")
         for command in ("status", "open"):
@@ -258,11 +307,18 @@ class SupervisorContextTest(unittest.TestCase):
         self.assertEqual(self.warnings, ["the relay cannot start", "the link hook ended"])
 
     def test_answers_each_command_other_than_stop(self):
-        self.accept_windows()
-        commands = set(control.ControlCommand) - {control.ControlCommand.STOP}
-        for command in commands:
+        self.enter_running()
+        self.forward_registry.apply.return_value = ()
+        requests = {
+            control.ControlCommand.STATUS: control.build_request(control.ControlCommand.STATUS),
+            control.ControlCommand.OPEN: control.build_request(control.ControlCommand.OPEN),
+            control.ControlCommand.FORWARD: control.build_forward_request(ForwardChange()),
+        }
+        self.assertEqual(set(requests), set(control.ControlCommand) - {control.ControlCommand.STOP})
+        for command, request in requests.items():
             with self.subTest(command):
-                self.assertIsNone(control.find_error(self.request(command)))
+                reply = control.send_request(self.ws, request, timeout_in_seconds=_TIMEOUT_IN_SEC)
+                self.assertIsNone(control.find_error(reply))
 
     def test_warns_about_a_stop_request_that_cannot_get_its_reply(self):
         client = self.send_raw_request("stop")

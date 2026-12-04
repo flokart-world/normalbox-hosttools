@@ -225,11 +225,17 @@ class ForwardRegistry:
         self._lock = threading.Lock()
         self._closed = False
         self._forwards: dict[int, _ForwardEntry] = {}
+        # The forwards in the order of their host ports. Each change replaces
+        # the tuple while it holds the lock. A change holds the lock while it
+        # runs Docker, so snapshot reads the tuple without the lock.
+        self._listed_forwards: tuple[Forward, ...] = ()
 
-    def snapshot(self) -> list[Forward]:
-        """Returns the forwards at the call, in the order of their host ports."""
-        with self._lock:
-            return sorted(entry.forward for entry in self._forwards.values())
+    def snapshot(self) -> tuple[Forward, ...]:
+        """Returns the forwards after the last change, in the order of their host ports.
+
+        Does not wait for a change that runs.
+        """
+        return self._listed_forwards
 
     def _remove_sidecars_or_warn(self, sidecar_ids: Sequence[str], *, description: str) -> None:
         """Removes `sidecar_ids`, and warns when they cannot be removed.
@@ -301,6 +307,7 @@ class ForwardRegistry:
                     warn=self._warn,
                 ),
             )
+        self._listed_forwards = tuple(sorted(entry.forward for entry in self._forwards.values()))
 
     def _compute_effect(self, change: ForwardChange) -> _ChangeEffect:
         """Returns what `change` closes and creates.
@@ -332,8 +339,12 @@ class ForwardRegistry:
             ),
         )
 
-    def apply(self, change: ForwardChange) -> None:
+    def apply(self, change: ForwardChange) -> tuple[Forward, ...]:
         """Applies `change`, or changes nothing when it fails.
+
+        Returns the forwards right after `change`, in the order of their host
+        ports. The forwards are read while this call holds the lock, so they
+        do not include the effect of a later call.
 
         Binds the host ports and starts the sidecars of the new forwards
         before it closes the deleted forwards. A new forward on the host port
@@ -351,7 +362,7 @@ class ForwardRegistry:
             effect_before_build = self._compute_effect(change)
             if not effect_before_build.new_forwards:
                 self._commit(effect_before_build, _Preparation(bound_ports={}, sidecar_ids={}))
-                return
+                return self._listed_forwards
         # A build of the image can take minutes, and the lock would make a
         # close wait for it.
         image = self._provide_image()
@@ -360,6 +371,7 @@ class ForwardRegistry:
             effect_after_build = self._compute_effect(change)
             preparation = self._prepare(effect_after_build, image=image)
             self._commit(effect_after_build, preparation)
+            return self._listed_forwards
 
     def close(self) -> None:
         """Closes each forward, removes its sidecar, and marks the registry as closed.
@@ -370,6 +382,7 @@ class ForwardRegistry:
             self._closed = True
             entries = list(self._forwards.values())
             self._forwards.clear()
+            self._listed_forwards = ()
         _end_forwards(
             entries,
             host_ports_to_keep=set(),

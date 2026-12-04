@@ -11,6 +11,7 @@ from .control import (
     ControlMessage,
     ControlServer,
     ControlServerExists,
+    ForwardReply,
     OpenReply,
     StatusReply,
     StopReply,
@@ -19,12 +20,24 @@ from .control import (
     build_error_reply,
     control_socket_path,
     parse_command,
+    parse_forward_change,
 )
 from .errors import CommandError
+from .forward import ForwardRegistry
 from .workspace import Workspace
 
 _CHROME_CLOSE_TIMEOUT_IN_SECONDS = 10
 _SHUTDOWN_POLL_INTERVAL_IN_SECONDS = 0.5
+
+
+def _build_starting_text(ws: Workspace) -> str:
+    """Returns the text that refuses a request because `ws` is starting."""
+    return f"{ws.name} is starting. Try again later."
+
+
+def _build_stopping_text(ws: Workspace) -> str:
+    """Returns the text that refuses a request because `ws` is stopping."""
+    return f"{ws.name} is stopping"
 
 
 class _EditorChromeRegistry:
@@ -92,10 +105,10 @@ class _EditorChromeRegistry:
         """
         with self._chromes_lock:
             if self._closed:
-                raise CommandError(f"{self._ws.name} is stopping")
+                raise CommandError(_build_stopping_text(self._ws))
             start_window = self._start_window
         if start_window is None:
-            raise CommandError(f"{self._ws.name} is starting. Try again later.")
+            raise CommandError(_build_starting_text(self._ws))
         # The start can take a long time, and the lock would delay a status
         # and a stop for that time.
         editor_chrome = start_window()
@@ -108,7 +121,7 @@ class _EditorChromeRegistry:
             # the start of the Chrome holds.
             self._close(editor_chrome)
             self._wait_for(editor_chrome)
-            raise CommandError(f"{self._ws.name} is stopping")
+            raise CommandError(_build_stopping_text(self._ws))
         threading.Thread(target=self._wait_for, args=(editor_chrome,), daemon=True).start()
 
     def close_all(self) -> bool:
@@ -156,6 +169,7 @@ class SupervisorContext:
         self._state_lock = threading.Lock()
         self._state = WorkspaceState.STARTING
         self._started_at: datetime | None = None
+        self._forward_registry: ForwardRegistry | None = None
         self._editor_chromes = _EditorChromeRegistry(ws, warn=self.warn)
         self._stop_requested = False
         self._stopped = threading.Event()
@@ -203,12 +217,14 @@ class SupervisorContext:
         with self._state_lock:
             state = self._state
             started_at = self._started_at.isoformat() if self._started_at else None
+            forward_registry = self._forward_registry
         return StatusReply(
             state=state,
             port=self._port,
             started_at=started_at,
             chrome_running=self._editor_chromes.any_running(),
             warnings=warnings,
+            forwards=() if forward_registry is None else forward_registry.snapshot(),
         ).to_message()
 
     def _open(self) -> ControlMessage:
@@ -217,6 +233,21 @@ class SupervisorContext:
         except CommandError as open_error:
             return build_error_reply(str(open_error))
         return OpenReply(warnings=self._read_warning_summary()).to_message()
+
+    def _forward(self, request: ControlMessage) -> ControlMessage:
+        change = parse_forward_change(request)
+        with self._state_lock:
+            state = self._state
+            forward_registry = self._forward_registry
+        if state == WorkspaceState.STOPPING:
+            return build_error_reply(_build_stopping_text(self._ws))
+        if forward_registry is None:
+            return build_error_reply(_build_starting_text(self._ws))
+        try:
+            forwards = forward_registry.apply(change)
+        except CommandError as change_error:
+            return build_error_reply(str(change_error))
+        return ForwardReply(forwards=forwards).to_message()
 
     def _serve(self) -> None:
         try:
@@ -240,6 +271,9 @@ class SupervisorContext:
             self._stopped.wait()
             connection.reply(StopReply(all_steps_succeeded=self._all_steps_succeeded).to_message())
             return
+        if command == ControlCommand.FORWARD:
+            connection.reply(self._forward(request))
+            return
         build_reply = self._reply_builders[command]
         connection.reply(build_reply())
 
@@ -250,26 +284,34 @@ class SupervisorContext:
         except Exception as request_error:
             self.warn(f"cannot answer a request: {request_error!r}")
 
-    def accept_windows(
-        self, *, launcher: browser.ChromeLauncher, before_open: Callable[[str], None]
+    def enter_running(
+        self,
+        *,
+        launcher: browser.ChromeLauncher,
+        before_open: Callable[[str], None],
+        forward_registry: ForwardRegistry,
     ) -> None:
-        """Moves to the state RUNNING, in which an open request starts Chrome with `launcher`.
+        """Moves to the state RUNNING.
 
-        The profile of `launcher` must hold the token that the editor accepts.
+        In the state RUNNING, an open request starts Chrome with `launcher`, a
+        forward request changes `forward_registry`, and a status request lists
+        the forwards of `forward_registry`. The profile of `launcher` must hold
+        the token that the editor accepts.
         """
         self._editor_chromes.accept_windows(launcher, port=self._port, before_open=before_open)
         with self._state_lock:
             self._started_at = datetime.now(UTC)
             self._state = WorkspaceState.RUNNING
+            self._forward_registry = forward_registry
 
     def stop(self, clean_up: Callable[[], bool]) -> bool:
         """Stops the workspace with the cleanup `clean_up`, and stops answering.
 
         `clean_up` must return whether it succeeded. Returns whether each
         Chrome exited in time and `clean_up` succeeded, and each stop request
-        gets the same result. An open request fails from the start of the
-        method. Each Chrome that the supervisor started is closed before
-        `clean_up` runs.
+        gets the same result. An open request and a forward request fail from
+        the start of the method. Each Chrome that the supervisor started is
+        closed before `clean_up` runs.
         """
         with self._state_lock:
             self._state = WorkspaceState.STOPPING

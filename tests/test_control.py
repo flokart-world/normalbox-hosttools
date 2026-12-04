@@ -9,6 +9,7 @@ from unittest import mock
 
 from normalbox import control
 from normalbox.errors import CommandError
+from normalbox.forward import Forward, ForwardChange
 from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
 
@@ -208,6 +209,7 @@ class ControlTest(unittest.TestCase):
             "started_at": None,
             "chrome_running": True,
             "warnings": {"count": 1, "last": "the relay cannot start"},
+            "forwards": [{"host_port": 8080, "box_port": 3000}],
         }
         reply = control.StatusReply(
             state=control.WorkspaceState.RUNNING,
@@ -215,6 +217,7 @@ class ControlTest(unittest.TestCase):
             started_at=None,
             chrome_running=True,
             warnings=control.WarningSummary(count=1, last="the relay cannot start"),
+            forwards=(Forward(host_port=8080, box_port=3000),),
         )
         self.assertEqual(json.loads(json.dumps(reply.to_message())), message)
         self.assertEqual(control.StatusReply.from_message(message), reply)
@@ -231,6 +234,43 @@ class ControlTest(unittest.TestCase):
         reply = control.StopReply(all_steps_succeeded=False)
         self.assertEqual(reply.to_message(), {"all_steps_succeeded": False})
         self.assertEqual(control.StopReply.from_message({"all_steps_succeeded": False}), reply)
+
+    def test_a_forward_reply_has_a_fixed_form(self):
+        message = {
+            "forwards": [
+                {"host_port": 8080, "box_port": 3000},
+                {"host_port": 9000, "box_port": 9000},
+            ]
+        }
+        reply = control.ForwardReply(
+            forwards=(
+                Forward(host_port=8080, box_port=3000),
+                Forward(host_port=9000, box_port=9000),
+            )
+        )
+        self.assertEqual(json.loads(json.dumps(reply.to_message())), message)
+        self.assertEqual(control.ForwardReply.from_message(message), reply)
+
+    def test_a_forward_request_carries_its_change(self):
+        change = ForwardChange(
+            delete_all=True,
+            host_ports_to_delete=(8080, 9000),
+            forwards_to_create=(Forward(host_port=8080, box_port=3000),),
+        )
+        request = json.loads(json.dumps(control.build_forward_request(change)))
+        self.assertEqual(
+            request,
+            {
+                "command": "forward",
+                "change": {
+                    "delete_all": True,
+                    "host_ports_to_delete": [8080, 9000],
+                    "forwards_to_create": [{"host_port": 8080, "box_port": 3000}],
+                },
+            },
+        )
+        self.assertEqual(control.parse_command(request), control.ControlCommand.FORWARD)
+        self.assertEqual(control.parse_forward_change(request), change)
 
     def test_a_request_carries_its_command(self):
         request = control.build_request(control.ControlCommand.STOP)

@@ -319,7 +319,7 @@ class LifecycleTest(WorkspaceTestCase):
         events = [] if events is None else events
         context_class = _context_class(events)
         context = context_class.return_value
-        context.accept_windows.side_effect = lambda **kwargs: events.append("running")
+        context.enter_running.side_effect = lambda **kwargs: events.append("running")
         completion = mock.Mock()
         completion.move_output_and_report_ready.side_effect = lambda: events.append("ready")
 
@@ -383,15 +383,18 @@ class LifecycleTest(WorkspaceTestCase):
 
     def test_a_start_serves_the_editor_and_cleans_up_after_a_stop_request(self):
         events = []
-        mocks = self.run_with_plan(events=events)
+        forward_registry_class = mock.Mock()
+        mocks = self.run_with_plan(events=events, forward_registry_class=forward_registry_class)
         run = mocks.run
         # The cleanup removes the token file, so the token comes from the
         # check that the editor responds.
         token = mocks.responds.call_args.args[1]
         port = self.ws.reserve_port()
         mocks.set_up_profile.assert_called_once_with(mocks.launcher, port=port, token=token)
-        mocks.context.accept_windows.assert_called_once_with(
-            launcher=mocks.launcher, before_open=lifecycle._ignore_link
+        mocks.context.enter_running.assert_called_once_with(
+            launcher=mocks.launcher,
+            before_open=lifecycle._ignore_link,
+            forward_registry=forward_registry_class.return_value,
         )
         self.assertEqual(
             events,
@@ -417,7 +420,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertFalse(self.ws.token_path.exists())
         self.assertNotIn("pull", [call.args[0][1] for call in run.call_args_list])
 
-    def test_a_start_does_not_accept_windows_when_the_profile_cannot_get_the_token(self):
+    def test_a_start_does_not_enter_running_when_the_profile_cannot_get_the_token(self):
         events = []
         with self.assertRaisesRegex(CommandError, "headless chrome failed"):
             self.run_with_plan(events=events, profile_error=CommandError("headless chrome failed"))
@@ -463,7 +466,7 @@ class LifecycleTest(WorkspaceTestCase):
             warn=mocks.context.warn,
         )
         self.assertEqual(
-            mocks.context.accept_windows.call_args.kwargs["before_open"],
+            mocks.context.enter_running.call_args.kwargs["before_open"],
             registry.start_relay_for,
         )
         registry.close.assert_called_once_with()

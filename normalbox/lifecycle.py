@@ -356,7 +356,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
     _install_signal_handlers()
     context: SupervisorContext | None = None
     relays: CallbackRelayRegistry | None = None
-    forwards: ForwardRegistry | None = None
+    forward_registry: ForwardRegistry | None = None
     ready = False
     try:
         context = SupervisorContext(
@@ -384,7 +384,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)
         launcher = browser.prepare_launcher(ws)
-        forwards = ForwardRegistry(
+        forward_registry = ForwardRegistry(
             project=ws.project,
             find_box_id=lambda: _require_box_id(ws),
             provide_image=on_demand_sidecar_image.get_id,
@@ -401,7 +401,9 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             )
             before_open = relays.start_relay_for
         browser.set_up_profile(launcher, port=port, token=token)
-        context.accept_windows(launcher=launcher, before_open=before_open)
+        context.enter_running(
+            launcher=launcher, before_open=before_open, forward_registry=forward_registry
+        )
         completion.move_output_and_report_ready()
         ready = True
         say(f"{ws.name} is ready on 127.0.0.1:{port}")
@@ -417,8 +419,8 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             # them. While they are open, a change of the forwards starts a
             # sidecar for each forward that it creates, and a relay starts a
             # sidecar for each connection.
-            forwards_closed = forwards is None or _run_cleanup_step(
-                "close the forwards", forwards.close
+            forwards_closed = forward_registry is None or _run_cleanup_step(
+                "close the forwards", forward_registry.close
             )
             relays_closed = relays is None or _run_cleanup_step(
                 "close the relays of the callbacks", relays.close
