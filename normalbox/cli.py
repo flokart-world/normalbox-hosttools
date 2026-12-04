@@ -131,14 +131,27 @@ def _report_already_running(ws: Workspace) -> int:
     return exit_status.SUCCESS
 
 
-def _start(ws: Workspace, trust: Trust, *, rebuild: bool) -> int:
+def _start(ws: Workspace, trust: Trust, *, rebuild: bool, open_window: bool) -> int:
+    """Returns the exit status of the start of `ws`, or of the open of a window after it.
+
+    The status is that of the open when the start succeeds and `open_window`
+    is true. Raises CommandError when the window does not open.
+    """
     spec = lifecycle.StartSpec(
         ws=ws, trust=trust, config=ws.load_config(), port=ws.reserve_port(), rebuild=rebuild
     )
-    return _retry_after_lock_release(
+    status = _retry_after_lock_release(
         ws,
         lambda: lifecycle.start(spec, if_lock_taken_by_other=lambda: _report_already_running(ws)),
     )
+    if status != exit_status.SUCCESS or not open_window:
+        return status
+    try:
+        return _open(ws)
+    except CommandError as open_error:
+        raise CommandError(
+            f"{ws.name} is running, but no window of its editor opened: {open_error}"
+        ) from None
 
 
 def _wait_for_lock_release(ws: Workspace) -> None:
@@ -194,11 +207,11 @@ def _stop(ws: Workspace, trust: Trust) -> int:
     )
 
 
-def _restart(ws: Workspace, trust: Trust, *, rebuild: bool) -> int:
+def _restart(ws: Workspace, trust: Trust, *, rebuild: bool, open_window: bool) -> int:
     status = _stop(ws, trust)
     if status != exit_status.SUCCESS:
         return status
-    return _start(ws, trust, rebuild=rebuild)
+    return _start(ws, trust, rebuild=rebuild, open_window=open_window)
 
 
 def _describe_editor(ws: Workspace, status: StatusReply) -> str:
@@ -312,8 +325,14 @@ def _parse_forward(text: str) -> Forward:
     return Forward(host_port=host_port, box_port=box_port)
 
 
-def _add_rebuild_option(parser: argparse.ArgumentParser) -> None:
+def _add_start_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--rebuild", action="store_true", help="build the images without the cache")
+    parser.add_argument(
+        "--open",
+        action="store_true",
+        dest="open_window",
+        help="open a window of the editor after the start, also when the workspace already runs",
+    )
 
 
 def _add_forward_options(parser: argparse.ArgumentParser) -> None:
@@ -360,13 +379,17 @@ class _Subcommand:
 _SUBCOMMANDS = {
     "start": _Subcommand(
         help="builds the images, starts the containers and returns when the editor is ready",
-        run=lambda ws, trust, args: _start(ws, trust, rebuild=args.rebuild),
-        add_options=_add_rebuild_option,
+        run=lambda ws, trust, args: _start(
+            ws, trust, rebuild=args.rebuild, open_window=args.open_window
+        ),
+        add_options=_add_start_options,
     ),
     "restart": _Subcommand(
         help="stops the workspace if it runs, and starts it",
-        run=lambda ws, trust, args: _restart(ws, trust, rebuild=args.rebuild),
-        add_options=_add_rebuild_option,
+        run=lambda ws, trust, args: _restart(
+            ws, trust, rebuild=args.rebuild, open_window=args.open_window
+        ),
+        add_options=_add_start_options,
     ),
     "stop": _Subcommand(
         help="closes the windows and cleans up, also after a failed run",

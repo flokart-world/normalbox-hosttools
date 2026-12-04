@@ -47,7 +47,8 @@ change the tools can therefore escape the container. Follow these rules:
 ## Usage
 
 ```
-bin/normalbox start|stop|restart|status|open <dir>
+bin/normalbox start|restart <dir> [--rebuild] [--open]
+bin/normalbox stop|status|open <dir>
 bin/normalbox forward <dir> [-c [<host-port>:]<box-port>]... [-d <host-port>]... [-D] [-l]
 ```
 
@@ -55,7 +56,7 @@ The subcommands follow `systemctl`:
 
 | Subcommand | Effect |
 |---|---|
-| `start <dir>` | Starts the workspace, and returns when the editor is ready. It opens no window. |
+| `start <dir>` | Starts the workspace, and returns when the editor is ready. It opens no window without `--open`. |
 | `open <dir>` | Opens a window of the editor of a running workspace. Returns after Chrome has started, and does not wait for the window to close. |
 | `stop <dir>` | Closes the windows and cleans up, and returns when the cleanup ends. |
 | `restart <dir>` | Stops the workspace if it runs, and starts it. |
@@ -148,6 +149,7 @@ Options:
 | Option | Subcommands | Effect |
 |---|---|---|
 | `--rebuild` | `start`, `restart` | Builds the images without the cache. |
+| `--open` | `start`, `restart` | Opens a window of the editor, as `open` does, after a start that succeeds. A `start` that finds the workspace running opens the window too. When the window does not open, the command exits with 1, and the workspace keeps running. |
 | `-c`, `--create [<host-port>:]<box-port>` | `forward` | Creates a forward. |
 | `-d`, `--delete <host-port>` | `forward` | Deletes the forward from the port of the host. |
 | `-D`, `--delete-all` | `forward` | Deletes every forward. |

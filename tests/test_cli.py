@@ -31,6 +31,9 @@ def _status_message(state, **fields):
     }
 
 
+_OPEN_REPLY = {"warnings": {"count": 0, "last": None}}
+
+
 def _fake_lock_attempts(results):
     """Returns a fake of workspace_lock.hold_lock that yields `results` in order.
 
@@ -156,7 +159,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(workspace_lock, "lock_is_free", return_value=True),
             mock.patch.object(lifecycle, "start_daemon", return_value=None) as start_daemon,
         ):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False), 0)
+            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=False), 0)
         start_daemon.assert_called_once()
 
     def test_stop_takes_the_lock_again_after_a_probe_held_it(self):
@@ -189,11 +192,10 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(workspace_lock, "lock_is_free", return_value=True),
             self.assertRaisesRegex(CommandError, "cannot take the lock of my-ws"),
         ):
-            cli._start(self.ws, Trust(), rebuild=False)
+            cli._start(self.ws, Trust(), rebuild=False, open_window=False)
 
     def test_open_asks_the_supervisor(self):
-        reply = {"warnings": {"count": 0, "last": None}}
-        with mock.patch.object(cli, "send_request", return_value=reply) as send:
+        with mock.patch.object(cli, "send_request", return_value=_OPEN_REPLY) as send:
             self.assertEqual(cli._open(self.ws), 0)
         send.assert_called_once_with(self.ws, {"command": "open"}, timeout_in_seconds=60)
         self.assertEqual(self.stderr.getvalue(), "")
@@ -217,11 +219,55 @@ class CliTest(WorkspaceTestCase):
             ),
             mock.patch.object(cli, "send_request", return_value=reply),
         ):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False), 0)
+            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=False), 0)
         self.assertIn("my-ws is already running", self.stdout.getvalue())
         self.assertIn(
             "The count is 1, and the last one is 'the relay failed'", self.stderr.getvalue()
         )
+
+    def start_with_open(self, *, start_status=0, open_reply=_OPEN_REPLY):
+        """Returns the exit status of a start with --open, and the fake of send_request.
+
+        lifecycle.start returns `start_status`, and the supervisor replies
+        `open_reply` to the request to open a window.
+        """
+        with (
+            mock.patch.object(lifecycle, "start", return_value=start_status),
+            mock.patch.object(cli, "send_request", return_value=open_reply) as send,
+        ):
+            return cli._start(self.ws, Trust(), rebuild=False, open_window=True), send
+
+    def test_start_with_open_opens_a_window_after_the_start(self):
+        status, send = self.start_with_open()
+        self.assertEqual(status, 0)
+        send.assert_called_once_with(self.ws, {"command": "open"}, timeout_in_seconds=60)
+
+    def test_start_with_open_opens_a_window_of_a_running_workspace(self):
+        replies = [_status_message("running"), _OPEN_REPLY]
+        with (
+            mock.patch.object(
+                workspace_lock, "hold_lock", side_effect=lambda ws: contextlib.nullcontext(False)
+            ),
+            mock.patch.object(cli, "send_request", side_effect=replies) as send,
+        ):
+            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=True), 0)
+        self.assertEqual(
+            [call.args[1] for call in send.call_args_list],
+            [{"command": "status"}, {"command": "open"}],
+        )
+        self.assertIn("my-ws is already running", self.stdout.getvalue())
+
+    def test_start_with_open_opens_no_window_after_a_failed_start(self):
+        status, send = self.start_with_open(start_status=1)
+        self.assertEqual(status, 1)
+        send.assert_not_called()
+
+    def test_start_with_open_reports_a_window_that_does_not_open(self):
+        with self.assertRaisesRegex(
+            CommandError,
+            "^my-ws is running, but no window of its editor opened: Chrome failed$",
+        ):
+            self.start_with_open(open_reply={"error": "Chrome failed"})
 
     def test_open_reports_the_error_of_the_supervisor(self):
         with (
@@ -446,7 +492,7 @@ class CliTest(WorkspaceTestCase):
             ),
             mock.patch.object(lifecycle, "start_daemon") as start_daemon,
         ):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False), 0)
+            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=False), 0)
         start_daemon.assert_not_called()
 
     def test_start_of_a_stopping_workspace_fails(self):
@@ -459,7 +505,7 @@ class CliTest(WorkspaceTestCase):
             ),
             self.assertRaisesRegex(CommandError, "my-ws is stopping. Try again later."),
         ):
-            cli._start(self.ws, Trust(), rebuild=False)
+            cli._start(self.ws, Trust(), rebuild=False, open_window=False)
 
     def test_start_runs_the_supervisor_in_a_daemon(self):
         completion = mock.Mock()
@@ -473,7 +519,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "start_daemon", side_effect=start_daemon),
             mock.patch.object(lifecycle, "_run_supervisor", return_value=0) as run_supervisor,
         ):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=True), 0)
+            self.assertEqual(cli._start(self.ws, Trust(), rebuild=True, open_window=False), 0)
         self.assertEqual(run_supervisor.call_args.kwargs["completion"], completion)
         spec = run_supervisor.call_args.args[0]
         self.assertEqual((spec.ws, spec.rebuild), (self.ws, True))
@@ -492,7 +538,7 @@ class CliTest(WorkspaceTestCase):
         # The fork is real, so that the child really shares the descriptor
         # of the lock.
         with mock.patch.object(lifecycle, "_run_supervisor", side_effect=run_supervisor):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False), 0)
+            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=False), 0)
         self.assertFalse(workspace_lock.lock_is_free(self.ws))
         released.write_text("")
         # The wait fails when the supervisor keeps the lock after its exit.
@@ -508,15 +554,15 @@ class CliTest(WorkspaceTestCase):
                 side_effect=lambda *args, **kwargs: events.append(("start", kwargs)) or 0,
             ),
         ):
-            self.assertEqual(cli._restart(self.ws, Trust(), rebuild=True), 0)
-        self.assertEqual(events, ["stop", ("start", {"rebuild": True})])
+            self.assertEqual(cli._restart(self.ws, Trust(), rebuild=True, open_window=True), 0)
+        self.assertEqual(events, ["stop", ("start", {"rebuild": True, "open_window": True})])
 
     def test_restart_does_not_start_after_a_failed_stop(self):
         with (
             mock.patch.object(cli, "_stop", return_value=1),
             mock.patch.object(cli, "_start") as start,
         ):
-            self.assertEqual(cli._restart(self.ws, Trust(), rebuild=False), 1)
+            self.assertEqual(cli._restart(self.ws, Trust(), rebuild=False, open_window=False), 1)
         start.assert_not_called()
 
     def test_stop_ignores_the_stop_signals_during_the_cleanup(self):
@@ -547,13 +593,31 @@ class CliTest(WorkspaceTestCase):
     def test_main_routes_the_subcommands(self):
         trust = Trust(workspaces={"my-ws": self.ws.grant})
         cases = {
-            "start": (["start"], "_start", ((self.ws, trust), {"rebuild": False})),
+            "start": (
+                ["start"],
+                "_start",
+                ((self.ws, trust), {"rebuild": False, "open_window": False}),
+            ),
             "start --rebuild": (
                 ["start", "--rebuild"],
                 "_start",
-                ((self.ws, trust), {"rebuild": True}),
+                ((self.ws, trust), {"rebuild": True, "open_window": False}),
             ),
-            "restart": (["restart"], "_restart", ((self.ws, trust), {"rebuild": False})),
+            "start --open": (
+                ["start", "--open"],
+                "_start",
+                ((self.ws, trust), {"rebuild": False, "open_window": True}),
+            ),
+            "restart": (
+                ["restart"],
+                "_restart",
+                ((self.ws, trust), {"rebuild": False, "open_window": False}),
+            ),
+            "restart --rebuild --open": (
+                ["restart", "--rebuild", "--open"],
+                "_restart",
+                ((self.ws, trust), {"rebuild": True, "open_window": True}),
+            ),
             "stop": (["stop"], "_stop", ((self.ws, trust), {})),
             "status": (["status"], "_status", ((self.ws,), {})),
             "open": (["open"], "_open", ((self.ws,), {})),
