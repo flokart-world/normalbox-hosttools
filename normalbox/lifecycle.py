@@ -334,6 +334,44 @@ def _down_locked(ws: Workspace, trust: Trust) -> int:
     return exit_status.SUCCESS if cleaned and config_loaded else exit_status.FAILURE
 
 
+def find_leftover(ws: Workspace) -> str | None:
+    """Returns what a run of `ws` left, or None when it left nothing.
+
+    When the containers cannot be listed, the result says so, because they
+    may remain.
+    """
+    try:
+        containers = capture_compose(
+            ws.project, ["ps", "-a", "-q"], timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        )
+    except CommandError as list_error:
+        return f"the containers cannot be listed: {list_error}"
+    try:
+        sidecars = sidecar_container.find_sidecars(
+            ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        )
+    except CommandError as list_error:
+        return f"the sidecars cannot be listed: {list_error}"
+    # The cleanup removes the files of the run first, and the containers
+    # last. A cleanup that stopped therefore leaves containers. A run that
+    # was killed before the containers started leaves the token.
+    if containers.strip():
+        return "a run left containers"
+    if sidecars:
+        return "a run left sidecars"
+    if ws.token_path.exists():
+        return "a run left files"
+    return None
+
+
+def _clean_up_found_leftover_locked(ws: Workspace, trust: Trust, leftover: str) -> int:
+    # Each step of the cleanup runs even when Docker fails, so the files are
+    # removed also when the containers cannot be listed.
+    say(f"{ws.name} is not running, but {leftover}")
+    warn(browser.build_orphan_window_warning(ws.name))
+    return _down_locked(ws, trust)
+
+
 def _ignore_link(url: str) -> None:
     pass
 
@@ -483,6 +521,19 @@ def _start_locked(spec: StartSpec) -> int:
     # The name of the scope stays taken until the user manager has removed
     # the scope of an earlier run.
     wait_until_scope_is_gone(ws)
+    # A run keeps the lock until its cleanup ends, and this process holds the
+    # lock. So what a run left comes from a run that ended without its
+    # cleanup, such as a killed supervisor. A container that it left would
+    # keep the configuration of that run, because `docker compose up`
+    # recreates the containers of a service only when the configuration or
+    # the image of the service changed
+    # (https://docs.docker.com/reference/cli/docker/compose/up/). The proxy
+    # gets its token from a file, so its configuration does not change.
+    leftover = find_leftover(ws)
+    if leftover is not None:
+        cleanup_status = _clean_up_found_leftover_locked(ws, spec.trust, leftover)
+        if cleanup_status != exit_status.SUCCESS:
+            return cleanup_status
     user_scope.enter_scope(_scope_name(ws))
     child_exit_status = start_daemon(
         serve, log_path=supervisor_log_path(ws), failure_status=exit_status.FAILURE
@@ -501,43 +552,15 @@ def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
     manager before the fork, so that the supervisor runs in that scope.
     Calls `if_lock_taken_by_other` in place of the start when another process
     holds the lock of `spec.ws`, and returns the status that it returns.
-    Otherwise the child keeps the lock until it exits, which is after its
-    cleanup. Returns when the workspace is ready, or when the child exits
-    before that.
+    Otherwise the function first cleans up what an earlier run left, as
+    stop does, and returns the status of that cleanup when it fails. The
+    child keeps the lock until it exits, which is after its cleanup.
+    Returns when the workspace is ready, or when the child exits before
+    that.
     """
     return workspace_lock.run_as_owner(
         spec.ws, lambda: _start_locked(spec), if_lock_taken_by_other=if_lock_taken_by_other
     )
-
-
-def find_leftover(ws: Workspace) -> str | None:
-    """Returns what a run of `ws` left, or None when it left nothing.
-
-    When the containers cannot be listed, the result says so, because they
-    may remain.
-    """
-    try:
-        containers = capture_compose(
-            ws.project, ["ps", "-a", "-q"], timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
-        )
-    except CommandError as list_error:
-        return f"the containers cannot be listed: {list_error}"
-    try:
-        sidecars = sidecar_container.find_sidecars(
-            ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
-        )
-    except CommandError as list_error:
-        return f"the sidecars cannot be listed: {list_error}"
-    # The cleanup removes the files of the run first, and the containers
-    # last. A cleanup that stopped therefore leaves containers. A run that
-    # was killed before the containers started leaves the token.
-    if containers.strip():
-        return "a run left containers"
-    if sidecars:
-        return "a run left sidecars"
-    if ws.token_path.exists():
-        return "a run left files"
-    return None
 
 
 def _clean_up_leftover_locked(ws: Workspace, trust: Trust) -> int:
@@ -545,11 +568,7 @@ def _clean_up_leftover_locked(ws: Workspace, trust: Trust) -> int:
     if leftover is None:
         say(f"{ws.name} is not running")
         return exit_status.SUCCESS
-    # Each step of the cleanup runs even when Docker fails, so the files are
-    # removed also when the containers cannot be listed.
-    say(f"{ws.name} is not running, but {leftover}")
-    warn(browser.build_orphan_window_warning(ws.name))
-    return _down_locked(ws, trust)
+    return _clean_up_found_leftover_locked(ws, trust, leftover)
 
 
 def clean_up_leftover(

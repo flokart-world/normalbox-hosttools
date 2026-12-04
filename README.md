@@ -118,9 +118,10 @@ When the host or the WSL distribution stops without `stop`, normalbox
 tries to clean up, but the cleanup can fail. When the host ends the
 processes of normalbox before the cleanup ends, for example with a forced
 stop, nothing cleans up. Then `status` reports what remains, and `stop`
-removes it. Chrome may also leave the windows of the editor open after the
-supervisor ends. Close such a window. The link hook runs in the
-supervisor, so no hook handles the links of that window.
+removes it. `start` also removes it before the start. Chrome may also
+leave the windows of the editor open after the supervisor ends. Close such
+a window. The link hook runs in the supervisor, so no hook handles the
+links of that window.
 
 On WSL, a relay in Windows starts Chrome of Windows, and Windows ends that
 Chrome when the relay ends. When the standard input of the relay ends, the
@@ -148,7 +149,8 @@ workspace.
 `stop` asks the supervisor to close Chrome, to stop the relays, and to
 stop and remove the containers. Named volumes stay, so the editor server,
 the extensions and `~/.claude` are kept. When no supervisor runs, `stop`
-cleans up what a failed run left.
+cleans up what a failed run left. `start` does the same cleanup before
+the start.
 
 `status` exits with 0 while the workspace starts, runs or stops, and with
 3 when the workspace does not run. For a running workspace, it also shows

@@ -1,3 +1,4 @@
+import io
 import os
 import socket
 import subprocess
@@ -76,11 +77,60 @@ class LifecycleTest(WorkspaceTestCase):
             ws=self.ws, trust=Trust(), config=Config(), port=port, rebuild=rebuild
         )
 
-    def start(self, *, if_lock_taken_by_other=None):
-        """Runs lifecycle.start, and returns the exit status."""
-        return lifecycle.start(
-            self.start_spec(), if_lock_taken_by_other=if_lock_taken_by_other or mock.Mock()
-        )
+    def start(self, *, if_lock_taken_by_other=None, leftover=None):
+        """Runs lifecycle.start, and returns the exit status.
+
+        find_leftover returns `leftover`.
+        """
+        with mock.patch.object(lifecycle, "find_leftover", return_value=leftover):
+            return lifecycle.start(
+                self.start_spec(), if_lock_taken_by_other=if_lock_taken_by_other or mock.Mock()
+            )
+
+    def test_start_cleans_up_a_leftover_before_it_enters_the_scope(self):
+        events = []
+        self.enter_scope.side_effect = lambda name: events.append("enter")
+
+        def down(ws, trust):
+            self.assertFalse(workspace_lock.lock_is_free(self.ws))
+            events.append("cleanup")
+            return lifecycle.exit_status.SUCCESS
+
+        with (
+            mock.patch.object(lifecycle, "_down_locked", side_effect=down),
+            mock.patch.object(
+                lifecycle, "start_daemon", side_effect=lambda *args, **kwargs: events.append("fork")
+            ),
+            redirect_stdout(io.StringIO()) as output,
+            redirect_stderr(io.StringIO()) as errors,
+        ):
+            self.start(leftover="a run left containers")
+        self.assertEqual(events, ["cleanup", "enter", "fork"])
+        self.assertIn("my-ws is not running, but a run left containers", output.getvalue())
+        self.assertIn("Close any window of the editor of my-ws", errors.getvalue())
+
+    def test_start_does_not_start_after_a_failed_cleanup_of_a_leftover(self):
+        with (
+            mock.patch.object(
+                lifecycle, "_down_locked", return_value=lifecycle.exit_status.FAILURE
+            ),
+            mock.patch.object(lifecycle, "start_daemon") as start_daemon,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(
+                self.start(leftover="a run left containers"), lifecycle.exit_status.FAILURE
+            )
+        start_daemon.assert_not_called()
+        self.enter_scope.assert_not_called()
+
+    def test_start_without_a_leftover_cleans_up_nothing(self):
+        with (
+            mock.patch.object(lifecycle, "_down_locked") as down,
+            mock.patch.object(lifecycle, "start_daemon", return_value=None),
+        ):
+            self.start()
+        down.assert_not_called()
 
     def test_start_does_not_start_while_another_process_holds_the_lock(self):
         self.hold_lock()
