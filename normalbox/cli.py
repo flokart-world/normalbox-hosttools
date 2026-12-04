@@ -15,6 +15,7 @@ from . import browser, exit_status, lifecycle, workspace_lock
 from .control import (
     ControlCommand,
     ControlMessage,
+    ForwardReply,
     OpenReply,
     StatusReply,
     StopReply,
@@ -22,18 +23,23 @@ from .control import (
     SupervisorUnreachable,
     WarningSummary,
     WorkspaceState,
+    build_forward_request,
     build_request,
     find_error,
     send_request,
 )
 from .editor import editor_responds
 from .errors import CommandError
+from .forward import Forward, ForwardChange
 from .messages import say
 from .trust import Trust, load_trust
 from .workspace import Workspace
 
 # An open request waits until Chrome starts, which can take tens of seconds.
 _SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS = 60
+# The first create of a forward in a run can build the sidecar image, and the
+# build can take minutes.
+_FORWARD_REPLY_TIMEOUT_IN_SECONDS = 1200
 _MAX_LOCK_ATTEMPTS = 2
 _LOCK_RELEASE_TIMEOUT_IN_SECONDS = 30
 _LOCK_POLL_INTERVAL_IN_SECONDS = 0.2
@@ -51,15 +57,15 @@ class _SilentSupervisorError(CommandError):
 
 
 def _request(
-    ws: Workspace, command: ControlCommand, *, timeout_in_seconds: float
+    ws: Workspace, request: ControlMessage, *, timeout_in_seconds: float
 ) -> ControlMessage:
-    """Sends `command` to the supervisor of `ws`, and returns the reply.
+    """Sends `request` to the supervisor of `ws`, and returns the reply.
 
     Raises _NotRunningError or _SilentSupervisorError when no supervisor
     answers. Raises CommandError when the reply is an error.
     """
     try:
-        reply = send_request(ws, build_request(command), timeout_in_seconds=timeout_in_seconds)
+        reply = send_request(ws, request, timeout_in_seconds=timeout_in_seconds)
     except SupervisorUnreachable:
         if workspace_lock.lock_is_free(ws):
             raise _NotRunningError(f"{ws.name} is not running") from None
@@ -80,7 +86,9 @@ def _request_status(ws: Workspace) -> StatusReply:
     error.
     """
     reply = _request(
-        ws, ControlCommand.STATUS, timeout_in_seconds=_SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS
+        ws,
+        build_request(ControlCommand.STATUS),
+        timeout_in_seconds=_SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS,
     )
     return StatusReply.from_message(reply)
 
@@ -153,7 +161,9 @@ def _stop_supervisor(ws: Workspace) -> int:
     say(f"stopping {ws.name}")
     try:
         reply = _request(
-            ws, ControlCommand.STOP, timeout_in_seconds=lifecycle.STOP_REPLY_TIMEOUT_IN_SECONDS
+            ws,
+            build_request(ControlCommand.STOP),
+            timeout_in_seconds=lifecycle.STOP_REPLY_TIMEOUT_IN_SECONDS,
         )
     except SupervisorTimeout as timeout_error:
         raise CommandError(
@@ -215,6 +225,8 @@ def _print_status(ws: Workspace) -> int:
     if status.started_at is not None:
         print(f"  running since: {status.started_at}")
     print(f"  Chrome: {'running' if status.chrome_running else 'not running'}")
+    for forward in status.forwards:
+        print(f"  forward: {forward}")
     if status.warnings.last is None:
         print("  warnings: none")
     else:
@@ -238,29 +250,118 @@ def _status(ws: Workspace) -> int:
 
 def _open(ws: Workspace) -> int:
     reply = OpenReply.from_message(
-        _request(ws, ControlCommand.OPEN, timeout_in_seconds=_SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS)
+        _request(
+            ws,
+            build_request(ControlCommand.OPEN),
+            timeout_in_seconds=_SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS,
+        )
     )
     _say_warnings(ws, reply.warnings)
     return exit_status.SUCCESS
+
+
+def _forward(ws: Workspace, change: ForwardChange, *, list_forwards: bool) -> int:
+    """Asks the supervisor of `ws` to apply `change`, and returns the exit status.
+
+    Prints the forwards after `change` when `list_forwards` is true.
+    """
+    try:
+        reply = _request(
+            ws, build_forward_request(change), timeout_in_seconds=_FORWARD_REPLY_TIMEOUT_IN_SECONDS
+        )
+    except SupervisorTimeout as timeout_error:
+        raise CommandError(
+            f"{timeout_error}. The change can still be applied. Run `normalbox status`, and see"
+            f" {lifecycle.supervisor_log_path(ws)}"
+        ) from None
+    if list_forwards:
+        for forward in ForwardReply.from_message(reply).forwards:
+            print(forward)
+    return exit_status.SUCCESS
+
+
+def _parse_port(text: str) -> int:
+    """Returns the port number that `text` holds.
+
+    Does not check the range of the port. Raises argparse.ArgumentTypeError
+    when `text` is not made of ASCII digits.
+    """
+    if not (text.isascii() and text.isdigit()):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a port number")
+    return int(text)
+
+
+def _parse_forward(text: str) -> Forward:
+    """Returns the forward that `text` holds in the form `[<host-port>:]<box-port>`.
+
+    Raises argparse.ArgumentTypeError when `text` does not have the form.
+    """
+    host_text, separator, box_text = text.rpartition(":")
+    try:
+        box_port = _parse_port(box_text)
+        host_port = _parse_port(host_text) if separator else box_port
+    except argparse.ArgumentTypeError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} does not have the form [HOST_PORT:]BOX_PORT"
+        ) from None
+    return Forward(host_port=host_port, box_port=box_port)
+
+
+def _add_rebuild_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--rebuild", action="store_true", help="build the images without the cache")
+
+
+def _add_forward_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "-c",
+        "--create",
+        action="append",
+        default=[],
+        type=_parse_forward,
+        metavar="[HOST_PORT:]BOX_PORT",
+        help="forward HOST_PORT on 127.0.0.1 of the host to BOX_PORT on 127.0.0.1 of the box."
+        " HOST_PORT is BOX_PORT when it is omitted",
+    )
+    parser.add_argument(
+        "-d",
+        "--delete",
+        action="append",
+        default=[],
+        type=_parse_port,
+        metavar="HOST_PORT",
+        help="delete the forward from HOST_PORT",
+    )
+    parser.add_argument("-D", "--delete-all", action="store_true", help="delete every forward")
+    parser.add_argument(
+        "-l", "--list", action="store_true", help="list the forwards after the change"
+    )
+
+
+def _build_forward_change(args: argparse.Namespace) -> ForwardChange:
+    return ForwardChange(
+        delete_all=args.delete_all,
+        host_ports_to_delete=tuple(args.delete),
+        forwards_to_create=tuple(args.create),
+    )
 
 
 @dataclass(frozen=True)
 class _Subcommand:
     help: str
     run: Callable[[Workspace, Trust, argparse.Namespace], int]
-    builds_images: bool = False
+    add_options: Callable[[argparse.ArgumentParser], None] | None = None
 
 
 _SUBCOMMANDS = {
     "start": _Subcommand(
         help="builds the images, starts the containers and returns when the editor is ready",
         run=lambda ws, trust, args: _start(ws, trust, rebuild=args.rebuild),
-        builds_images=True,
+        add_options=_add_rebuild_option,
     ),
     "restart": _Subcommand(
         help="stops the workspace if it runs, and starts it",
         run=lambda ws, trust, args: _restart(ws, trust, rebuild=args.rebuild),
-        builds_images=True,
+        add_options=_add_rebuild_option,
     ),
     "stop": _Subcommand(
         help="closes the windows and cleans up, also after a failed run",
@@ -275,28 +376,30 @@ _SUBCOMMANDS = {
         help="opens a window of the editor of a running workspace",
         run=lambda ws, trust, args: _open(ws),
     ),
+    "forward": _Subcommand(
+        help="changes the forwards of ports from the host to a running workspace. It applies"
+        " -D, -d and -c in this order, and changes nothing when a part fails",
+        run=lambda ws, trust, args: _forward(
+            ws, _build_forward_change(args), list_forwards=args.list
+        ),
+        add_options=_add_forward_options,
+    ),
 }
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="normalbox",
-        description="Starts and stops a workspace, and opens windows of its editor.",
+        description="Starts and stops a workspace, opens windows of its editor, and forwards"
+        " its ports to the host.",
     )
     workspace_parser = argparse.ArgumentParser(add_help=False)
     workspace_parser.add_argument("dir", help="the directory of the workspace")
-    rebuild_option_parser = argparse.ArgumentParser(add_help=False)
-    rebuild_option_parser.add_argument(
-        "--rebuild", action="store_true", help="build the images without the cache"
-    )
     subparsers = parser.add_subparsers(required=True)
     for name, subcommand in _SUBCOMMANDS.items():
-        parents = (
-            [workspace_parser, rebuild_option_parser]
-            if subcommand.builds_images
-            else [workspace_parser]
-        )
-        subparser = subparsers.add_parser(name, parents=parents, help=subcommand.help)
+        subparser = subparsers.add_parser(name, parents=[workspace_parser], help=subcommand.help)
+        if subcommand.add_options is not None:
+            subcommand.add_options(subparser)
         subparser.set_defaults(run=subcommand.run)
     return parser
 

@@ -9,6 +9,7 @@ from normalbox import cli, lifecycle, workspace_lock
 from normalbox.config import Config
 from normalbox.control import StatusReply
 from normalbox.errors import CommandError
+from normalbox.forward import Forward, ForwardChange
 from normalbox.trust import Trust
 from tests.process_results import completed
 from tests.workspace_case import WorkspaceTestCase
@@ -231,6 +232,7 @@ class CliTest(WorkspaceTestCase):
             started_at="2026-12-01T00:00:00+00:00",
             chrome_running=True,
             warnings={"count": 2, "last": "the relay cannot start"},
+            forwards=[{"host_port": 5432, "box_port": 5432}, {"host_port": 8080, "box_port": 3000}],
         )
         stdout = io.StringIO()
         self.ws.issue_token()
@@ -242,15 +244,138 @@ class CliTest(WorkspaceTestCase):
             self.assertEqual(cli._status(self.ws), 0)
         responds.assert_called_once_with(47100, self.ws.token_path.read_text())
         self.assertEqual(
-            stdout.getvalue().splitlines()[:5],
+            stdout.getvalue().splitlines()[:7],
             [
                 "my-ws: running",
                 "  editor: 127.0.0.1:47100 (does not respond)",
                 "  running since: 2026-12-01T00:00:00+00:00",
                 "  Chrome: running",
+                "  forward: 127.0.0.1:5432 -> 5432",
+                "  forward: 127.0.0.1:8080 -> 3000",
                 "  warnings: 2. The last one: the relay cannot start",
             ],
         )
+
+    def test_status_shows_no_forward_line_without_forwards(self):
+        self.hold_lock()
+        stdout = io.StringIO()
+        with (
+            mock.patch.object(cli, "send_request", return_value=_status_message("starting")),
+            redirect_stdout(stdout),
+        ):
+            self.assertEqual(cli._status(self.ws), 0)
+        self.assertNotIn("forward", stdout.getvalue())
+
+    def run_forward(self, *arguments, reply=None):
+        """Runs `normalbox forward` with `arguments`, and returns its exit status and send_request.
+
+        The supervisor answers with `reply`, which lists no forward by default.
+        """
+        trust = Trust(workspaces={"my-ws": self.ws.grant})
+        with (
+            mock.patch.object(cli, "load_trust", return_value=trust),
+            mock.patch.object(cli, "send_request", return_value=reply or {"forwards": []}) as send,
+        ):
+            status = cli.main(["forward", str(self.root), *arguments])
+        return status, send
+
+    def test_forward_collects_the_options_of_each_kind_in_any_order(self):
+        status, send = self.run_forward("-c", "8080:3000", "-d", "9000", "-D", "-c", "5432")
+        self.assertEqual(status, 0)
+        send.assert_called_once_with(
+            self.ws,
+            cli.build_forward_request(
+                ForwardChange(
+                    delete_all=True,
+                    host_ports_to_delete=(9000,),
+                    forwards_to_create=(
+                        Forward(host_port=8080, box_port=3000),
+                        Forward(host_port=5432, box_port=5432),
+                    ),
+                )
+            ),
+            timeout_in_seconds=1200,
+        )
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_forward_without_options_sends_an_empty_change(self):
+        status, send = self.run_forward()
+        self.assertEqual(status, 0)
+        send.assert_called_once_with(
+            self.ws, cli.build_forward_request(ForwardChange()), timeout_in_seconds=1200
+        )
+
+    def test_forward_lists_the_forwards_after_the_change(self):
+        reply = {
+            "forwards": [
+                {"host_port": 5432, "box_port": 5432},
+                {"host_port": 8080, "box_port": 3000},
+            ]
+        }
+        status, _ = self.run_forward("--delete", "9000", "--list", reply=reply)
+        self.assertEqual(status, 0)
+        self.assertEqual(self.stdout.getvalue(), "127.0.0.1:5432 -> 5432\n127.0.0.1:8080 -> 3000\n")
+
+    def test_forward_lists_nothing_without_forwards(self):
+        status, _ = self.run_forward("-D", "-l")
+        self.assertEqual(status, 0)
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_forward_reports_the_error_of_the_supervisor_with_status_1(self):
+        status, _ = self.run_forward("-d", "9000", reply={"error": "no forward uses port 9000"})
+        self.assertEqual(status, 1)
+        self.assertIn("normalbox: no forward uses port 9000", self.stderr.getvalue())
+
+    def test_forward_to_a_stopped_workspace_fails_with_status_1(self):
+        trust = Trust(workspaces={"my-ws": self.ws.grant})
+        with mock.patch.object(cli, "load_trust", return_value=trust):
+            self.assertEqual(cli.main(["forward", str(self.root), "-c", "3000"]), 1)
+        self.assertIn("normalbox: my-ws is not running", self.stderr.getvalue())
+
+    def test_forward_reports_a_supervisor_that_does_not_reply_in_time(self):
+        timeout = cli.SupervisorTimeout("the supervisor of my-ws did not reply in time")
+        with (
+            mock.patch.object(cli, "send_request", side_effect=timeout),
+            self.assertRaisesRegex(
+                CommandError,
+                "did not reply in time. The change can still be applied. Run `normalbox status`",
+            ),
+        ):
+            cli._forward(self.ws, ForwardChange(), list_forwards=False)
+
+    def test_forward_refuses_an_argument_that_is_not_a_port(self):
+        create_error = "argument -c/--create: {!r} does not have the form [HOST_PORT:]BOX_PORT"
+        delete_error = "argument -d/--delete: {!r} is not a port number"
+        cases = {
+            **{
+                f"-c={text}": create_error.format(text)
+                for text in [
+                    "",
+                    "3000:",
+                    ":3000",
+                    "1:2:3",
+                    "+3000",
+                    "3_000",
+                    " 3000",
+                    "\uff13\uff10\uff10\uff10",
+                ]
+            },
+            **{f"-d={text}": delete_error.format(text) for text in ["x", "-1", "1:2"]},
+        }
+        for argument, error in cases.items():
+            stderr = io.StringIO()
+            with (
+                self.subTest(argument),
+                mock.patch.object(cli, "send_request") as send,
+                contextlib.redirect_stderr(stderr),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                cli.main(["forward", str(self.root), argument])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertEqual(
+                stderr.getvalue().splitlines()[-1], f"normalbox forward: error: {error}"
+            )
+            send.assert_not_called()
 
     def test_status_checks_the_editor_only_while_running(self):
         self.ws.issue_token()
@@ -427,6 +552,11 @@ class CliTest(WorkspaceTestCase):
             "stop": (["stop"], "_stop", ((self.ws, trust), {})),
             "status": (["status"], "_status", ((self.ws,), {})),
             "open": (["open"], "_open", ((self.ws,), {})),
+            "forward": (
+                ["forward"],
+                "_forward",
+                ((self.ws, ForwardChange()), {"list_forwards": False}),
+            ),
         }
         for label, (arguments, target, (args, kwargs)) in cases.items():
             with (

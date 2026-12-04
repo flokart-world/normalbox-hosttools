@@ -47,6 +47,7 @@ change the tools can therefore escape the container. Follow these rules:
 
 ```
 bin/normalbox start|stop|restart|status|open <dir>
+bin/normalbox forward <dir> [-c [<host-port>:]<box-port>]... [-d <host-port>]... [-D] [-l]
 ```
 
 The subcommands follow `systemctl`:
@@ -58,6 +59,7 @@ The subcommands follow `systemctl`:
 | `stop <dir>` | Closes the windows and cleans up, and returns when the cleanup ends. |
 | `restart <dir>` | Stops the workspace if it runs, and starts it. |
 | `status <dir>` | Shows whether the workspace runs. |
+| `forward <dir>` | Creates and deletes the forwards of ports from the host to a running workspace. See "Forwards of ports". |
 
 `start` does the following steps:
 
@@ -122,14 +124,61 @@ cleans up what a failed run left.
 
 `status` exits with 0 while the workspace starts, runs or stops, and with
 3 when the workspace does not run. For a running workspace, it also shows
-whether the editor responds. The supervisor checks the container of the
-editor every 30 seconds, and warns when it has stopped.
+whether the editor responds, and 1 line for each forward of a port. The
+supervisor checks the container of the editor every 30 seconds, and warns
+when it has stopped.
 
 Options:
 
 | Option | Subcommands | Effect |
 |---|---|---|
 | `--rebuild` | `start`, `restart` | Builds the images without the cache. |
+| `-c`, `--create [<host-port>:]<box-port>` | `forward` | Creates a forward. |
+| `-d`, `--delete <host-port>` | `forward` | Deletes the forward from the port of the host. |
+| `-D`, `--delete-all` | `forward` | Deletes every forward. |
+| `-l`, `--list` | `forward` | Lists the forwards after the change. |
+
+### Forwards of ports
+
+`forward` makes a port in the container, such as the console of a
+service, reachable from the default browser of the host. The supervisor
+holds the forwards until they are deleted or the workspace stops, and
+`forward` returns after the change. A forward listens on `127.0.0.1` of
+the host, and connects to `127.0.0.1` of the container. So it also reaches
+a service that listens only on `127.0.0.1` of the container.
+
+- `-c <host-port>:<box-port>` forwards the port of the host to the port of
+  the container. `-c <box-port>` uses the same port on the host. A create
+  of a forward that exists changes nothing.
+- `-d <host-port>` deletes the forward from the port of the host, and
+  closes its connections before `forward` returns. A delete of a port
+  without a forward fails.
+- `forward` applies `-D`, then each `-d`, and then each `-c`, in any order
+  of the options. So `-d 8080 -c 8080:3000` moves the port 8080 of the host
+  to another port of the container. A delete and a create of the same
+  forward keep the forward and its connections.
+- When a part of the change fails, `forward` changes nothing.
+- `-l` prints each forward after the change on 1 line, such as
+  `127.0.0.1:8080 -> 3000`, in the order of the ports of the host. It
+  prints nothing when there is no forward.
+
+`forward` exits with 1 when the workspace does not run, or when the change
+fails. The first create of a forward in a run builds the `normalbox-sidecar`
+image when the run has not built it yet. See "Callbacks of sign-ins". The
+build can take minutes, and `forward` waits for it. `forward` does not show
+the warnings of the supervisor. `status` and `supervisor.log` show them.
+
+Each forward keeps a container of the `normalbox-sidecar` image in the
+network of the workspace container. For each connection, the forward runs
+`ncat` in that container with `docker exec`. When that container ends,
+each connection of the forward fails with a warning. Then delete the
+forward with `-d`, and create it again with another `forward`.
+
+Open a forwarded port in the default browser, and not in the window of the
+editor. Section 8.5 of RFC 6265 states that cookies do not provide
+isolation by port. So a page of the forwarded port can read the cookies of
+the other ports of `127.0.0.1` in that browser. Forward a port only when
+you accept this.
 
 ### Callbacks of sign-ins
 
