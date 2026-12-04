@@ -257,10 +257,10 @@ FAILING_START_SCRIPT = "touch /tmp/start-script-ran\necho 'the start script ran'
     "set NORMALBOX_DOCKER_TESTS=1 to build images with Docker and the network",
 )
 class BuildLayerTest(unittest.TestCase):
-    def build(self, *, base_uid=None, user="dev", release=REAL_RELEASE):
-        """Builds the layer on a base image whose user dev has `base_uid`.
+    def build_base(self, *, base_uid=None):
+        """Builds a base image whose user dev has `base_uid`.
 
-        Returns the workspace and the result of the build of the layer.
+        Returns the workspace of the base image.
         """
         ws = Workspace(WorkspaceGrant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
         for name in (image.image_name(ws), image.base_image_name(ws)):
@@ -273,6 +273,14 @@ class BuildLayerTest(unittest.TestCase):
             capture_output=True,
             check=True,
         )
+        return ws
+
+    def build(self, *, base_uid=None, user="dev", release=REAL_RELEASE):
+        """Builds the layer on a base image whose user dev has `base_uid`.
+
+        Returns the workspace and the result of the build of the layer.
+        """
+        ws = self.build_base(base_uid=base_uid)
         with image.layer_build_command(ws, Config(user=user), release, no_cache=False) as command:
             result = subprocess.run(command, text=True, capture_output=True)
         return LayerBuild(ws, result)
@@ -371,6 +379,17 @@ class BuildLayerTest(unittest.TestCase):
         ).stdout.splitlines()
         self.assertEqual(output[:2], [str(os.getuid()), REAL_RELEASE.commit])
         self.assertIn(f"(commit {REAL_RELEASE.commit})", output[2])
+
+    def test_passes_the_build_checks(self):
+        ws = self.build_base()
+        with image.layer_build_command(
+            ws, Config(user="dev"), REAL_RELEASE, no_cache=False
+        ) as command:
+            # A build succeeds with warnings, but a check fails with them.
+            options_start = command.index("build") + 1
+            check_command = [*command[:options_start], "--call=check", *command[options_start:]]
+            result = subprocess.run(check_command, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_gives_the_user_the_mount_points_of_the_volumes(self):
         ws, result = self.build()
