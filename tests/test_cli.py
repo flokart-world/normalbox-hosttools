@@ -46,18 +46,22 @@ def _fake_lock_attempts(results):
 
 
 class CliTest(WorkspaceTestCase):
-    def test_stop_asks_the_supervisor_and_waits_for_the_lock(self):
+    def test_stop_asks_the_supervisor_and_waits_for_the_lock_and_the_scope(self):
         self.hold_lock()
+        events = []
+        self.wait_until_scope_is_gone.side_effect = lambda name, **kwargs: events.append(name)
         with (
             mock.patch.object(
                 cli, "send_request", return_value={"all_steps_succeeded": True}
             ) as send,
-            mock.patch.object(cli, "_wait_for_lock_release") as wait,
+            mock.patch.object(
+                cli, "_wait_for_lock_release", side_effect=lambda ws: events.append("lock")
+            ),
             mock.patch.object(lifecycle, "_cleanup") as cleanup,
         ):
             self.assertEqual(cli._stop(self.ws, Trust()), 0)
         send.assert_called_once_with(self.ws, {"command": "stop"}, timeout_in_seconds=1200)
-        wait.assert_called_once_with(self.ws)
+        self.assertEqual(events, ["lock", "normalbox-my-ws.scope"])
         cleanup.assert_not_called()
 
     def test_stop_reports_a_supervisor_that_does_not_reply_in_time(self):
@@ -82,6 +86,7 @@ class CliTest(WorkspaceTestCase):
             ),
         ):
             cli._stop(self.ws, Trust())
+        self.wait_until_scope_is_gone.assert_not_called()
 
     def test_stop_does_nothing_for_a_stopped_workspace(self):
         with (

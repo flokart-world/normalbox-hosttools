@@ -172,10 +172,15 @@ def _stop_supervisor(ws: Workspace) -> int:
         ) from None
     all_steps_succeeded = StopReply.from_message(reply).all_steps_succeeded
     _wait_for_lock_release(ws)
+    # A process that a failed step leaves can keep the scope, so the wait
+    # would only delay the report of the problems.
     if not all_steps_succeeded:
         raise CommandError(
             f"{ws.name} stopped with problems. See {lifecycle.supervisor_log_path(ws)}"
         )
+    # The stop returns after the whole run has ended, and the scope is a part
+    # of the run.
+    lifecycle.wait_until_scope_is_gone(ws)
     say(f"{ws.name} stopped")
     return exit_status.SUCCESS
 

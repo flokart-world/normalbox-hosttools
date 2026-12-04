@@ -84,6 +84,8 @@ class LifecycleTest(WorkspaceTestCase):
         with mock.patch.object(lifecycle, "start_daemon") as start_daemon:
             self.assertEqual(self.start(if_lock_taken_by_other=lambda: 7), 7)
         start_daemon.assert_not_called()
+        self.wait_until_scope_is_gone.assert_not_called()
+        self.enter_scope.assert_not_called()
 
     def test_start_holds_the_lock_while_it_starts_the_daemon(self):
         def start_daemon(serve, *, log_path, failure_status):
@@ -92,6 +94,39 @@ class LifecycleTest(WorkspaceTestCase):
 
         with mock.patch.object(lifecycle, "start_daemon", side_effect=start_daemon):
             self.assertEqual(self.start(), 0)
+
+    def test_start_enters_the_scope_of_the_run_before_it_starts_the_daemon(self):
+        events = []
+
+        def wait_until_scope_is_gone(name, *, timeout_in_seconds):
+            self.assertFalse(workspace_lock.lock_is_free(self.ws))
+            events.append(("wait", name))
+
+        self.wait_until_scope_is_gone.side_effect = wait_until_scope_is_gone
+        self.enter_scope.side_effect = lambda name: events.append(("enter", name))
+        with mock.patch.object(
+            lifecycle, "start_daemon", side_effect=lambda *args, **kwargs: events.append("fork")
+        ):
+            self.assertEqual(self.start(), 0)
+        self.assertEqual(
+            events,
+            [("wait", "normalbox-my-ws.scope"), ("enter", "normalbox-my-ws.scope"), "fork"],
+        )
+
+    def test_start_does_not_start_the_daemon_without_the_scope(self):
+        for name, failing_mock in [
+            ("the old scope remains", self.wait_until_scope_is_gone),
+            ("the scope cannot be entered", self.enter_scope),
+        ]:
+            failing_mock.side_effect = CommandError("no scope")
+            with (
+                self.subTest(name),
+                mock.patch.object(lifecycle, "start_daemon") as start_daemon,
+                self.assertRaisesRegex(CommandError, "^no scope$"),
+            ):
+                self.start()
+            start_daemon.assert_not_called()
+            failing_mock.side_effect = None
 
     def test_cleanup_of_a_leftover_does_not_run_while_another_process_holds_the_lock(self):
         self.hold_lock()

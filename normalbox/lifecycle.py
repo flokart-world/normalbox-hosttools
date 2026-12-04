@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import browser, exit_status, sidecar_container, sidecar_image, workspace_lock
+from . import browser, exit_status, sidecar_container, sidecar_image, user_scope, workspace_lock
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
@@ -63,6 +63,10 @@ _BUILD_CONTEXT_PREFIX = ".context-"
 _DOCKERFILE_NAME = "Dockerfile"
 _STOP_SCRIPT_NAME = "stop.sh"
 _BOX_SERVICE = "box"
+# The wait covers the exit of the processes that remain in the scope after
+# the lock is released, such as the supervisor itself. A process that stays
+# longer is a leftover, and the error names the scope.
+_SCOPE_REMOVAL_TIMEOUT_IN_SECONDS = 30
 
 
 class _StopRequested(Exception):
@@ -72,6 +76,21 @@ class _StopRequested(Exception):
 def supervisor_log_path(ws: Workspace) -> Path:
     """Returns the path of the log that the supervisor of `ws` writes."""
     return ws.state_dir / _SUPERVISOR_LOG_FILE_NAME
+
+
+def _scope_name(ws: Workspace) -> str:
+    return f"{ws.project}.scope"
+
+
+def wait_until_scope_is_gone(ws: Workspace) -> None:
+    """Waits until the systemd user manager has removed the scope of the last run of `ws`.
+
+    Raises CommandError when the scope remains after the timeout, or when
+    systemctl fails.
+    """
+    user_scope.wait_until_scope_is_gone(
+        _scope_name(ws), timeout_in_seconds=_SCOPE_REMOVAL_TIMEOUT_IN_SECONDS
+    )
 
 
 def _ignore_stop_signals() -> None:
@@ -448,6 +467,10 @@ def _start_locked(spec: StartSpec) -> int:
             say(str(error), file=sys.stderr)
             return exit_status.FAILURE
 
+    # The name of the scope stays taken until the user manager has removed
+    # the scope of an earlier run.
+    wait_until_scope_is_gone(ws)
+    user_scope.enter_scope(_scope_name(ws))
     child_exit_status = start_daemon(
         serve, log_path=supervisor_log_path(ws), failure_status=exit_status.FAILURE
     )
@@ -461,6 +484,8 @@ def _start_locked(spec: StartSpec) -> int:
 def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
     """Runs the supervisor of `spec.ws` in a child process, and returns the exit status.
 
+    Moves this process into the scope of the run in the systemd user
+    manager before the fork, so that the supervisor runs in that scope.
     Calls `if_lock_taken_by_other` in place of the start when another process
     holds the lock of `spec.ws`, and returns the status that it returns.
     Otherwise the child keeps the lock until it exits, which is after its

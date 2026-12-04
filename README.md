@@ -31,8 +31,9 @@ change the tools can therefore escape the container. Follow these rules:
 ## Requirements on the host
 
 - Python 3.11 or later with PyYAML (`python3-yaml` on Debian and Ubuntu).
-- systemd with the user manager. A host without systemd is not supported,
-  and in WSL, systemd must be enabled.
+- systemd with the user manager, and the session bus of the user
+  (`dbus-user-session` on Debian and Ubuntu). A host without systemd is
+  not supported, and in WSL, systemd must be enabled.
 - Docker Engine with the Compose and Buildx plugins. The containers run
   on this daemon without privileges.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
@@ -78,13 +79,26 @@ normalbox gives after the start, such as those of the link hook and of the
 relays, are in this log. `open`, `status` and a `start` that finds the
 workspace running show the number of these warnings and the last one.
 
+The supervisor and the processes that it starts, such as Chrome, run in
+the scope `normalbox-<name>.scope` of the systemd user manager.
+`systemctl --user status normalbox-<name>.scope` lists them. When the last
+session of the user ends, systemd stops the user manager, unless
+lingering is enabled with `loginctl enable-linger`. The user manager then
+sends SIGTERM to every process in the scope. The supervisor cleans up, but
+Chrome and the Docker commands get the signal at the same time, so the
+cleanup can fail. So keep a session open while the workspace runs, or
+enable lingering.
+
 The files of the run, such as the lock and the socket of the supervisor,
 are in `$XDG_RUNTIME_DIR`. The manual page of `pam_systemd` states that
-systemd removes that directory when the last session of the user ends,
-unless lingering is enabled with `loginctl enable-linger`. After the
-removal, no command can reach the supervisor, and `start` can start a
-second one. So keep a session open while the workspace runs, or enable
-lingering.
+systemd removes that directory when the last session of the user ends.
+The manual pages do not state that the removal waits until the user
+manager has stopped, but logind of systemd v257 removes the directory
+after that stop.
+
+The scope ends when its last process exits. While a process of an earlier
+run remains in it, `start` fails and names the scope. Stop such a process,
+for example with `systemctl --user stop normalbox-<name>.scope`.
 
 When the host or the WSL distribution stops without `stop`, normalbox
 tries to clean up, but the cleanup can fail. When the host ends the
@@ -315,7 +329,19 @@ requests an upstream that `trust.yaml` does not grant to it.
 ```
 python3 -m unittest discover -s tests -t .
 uvx ruff check . && uvx ruff format --check .
-uvx --from shellcheck-py shellcheck image/entrypoint.sh
+uvx --from shellcheck-py shellcheck image/entrypoint.sh tests/systemd/run.sh
+```
+
+The tests of the scopes of the systemd user manager need
+`NORMALBOX_SYSTEMD_TESTS=1`, the user manager and the session bus. Each
+test uses a scope with a name of its own. `tests/systemd/run.sh` runs
+these tests in a container that runs systemd. Then it checks that the end
+of the last session of a user sends SIGTERM to a process in such a scope.
+The script needs a Docker daemon that can run a privileged container.
+
+```
+env NORMALBOX_SYSTEMD_TESTS=1 python3 -m unittest tests.test_user_scope
+tests/systemd/run.sh
 ```
 
 The tests of the relay in `windows/` need `NORMALBOX_WINDOWS_TEST`. The
