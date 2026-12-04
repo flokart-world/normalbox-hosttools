@@ -1,12 +1,18 @@
 import json
 import os
+import signal
 import subprocess
+import sys
+import tempfile
 import threading
+import time
 import unittest
 from collections.abc import Callable
+from pathlib import Path
 from unittest import mock
 
-from normalbox import links
+from normalbox import links, user_scope
+from tests.scopes import SYSTEMD_TIMEOUT_IN_SECONDS, ScopeTestCase, needs_systemd
 
 EDITOR_URL = "http://localhost:47100/"
 EDITOR_PAGE = "editor-page"
@@ -543,43 +549,148 @@ class StartLinkHookTest(unittest.TestCase):
         )
 
 
+def _install_fake_opener(test: unittest.TestCase, script: str) -> Path:
+    """Writes `script` as xdg-open in a directory that lasts until the end of `test`.
+
+    Returns the directory.
+    """
+    work_dir = Path(test.enterContext(tempfile.TemporaryDirectory()))
+    opener = work_dir / "xdg-open"
+    opener.write_text(script)
+    opener.chmod(0o700)
+    return work_dir
+
+
+def _prepend_to_path(directory: Path) -> str:
+    """Returns the PATH of this process with `directory` before its other entries."""
+    return f"{directory}{os.pathsep}{os.environ['PATH']}"
+
+
 class OpenInDefaultBrowserTest(unittest.TestCase):
     def setUp(self):
         self.warnings = []
 
-    def test_starts_xdg_open_in_its_own_session(self):
+    def test_starts_xdg_open_in_its_own_session_and_scope(self):
         with (
             mock.patch.object(links.subprocess, "Popen") as popen,
             mock.patch.object(links.threading, "Thread") as thread,
         ):
             links.open_in_default_browser("https://example.com/", warn=self.warnings.append)
         popen.assert_called_once_with(
-            ["xdg-open", "https://example.com/"],
+            [
+                "systemd-run",
+                "--user",
+                "--scope",
+                "--collect",
+                "--quiet",
+                "--",
+                "sh",
+                "-c",
+                links._OPENER_SCRIPT,
+                "sh",
+                "https://example.com/",
+            ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
             start_new_session=True,
         )
         thread.return_value.start.assert_called_once_with()
         self.assertEqual(self.warnings, [])
 
-    def test_reports_an_xdg_open_that_cannot_start(self):
+    def test_the_opener_script_does_not_pass_on_the_stderr_of_xdg_open(self):
+        opener_dir = _install_fake_opener(self, '#!/bin/sh\necho "noise for $1" >&2\n')
+        search_path = _prepend_to_path(opener_dir)
+        result = subprocess.run(
+            ["sh", "-c", links._OPENER_SCRIPT, "sh", "https://e/"],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PATH": search_path},
+            check=True,
+        )
+        self.assertEqual(result.stderr, "")
+
+    def test_the_opener_script_reports_a_missing_xdg_open(self):
+        empty_dir = self.enterContext(tempfile.TemporaryDirectory())
+        process = subprocess.Popen(
+            ["/bin/sh", "-c", links._OPENER_SCRIPT, "sh", "https://e/"],
+            stderr=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "PATH": empty_dir},
+        )
+        links._wait_for_opener(process, "https://e/", self.warnings.append)
+        self.assertEqual(
+            self.warnings, ["cannot start xdg-open for https://e/: xdg-open is not found"]
+        )
+
+    def test_reports_a_systemd_run_that_cannot_start(self):
         with mock.patch.object(
-            links.subprocess, "Popen", side_effect=FileNotFoundError("no xdg-open")
+            links.subprocess, "Popen", side_effect=FileNotFoundError("no systemd-run")
         ):
             links.open_in_default_browser("https://example.com/", warn=self.warnings.append)
         self.assertEqual(
-            self.warnings, ["cannot start xdg-open for https://example.com/: no xdg-open"]
+            self.warnings, ["cannot start xdg-open for https://example.com/: no systemd-run"]
         )
 
-    def test_reports_an_xdg_open_that_fails(self):
-        for status, expected in ((0, []), (4, ["xdg-open exited with status 4 for https://e/"])):
-            with self.subTest(status=status):
+    def test_warns_with_the_start_message_or_else_with_the_status(self):
+        for script, expected in (
+            ("exit 0", []),
+            ("exit 4", ["xdg-open exited with status 4 for https://e/"]),
+            (
+                "echo 'Failed to connect to bus' >&2; exit 1",
+                ["cannot start xdg-open for https://e/: Failed to connect to bus"],
+            ),
+        ):
+            with self.subTest(script=script):
                 warnings = []
-                links._wait_for_opener(
-                    mock.Mock(**{"wait.return_value": status}), "https://e/", warnings.append
-                )
+                process = subprocess.Popen(["sh", "-c", script], stderr=subprocess.PIPE, text=True)
+                links._wait_for_opener(process, "https://e/", warnings.append)
                 self.assertEqual(warnings, expected)
+
+
+# The fake opener starts a "browser" that outlives the opener, as xdg-open
+# can.
+_FAKE_OPENER = """#!/bin/sh
+sleep 300 < /dev/null > /dev/null 2>&1 &
+echo $! > "$NORMALBOX_TEST_BROWSER_PID"
+"""
+
+
+@needs_systemd
+class OpenInDefaultBrowserSystemdTest(ScopeTestCase):
+    def test_a_browser_that_xdg_open_starts_leaves_the_scope_of_the_workspace(self):
+        work_dir = _install_fake_opener(self, _FAKE_OPENER)
+        pid_path = work_dir / "browser.pid"
+        env = {
+            "PATH": _prepend_to_path(work_dir),
+            "NORMALBOX_TEST_BROWSER_PID": str(pid_path),
+        }
+        self.enterContext(mock.patch.dict(os.environ, env))
+
+        def open_link():
+            # The child ends without a flush of its buffers, so a warning goes
+            # out at once.
+            links.open_in_default_browser(
+                "https://example.com/",
+                warn=lambda message: print(message, file=sys.stderr, flush=True),
+            )
+            deadline = time.monotonic() + SYSTEMD_TIMEOUT_IN_SECONDS
+            while not pid_path.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+        child = self.enter_child(then=open_link)
+        self.assertEqual(child.result, "entered")
+        browser_pid = int(pid_path.read_text())
+        self.addCleanup(os.kill, browser_pid, signal.SIGKILL)
+        browser_cgroup = Path(f"/proc/{browser_pid}/cgroup").read_text()
+        self.assertNotIn(f"/{self.name}", browser_cgroup)
+        child.end()
+        # The scope is gone only when no process of it remains.
+        user_scope.wait_until_scope_is_gone(
+            self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
+        )
 
 
 if __name__ == "__main__":

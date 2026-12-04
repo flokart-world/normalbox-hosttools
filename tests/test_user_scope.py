@@ -1,22 +1,17 @@
-import contextlib
 import os
-import signal
-import subprocess
 import tempfile
-import traceback
 import unittest
-import uuid
 from pathlib import Path
 from unittest import mock
 
 from normalbox import user_scope
 from normalbox.errors import CommandError
 from tests.process_results import completed
+from tests.scopes import SYSTEMD_TIMEOUT_IN_SECONDS, ScopeTestCase, needs_systemd
 
 _SCOPE = "normalbox-my-ws.scope"
 _OUTSIDE = "/user.slice/user-1000.slice/session-3.scope"
 _INSIDE = f"/user.slice/user-1000.slice/user@1000.service/app.slice/{_SCOPE}"
-_SYSTEMD_TIMEOUT_IN_SECONDS = 30
 # The message that busctl of systemd v257 printed for a scope that existed.
 _UNIT_EXISTS_ERROR = f"Call failed: Unit {_SCOPE} was already loaded or has a fragment file."
 
@@ -166,74 +161,8 @@ class UserScopeTest(unittest.TestCase):
             user_scope.wait_until_scope_is_gone(_SCOPE, timeout_in_seconds=30)
 
 
-class _ChildInScope:
-    """A child process that tries to enter a scope, and stays until the test ends it.
-
-    The test process stays out of every scope, because the move would last
-    after the test.
-    """
-
-    def __init__(self, name: str) -> None:
-        result_read, result_write = os.pipe()
-        self._pid: int | None = os.fork()
-        if self._pid == 0:
-            try:
-                os.close(result_read)
-                try:
-                    user_scope.enter_scope(name)
-                    message = b"entered"
-                except CommandError as enter_error:
-                    message = str(enter_error).encode()
-                os.write(result_write, message)
-                os.close(result_write)
-                while True:
-                    signal.pause()
-            except BaseException:
-                # The parent reads an empty result when the child fails, so the
-                # traceback is the only record of the cause.
-                traceback.print_exc()
-            finally:
-                os._exit(os.EX_SOFTWARE)
-        os.close(result_write)
-        with os.fdopen(result_read, "rb") as result_file:
-            self.result = result_file.read().decode()
-
-    def cgroup(self) -> str:
-        return Path(f"/proc/{self._pid}/cgroup").read_text()
-
-    def end(self) -> None:
-        if self._pid is None:
-            return
-        os.kill(self._pid, signal.SIGKILL)
-        os.waitpid(self._pid, 0)
-        self._pid = None
-
-
-@unittest.skipUnless(
-    os.environ.get("NORMALBOX_SYSTEMD_TESTS") == "1",
-    "set NORMALBOX_SYSTEMD_TESTS=1 to start scopes in the systemd user manager",
-)
-class UserScopeSystemdTest(unittest.TestCase):
-    def setUp(self):
-        # A name of its own keeps each test apart from the runs of normalbox
-        # and from the other tests.
-        self.name = f"normalbox-test-{uuid.uuid4().hex}.scope"
-        self.addCleanup(self.stop_scope)
-
-    def stop_scope(self):
-        with contextlib.suppress(subprocess.CalledProcessError):
-            subprocess.run(
-                ["systemctl", "--user", "stop", self.name],
-                check=True,
-                capture_output=True,
-                timeout=_SYSTEMD_TIMEOUT_IN_SECONDS,
-            )
-
-    def enter_child(self):
-        child = _ChildInScope(self.name)
-        self.addCleanup(child.end)
-        return child
-
+@needs_systemd
+class UserScopeSystemdTest(ScopeTestCase):
     def test_a_child_moves_into_the_scope(self):
         child = self.enter_child()
         self.assertEqual(child.result, "entered")
@@ -246,7 +175,7 @@ class UserScopeSystemdTest(unittest.TestCase):
         self.assertRegex(second.result, f"^{self.name} already exists")
         first.end()
         user_scope.wait_until_scope_is_gone(
-            self.name, timeout_in_seconds=_SYSTEMD_TIMEOUT_IN_SECONDS
+            self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
         )
         self.assertEqual(self.enter_child().result, "entered")
 

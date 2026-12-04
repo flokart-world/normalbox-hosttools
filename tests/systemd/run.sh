@@ -48,7 +48,7 @@ run_in_session() {
     docker exec "$container" su -l tester -c "cd hosttools && $1"
 }
 
-run_in_session 'env NORMALBOX_SYSTEMD_TESTS=1 python3 -m unittest tests.test_user_scope'
+run_in_session 'env NORMALBOX_SYSTEMD_TESTS=1 python3 -m unittest tests.test_user_scope tests.test_links'
 
 # The session of the probe is the last session of tester, so its end
 # stops the user manager.

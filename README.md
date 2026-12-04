@@ -120,9 +120,10 @@ can stay open after such a stop.
 `open` asks the supervisor to start Chrome with an app window of the
 editor. The pages of the profile stay on the editor. When a new page, such
 as the new window of a link or a new tab, tries to load another site, the
-page closes, and an http or https URL is given to `xdg-open`. When a page
-of the editor tries to load another site, the page keeps the editor, and
-normalbox warns. Chrome itself gives a link of another scheme, such as
+page closes, and an http or https URL is given to `xdg-open`. `xdg-open`
+runs in a scope of its own, so a browser that it starts does not stay in
+the scope of the workspace. When a page of the editor tries to load
+another site, the page keeps the editor, and normalbox warns. Chrome itself gives a link of another scheme, such as
 mailto, to the handler of the scheme on the host.
 [docs/link-hook.md](docs/link-hook.md) lists the ways in which a page can
 reach another site. Before `xdg-open` opens a sign-in page that
@@ -340,7 +341,7 @@ of the last session of a user sends SIGTERM to a process in such a scope.
 The script needs a Docker daemon that can run a privileged container.
 
 ```
-env NORMALBOX_SYSTEMD_TESTS=1 python3 -m unittest tests.test_user_scope
+env NORMALBOX_SYSTEMD_TESTS=1 python3 -m unittest tests.test_user_scope tests.test_links
 tests/systemd/run.sh
 ```
 

@@ -25,6 +25,22 @@ from urllib.parse import urlsplit
 from .devtools_pipe import CommandSender, Connection, Message, ReplyHandler
 
 _OPENED_SCHEMES = frozenset({"http", "https"})
+# Without a scope of its own, a browser that xdg-open starts would stay in
+# the scope of the workspace. The browser would keep that scope after the
+# supervisor ends, and a stop of that scope would stop the browser. A scope keeps the
+# environment of the caller (systemd-run(1)), so xdg-open finds the
+# display.
+_SCOPE_COMMAND = ("systemd-run", "--user", "--scope", "--collect", "--quiet", "--")
+# The standard error of systemd-run carries only the messages that come
+# before xdg-open starts, and it closes when xdg-open starts. dash 0.5.12,
+# the sh of Debian 13, printed its message for a missing command to the
+# redirected standard error of the exec. So the script reports that
+# case itself, with 127, the status of a shell for a command that it does
+# not find.
+_OPENER_SCRIPT = (
+    'command -v xdg-open > /dev/null || { echo "xdg-open is not found" >&2; exit 127; }\n'
+    'exec xdg-open "$1" 2> /dev/null\n'
+)
 # The code of the error of Target.getTargetInfo for an id that is not a target
 # (Response::InvalidParams in the Chromium source).
 _NOT_A_TARGET_CODE = -32602
@@ -289,19 +305,33 @@ class LinkHook:
 
 
 def _wait_for_opener(process: subprocess.Popen, url: str, warn: Callable[[str], None]) -> None:
-    status = process.wait()
-    if status != 0:
+    _, start_output = process.communicate()
+    start_messages = start_output.strip()
+    status = process.returncode
+    if status == 0:
+        return
+    # Without a message, the status is that of xdg-open, because systemd-run
+    # replaces itself with the shell, and the shell replaces itself with
+    # xdg-open (exec).
+    if start_messages:
+        warn(f"cannot start xdg-open for {url}: {start_messages}")
+    else:
         warn(f"xdg-open exited with status {status} for {url}")
 
 
 def open_in_default_browser(url: str, *, warn: Callable[[str], None]) -> None:
-    """Opens `url` with xdg-open, and does not wait for the browser."""
+    """Opens `url` with xdg-open in a new scope of the systemd user manager.
+
+    Does not wait for the browser.
+    """
     try:
         process = subprocess.Popen(
-            ["xdg-open", url],
+            [*_SCOPE_COMMAND, "sh", "-c", _OPENER_SCRIPT, "sh", url],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
             # xdg-open starts in a new session, apart from the terminal of
             # normalbox, and the browser that it starts stays in that session.
             # So Ctrl+C in the terminal of normalbox does not stop the browser.
