@@ -14,7 +14,7 @@ from normalbox.compose import (
     remove_plan_files,
     write_plan,
 )
-from normalbox.config import Config, Feature, GeneratedSource
+from normalbox.config import Config, GeneratedSource
 from normalbox.errors import CommandError
 from normalbox.seccomp import build_profile
 from normalbox.trust import Trust, Upstream, UpstreamType, WorkspaceGrant
@@ -190,7 +190,7 @@ class BuildPlanTest(unittest.TestCase):
             listener.bind(os.fspath(agent))
             (self.base / "dockerbot" / "ws").mkdir(parents=True)
             plan = self.build(
-                Config(features=frozenset({Feature.DIND})), ws=self.workspace(ssh_agent=agent)
+                Config(features=frozenset({"dind"})), ws=self.workspace(ssh_agent=agent)
             )
         self.assertEqual(
             set(plan.document["services"]["box"]["environment"])
@@ -255,12 +255,12 @@ class BuildPlanTest(unittest.TestCase):
         self.assertNotIn("/run/dind", {mount["target"] for mount in box["volumes"]})
 
     def test_dind_requires_the_dind_root(self):
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with self.assertRaisesRegex(CommandError, "trust.yaml has no dind_root"):
             build_plan_draft(self.workspace(), config, trust=Trust(), port=47100)
 
     def test_dind_requires_directory(self):
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with self.assertRaisesRegex(CommandError, "Start dind@ws on the host first"):
             self.build(config)
         (self.base / "dockerbot" / "ws").mkdir(parents=True)

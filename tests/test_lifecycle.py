@@ -9,8 +9,9 @@ from typing import NamedTuple
 from unittest import mock
 
 from normalbox import browser, lifecycle, user_scope, workspace_lock
+from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.compose import compose_file_path
-from normalbox.config import Config, Feature
+from normalbox.config import Config
 from normalbox.errors import CommandError
 from normalbox.trust import Trust, WorkspaceGrant
 from normalbox.workspace import Workspace
@@ -74,7 +75,12 @@ class LifecycleTest(WorkspaceTestCase):
 
     def start_spec(self, *, port=47100, rebuild=False):
         return lifecycle.StartSpec(
-            ws=self.ws, trust=Trust(), config=Config(), port=port, rebuild=rebuild
+            ws=self.ws,
+            trust=Trust(),
+            feature_registry=BUILTIN_REGISTRY,
+            config=Config(),
+            port=port,
+            rebuild=rebuild,
         )
 
     def start(self, *, if_lock_taken_by_other=None, leftover=None):
@@ -91,7 +97,7 @@ class LifecycleTest(WorkspaceTestCase):
         events = []
         self.enter_scope.side_effect = lambda name: events.append("enter")
 
-        def down(ws, trust):
+        def down(ws, trust, *, feature_registry):
             self.assertFalse(workspace_lock.lock_is_free(self.ws))
             events.append("cleanup")
             return lifecycle.exit_status.SUCCESS
@@ -232,7 +238,12 @@ class LifecycleTest(WorkspaceTestCase):
         self.make_scope_remain_once(events)
         with mock.patch.object(lifecycle, "find_leftover", return_value=None):
             self.assertEqual(
-                lifecycle.clean_up_leftover(self.ws, Trust(), if_lock_taken_by_other=mock.Mock()),
+                lifecycle.clean_up_leftover(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    if_lock_taken_by_other=mock.Mock(),
+                ),
                 lifecycle.exit_status.SUCCESS,
             )
         scope = "normalbox-my-ws.scope"
@@ -243,7 +254,13 @@ class LifecycleTest(WorkspaceTestCase):
         self.hold_lock()
         with mock.patch.object(lifecycle, "find_leftover") as find_leftover:
             self.assertEqual(
-                lifecycle.clean_up_leftover(self.ws, Trust(), if_lock_taken_by_other=lambda: 7), 7
+                lifecycle.clean_up_leftover(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    if_lock_taken_by_other=lambda: 7,
+                ),
+                7,
             )
         find_leftover.assert_not_called()
 
@@ -383,7 +400,7 @@ class LifecycleTest(WorkspaceTestCase):
 
     def test_cleanup_reports_a_missing_dind_socket(self):
         (self.base / "dind" / "my-ws").mkdir(parents=True)
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with mock.patch("subprocess.run", return_value=completed()):
             self.assertFalse(
                 lifecycle._cleanup(self.ws, config, Trust(dind_root=self.base / "dind"))
@@ -398,7 +415,7 @@ class LifecycleTest(WorkspaceTestCase):
         server = self.enterContext(socket.socket(socket.AF_UNIX))
         server.bind(str(other))
         (dind_dir / "docker.sock").symlink_to(other)
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with mock.patch("subprocess.run", return_value=completed()) as run:
             self.assertFalse(
                 lifecycle._cleanup(self.ws, config, Trust(dind_root=self.base / "dind"))
@@ -407,7 +424,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertFalse(any(call.args[0][1] == "-H" for call in run.call_args_list))
 
     def test_cleanup_reports_a_missing_dind_root(self):
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with mock.patch("subprocess.run", return_value=completed()):
             self.assertFalse(lifecycle._cleanup(self.ws, config, Trust()))
         self.assertIn("trust.yaml has no dind_root", self.stderr.getvalue())
@@ -765,7 +782,7 @@ class LifecycleTest(WorkspaceTestCase):
             completed(stdout=""),
             completed(),
         ]
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with mock.patch("subprocess.run", side_effect=results) as run:
             lifecycle._cleanup(self.ws, config, trust)
         commands = [call.args[0] for call in run.call_args_list]
@@ -786,7 +803,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_cleanup_skips_stop_script_when_the_box_is_not_running(self):
         trust = self.make_trust_with_dind_socket()
         results = [completed(stdout=""), completed(stdout=""), completed(stdout=""), completed()]
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with mock.patch("subprocess.run", side_effect=results) as run:
             self.assertTrue(lifecycle._cleanup(self.ws, config, trust))
         commands = [call.args[0] for call in run.call_args_list]
@@ -802,7 +819,7 @@ class LifecycleTest(WorkspaceTestCase):
             completed(),
             completed(),
         ]
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with mock.patch("subprocess.run", side_effect=results):
             lifecycle._cleanup(self.ws, config, trust)
         self.assertRegex(
@@ -818,7 +835,7 @@ class LifecycleTest(WorkspaceTestCase):
             completed(),
             completed(),
         ]
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with mock.patch("subprocess.run", side_effect=results):
             lifecycle._cleanup(self.ws, config, trust)
         self.assertRegex(self.stderr.getvalue(), r"stop\.sh .* did not finish in 120 seconds")
@@ -831,7 +848,7 @@ class LifecycleTest(WorkspaceTestCase):
             completed(),
             completed(),
         ]
-        config = Config(features=frozenset({Feature.DIND}))
+        config = Config(features=frozenset({"dind"}))
         with mock.patch("subprocess.run", side_effect=results):
             lifecycle._cleanup(self.ws, config, trust)
         self.assertIn("cannot stop the containers on dind: docker -H", self.stderr.getvalue())

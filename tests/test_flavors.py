@@ -1,0 +1,297 @@
+import unittest
+
+from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.errors import CommandError
+from normalbox.features.claude import ClaudeConfiguration
+from normalbox.features.vscode import VscodeConfiguration
+from normalbox.flavors import Flavor
+from normalbox.trust import parse_trust
+from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
+
+
+def _default_flavor_of(body):
+    """Returns the flavor of a workspace without a `flavor` key.
+
+    `body` gives the flavor `default`, which such a workspace uses.
+    """
+    data = b"flavors:\n  default:\n" + body + b"workspaces:\n  ws:\n    path: /a\n"
+    return parse_trust(data, BUILTIN_REGISTRY).workspaces["ws"].flavor
+
+
+# The flavors are parsed through trust.yaml, because a flavor can take values
+# of another flavor through aliases.
+class ParseFlavorTest(unittest.TestCase):
+    def test_a_flavor_inherits_another_one_with_merge_keys(self):
+        trust = parse_trust(TRUST_YAML_WITH_FLAVORS, BUILTIN_REGISTRY)
+        self.assertEqual(
+            trust.workspaces["rx-devcontainer"].flavor,
+            Flavor(
+                app="vscode",
+                features=frozenset({"dind"}),
+                configurations={
+                    "vscode": VscodeConfiguration(
+                        features=frozenset({"claude"}),
+                        extensions=("rust-lang.rust-analyzer",),
+                        settings={"claudeCode.useTerminal": True},
+                    ),
+                    "claude": DEFAULT_FLAVOR.configurations["claude"],
+                },
+            ),
+        )
+
+    def test_keeps_a_configuration_that_the_flavor_does_not_use(self):
+        flavor = _default_flavor_of(
+            b"    app: vscode\n"
+            b"    configurations:\n"
+            b"      claude:\n"
+            b"        global:\n"
+            b"          copyOnSelect: true\n"
+        )
+        self.assertEqual(
+            flavor.configurations,
+            {"claude": ClaudeConfiguration(global_settings={"copyOnSelect": True})},
+        )
+
+    def test_holds_no_configuration_of_a_feature_that_it_does_not_configure(self):
+        flavor = _default_flavor_of(b"    app: vscode\n")
+        self.assertEqual(flavor, Flavor(app="vscode"))
+
+    def test_a_null_entry_in_a_flavor_gives_nothing(self):
+        bodies = [
+            b"    features:\n    configurations:\n",
+            b"    configurations:\n      vscode:\n      claude:\n",
+        ]
+        for body in bodies:
+            with self.subTest(body):
+                self.assertEqual(
+                    _default_flavor_of(b"    app: vscode\n" + body), Flavor(app="vscode")
+                )
+
+    def test_a_null_entry_in_a_configuration_takes_the_default(self):
+        flavor = _default_flavor_of(
+            b"    app: vscode\n"
+            b"    configurations:\n"
+            b"      vscode:\n        features:\n        extensions:\n        settings:\n"
+            b"      claude:\n        global:\n"
+        )
+        self.assertEqual(
+            flavor.configurations,
+            {"vscode": VscodeConfiguration(), "claude": ClaudeConfiguration()},
+        )
+
+    def test_parses_the_features_of_the_flavor_and_of_the_app(self):
+        flavor = _default_flavor_of(
+            b"    app: vscode\n"
+            b"    features: [claude, dind]\n"
+            b"    configurations:\n"
+            b"      vscode:\n"
+            b"        features: [claude]\n"
+        )
+        self.assertEqual(flavor.features, {"claude", "dind"})
+        self.assertEqual(flavor.configurations["vscode"].features, {"claude"})
+
+    def test_accepts_every_json_value_in_the_settings(self):
+        flavor = _default_flavor_of(b"""\
+    app: vscode
+    configurations:
+      vscode:
+        settings:
+          "a.null": null
+          "a.number": [1, -2.5]
+          "a.text": "2026-12-05"
+          "a.object": {"nested": [{"b": true}]}
+""")
+        self.assertEqual(
+            flavor.configurations["vscode"].settings,
+            {
+                "a.null": None,
+                "a.number": [1, -2.5],
+                "a.text": "2026-12-05",
+                "a.object": {"nested": [{"b": True}]},
+            },
+        )
+
+    def test_settings_are_read_only_at_the_top_level(self):
+        flavor = _default_flavor_of(
+            b"    app: vscode\n"
+            b"    configurations:\n"
+            b"      vscode:\n"
+            b"        settings: {a: 1}\n"
+            b"      claude:\n"
+            b"        global: {a: 1}\n"
+        )
+        for settings in (
+            flavor.configurations["vscode"].settings,
+            flavor.configurations["claude"].global_settings,
+        ):
+            with self.subTest(settings), self.assertRaises(TypeError):
+                settings["a"] = 2
+
+    def test_settings_of_a_direct_construction_are_read_only_at_the_top_level(self):
+        source = {"a": 1}
+        for settings in (
+            VscodeConfiguration(settings=source).settings,
+            ClaudeConfiguration(global_settings=source).global_settings,
+            VscodeConfiguration().settings,
+        ):
+            with self.subTest(settings), self.assertRaises(TypeError):
+                settings["a"] = 2
+
+    def test_configurations_are_read_only(self):
+        flavor = Flavor(app="vscode", configurations={"vscode": VscodeConfiguration()})
+        with self.assertRaises(TypeError):
+            flavor.configurations["claude"] = ClaudeConfiguration()
+
+    def test_settings_keep_a_value_that_2_keys_share(self):
+        flavor = _default_flavor_of(b"""\
+    app: vscode
+    configurations:
+      vscode:
+        settings:
+          a: &shared [1]
+          b: *shared
+""")
+        self.assertEqual(flavor.configurations["vscode"].settings, {"a": [1], "b": [1]})
+
+    def test_rejects_invalid_flavors(self):
+        def flavor_document(body):
+            return b"flavors:\n  f:\n    app: vscode\n" + body
+
+        def vscode_document(body):
+            return flavor_document(b"    configurations:\n      vscode:\n" + body)
+
+        def settings_document(body):
+            return vscode_document(b"        settings:\n" + body)
+
+        settings_context = r"flavors\.f\.configurations\.vscode\.settings"
+        cases = {
+            "flavors not a mapping": (b"flavors: [f]\n", "flavors must be a mapping"),
+            "flavor name in capitals": (
+                b"flavors:\n  F:\n    app: vscode\n",
+                "flavors has the name 'F'",
+            ),
+            "flavor not a mapping": (b"flavors:\n  f: vscode\n", "flavors.f must be a mapping"),
+            "flavor without app": (
+                b"flavors:\n  f:\n    configurations:\n",
+                "flavors.f must have the keys: app",
+            ),
+            "unknown app": (
+                b"flavors:\n  f:\n    app: ttyd\n",
+                r"flavors\.f\.app must be one of: vscode",
+            ),
+            "app as a list": (
+                b"flavors:\n  f:\n    app: [vscode]\n",
+                r"flavors\.f\.app must be one of: vscode",
+            ),
+            "unknown key in flavor": (
+                flavor_document(b"    extensions: [a.b]\n"),
+                "flavors.f has unknown keys: 'extensions'",
+            ),
+            "unknown feature of the flavor": (
+                flavor_document(b"    features: [gpu]\n"),
+                r"feature 'gpu' in flavors\.f\.features must be one of: claude, dind, vscode",
+            ),
+            "unknown name in configurations": (
+                flavor_document(b"    configurations:\n      gpu:\n"),
+                r"flavors\.f\.configurations has unknown keys: 'gpu'",
+            ),
+            "app that is not an app": (
+                b"flavors:\n  f:\n    app: claude\n",
+                r"flavors\.f\.app must be one of: vscode",
+            ),
+            "feature that adds nothing to vscode": (
+                vscode_document(b"        features: [dind]\n"),
+                r"feature 'dind' in flavors\.f\.configurations\.vscode\.features has no"
+                r" integration with feature vscode",
+            ),
+            "app in the features of itself": (
+                vscode_document(b"        features: [vscode]\n"),
+                "feature 'vscode' .* has no integration with feature vscode",
+            ),
+            "configurations not a mapping": (
+                flavor_document(b"    configurations: [vscode]\n"),
+                r"flavors\.f\.configurations must be a mapping",
+            ),
+            "configuration of a feature without one": (
+                flavor_document(b"    configurations:\n      dind: {}\n"),
+                r"flavors\.f\.configurations\.dind is not allowed, because feature dind has no"
+                " settings",
+            ),
+            "unknown key in vscode": (
+                vscode_document(b"        keybindings: []\n"),
+                r"flavors\.f\.configurations\.vscode has unknown keys: 'keybindings'",
+            ),
+            "unknown key in claude": (
+                flavor_document(b"    configurations:\n      claude:\n        settings: {}\n"),
+                r"flavors\.f\.configurations\.claude has unknown keys: 'settings'",
+            ),
+            "features not a list": (
+                vscode_document(b"        features: claude\n"),
+                r"flavors\.f\.configurations\.vscode\.features must be a list",
+            ),
+            "unknown feature": (
+                vscode_document(b"        features: [gpu]\n"),
+                r"feature 'gpu' in flavors\.f\.configurations\.vscode\.features must be one of:"
+                " claude, dind, vscode",
+            ),
+            "feature twice": (
+                vscode_document(b"        features: [claude, claude]\n"),
+                r"flavors\.f\.configurations\.vscode\.features has 'claude' twice",
+            ),
+            "feature not a string": (
+                vscode_document(b"        features: [1]\n"),
+                r"flavors\.f\.configurations\.vscode\.features has an item of type int",
+            ),
+            "invalid extension": (
+                vscode_document(b"        extensions: [rust-analyzer]\n"),
+                r"has an invalid item: 'rust-analyzer'\. An item must have the form"
+                r" publisher\.name\[@version\]",
+            ),
+            "settings not a mapping": (
+                vscode_document(b"        settings: [a]\n"),
+                f"{settings_context} must be a mapping",
+            ),
+            "global not a mapping": (
+                flavor_document(b"    configurations:\n      claude:\n        global: true\n"),
+                r"flavors\.f\.configurations\.claude\.global must be a mapping",
+            ),
+            "date": (
+                settings_document(b"          a: 2026-12-05\n"),
+                f"{settings_context}\\['a'\\] has a value of type date, which JSON cannot hold",
+            ),
+            "binary": (
+                settings_document(b"          a: !!binary AA==\n"),
+                "has a value of type bytes, which JSON cannot hold",
+            ),
+            "set": (
+                settings_document(b"          a: !!set {b: null}\n"),
+                "has a value of type set, which JSON cannot hold",
+            ),
+            "not a number": (
+                settings_document(b"          a: .nan\n"),
+                "has the number nan, which JSON cannot hold",
+            ),
+            "infinity in a list": (
+                settings_document(b"          a: [0, -.inf]\n"),
+                f"{settings_context}\\['a'\\]\\[1\\] has the number -inf",
+            ),
+            "key not a string": (
+                settings_document(b"          1: a\n"),
+                f"{settings_context} has a key of type int",
+            ),
+            "nested key not a string": (
+                settings_document(b"          a: {true: b}\n"),
+                f"{settings_context}\\['a'\\] has a key of type bool",
+            ),
+            "list that contains itself": (
+                settings_document(b"          a: &a [*a]\n"),
+                f"{settings_context}\\['a'\\]\\[0\\] contains itself",
+            ),
+        }
+        for label, (data, message) in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
+                parse_trust(data, BUILTIN_REGISTRY)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from . import browser, exit_status, lifecycle, workspace_lock
+from .builtin_registry import BUILTIN_REGISTRY
 from .control import (
     ControlCommand,
     ControlMessage,
@@ -30,6 +31,7 @@ from .control import (
 )
 from .editor import editor_responds
 from .errors import CommandError
+from .features.base import FeatureRegistry
 from .forward import Forward, ForwardChange
 from .messages import say
 from .trust import Trust, load_trust
@@ -131,14 +133,26 @@ def _report_already_running(ws: Workspace) -> int:
     return exit_status.SUCCESS
 
 
-def _start(ws: Workspace, trust: Trust, *, rebuild: bool, open_window: bool) -> int:
+def _start(
+    ws: Workspace,
+    trust: Trust,
+    *,
+    feature_registry: FeatureRegistry,
+    rebuild: bool,
+    open_window: bool,
+) -> int:
     """Returns the exit status of the start of `ws`, or of the open of a window after it.
 
     The status is that of the open when the start succeeds and `open_window`
     is true. Raises CommandError when the window does not open.
     """
     spec = lifecycle.StartSpec(
-        ws=ws, trust=trust, config=ws.load_config(), port=ws.reserve_port(), rebuild=rebuild
+        ws=ws,
+        trust=trust,
+        feature_registry=feature_registry,
+        config=ws.load_config(feature_registry),
+        port=ws.reserve_port(),
+        rebuild=rebuild,
     )
     status = _retry_after_lock_release(
         ws,
@@ -198,20 +212,32 @@ def _stop_supervisor(ws: Workspace) -> int:
     return exit_status.SUCCESS
 
 
-def _stop(ws: Workspace, trust: Trust) -> int:
+def _stop(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry) -> int:
     return _retry_after_lock_release(
         ws,
         lambda: lifecycle.clean_up_leftover(
-            ws, trust, if_lock_taken_by_other=lambda: _stop_supervisor(ws)
+            ws,
+            trust,
+            feature_registry=feature_registry,
+            if_lock_taken_by_other=lambda: _stop_supervisor(ws),
         ),
     )
 
 
-def _restart(ws: Workspace, trust: Trust, *, rebuild: bool, open_window: bool) -> int:
-    status = _stop(ws, trust)
+def _restart(
+    ws: Workspace,
+    trust: Trust,
+    *,
+    feature_registry: FeatureRegistry,
+    rebuild: bool,
+    open_window: bool,
+) -> int:
+    status = _stop(ws, trust, feature_registry=feature_registry)
     if status != exit_status.SUCCESS:
         return status
-    return _start(ws, trust, rebuild=rebuild, open_window=open_window)
+    return _start(
+        ws, trust, feature_registry=feature_registry, rebuild=rebuild, open_window=open_window
+    )
 
 
 def _describe_editor(ws: Workspace, status: StatusReply) -> str:
@@ -370,45 +396,67 @@ def _build_forward_change(args: argparse.Namespace) -> ForwardChange:
 
 
 @dataclass(frozen=True)
+class _Invocation:
+    """What a subcommand runs with."""
+
+    ws: Workspace
+    trust: Trust
+    feature_registry: FeatureRegistry
+    args: argparse.Namespace
+
+
+@dataclass(frozen=True)
 class _Subcommand:
     help: str
-    run: Callable[[Workspace, Trust, argparse.Namespace], int]
+    run: Callable[[_Invocation], int]
     add_options: Callable[[argparse.ArgumentParser], None] | None = None
 
 
 _SUBCOMMANDS = {
     "start": _Subcommand(
         help="builds the images, starts the containers and returns when the editor is ready",
-        run=lambda ws, trust, args: _start(
-            ws, trust, rebuild=args.rebuild, open_window=args.open_window
+        run=lambda invocation: _start(
+            invocation.ws,
+            invocation.trust,
+            feature_registry=invocation.feature_registry,
+            rebuild=invocation.args.rebuild,
+            open_window=invocation.args.open_window,
         ),
         add_options=_add_start_options,
     ),
     "restart": _Subcommand(
         help="stops the workspace if it runs, and starts it",
-        run=lambda ws, trust, args: _restart(
-            ws, trust, rebuild=args.rebuild, open_window=args.open_window
+        run=lambda invocation: _restart(
+            invocation.ws,
+            invocation.trust,
+            feature_registry=invocation.feature_registry,
+            rebuild=invocation.args.rebuild,
+            open_window=invocation.args.open_window,
         ),
         add_options=_add_start_options,
     ),
     "stop": _Subcommand(
         help="closes the windows and cleans up, also after a failed run",
-        run=lambda ws, trust, args: _stop(ws, trust),
+        run=lambda invocation: _stop(
+            invocation.ws, invocation.trust, feature_registry=invocation.feature_registry
+        ),
     ),
     "status": _Subcommand(
         help="shows whether the workspace runs. The status is"
         f" {exit_status.NOT_RUNNING} when it does not run",
-        run=lambda ws, trust, args: _status(ws),
+        run=lambda invocation: _status(invocation.ws),
     ),
     "open": _Subcommand(
         help="opens a window of the editor of a running workspace",
-        run=lambda ws, trust, args: _open(ws),
+        run=lambda invocation: _open(invocation.ws),
     ),
     "forward": _Subcommand(
         help="changes the forwards of ports from the host to a running workspace. It applies"
         " -D, -d and -c in this order, and changes nothing when a part fails",
-        run=lambda ws, trust, args: _forward(
-            ws, _build_forward_change(args), list_forwards=args.list
+        run=lambda invocation: _forward(
+            invocation.ws,
+            _build_forward_change(invocation.args),
+            list_forwards=invocation.args.list,
         ),
         add_options=_add_forward_options,
     ),
@@ -436,9 +484,15 @@ def main(argv: list[str] | None = None) -> int:
     """Runs the command and returns the exit status."""
     args = _build_parser().parse_args(argv)
     try:
-        trust = load_trust()
+        # TODO: Add the custom features that the host defines in
+        # ~/.config/normalbox/features/, and check that each of them has a
+        # valid name that no other feature has.
+        feature_registry = BUILTIN_REGISTRY
+        trust = load_trust(feature_registry)
         ws = Workspace(trust.find_grant(args.dir))
-        return args.run(ws, trust, args)
+        return args.run(
+            _Invocation(ws=ws, trust=trust, feature_registry=feature_registry, args=args)
+        )
     except CommandError as error:
         say(str(error), file=sys.stderr)
         return exit_status.FAILURE

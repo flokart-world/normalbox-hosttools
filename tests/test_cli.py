@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from normalbox import cli, lifecycle, workspace_lock
+from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.config import Config
 from normalbox.control import StatusReply
 from normalbox.errors import CommandError
@@ -62,7 +63,7 @@ class CliTest(WorkspaceTestCase):
             ),
             mock.patch.object(lifecycle, "_cleanup") as cleanup,
         ):
-            self.assertEqual(cli._stop(self.ws, Trust()), 0)
+            self.assertEqual(cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), 0)
         send.assert_called_once_with(self.ws, {"command": "stop"}, timeout_in_seconds=1200)
         self.assertEqual(events, ["lock", "normalbox-my-ws.scope"])
         cleanup.assert_not_called()
@@ -77,7 +78,7 @@ class CliTest(WorkspaceTestCase):
                 "did not reply in time. The cleanup can still run. Run `normalbox status`",
             ),
         ):
-            cli._stop(self.ws, Trust())
+            cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY)
 
     def test_stop_reports_a_supervisor_that_stopped_with_problems(self):
         self.hold_lock()
@@ -88,7 +89,7 @@ class CliTest(WorkspaceTestCase):
                 CommandError, "my-ws stopped with problems. See .*supervisor.log"
             ),
         ):
-            cli._stop(self.ws, Trust())
+            cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY)
         self.wait_until_scope_is_gone.assert_not_called()
 
     def test_stop_does_nothing_for_a_stopped_workspace(self):
@@ -96,7 +97,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch("subprocess.run", return_value=completed(stdout="\n")) as run,
             mock.patch.object(lifecycle, "_cleanup") as cleanup,
         ):
-            self.assertEqual(cli._stop(self.ws, Trust()), 0)
+            self.assertEqual(cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), 0)
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[0][4:], ["ps", "-a", "-q"])
         self.assertEqual(commands[1][:4], ["docker", "ps", "-a", "-q"])
@@ -107,7 +108,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch("subprocess.run", return_value=completed(stdout=containers)),
             mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
         ):
-            self.assertEqual(cli._stop(self.ws, Trust()), 0)
+            self.assertEqual(cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), 0)
         cleanup.assert_called_once_with(self.ws, Config(), Trust())
 
     def test_stop_cleans_up_the_containers_that_a_run_left(self):
@@ -123,7 +124,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "find_leftover", return_value="a run left containers"),
             mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
         ):
-            self.assertEqual(cli._stop(self.ws, Trust()), 1)
+            self.assertEqual(cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), 1)
         cleanup.assert_called_once_with(self.ws, Config(), Trust())
         self.assertIn("Cleaning up without dind", self.stderr.getvalue())
 
@@ -159,7 +160,16 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(workspace_lock, "lock_is_free", return_value=True),
             mock.patch.object(lifecycle, "start_daemon", return_value=None) as start_daemon,
         ):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=False), 0)
+            self.assertEqual(
+                cli._start(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    rebuild=False,
+                    open_window=False,
+                ),
+                0,
+            )
         start_daemon.assert_called_once()
 
     def test_stop_takes_the_lock_again_after_a_probe_held_it(self):
@@ -169,7 +179,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(workspace_lock, "lock_is_free", return_value=True),
             mock.patch.object(lifecycle, "find_leftover", return_value=None),
         ):
-            self.assertEqual(cli._stop(self.ws, Trust()), 0)
+            self.assertEqual(cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), 0)
         self.assertIn("my-ws is not running", self.stdout.getvalue())
 
     def test_status_of_a_stopped_workspace_does_not_take_the_lock(self):
@@ -192,7 +202,13 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(workspace_lock, "lock_is_free", return_value=True),
             self.assertRaisesRegex(CommandError, "cannot take the lock of my-ws"),
         ):
-            cli._start(self.ws, Trust(), rebuild=False, open_window=False)
+            cli._start(
+                self.ws,
+                Trust(),
+                feature_registry=BUILTIN_REGISTRY,
+                rebuild=False,
+                open_window=False,
+            )
 
     def test_open_asks_the_supervisor(self):
         with mock.patch.object(cli, "send_request", return_value=_OPEN_REPLY) as send:
@@ -219,7 +235,16 @@ class CliTest(WorkspaceTestCase):
             ),
             mock.patch.object(cli, "send_request", return_value=reply),
         ):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=False), 0)
+            self.assertEqual(
+                cli._start(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    rebuild=False,
+                    open_window=False,
+                ),
+                0,
+            )
         self.assertIn("my-ws is already running", self.stdout.getvalue())
         self.assertIn(
             "The count is 1, and the last one is 'the relay failed'", self.stderr.getvalue()
@@ -235,7 +260,9 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "start", return_value=start_status),
             mock.patch.object(cli, "send_request", return_value=open_reply) as send,
         ):
-            return cli._start(self.ws, Trust(), rebuild=False, open_window=True), send
+            return cli._start(
+                self.ws, Trust(), feature_registry=BUILTIN_REGISTRY, rebuild=False, open_window=True
+            ), send
 
     def test_start_with_open_opens_a_window_after_the_start(self):
         status, send = self.start_with_open()
@@ -250,7 +277,16 @@ class CliTest(WorkspaceTestCase):
             ),
             mock.patch.object(cli, "send_request", side_effect=replies) as send,
         ):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=True), 0)
+            self.assertEqual(
+                cli._start(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    rebuild=False,
+                    open_window=True,
+                ),
+                0,
+            )
         self.assertEqual(
             [call.args[1] for call in send.call_args_list],
             [{"command": "status"}, {"command": "open"}],
@@ -477,7 +513,7 @@ class CliTest(WorkspaceTestCase):
     def test_stop_cleans_up_the_files_when_docker_is_down(self):
         self.ws.issue_token()
         with mock.patch("subprocess.run", return_value=completed(returncode=1, stderr="down")):
-            self.assertEqual(cli._stop(self.ws, Trust()), 1)
+            self.assertEqual(cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), 1)
         self.assertFalse(self.ws.token_path.exists())
         self.assertIn("but the containers cannot be listed", self.stdout.getvalue())
         self.assertIn("Close any window of the editor of my-ws", self.stderr.getvalue())
@@ -492,7 +528,16 @@ class CliTest(WorkspaceTestCase):
             ),
             mock.patch.object(lifecycle, "start_daemon") as start_daemon,
         ):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=False), 0)
+            self.assertEqual(
+                cli._start(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    rebuild=False,
+                    open_window=False,
+                ),
+                0,
+            )
         start_daemon.assert_not_called()
 
     def test_start_of_a_stopping_workspace_fails(self):
@@ -505,7 +550,13 @@ class CliTest(WorkspaceTestCase):
             ),
             self.assertRaisesRegex(CommandError, "my-ws is stopping. Try again later."),
         ):
-            cli._start(self.ws, Trust(), rebuild=False, open_window=False)
+            cli._start(
+                self.ws,
+                Trust(),
+                feature_registry=BUILTIN_REGISTRY,
+                rebuild=False,
+                open_window=False,
+            )
 
     def test_start_runs_the_supervisor_in_a_daemon(self):
         completion = mock.Mock()
@@ -519,7 +570,16 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "start_daemon", side_effect=start_daemon),
             mock.patch.object(lifecycle, "_run_supervisor", return_value=0) as run_supervisor,
         ):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=True, open_window=False), 0)
+            self.assertEqual(
+                cli._start(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    rebuild=True,
+                    open_window=False,
+                ),
+                0,
+            )
         self.assertEqual(run_supervisor.call_args.kwargs["completion"], completion)
         spec = run_supervisor.call_args.args[0]
         self.assertEqual((spec.ws, spec.rebuild), (self.ws, True))
@@ -538,7 +598,16 @@ class CliTest(WorkspaceTestCase):
         # The fork is real, so that the child really shares the descriptor
         # of the lock.
         with mock.patch.object(lifecycle, "_run_supervisor", side_effect=run_supervisor):
-            self.assertEqual(cli._start(self.ws, Trust(), rebuild=False, open_window=False), 0)
+            self.assertEqual(
+                cli._start(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    rebuild=False,
+                    open_window=False,
+                ),
+                0,
+            )
         self.assertFalse(workspace_lock.lock_is_free(self.ws))
         released.write_text("")
         # The wait fails when the supervisor keeps the lock after its exit.
@@ -547,27 +616,56 @@ class CliTest(WorkspaceTestCase):
     def test_restart_stops_and_starts(self):
         events = []
         with (
-            mock.patch.object(cli, "_stop", side_effect=lambda *args: events.append("stop") or 0),
+            mock.patch.object(
+                cli, "_stop", side_effect=lambda *args, **kwargs: events.append("stop") or 0
+            ),
             mock.patch.object(
                 cli,
                 "_start",
                 side_effect=lambda *args, **kwargs: events.append(("start", kwargs)) or 0,
             ),
         ):
-            self.assertEqual(cli._restart(self.ws, Trust(), rebuild=True, open_window=True), 0)
-        self.assertEqual(events, ["stop", ("start", {"rebuild": True, "open_window": True})])
+            self.assertEqual(
+                cli._restart(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    rebuild=True,
+                    open_window=True,
+                ),
+                0,
+            )
+        self.assertEqual(
+            events,
+            [
+                "stop",
+                (
+                    "start",
+                    {"feature_registry": BUILTIN_REGISTRY, "rebuild": True, "open_window": True},
+                ),
+            ],
+        )
 
     def test_restart_does_not_start_after_a_failed_stop(self):
         with (
             mock.patch.object(cli, "_stop", return_value=1),
             mock.patch.object(cli, "_start") as start,
         ):
-            self.assertEqual(cli._restart(self.ws, Trust(), rebuild=False, open_window=False), 1)
+            self.assertEqual(
+                cli._restart(
+                    self.ws,
+                    Trust(),
+                    feature_registry=BUILTIN_REGISTRY,
+                    rebuild=False,
+                    open_window=False,
+                ),
+                1,
+            )
         start.assert_not_called()
 
     def test_stop_ignores_the_stop_signals_during_the_cleanup(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="box-id\n")):
-            self.assertEqual(cli._stop(self.ws, Trust()), 0)
+            self.assertEqual(cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), 0)
         self.assertEqual(
             self.ignored_signals(),
             {lifecycle.signal.SIGINT, lifecycle.signal.SIGHUP, lifecycle.signal.SIGTERM},
@@ -583,7 +681,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "find_leftover", return_value="a run left containers"),
             mock.patch("subprocess.run", return_value=completed(returncode=1)),
         ):
-            self.assertEqual(cli._stop(self.ws, Trust()), 1)
+            self.assertEqual(cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), 1)
 
     def test_main_reports_an_error(self):
         with mock.patch.object(cli, "load_trust", side_effect=CommandError("bad trust")):
@@ -596,29 +694,44 @@ class CliTest(WorkspaceTestCase):
             "start": (
                 ["start"],
                 "_start",
-                ((self.ws, trust), {"rebuild": False, "open_window": False}),
+                (
+                    (self.ws, trust),
+                    {"feature_registry": BUILTIN_REGISTRY, "rebuild": False, "open_window": False},
+                ),
             ),
             "start --rebuild": (
                 ["start", "--rebuild"],
                 "_start",
-                ((self.ws, trust), {"rebuild": True, "open_window": False}),
+                (
+                    (self.ws, trust),
+                    {"feature_registry": BUILTIN_REGISTRY, "rebuild": True, "open_window": False},
+                ),
             ),
             "start --open": (
                 ["start", "--open"],
                 "_start",
-                ((self.ws, trust), {"rebuild": False, "open_window": True}),
+                (
+                    (self.ws, trust),
+                    {"feature_registry": BUILTIN_REGISTRY, "rebuild": False, "open_window": True},
+                ),
             ),
             "restart": (
                 ["restart"],
                 "_restart",
-                ((self.ws, trust), {"rebuild": False, "open_window": False}),
+                (
+                    (self.ws, trust),
+                    {"feature_registry": BUILTIN_REGISTRY, "rebuild": False, "open_window": False},
+                ),
             ),
             "restart --rebuild --open": (
                 ["restart", "--rebuild", "--open"],
                 "_restart",
-                ((self.ws, trust), {"rebuild": True, "open_window": True}),
+                (
+                    (self.ws, trust),
+                    {"feature_registry": BUILTIN_REGISTRY, "rebuild": True, "open_window": True},
+                ),
             ),
-            "stop": (["stop"], "_stop", ((self.ws, trust), {})),
+            "stop": (["stop"], "_stop", ((self.ws, trust), {"feature_registry": BUILTIN_REGISTRY})),
             "status": (["status"], "_status", ((self.ws,), {})),
             "open": (["open"], "_open", ((self.ws,), {})),
             "forward": (

@@ -30,11 +30,13 @@ from . import (
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
-from .config import Config, Feature
+from .config import Config
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .dind import stop_dind_containers
 from .editor import editor_responds
 from .errors import CommandError
+from .features.base import FeatureRegistry
+from .features.dind import DindFeature
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
 from .image import base_build_command, layer_build_command
@@ -316,7 +318,9 @@ def _cleanup(ws: Workspace, config: Config, trust: Trust) -> bool:
         ("remove the launch page", lambda: browser.remove_launch_page(ws)),
         ("remove the copies of the build context", lambda: _remove_build_contexts(ws)),
     ]
-    if Feature.DIND in config.features:
+    # TODO: Use the union of the features of config.yaml and the features of
+    # the flavor.
+    if DindFeature.name in config.features:
         steps.append((f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws)))
         steps.append(
             (
@@ -341,9 +345,11 @@ def _cleanup(ws: Workspace, config: Config, trust: Trust) -> bool:
     return all(results)
 
 
-def _down_locked(ws: Workspace, trust: Trust) -> int:
+def _down_locked(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry) -> int:
+    # TODO: Take the features of the workspace that the start resolves, in
+    # place of the registry.
     try:
-        config = ws.load_config()
+        config = ws.load_config(feature_registry)
         config_loaded = True
     except CommandError as config_error:
         warn(f"{config_error}. Cleaning up without dind.")
@@ -386,12 +392,14 @@ def find_leftover(ws: Workspace) -> str | None:
     return None
 
 
-def _clean_up_found_leftover_locked(ws: Workspace, trust: Trust, leftover: str) -> int:
+def _clean_up_found_leftover_locked(
+    ws: Workspace, trust: Trust, leftover: str, *, feature_registry: FeatureRegistry
+) -> int:
     # Each step of the cleanup runs even when Docker fails, so the files are
     # removed also when the containers cannot be listed.
     say(f"{ws.name} is not running, but {leftover}")
     warn(browser.build_orphan_window_warning(ws.name))
-    return _down_locked(ws, trust)
+    return _down_locked(ws, trust, feature_registry=feature_registry)
 
 
 def _ignore_link(url: str) -> None:
@@ -428,6 +436,7 @@ class StartSpec:
 
     ws: Workspace
     trust: Trust
+    feature_registry: FeatureRegistry
     config: Config
     port: int
     rebuild: bool
@@ -552,7 +561,9 @@ def _start_locked(spec: StartSpec) -> int:
     # gets its token from a file, so its configuration does not change.
     leftover = find_leftover(ws)
     if leftover is not None:
-        cleanup_status = _clean_up_found_leftover_locked(ws, spec.trust, leftover)
+        cleanup_status = _clean_up_found_leftover_locked(
+            ws, spec.trust, leftover, feature_registry=spec.feature_registry
+        )
         if cleanup_status != exit_status.SUCCESS:
             return cleanup_status
     user_scope.enter_scope(_scope_name(ws))
@@ -585,17 +596,23 @@ def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
     )
 
 
-def _clean_up_leftover_locked(ws: Workspace, trust: Trust) -> int:
+def _clean_up_leftover_locked(
+    ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry
+) -> int:
     _wait_for_or_stop_scope_of_earlier_run_locked(ws)
     leftover = find_leftover(ws)
     if leftover is None:
         say(f"{ws.name} is not running")
         return exit_status.SUCCESS
-    return _clean_up_found_leftover_locked(ws, trust, leftover)
+    return _clean_up_found_leftover_locked(ws, trust, leftover, feature_registry=feature_registry)
 
 
 def clean_up_leftover(
-    ws: Workspace, trust: Trust, *, if_lock_taken_by_other: Callable[[], int]
+    ws: Workspace,
+    trust: Trust,
+    *,
+    feature_registry: FeatureRegistry,
+    if_lock_taken_by_other: Callable[[], int],
 ) -> int:
     """Cleans up what a run of `ws` left, and returns the exit status.
 
@@ -605,6 +622,6 @@ def clean_up_leftover(
     """
     return workspace_lock.run_as_owner(
         ws,
-        lambda: _clean_up_leftover_locked(ws, trust),
+        lambda: _clean_up_leftover_locked(ws, trust, feature_registry=feature_registry),
         if_lock_taken_by_other=if_lock_taken_by_other,
     )

@@ -1,0 +1,44 @@
+"""Holds the trust.yaml with flavors that the tests of flavors and of trust share."""
+
+from normalbox.features.claude import ClaudeConfiguration
+from normalbox.features.vscode import VscodeConfiguration
+from normalbox.flavors import Flavor
+
+TRUST_YAML_WITH_FLAVORS = b"""\
+flavors:
+  default: &default
+    app: vscode
+    features: [dind]
+    configurations: &default-configurations
+      vscode: &default-vscode
+        features: [claude]
+        settings:
+          "claudeCode.useTerminal": true
+      claude:
+        global:
+          leftArrowOpensAgents: false
+  rust:
+    <<: *default
+    configurations:
+      <<: *default-configurations
+      vscode:
+        <<: *default-vscode
+        extensions: [rust-lang.rust-analyzer]
+workspaces:
+  rx-devcontainer:
+    path: /src/rx-devcontainer
+    flavor: rust
+  other:
+    path: /src/other
+"""
+
+DEFAULT_FLAVOR = Flavor(
+    app="vscode",
+    features=frozenset({"dind"}),
+    configurations={
+        "vscode": VscodeConfiguration(
+            features=frozenset({"claude"}), settings={"claudeCode.useTerminal": True}
+        ),
+        "claude": ClaudeConfiguration(global_settings={"leftArrowOpensAgents": False}),
+    },
+)

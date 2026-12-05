@@ -19,9 +19,12 @@ import yaml
 
 from . import APP_DIR_NAME
 from .errors import CommandError
+from .features.base import FeatureRegistry
 from .files import read_regular_file
+from .flavors import DEFAULT_FLAVOR_NAME, FALLBACK_FLAVOR, Flavor, parse_flavor
 from .names import NAME_RE, NAME_RULE
 from .origins import extract_https_origin
+from .parsing import check_keys, parse_member
 from .xdg import config_home
 
 TRUST_FILE_NAME = "trust.yaml"
@@ -101,6 +104,8 @@ class WorkspaceGrant:
     upstreams: Mapping[str, Upstream] = field(default_factory=dict)
     ssh_agent: Path | None = None
     callback_origins: frozenset[str] = frozenset()
+    # TODO: Apply the flavor to the run. No code reads it yet.
+    flavor: Flavor = FALLBACK_FLAVOR
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "upstreams", MappingProxyType(dict(self.upstreams)))
@@ -170,17 +175,6 @@ class Trust:
         raise CommandError(f"{real} is not the path of a workspace in {TRUST_FILE_NAME}")
 
 
-def _check_keys(context: str, value: object, *, required: set[str], optional: set[str]) -> None:
-    if not isinstance(value, dict):
-        raise CommandError(f"{context} must be a mapping")
-    unknown = sorted(repr(key) for key in value if key not in required | optional)
-    if unknown:
-        raise CommandError(f"{context} has unknown keys: {', '.join(unknown)}")
-    missing = sorted(required - value.keys())
-    if missing:
-        raise CommandError(f"{context} must have the keys: {', '.join(missing)}")
-
-
 def _check_name(context: str, name: object) -> str:
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         raise CommandError(f"{context} has the name {name!r}. A name must have {NAME_RULE}.")
@@ -216,7 +210,7 @@ def _parse_days(context: str, value: object) -> timedelta:
 def _parse_cooldown(value: object) -> Cooldown:
     if value is None:
         return Cooldown()
-    _check_keys("cooldown", value, required=set(), optional={"vscode", "nginx"})
+    check_keys("cooldown", value, required=set(), optional={"vscode", "nginx"})
     days = {key: _parse_days(f"cooldown.{key}", item) for key, item in value.items()}
     return Cooldown(**days)
 
@@ -252,12 +246,8 @@ def _parse_callback_site(name: str, value: object) -> frozenset[str]:
 
 def _parse_upstream(name: str, value: object) -> Upstream:
     context = f"upstream {name}"
-    _check_keys(context, value, required={"type", "url", "secret"}, optional=set())
-    try:
-        upstream_type = UpstreamType(value["type"])
-    except ValueError:
-        values_text = ", ".join(sorted(member.value for member in UpstreamType))
-        raise CommandError(f"type of {context} must be one of: {values_text}") from None
+    check_keys(context, value, required={"type", "url", "secret"}, optional=set())
+    upstream_type = parse_member(f"type of {context}", value["type"], UpstreamType)
     url = value["url"]
     if not isinstance(url, str):
         raise CommandError(f"url of {context} must be a string")
@@ -298,6 +288,7 @@ class _GrantableEntries:
     ssh_agents: Mapping[str, Path]
     upstreams: Mapping[str, Upstream]
     callback_sites: Mapping[str, frozenset[str]]
+    flavors: Mapping[str, Flavor]
 
     def parse_upstreams(self, context: str, workspace: dict) -> dict[str, Upstream]:
         names = _parse_granted_names(context, workspace, key="upstreams", defined=self.upstreams)
@@ -317,11 +308,22 @@ class _GrantableEntries:
             raise CommandError(f"{context} has an undefined ssh_agent: {name!r}")
         return self.ssh_agents[name]
 
+    def resolve_flavor(self, context: str, workspace: dict) -> Flavor:
+        name = workspace.get("flavor")
+        if name is None:
+            return self.flavors.get(DEFAULT_FLAVOR_NAME, FALLBACK_FLAVOR)
+        if not isinstance(name, str) or name not in self.flavors:
+            raise CommandError(f"{context} has an undefined flavor: {name!r}")
+        return self.flavors[name]
+
 
 def _parse_workspace(name: str, value: object, grantable: _GrantableEntries) -> WorkspaceGrant:
     context = f"workspace {name}"
-    _check_keys(
-        context, value, required={"path"}, optional={"upstreams", "ssh_agent", "callback_sites"}
+    check_keys(
+        context,
+        value,
+        required={"path"},
+        optional={"upstreams", "ssh_agent", "callback_sites", "flavor"},
     )
     return WorkspaceGrant(
         name=name,
@@ -329,10 +331,11 @@ def _parse_workspace(name: str, value: object, grantable: _GrantableEntries) -> 
         upstreams=grantable.parse_upstreams(context, value),
         ssh_agent=grantable.parse_ssh_agent(context, value),
         callback_origins=grantable.parse_callback_origins(context, value),
+        flavor=grantable.resolve_flavor(context, value),
     )
 
 
-def parse_trust(data: bytes) -> Trust:
+def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
     """Returns the grants that `data` describes.
 
     Raises CommandError when the data is not a valid `trust.yaml`.
@@ -347,7 +350,7 @@ def parse_trust(data: bytes) -> Trust:
         raise CommandError(f"{TRUST_FILE_NAME} is not valid YAML: {load_error}") from None
     if document is None:
         return Trust()
-    _check_keys(
+    check_keys(
         TRUST_FILE_NAME,
         document,
         required=set(),
@@ -358,6 +361,7 @@ def parse_trust(data: bytes) -> Trust:
             "ssh_agents",
             "upstreams",
             "callback_sites",
+            "flavors",
             "workspaces",
         },
     )
@@ -376,6 +380,10 @@ def parse_trust(data: bytes) -> Trust:
         callback_sites={
             name: _parse_callback_site(name, value)
             for name, value in _named_entries("callback_sites", document.get("callback_sites"))
+        },
+        flavors={
+            name: parse_flavor(name, value, feature_registry)
+            for name, value in _named_entries("flavors", document.get("flavors"))
         },
     )
     workspaces = {
@@ -397,7 +405,7 @@ def parse_trust(data: bytes) -> Trust:
     )
 
 
-def load_trust() -> Trust:
+def load_trust(feature_registry: FeatureRegistry) -> Trust:
     """Returns the grants in `trust.yaml` of the current user.
 
     Raises CommandError in the following cases:
@@ -409,4 +417,4 @@ def load_trust() -> Trust:
     data = _read_owned_file(
         trust_path(), forbidden_mode=_TRUST_FORBIDDEN_MODE, limit=MAX_TRUST_BYTES
     )
-    return parse_trust(data)
+    return parse_trust(data, feature_registry)

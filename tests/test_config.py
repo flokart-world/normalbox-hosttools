@@ -1,7 +1,8 @@
 import sys
 import unittest
+from dataclasses import fields
 
-from normalbox.config import Config, Feature, GeneratedSource, parse_config
+from normalbox.config import Config, GeneratedSource, parse_config
 from normalbox.errors import CommandError
 
 
@@ -10,14 +11,13 @@ class ParseConfigTest(unittest.TestCase):
         self.assertEqual(parse_config(b""), Config())
 
     def test_null_values_give_defaults(self):
-        self.assertEqual(
-            parse_config(b"user:\nenv:\nextensions:\nfeatures:\nupstreams:\n"),
-            Config(),
-        )
+        document = "".join(f"{config_field.name}:\n" for config_field in fields(Config))
+        self.assertEqual(parse_config(document.encode()), Config())
 
     def test_missing_keys_give_defaults(self):
         self.assertEqual(
-            parse_config(b"features: [dind]\n"), Config(features=frozenset({Feature.DIND}))
+            parse_config(b"features: [dind]\n"),
+            Config(features=frozenset({"dind"})),
         )
 
     def test_parses_every_key(self):
@@ -28,8 +28,8 @@ class ParseConfigTest(unittest.TestCase):
             b"  NGINX_TOKEN: {from: proxy_token}\n"
             b"  TEMPLATE_LOOKALIKE: '{from: proxy_token}'\n"
             b"extensions:\n  - rust-lang.rust-analyzer\n  - anthropic.claude-code@2.1.0\n"
-            b"features: [dind]\n"
-            b"upstreams: [gitlab, rxkv]\n"
+            b"features: [claude, dind]\n"
+            b"upstreams: [gitlab, rxkv]\n",
         )
         self.assertEqual(config.user, "dev")
         self.assertEqual(
@@ -43,7 +43,7 @@ class ParseConfigTest(unittest.TestCase):
         self.assertEqual(
             config.extensions, ("rust-lang.rust-analyzer", "anthropic.claude-code@2.1.0")
         )
-        self.assertEqual(config.features, frozenset({Feature.DIND}))
+        self.assertEqual(config.features, frozenset({"claude", "dind"}))
         self.assertEqual(config.upstreams, ("gitlab", "rxkv"))
 
     def test_env_is_read_only(self):
@@ -121,8 +121,6 @@ class ParseConfigTest(unittest.TestCase):
             "extension with trailing newline": (b'extensions:\n  - "a.b\\n"\n', "invalid item"),
             "extension twice": (b"extensions: [a.b, a.b]\n", "twice"),
             "features not a list": (b"features: dind\n", "features must be a list"),
-            "unknown feature": (b"features: [gpu]\n", "feature 'gpu' must be one of: dind"),
-            "feature in capitals": (b"features: [DIND]\n", "feature 'DIND' must be one of: dind"),
             "feature twice": (b"features: [dind, dind]\n", "twice"),
             "upstream with dot": (b"upstreams: [gitlab.com]\n", "invalid item"),
             "upstream ending with a hyphen": (

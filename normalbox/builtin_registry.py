@@ -1,0 +1,12 @@
+"""Holds the features and the integrations that normalbox provides."""
+
+from .features.base import FeatureRegistry
+from .features.claude import ClaudeFeature
+from .features.dind import DindFeature
+from .features.vscode import VscodeFeature
+from .integrations.claude_vscode import ClaudeVscodeIntegration
+
+BUILTIN_REGISTRY = FeatureRegistry(
+    features=[VscodeFeature(), ClaudeFeature(), DindFeature()],
+    integrations=[ClaudeVscodeIntegration()],
+)

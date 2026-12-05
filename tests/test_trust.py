@@ -5,8 +5,11 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
+from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
+from normalbox.flavors import Flavor
 from normalbox.trust import Cooldown, Trust, Upstream, UpstreamType, load_trust, parse_trust
+from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
 
 FULL = b"""\
 home: ~/devcontainer-home
@@ -60,19 +63,19 @@ class ParseTrustTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_empty_file_grants_nothing(self):
-        self.assertEqual(parse_trust(b""), Trust())
+        self.assertEqual(parse_trust(b"", BUILTIN_REGISTRY), Trust())
 
     def test_cooldown_defaults_to_3_days_for_vscode_and_7_days_for_nginx(self):
         expected = Cooldown(vscode=timedelta(days=3), nginx=timedelta(days=7))
-        self.assertEqual(parse_trust(b"").cooldown, expected)
-        self.assertEqual(parse_trust(b"cooldown:\n").cooldown, expected)
+        self.assertEqual(parse_trust(b"", BUILTIN_REGISTRY).cooldown, expected)
+        self.assertEqual(parse_trust(b"cooldown:\n", BUILTIN_REGISTRY).cooldown, expected)
         self.assertEqual(
-            parse_trust(b"cooldown:\n  nginx: 2d\n").cooldown,
+            parse_trust(b"cooldown:\n  nginx: 2d\n", BUILTIN_REGISTRY).cooldown,
             Cooldown(vscode=timedelta(days=3), nginx=timedelta(days=2)),
         )
 
     def test_parses_every_section(self):
-        trust = parse_trust(FULL)
+        trust = parse_trust(FULL, BUILTIN_REGISTRY)
         self.assertEqual(trust.home, Path("/home/person/devcontainer-home"))
         self.assertEqual(trust.dind_root, Path("/run/dockerbot"))
         self.assertEqual(trust.cooldown, Cooldown(vscode=timedelta(days=1), nginx=timedelta()))
@@ -95,7 +98,7 @@ class ParseTrustTest(unittest.TestCase):
         self.assertIsNone(plain.ssh_agent)
 
     def test_grants_the_origins_of_the_callback_sites(self):
-        trust = parse_trust(FULL)
+        trust = parse_trust(FULL, BUILTIN_REGISTRY)
         self.assertEqual(
             trust.workspaces["rx-devcontainer"].callback_origins,
             {"https://claude.ai", "https://platform.claude.com", "https://login.example.com:8443"},
@@ -112,22 +115,23 @@ workspaces:
     callback_sites: [local]
 """
         self.assertEqual(
-            parse_trust(data).workspaces["ws"].callback_origins, {"https://[::1]:8443"}
+            parse_trust(data, BUILTIN_REGISTRY).workspaces["ws"].callback_origins,
+            {"https://[::1]:8443"},
         )
 
     def test_accepts_names_of_1_to_63_characters(self):
         for name in ("a", "a" * 63, "rx-devcontainer", "0x"):
             with self.subTest(name):
                 data = f"workspaces:\n  {name}:\n    path: /a\n".encode()
-                self.assertIn(name, parse_trust(data).workspaces)
+                self.assertIn(name, parse_trust(data, BUILTIN_REGISTRY).workspaces)
 
     def test_selects_only_requested_upstreams(self):
-        grant = parse_trust(FULL).workspaces["rx-devcontainer"]
+        grant = parse_trust(FULL, BUILTIN_REGISTRY).workspaces["rx-devcontainer"]
         self.assertEqual([upstream.name for upstream in grant.select_upstreams(["rxkv"])], ["rxkv"])
         self.assertEqual(grant.select_upstreams([]), ())
 
     def test_rejects_upstreams_beyond_the_grant(self):
-        trust = parse_trust(FULL)
+        trust = parse_trust(FULL, BUILTIN_REGISTRY)
         cases = {
             "not granted to the workspace": ("plain", ["gitlab"], "'gitlab'"),
             "not defined at all": ("rx-devcontainer", ["gitlab", "github"], "upstreams: 'github'"),
@@ -137,11 +141,51 @@ workspaces:
                 trust.workspaces[name].select_upstreams(requested)
 
     def test_grants_are_read_only(self):
-        trust = parse_trust(FULL)
+        trust = parse_trust(FULL, BUILTIN_REGISTRY)
         with self.assertRaises(TypeError):
             trust.workspaces["other"] = trust.workspaces["plain"]
         with self.assertRaises(TypeError):
             trust.workspaces["plain"].upstreams["gitlab"] = None
+
+    def test_a_workspace_without_a_flavor_uses_the_flavor_default(self):
+        self.assertEqual(
+            parse_trust(TRUST_YAML_WITH_FLAVORS, BUILTIN_REGISTRY).workspaces["other"].flavor,
+            DEFAULT_FLAVOR,
+        )
+
+    def test_a_workspace_without_a_flavor_uses_vscode_when_default_is_undefined(self):
+        data = b"""\
+flavors:
+  plain:
+    app: vscode
+workspaces:
+  ws:
+    path: /a
+    flavor:
+"""
+        self.assertEqual(
+            parse_trust(data, BUILTIN_REGISTRY).workspaces["ws"].flavor,
+            Flavor(app="vscode"),
+        )
+        self.assertEqual(
+            parse_trust(FULL, BUILTIN_REGISTRY).workspaces["plain"].flavor,
+            Flavor(app="vscode"),
+        )
+
+    def test_rejects_an_undefined_flavor(self):
+        cases = {
+            "undefined flavor": (
+                b"workspaces:\n  ws:\n    path: /a\n    flavor: rust\n",
+                "workspace ws has an undefined flavor: 'rust'",
+            ),
+            "flavor as a list": (
+                TRUST_YAML_WITH_FLAVORS.replace(b"flavor: rust", b"flavor: [rust]"),
+                r"workspace rx-devcontainer has an undefined flavor: \['rust'\]",
+            ),
+        }
+        for label, (data, message) in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
+                parse_trust(data, BUILTIN_REGISTRY)
 
     def test_rejects_invalid_files(self):
         # Each case names text that this project writes for the rule of that
@@ -299,12 +343,12 @@ workspaces:
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_trust(data)
+                parse_trust(data, BUILTIN_REGISTRY)
 
 
 class FindGrantTest(TempDirTest):
     def trust(self, path):
-        return parse_trust(f"workspaces:\n  ws:\n    path: {path}\n".encode())
+        return parse_trust(f"workspaces:\n  ws:\n    path: {path}\n".encode(), BUILTIN_REGISTRY)
 
     def test_returns_the_grant_of_the_registered_path(self):
         root = self.base / "src" / "dir-name"
@@ -389,7 +433,7 @@ class LoadTrustTest(TempDirTest):
 
     def test_loads_the_file_of_the_user(self):
         self.write("config/normalbox/trust.yaml", b"home: /h\n", 0o644)
-        self.assertEqual(load_trust().home, Path("/h"))
+        self.assertEqual(load_trust(BUILTIN_REGISTRY).home, Path("/h"))
 
     def test_rejects_a_file_of_another_user(self):
         self.write("config/normalbox/trust.yaml", b"home: /h\n", 0o644)
@@ -399,24 +443,24 @@ class LoadTrustTest(TempDirTest):
             mock.patch("os.getuid", return_value=os.getuid() + 1),
             self.assertRaisesRegex(CommandError, "must be owned by the current user"),
         ):
-            load_trust()
+            load_trust(BUILTIN_REGISTRY)
 
     def test_rejects_a_file_that_others_can_write(self):
         for mode in (0o664, 0o646):
             self.write("config/normalbox/trust.yaml", b"home: /h\n", mode)
             with self.subTest(oct(mode)), self.assertRaisesRegex(CommandError, "mode bits 0022"):
-                load_trust()
+                load_trust(BUILTIN_REGISTRY)
 
     def test_size_limit_is_64_kib(self):
         self.write("config/normalbox/trust.yaml", b"#" * (64 * 1024), 0o644)
-        self.assertEqual(load_trust(), Trust())
+        self.assertEqual(load_trust(BUILTIN_REGISTRY), Trust())
         self.write("config/normalbox/trust.yaml", b"#" * (64 * 1024 + 1), 0o644)
         with self.assertRaisesRegex(CommandError, "larger than 65536 bytes"):
-            load_trust()
+            load_trust(BUILTIN_REGISTRY)
 
     def test_reports_a_missing_file(self):
         with self.assertRaisesRegex(CommandError, "cannot open"):
-            load_trust()
+            load_trust(BUILTIN_REGISTRY)
 
 
 if __name__ == "__main__":

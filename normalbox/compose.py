@@ -13,8 +13,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import callback_relay, proxy, seccomp, tokens
-from .config import CONFIG_FILE_NAME, Config, Feature, GeneratedSource
+from .config import CONFIG_FILE_NAME, Config, GeneratedSource
 from .errors import CommandError
+from .features.dind import DindFeature
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .image import IMAGE_ENV_NAMES, image_name
 from .releases import NginxImageSource
@@ -315,7 +316,9 @@ def build_plan_draft(ws: Workspace, config: Config, *, trust: Trust, port: int) 
         volumes.append(ssh_agent_mount)
         host_env[_SSH_AUTH_SOCK_VAR] = _SSH_AGENT_TARGET
 
-    if Feature.DIND in config.features:
+    # TODO: Use the union of the features of config.yaml and the features of
+    # the flavor.
+    if DindFeature.name in config.features:
         volumes.append(_build_dind_mount(ws, trust.dind_root))
         host_env[_DOCKER_HOST_VAR] = f"unix://{_DIND_TARGET}/docker.sock"
 
