@@ -178,10 +178,10 @@ class CleanupInputs:
     """What the cleanup parts get from the cleanup of a run."""
 
     workspace_name: str
-    # The configuration of each feature in the global scope at the time of
-    # the cleanup, by the name of the feature. The configurations in the
-    # flavor are not given, because the flavor of the workspace can change
-    # during the run.
+    # The configuration of each feature in the global scope, by the name of
+    # the feature. The configurations can differ from those at the start of
+    # the run. The configurations in a flavor are not given, because the
+    # cleanup can be unable to know the flavor of the run.
     global_configurations: Mapping[str, object]
     # The limit of each command that the part runs.
     timeout_in_seconds: float
