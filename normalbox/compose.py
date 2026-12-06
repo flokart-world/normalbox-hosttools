@@ -19,7 +19,7 @@ from .errors import CommandError
 from .features.base import App, DependencySet, EnvEntry, EnvMark, RecipeInputs
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .image import image_name
-from .trust import TRUST_FILE_NAME, Trust, Upstream
+from .trust import Trust, Upstream
 from .workspace import Workspace
 
 
@@ -118,15 +118,6 @@ def _build_bind_mount(source: Path, target: str, *, read_only: bool = False) -> 
 
 def _build_volume_mount(*, name: str, target: str) -> dict:
     return {"type": "volume", "source": name, "target": target}
-
-
-def _build_home_mounts(host_home: Path, container_home: str) -> list[dict]:
-    # The file is mounted read-only, because an AI that writes it could make
-    # the git of every other workspace run its code.
-    source = host_home / ".gitconfig"
-    if not source.is_file():
-        return []
-    return [_build_bind_mount(source, f"{container_home}/.gitconfig", read_only=True)]
 
 
 def _resolve_env(
@@ -231,8 +222,8 @@ def build_plan_draft(
     configurations in the flavor of `ws`. The box runs `app`.
 
     `trust` gives `home`, the directory on the host that holds the shared
-    files of the person, such as `.gitconfig`, and the configurations in the
-    global scope, which the recipes also get.
+    files of the person, and the configurations in the global scope. The
+    recipes also get them.
     The editor is published on 127.0.0.1:`port`. The call issues a new proxy
     token and reads the secrets of the requested upstreams to check them,
     but uses no network and changes no file.
@@ -253,11 +244,10 @@ def build_plan_draft(
         config, {entry.env_name for entry in workspace_dependencies.registry.env_ledger.values()}
     )
     warnings: list[str] = []
-    container_home = f"/home/{config.user}"
     recipe_inputs = RecipeInputs(
         workspace_name=ws.name,
         container_root=ws.container_root,
-        container_home=container_home,
+        container_home=f"/home/{config.user}",
         host_home=trust.home,
         flavor_configurations=ws.grant.flavor.configurations,
         global_configurations=trust.global_configurations,
@@ -307,12 +297,6 @@ def build_plan_draft(
     if Path(_TIMEZONE_FILE).is_file():
         volumes.append(_build_bind_mount(Path(_TIMEZONE_FILE), _TIMEZONE_FILE, read_only=True))
     volumes.extend(feature_mounts)
-
-    host_home = trust.home
-    if host_home is None:
-        warnings.append(f"{TRUST_FILE_NAME} has no home, so .gitconfig is not shared")
-    else:
-        volumes.extend(_build_home_mounts(host_home, container_home))
 
     box: dict = {
         "image": image_name(ws),

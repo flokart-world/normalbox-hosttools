@@ -237,7 +237,6 @@ class BuildPlanTest(unittest.TestCase):
         home = self.base / "home"
         (home / ".claude").mkdir(parents=True)
         (home / ".claude" / "CLAUDE.md").write_text("x")
-        (home / ".gitconfig").write_text("x")
         plan = self.build(host_home=home)
         self.assertEqual(
             set(plan.document["volumes"]),
@@ -246,7 +245,6 @@ class BuildPlanTest(unittest.TestCase):
         box = plan.document["services"]["box"]
         targets = [mount["target"] for mount in box["volumes"]]
         self.assertFalse(any(target.startswith("/home/vscode/.claude") for target in targets))
-        self.assertIn("/home/vscode/.gitconfig", targets)
         self.assertNotIn("CLAUDE_CONFIG_DIR", box["environment"])
         self.assertEqual(plan.host_directories, ())
 
@@ -265,11 +263,6 @@ class BuildPlanTest(unittest.TestCase):
     def test_callback_sites_select_no_image_of_nginx(self):
         self.build(ws=self.workspace(callback_origins=frozenset({"https://a.example"})))
         self.assertEqual(self.select_nginx_image.call_count, 0)
-
-    def test_missing_home_warns(self):
-        self.assertEqual(
-            self.build().warnings, ("trust.yaml has no home, so .gitconfig is not shared",)
-        )
 
     def test_missing_home_warns_of_the_files_of_claude_code_with_claude(self):
         warnings = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES).warnings
@@ -442,26 +435,26 @@ class BuildPlanTest(unittest.TestCase):
         ):
             self.draft_with_fake_feature(factory)
 
-    def test_shares_the_files_of_the_host_home_read_only(self):
+    def test_shares_claude_md_of_the_host_home_read_only(self):
         home = self.base / "home"
         (home / ".claude").mkdir(parents=True)
         (home / ".claude" / "CLAUDE.md").write_text("x")
         (home / ".claude" / "projects" / "-workspaces-other").mkdir(parents=True)
-        (home / ".gitconfig").write_text("x")
         plan = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES, host_home=home)
         mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
-        for target in ("/home/vscode/.claude/CLAUDE.md", "/home/vscode/.gitconfig"):
-            with self.subTest(target):
-                self.assertTrue(mounts[target]["read_only"])
+        self.assertTrue(mounts["/home/vscode/.claude/CLAUDE.md"]["read_only"])
 
-    def test_shares_no_file_of_ssh_in_the_host_home(self):
+    def test_shares_no_file_of_ssh_or_git_in_the_host_home(self):
         home = self.base / "home"
         (home / ".ssh").mkdir(parents=True)
         for name in ("known_hosts", "config", "id_ed25519"):
             (home / ".ssh" / name).write_text("x")
-        box = self.build(host_home=home).document["services"]["box"]
-        sources = [mount["source"] for mount in box["volumes"]]
+        (home / ".gitconfig").write_text("x")
+        plan = self.build(host_home=home)
+        sources = [mount["source"] for mount in plan.document["services"]["box"]["volumes"]]
         self.assertFalse(any(source.startswith(str(home / ".ssh")) for source in sources))
+        self.assertNotIn(str(home / ".gitconfig"), sources)
+        self.assertEqual(plan.warnings, ())
 
     def test_shares_only_the_projects_dir_of_the_workspace(self):
         home = self.base / "home"

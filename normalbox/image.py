@@ -78,7 +78,8 @@ def layer_build_commands(
     The commands must run inside the `with` block, because they read the
     files of the builds from a temporary directory that the block removes.
 
-    Raises CommandError when the build args of a layer cannot be determined.
+    Raises CommandError when a layer cannot write its build context, or when
+    the build args of a layer cannot be determined.
     """
     inputs = LayerInputs(
         flavor_configurations=ws.grant.flavor.configurations,

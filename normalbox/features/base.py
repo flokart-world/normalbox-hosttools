@@ -65,7 +65,8 @@ class ImageLayer(ABC):
     def write_context(self, directory: Path, inputs: LayerInputs) -> None:
         """Writes the build context of the layer into the empty `directory`.
 
-        The context must hold the file Dockerfile.
+        The context must hold the file Dockerfile. Raises CommandError when
+        `inputs` do not give what the context needs.
         """
 
 

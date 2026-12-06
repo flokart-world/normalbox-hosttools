@@ -1,0 +1,314 @@
+import contextlib
+import os
+import subprocess
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+from normalbox import HOSTTOOLS_ROOT, image
+from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.config import Config
+from normalbox.errors import CommandError
+from normalbox.features.base import LayerInputs
+from normalbox.features.git import (
+    GitGlobalConfiguration,
+    GitImageLayer,
+    GitName,
+    format_gitconfig,
+)
+from normalbox.trust import parse_trust
+from normalbox.workspace import Workspace
+from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
+from tests.docker_build_fixtures import assert_declares_every_build_arg, with_check_call
+from tests.grant_fixtures import make_grant
+
+_GIT = BUILTIN_REGISTRY["git"]
+LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "git" / "Dockerfile"
+_USER_NAME = GitName(section="user", subsection=None, variable="name")
+_USER_EMAIL = GitName(section="user", subsection=None, variable="email")
+_SYSTEM = {_USER_NAME: "AI of Example", _USER_EMAIL: "ai@example.com"}
+
+
+def _layer_inputs(global_configurations):
+    return LayerInputs(flavor_configurations={}, global_configurations=global_configurations)
+
+
+class GitConfigurationTest(unittest.TestCase):
+    def test_the_global_configuration_gives_the_values_by_the_parts_of_their_names(self):
+        parse = _GIT.global_configuration_parser()
+        self.assertEqual(
+            parse(
+                "configurations.git",
+                {
+                    "system": {
+                        "user.name": "AI of Example",
+                        "commit.gpgSign": False,
+                        "core.abbrev": 12,
+                        "url.https://gitlab.example.com/.insteadOf": "git@gitlab.example.com:",
+                        "branch..merge": "x",
+                    }
+                },
+            ),
+            GitGlobalConfiguration(
+                system={
+                    _USER_NAME: "AI of Example",
+                    GitName(section="commit", subsection=None, variable="gpgSign"): False,
+                    GitName(section="core", subsection=None, variable="abbrev"): 12,
+                    GitName(
+                        section="url",
+                        subsection="https://gitlab.example.com/",
+                        variable="insteadOf",
+                    ): "git@gitlab.example.com:",
+                    GitName(section="branch", subsection="", variable="merge"): "x",
+                }
+            ),
+        )
+
+    def test_the_feature_takes_no_configuration_in_a_flavor(self):
+        self.assertIsNone(_GIT.flavor_configuration_parser())
+
+    def test_the_values_are_read_only(self):
+        configuration = GitGlobalConfiguration(system=_SYSTEM)
+        with self.assertRaises(TypeError):
+            configuration.system[_USER_NAME] = "AI"
+
+    def test_trust_yaml_gives_the_configuration(self):
+        trust = parse_trust(
+            b"configurations:\n  git:\n    system:\n      user.name: AI of Example\n",
+            BUILTIN_REGISTRY,
+        )
+        self.assertEqual(
+            trust.global_configurations["git"],
+            GitGlobalConfiguration(system={_USER_NAME: "AI of Example"}),
+        )
+
+    def test_rejects_invalid_configurations(self):
+        name_rule = "A name must have the form section.variable or section.subsection.variable"
+        cases = {
+            "no system": ({}, "must have the keys: system"),
+            "unknown key": ({"system": {}, "global": {}}, "has unknown keys: 'global'"),
+            "system not a mapping": (
+                {"system": ["user.name"]},
+                r"^configurations\.git\.system must be a mapping$",
+            ),
+            "name not a string": ({"system": {1: "x"}}, "has a name of type int$"),
+            "name without a dot": ({"system": {"user": "x"}}, f"'user'. {name_rule}"),
+            "empty section": ({"system": {".name": "x"}}, f"'.name'. {name_rule}"),
+            "section with a space": (
+                {"system": {"us er.name": "x"}},
+                f"'us er.name'. {name_rule}",
+            ),
+            "variable that starts with a digit": ({"system": {"user.1name": "x"}}, name_rule),
+            "variable with an underscore": ({"system": {"user.first_name": "x"}}, name_rule),
+            "subsection with a newline": ({"system": {"url.a\nb.insteadOf": "x"}}, name_rule),
+            "subsection with NUL": ({"system": {"url.a\0b.insteadOf": "x"}}, name_rule),
+            "names that differ only in case": (
+                {"system": {"user.name": "a", "User.Name": "b"}},
+                "has the names 'user.name' and 'User.Name', which git reads as 1 name$",
+            ),
+            "float value": (
+                {"system": {"core.abbrev": 1.5}},
+                r"^configurations\.git\.system\.core\.abbrev must be a string, a boolean or an"
+                " integer$",
+            ),
+            "null value": ({"system": {"user.name": None}}, "must be a string, a boolean"),
+            "list value": ({"system": {"user.name": ["a"]}}, "must be a string, a boolean"),
+            "value with NUL": (
+                {"system": {"user.name": "a\0b"}},
+                r"^configurations\.git\.system\.user\.name must not have NUL$",
+            ),
+        }
+        parse = _GIT.global_configuration_parser()
+        for label, (value, message) in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
+                parse("configurations.git", value)
+
+    def test_accepts_names_that_differ_in_the_case_of_the_subsection(self):
+        parse = _GIT.global_configuration_parser()
+        system = parse(
+            "configurations.git", {"system": {"url.A.insteadOf": "a", "url.a.insteadOf": "b"}}
+        ).system
+        self.assertEqual(sorted(name.subsection for name in system), ["A", "a"])
+
+
+class FormatGitconfigTest(unittest.TestCase):
+    def test_groups_the_values_by_section_in_a_fixed_order(self):
+        content = format_gitconfig(
+            {
+                _USER_NAME: "AI",
+                GitName(
+                    section="url", subsection="https://g.example/", variable="insteadOf"
+                ): "git@g.example:",
+                GitName(section="core", subsection=None, variable="abbrev"): 12,
+                _USER_EMAIL: "ai@example.com",
+                GitName(section="commit", subsection=None, variable="gpgSign"): True,
+                GitName(section="pull", subsection=None, variable="rebase"): False,
+                GitName(section="branch", subsection="", variable="merge"): "x",
+            }
+        )
+        self.assertEqual(
+            content,
+            '[branch ""]\n'
+            '\tmerge = "x"\n'
+            "[commit]\n"
+            '\tgpgSign = "true"\n'
+            "[core]\n"
+            '\tabbrev = "12"\n'
+            "[pull]\n"
+            '\trebase = "false"\n'
+            '[url "https://g.example/"]\n'
+            '\tinsteadOf = "git@g.example:"\n'
+            "[user]\n"
+            '\temail = "ai@example.com"\n'
+            '\tname = "AI"\n',
+        )
+
+    def test_the_content_does_not_depend_on_the_order_of_the_names(self):
+        self.assertEqual(
+            format_gitconfig(_SYSTEM), format_gitconfig(dict(reversed(_SYSTEM.items())))
+        )
+
+    def test_escapes_the_values_and_the_subsections(self):
+        name = GitName(section="url", subsection='a\\b"c', variable="insteadOf")
+        self.assertEqual(
+            format_gitconfig({name: 'd\\e"f\ng\th'}),
+            '[url "a\\\\b\\"c"]\n\tinsteadOf = "d\\\\e\\"f\\ng\\th"\n',
+        )
+
+    def test_git_reads_the_values_back(self):
+        system = (
+            parse_trust(
+                b"configurations:\n"
+                b"  git:\n"
+                b"    system:\n"
+                b'      user.name: "a\\\\b\\"c\\nd\\te #; f"\n'
+                b'      "url.g\\\\h\\"i. j.insteadOf": " k "\n'
+                b"      Core.Abbrev: 12\n"
+                b"      commit.gpgSign: true\n"
+                b'      branch..merge: ""\n',
+                BUILTIN_REGISTRY,
+            )
+            .global_configurations["git"]
+            .system
+        )
+        with tempfile.TemporaryDirectory() as directory_name:
+            path = Path(directory_name) / "gitconfig"
+            path.write_text(format_gitconfig(system), encoding="utf-8")
+            output = subprocess.run(
+                ["git", "config", "--file", os.fspath(path), "--list", "--null"],
+                text=True,
+                capture_output=True,
+                check=True,
+            ).stdout
+        entries = dict(entry.split("\n", 1) for entry in output.split("\0") if entry)
+        self.assertEqual(
+            entries,
+            {
+                "user.name": 'a\\b"c\nd\te #; f',
+                'url.g\\h"i. j.insteadof': " k ",
+                "core.abbrev": "12",
+                "commit.gpgsign": "true",
+                "branch..merge": "",
+            },
+        )
+
+
+class GitImageLayerTest(unittest.TestCase):
+    def test_the_feature_has_the_layer(self):
+        self.assertIsInstance(_GIT.image_layer(), GitImageLayer)
+
+    def test_the_context_holds_the_dockerfile_and_the_file_of_the_values(self):
+        with tempfile.TemporaryDirectory() as directory_name:
+            directory = Path(directory_name)
+            GitImageLayer().write_context(
+                directory, _layer_inputs({"git": GitGlobalConfiguration(system=_SYSTEM)})
+            )
+            self.assertEqual(
+                sorted(path.name for path in directory.iterdir()), ["Dockerfile", "gitconfig"]
+            )
+            self.assertEqual((directory / "Dockerfile").read_text(), LAYER_DOCKERFILE.read_text())
+            self.assertEqual((directory / "gitconfig").read_text(), format_gitconfig(_SYSTEM))
+
+    def test_the_layer_requires_the_configuration_of_git(self):
+        with (
+            tempfile.TemporaryDirectory() as directory_name,
+            self.assertRaisesRegex(
+                CommandError,
+                "^the feature git is enabled, but the global scope has no configuration of git$",
+            ),
+        ):
+            GitImageLayer().write_context(Path(directory_name), _layer_inputs({}))
+
+    def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
+        ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
+        with image.layer_build_commands(
+            ws,
+            Config(),
+            global_configurations={"git": GitGlobalConfiguration(system=_SYSTEM)},
+            image_layers=(GitImageLayer(),),
+            no_cache=False,
+        ) as commands:
+            assert_declares_every_build_arg(self, LAYER_DOCKERFILE.read_text(), commands[0])
+
+
+@unittest.skipUnless(
+    os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
+    "set NORMALBOX_DOCKER_TESTS=1 to build images with Docker",
+)
+class BuildGitLayerTest(unittest.TestCase):
+    @classmethod
+    @contextlib.contextmanager
+    def layer_command(cls):
+        """Gives the command that builds the layer of git."""
+        with image.layer_build_commands(
+            cls.ws,
+            Config(user="dev"),
+            global_configurations={"git": GitGlobalConfiguration(system=_SYSTEM)},
+            image_layers=(GitImageLayer(),),
+            no_cache=False,
+        ) as commands:
+            yield commands[0]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
+        cls.layer_image = image.feature_image_name(cls.ws, 0)
+        for image_name in (image.base_image_name(cls.ws), cls.layer_image):
+            cls.addClassCleanup(
+                subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
+            )
+        build_dev_user_image(
+            image.base_image_name(cls.ws), dockerfile=dev_user_dockerfile("USER dev")
+        )
+        with cls.layer_command() as command:
+            cls.result = subprocess.run(command, text=True, capture_output=True)
+
+    def run_shell(self, script):
+        """Returns the output of `script`, which runs in the image of the layer."""
+        return subprocess.run(
+            ["docker", "run", "--rm", self.layer_image, "sh", "-c", script],
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    def test_passes_the_build_checks(self):
+        with self.layer_command() as command:
+            result = subprocess.run(with_check_call(command), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_layer_ends_as_the_user(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self.assertEqual(self.run_shell("id -un"), "dev\n")
+
+    def test_the_image_has_the_values_in_etc_gitconfig_that_only_root_can_write(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self.assertEqual(
+            self.run_shell('stat -c "%U %a" /etc/gitconfig && cat /etc/gitconfig'),
+            "root 644\n" + format_gitconfig(_SYSTEM),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

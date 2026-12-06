@@ -8,6 +8,7 @@ from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import Feature, FeatureRegistry
 from normalbox.features.dind import DindGlobalConfiguration
+from normalbox.features.git import GitGlobalConfiguration, GitName
 from normalbox.features.ssh import SshGlobalConfiguration
 from normalbox.realms import Realm
 from normalbox.trust import Trust, Upstream, UpstreamType, load_trust, parse_trust
@@ -23,6 +24,9 @@ home: ~/devcontainer-home
 configurations:
   dind:
     root: /run/dockerbot
+  git:
+    system:
+      user.name: AI of Example
   ssh:
     agents:
       gundam: /run/user/1000/gundam.sock
@@ -115,6 +119,11 @@ class ParseTrustTest(unittest.TestCase):
             trust.global_configurations,
             {
                 "dind": DindGlobalConfiguration(root=Path("/run/dockerbot")),
+                "git": GitGlobalConfiguration(
+                    system={
+                        GitName(section="user", subsection=None, variable="name"): "AI of Example"
+                    }
+                ),
                 "ssh": SshGlobalConfiguration(
                     agents={"gundam": Path("/run/user/1000/gundam.sock")}
                 ),

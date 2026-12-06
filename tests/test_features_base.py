@@ -33,6 +33,7 @@ class FeatureTest(unittest.TestCase):
             {
                 "claude": {Realm.HOST, Realm.GUEST},
                 "dind": {Realm.HOST, Realm.GUEST},
+                "git": {Realm.HOST},
                 "ssh": {Realm.HOST},
                 "vscode": {Realm.HOST},
             },

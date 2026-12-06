@@ -242,7 +242,8 @@ class ParseFlavorTest(unittest.TestCase):
             ),
             "unknown feature of the flavor": (
                 flavor_document(b"    features: [gpu]\n"),
-                r"feature 'gpu' in flavors\.f\.features must be one of: claude, dind, ssh, vscode",
+                r"feature 'gpu' in flavors\.f\.features must be one of: claude, dind, git, ssh,"
+                " vscode",
             ),
             "app that is not an app": (
                 b"flavors:\n  f:\n    app: claude\n",
@@ -281,7 +282,7 @@ class ParseFlavorTest(unittest.TestCase):
             "unknown feature": (
                 vscode_document(b"        features: [gpu]\n"),
                 r"feature 'gpu' in flavors\.f\.configurations\.vscode\.features must be one of:"
-                " claude, dind, ssh, vscode",
+                " claude, dind, git, ssh, vscode",
             ),
             "feature twice": (
                 vscode_document(b"        features: [claude, claude]\n"),
