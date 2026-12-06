@@ -9,7 +9,7 @@ reach the host.
 import copy
 import json
 import os
-from collections.abc import Mapping, Set
+from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -20,7 +20,6 @@ from .features.base import App, DependencySet, EnvEntry, EnvMark, RecipeInputs
 from .features.dind import DindFeature
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .image import image_name
-from .releases import NginxImageSource
 from .trust import TRUST_FILE_NAME, Trust, Upstream
 from .workspace import Workspace
 
@@ -87,18 +86,18 @@ class PlanDraft:
     # The plan is private, because its document cannot start the containers.
     _plan: ProjectPlan
 
-    def finish(self, *, nginx_image_source: NginxImageSource) -> ProjectPlan:
+    def finish(self, *, select_nginx_image: Callable[[], str]) -> ProjectPlan:
         """Returns the plan with the selected image of the proxy.
 
-        Uses `nginx_image_source`, which records the current image of nginx,
-        only when the run starts a proxy.
+        Calls `select_nginx_image`, which returns the image of nginx with its
+        digest, only when the run starts a proxy.
 
         Raises CommandError when the image cannot be selected.
         """
         document = copy.deepcopy(self._plan.document)
         services = document["services"]
         if _PROXY_SERVICE in services:
-            services[_PROXY_SERVICE]["image"] = nginx_image_source.record_and_select()
+            services[_PROXY_SERVICE]["image"] = select_nginx_image()
         return replace(self._plan, document=document)
 
 

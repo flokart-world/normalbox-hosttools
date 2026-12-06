@@ -10,7 +10,7 @@ from .. import HOSTTOOLS_ROOT, editor, harness
 from ..feature_names import parse_unchecked_feature_names
 from ..json_values import parse_json_object
 from ..parsing import MappingReader
-from ..releases import EditorReleaseSource
+from ..releases import select_editor_release
 from ..vscode_extensions import parse_extension_ids
 from .base import (
     App,
@@ -84,12 +84,12 @@ class VscodeImageLayer(ImageLayer):
     def build_args(self, inputs: LayerInputs) -> Mapping[str, str]:
         """Returns the build args of the CLI of a release and of the id of the harness.
 
-        The release is the newest stable release older than the cooldown of
-        vscode, which the call selects from the update service.
+        The release is the newest stable release, which the call selects from
+        the update service.
 
         Raises CommandError when no release can be selected.
         """
-        release = EditorReleaseSource(cooldown=inputs.cooldown.vscode, now=inputs.now).select()
+        release = select_editor_release()
         return {
             "VSCODE_COMMIT": release.commit,
             "VSCODE_CLI_URL": release.cli_url,

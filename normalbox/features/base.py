@@ -1,11 +1,9 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 
-from ..cooldown import Cooldown
 from ..errors import CommandError
 
 
@@ -34,9 +32,6 @@ class LayerInputs:
     # The configuration of each feature in the flavor, by the name of the
     # feature.
     configurations: Mapping[str, object]
-    cooldown: Cooldown
-    # The time of the run, which the cooldown counts from.
-    now: datetime
 
 
 class ImageLayer(ABC):

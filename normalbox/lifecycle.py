@@ -15,7 +15,6 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 from . import (
@@ -31,7 +30,6 @@ from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
 from .config import Config
-from .cooldown import Cooldown
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .dind import stop_dind_containers
 from .errors import CommandError
@@ -47,8 +45,7 @@ from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, 
 from .forward import ForwardRegistry
 from .image import base_build_command, layer_build_commands
 from .messages import say, warn
-from .paths import make_app_state_home
-from .releases import NGINX_HISTORY_FILE_NAME, ImageHistory, NginxImageSource
+from .releases import select_nginx_image
 from .supervisor import SupervisorContext
 from .trust import TRUST_FILE_NAME, Trust
 from .workspace import NORMALBOX_DIR_NAME, Workspace
@@ -148,8 +145,6 @@ def _build_images(
     config: Config,
     *,
     image_layers: Sequence[ImageLayer],
-    cooldown: Cooldown,
-    now: datetime,
     rebuild: bool,
 ) -> None:
     # The Docker client follows a symbolic link in the path of the build
@@ -164,7 +159,7 @@ def _build_images(
         if not dockerfile.is_file():
             raise CommandError(f"{ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME} does not exist")
         with layer_build_commands(
-            ws, config, image_layers=image_layers, cooldown=cooldown, now=now, no_cache=rebuild
+            ws, config, image_layers=image_layers, no_cache=rebuild
         ) as layer_commands:
             run_checked(
                 base_build_command(
@@ -500,22 +495,13 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             trust=trust,
             port=port,
         )
-        now = datetime.now(UTC)
-        plan = draft.finish(
-            nginx_image_source=NginxImageSource(
-                cooldown=trust.cooldown.nginx,
-                history=ImageHistory(make_app_state_home() / NGINX_HISTORY_FILE_NAME),
-                now=now,
-            ),
-        )
+        plan = draft.finish(select_nginx_image=select_nginx_image)
         for warning in plan.warnings:
             warn(warning)
         _build_images(
             ws,
             config,
             image_layers=spec.workspace_dependencies.image_layers,
-            cooldown=trust.cooldown,
-            now=now,
             rebuild=spec.rebuild,
         )
         on_demand_sidecar_image = sidecar_image.OnDemandImage(no_cache=spec.rebuild)

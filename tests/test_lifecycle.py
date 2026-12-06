@@ -4,15 +4,13 @@ import socket
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from normalbox import browser, lifecycle, user_scope, workspace_lock
+from normalbox import browser, lifecycle, releases, user_scope, workspace_lock
 from normalbox.compose import compose_file_path
 from normalbox.config import Config
-from normalbox.cooldown import Cooldown
 from normalbox.errors import CommandError
 from normalbox.feature_record import (
     feature_record_path,
@@ -130,8 +128,6 @@ class LifecycleTest(WorkspaceTestCase):
             self.ws,
             Config(),
             image_layers=(),
-            cooldown=Cooldown(),
-            now=datetime(2026, 12, 6, tzinfo=UTC),
             rebuild=rebuild,
         )
 
@@ -643,15 +639,11 @@ class LifecycleTest(WorkspaceTestCase):
         layers = mocks.layer_build_commands.call_args.kwargs["image_layers"]
         self.assertEqual([type(layer) for layer in layers], [ClaudeImageLayer, VscodeImageLayer])
 
-    def test_the_layers_get_the_cooldown_of_the_trust_and_the_time_of_the_nginx_release(self):
+    def test_the_plan_of_the_container_selects_the_current_image_of_nginx(self):
         mocks = self.run_with_plan()
-        layer_arguments = mocks.layer_build_commands.call_args.kwargs
         draft = mocks.build_plan_draft.return_value
         self.assertIs(
-            layer_arguments["cooldown"], mocks.build_plan_draft.call_args.kwargs["trust"].cooldown
-        )
-        self.assertIs(
-            layer_arguments["now"], draft.finish.call_args.kwargs["nginx_image_source"].now
+            draft.finish.call_args.kwargs["select_nginx_image"], releases.select_nginx_image
         )
 
     def test_the_supervisor_on_linux_starts_no_keeper_of_the_interop_server(self):

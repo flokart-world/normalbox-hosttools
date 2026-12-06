@@ -7,14 +7,12 @@ import tempfile
 import unittest
 import uuid
 import zipfile
-from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT, editor, harness, image
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.config import Config
-from normalbox.cooldown import Cooldown
 from normalbox.features import vscode
 from normalbox.features.base import LayerInputs, RecipeInputs
 from normalbox.features.claude import ClaudeConfiguration
@@ -30,11 +28,8 @@ from normalbox.flavors import Flavor
 from normalbox.releases import EditorRelease
 from normalbox.workspace import Workspace
 from tests.docker_build_fixtures import (
-    NOW,
     RELEASE,
     assert_declares_every_build_arg,
-    layer_build_commands,
-    layer_inputs,
     with_check_call,
 )
 from tests.feature_fixtures import PlainOther
@@ -88,10 +83,9 @@ class VscodeFeatureTest(unittest.TestCase):
 
 @contextlib.contextmanager
 def selecting(release):
-    """Makes the layer of vscode select `release`, and gives the mock of the source."""
-    with mock.patch.object(vscode, "EditorReleaseSource") as source:
-        source.return_value.select.return_value = release
-        yield source
+    """Makes the layer of vscode select `release`, and gives the mock of the selection."""
+    with mock.patch.object(vscode, "select_editor_release", return_value=release) as select:
+        yield select
 
 
 def context_files(inputs):
@@ -104,7 +98,7 @@ def context_files(inputs):
 
 def configuration_defaults(configurations):
     """Returns the defaults of the settings in the harness of the context for `configurations`."""
-    files = context_files(layer_inputs(configurations))
+    files = context_files(LayerInputs(configurations=configurations))
     with tempfile.TemporaryDirectory() as directory_name:
         vsix = Path(directory_name) / harness.VSIX_FILE_NAME
         vsix.write_bytes(files[harness.VSIX_FILE_NAME])
@@ -118,17 +112,15 @@ class VscodeImageLayerTest(unittest.TestCase):
         self.assertIsInstance(BUILTIN_REGISTRY["vscode"].image_layer(), VscodeImageLayer)
 
     def test_the_context_holds_the_dockerfile_the_script_of_the_app_and_the_harness(self):
-        files = context_files(layer_inputs({}))
+        files = context_files(LayerInputs(configurations={}))
         self.assertEqual(sorted(files), ["Dockerfile", harness.VSIX_FILE_NAME, APP_SCRIPT_NAME])
         self.assertEqual(files["Dockerfile"], LAYER_DOCKERFILE.read_bytes())
         self.assertEqual(files[APP_SCRIPT_NAME], (LAYER_SOURCE_DIR / APP_SCRIPT_NAME).read_bytes())
 
-    def test_the_build_args_give_the_release_that_the_cooldown_of_vscode_selects(self):
-        cooldown = Cooldown(vscode=timedelta(days=5), nginx=timedelta(days=1))
-        inputs = LayerInputs(configurations={}, cooldown=cooldown, now=NOW)
-        with selecting(RELEASE) as source:
-            args = VscodeImageLayer().build_args(inputs)
-        source.assert_called_once_with(cooldown=timedelta(days=5), now=NOW)
+    def test_the_build_args_give_the_selected_release(self):
+        with selecting(RELEASE) as select:
+            args = VscodeImageLayer().build_args(LayerInputs(configurations={}))
+        select.assert_called_once_with()
         self.assertEqual(
             args,
             {
@@ -163,7 +155,9 @@ class VscodeImageLayerTest(unittest.TestCase):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
         with (
             selecting(RELEASE),
-            layer_build_commands(ws, Config(), (VscodeImageLayer(),)) as commands,
+            image.layer_build_commands(
+                ws, Config(), image_layers=(VscodeImageLayer(),), no_cache=False
+            ) as commands,
         ):
             assert_declares_every_build_arg(self, LAYER_DOCKERFILE.read_text(), commands[0])
 
@@ -301,7 +295,9 @@ class BuildVscodeLayerTest(unittest.TestCase):
         """
         with (
             selecting(release),
-            layer_build_commands(cls.ws, Config(user="dev"), (VscodeImageLayer(),)) as commands,
+            image.layer_build_commands(
+                cls.ws, Config(user="dev"), image_layers=(VscodeImageLayer(),), no_cache=False
+            ) as commands,
         ):
             command = with_check_call(commands[0]) if check_only else commands[0]
             return subprocess.run(command, text=True, capture_output=True)

@@ -6,11 +6,9 @@ mistake must stop the command instead of changing a grant without notice.
 """
 
 import os
-import re
 import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
@@ -18,7 +16,6 @@ from types import MappingProxyType
 import yaml
 
 from . import APP_DIR_NAME
-from .cooldown import Cooldown
 from .errors import CommandError
 from .features.base import FeatureRegistry
 from .files import read_regular_file
@@ -130,7 +127,6 @@ class Trust:
 
     home: Path | None = None
     dind_root: Path | None = None
-    cooldown: Cooldown = Cooldown()
     workspaces: Mapping[str, WorkspaceGrant] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -180,27 +176,6 @@ def _parse_path(context: str, value: object) -> Path:
             f"{context} must be an absolute path without '.', '..', '//' or a '/' at the end"
         )
     return Path(path)
-
-
-_DAYS_RE = re.compile(r"([0-9]+)d")
-
-
-def _parse_days(context: str, value: object) -> timedelta:
-    # 0 is accepted without the unit, because it means the same in any unit.
-    if value == 0 and type(value) is int:
-        return timedelta()
-    match = _DAYS_RE.fullmatch(value) if isinstance(value, str) else None
-    if match is None:
-        raise CommandError(f"{context} must be a number of days such as '3d', or 0")
-    return timedelta(days=int(match[1]))
-
-
-def _parse_cooldown(value: object) -> Cooldown:
-    if value is None:
-        return Cooldown()
-    check_keys("cooldown", value, required=set(), optional={"vscode", "nginx"})
-    days = {key: _parse_days(f"cooldown.{key}", item) for key, item in value.items()}
-    return Cooldown(**days)
 
 
 def _named_entries(context: str, value: object) -> list[tuple[str, object]]:
@@ -349,7 +324,6 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
         optional={
             "home",
             "dind_root",
-            "cooldown",
             "ssh_agents",
             "upstreams",
             "callback_sites",
@@ -392,7 +366,6 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
     return Trust(
         home=None if home is None else _parse_path("home", home),
         dind_root=None if dind_root is None else _parse_path("dind_root", dind_root),
-        cooldown=_parse_cooldown(document.get("cooldown")),
         workspaces=workspaces,
     )
 

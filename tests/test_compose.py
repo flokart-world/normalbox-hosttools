@@ -84,12 +84,12 @@ class FakeFeature(Feature):
         return FakeContainerRecipe(self.make_contribution, self.env_mark)
 
 
-class FakeNginxImageSource:
+class FakeNginxImageSelection:
     def __init__(self, image):
         self.image = image
         self.call_count = 0
 
-    def record_and_select(self):
+    def __call__(self):
         self.call_count += 1
         return self.image
 
@@ -105,7 +105,7 @@ class BuildPlanTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.upstreams = {name: self.upstream(name) for name in ("gitlab", "rxkv")}
-        self.nginx_image_source = FakeNginxImageSource("nginx:alpine@sha256:" + "d" * 64)
+        self.select_nginx_image = FakeNginxImageSelection("nginx:alpine@sha256:" + "d" * 64)
 
     def upstream(self, name):
         path = self.base / f"{name}-secret"
@@ -149,8 +149,8 @@ class BuildPlanTest(unittest.TestCase):
             )
         )
 
-    def finish(self, draft, nginx_image_source=None):
-        return draft.finish(nginx_image_source=nginx_image_source or self.nginx_image_source)
+    def finish(self, draft, select_nginx_image=None):
+        return draft.finish(select_nginx_image=select_nginx_image or self.select_nginx_image)
 
     def test_box_runs_the_image_of_the_workspace_as_the_user(self):
         box = self.build(Config(user="dev")).document["services"]["box"]
@@ -255,11 +255,11 @@ class BuildPlanTest(unittest.TestCase):
         plan = self.build()
         self.assertNotIn("proxy", plan.document["services"])
         self.assertIsNone(plan.proxy_config)
-        self.assertEqual(self.nginx_image_source.call_count, 0)
+        self.assertEqual(self.select_nginx_image.call_count, 0)
 
     def test_callback_sites_select_no_image_of_nginx(self):
         self.build(ws=self.workspace(callback_origins=frozenset({"https://a.example"})))
-        self.assertEqual(self.nginx_image_source.call_count, 0)
+        self.assertEqual(self.select_nginx_image.call_count, 0)
 
     def test_missing_home_and_ssh_agent_each_warn(self):
         warnings = self.build().warnings
@@ -572,7 +572,7 @@ class BuildPlanTest(unittest.TestCase):
     def test_finish_leaves_the_draft_unchanged(self):
         draft = self.draft(Config(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams))
         images = ["nginx:alpine@sha256:" + digit * 64 for digit in "12"]
-        plans = [self.finish(draft, FakeNginxImageSource(image)) for image in images]
+        plans = [self.finish(draft, FakeNginxImageSelection(image)) for image in images]
         for plan, image in zip(plans, images, strict=True):
             self.assertEqual(plan.document["services"]["proxy"]["image"], image)
 

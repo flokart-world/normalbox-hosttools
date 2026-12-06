@@ -72,8 +72,7 @@ following:
   accepts the removal of a key binding with a command that starts with
   `-` is not known. On a release of 1.93 or later that does not accept
   the removal, the paste keys of the terminal stay bound, and nothing
-  reports it. A higher minimum could reject the server that the
-  cooldown selects.
+  reports it.
 - The harness can miss the output that arrives at the same time as the
   start of a command. Claude Code copies text after an action of the
   person, and that action comes after the start of Claude Code.
@@ -107,8 +106,20 @@ following:
 ### Releases
 
 - Pinned releases of the editor and of nginx. A pinned release does not
-  receive the fixes of vulnerabilities. The cooldown prevents the tools
-  from using a malicious release until the publisher can withdraw it.
+  receive the fixes of vulnerabilities.
+- A minimum age of the releases that a run uses, so that a malicious
+  release is withdrawn before a run uses it. It would not work for the
+  following reasons:
+  - The update service of VS Code gives the time of the build, not the
+    time of the release. On 2026-12-06, 1.145.3 was released 3.7 days
+    after its build, so a minimum age of 3 days would not delay it.
+  - It is not known whether a withdrawn release leaves the list of the
+    update service.
+  - Docker Hub gives only the current image of a tag, so the tools would
+    have to keep the images that the runs saw. The delay would then
+    depend on how often runs start.
+  - The extensions, Claude Code and the image of the sidecar would still
+    have no minimum age.
 - A mode that works offline. Most of the work in a box needs the
   network.
 - The commit of the editor in the environment that Compose sets. The CLI
@@ -141,7 +152,8 @@ following:
 - 2 extensions in place of the harness. They would need 2 of each of the
   following: the VSIX, the install step, the report of a failure, the
   tests and the reason of `engines.vscode`.
-- An image that builds the VSIX. That image would need a cooldown too.
+- An image that builds the VSIX. The host tools pack the VSIX with the
+  standard library of Python, so the build needs no other tool or release.
 - A VSIX in the repository. A VSIX cannot be reviewed.
 - The settings of the workspace (`.vscode/settings.json`) for the
   defaults of the harness. They override the user settings, and the

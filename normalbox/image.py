@@ -9,12 +9,10 @@ import os
 import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 
 from . import HOSTTOOLS_ROOT
 from .config import Config
-from .cooldown import Cooldown
 from .features.base import ImageLayer, LayerInputs
 from .workspace import Workspace
 
@@ -65,24 +63,22 @@ def layer_build_commands(
     config: Config,
     *,
     image_layers: Sequence[ImageLayer],
-    cooldown: Cooldown,
-    now: datetime,
     no_cache: bool,
 ) -> Iterator[list[list[str]]]:
     """Gives the commands that build the image of the container of `ws`, in order.
 
     The commands build each of `image_layers` in order, on the base image or
     on the layer before it, and then the layer of the host tools on the last
-    one. The layers get the configurations in the flavor of `ws`, `cooldown`
-    and `now`. The layer of the host tools requires that the user of
-    `config` has the uid of the current process.
+    one. The layers get the configurations in the flavor of `ws`. The layer
+    of the host tools requires that the user of `config` has the uid of the
+    current process.
 
     The commands must run inside the `with` block, because they read the
     files of the builds from a temporary directory that the block removes.
 
     Raises CommandError when the build args of a layer cannot be determined.
     """
-    inputs = LayerInputs(configurations=ws.grant.flavor.configurations, cooldown=cooldown, now=now)
+    inputs = LayerInputs(configurations=ws.grant.flavor.configurations)
     commands = []
     image_below = base_image_name(ws)
     with tempfile.TemporaryDirectory() as build_dir_name:

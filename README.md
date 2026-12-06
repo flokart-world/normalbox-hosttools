@@ -242,8 +242,7 @@ before the containers start. The build pulls the newest `alpine:3` image,
 and installs packages of Alpine Linux. A build reuses its cache until the
 `alpine:3` image changes, so the packages are those of the last build that
 did not reuse the cache. `--rebuild` builds the image without the cache,
-and so installs the newest packages. The cooldown of `trust.yaml` does not
-apply to the image.
+and so installs the newest packages.
 
 The relay closes when no program in the container listens on the port,
 when a later link asks for the same port, or when the workspace stops. normalbox
@@ -260,9 +259,6 @@ write it.
 ```yaml
 home: /home/me/normalbox-home   # shared files of the person
 dind_root: /run/dockerbot       # parent of the per-workspace dind directories
-cooldown:                       # minimum age of a release that a run uses
-  vscode: 3d
-  nginx: 7d
 ssh_agents:
   ai: /run/user/1000/ssh-agent-ai.sock
 upstreams:
@@ -285,7 +281,6 @@ workspaces:
 |---|---|
 | `home` | Optional. A directory with `.claude/CLAUDE.md`, `.claude/projects/`, `.gitconfig` and `.ssh/{known_hosts,config}`. `CLAUDE.md`, `.gitconfig` and the SSH files are mounted read-only. Only the directory of the workspace in `projects/` is mounted. Key files in `.ssh/` are never mounted. |
 | `dind_root` | Optional. The parent of the per-workspace dind directories. A workspace that requests dind does not start without it. |
-| `cooldown` | Optional. The minimum age of a release of VS Code and of the `nginx:alpine` image, as `<days>d` or `0`. The defaults are `3d` for `vscode` and `7d` for `nginx`. `0` selects the newest release. |
 | `ssh_agents` | Optional. Named sockets of ssh-agents that hold only the keys that an AI may use. Run each agent as a service on the host. |
 | `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
 | `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins". |
