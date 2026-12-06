@@ -4,7 +4,7 @@ from types import MappingProxyType
 
 from ..json_values import parse_json_object
 from ..parsing import MappingReader
-from .base import ConfigurationParser, Feature, FeatureRegistry
+from .base import ConfigurationParser, Feature
 
 
 @dataclass(frozen=True)
@@ -16,9 +16,7 @@ class ClaudeConfiguration:
         object.__setattr__(self, "global_settings", MappingProxyType(dict(self.global_settings)))
 
 
-def _parse_configuration(
-    context: str, value: object, feature_registry: FeatureRegistry
-) -> ClaudeConfiguration:
+def _parse_configuration(context: str, value: object) -> ClaudeConfiguration:
     defaults = ClaudeConfiguration()
     with MappingReader(context, value) as reader:
         return ClaudeConfiguration(

@@ -36,9 +36,12 @@ class VscodeFeatureTest(unittest.TestCase):
     def test_integrated_features_come_from_the_configuration_of_vscode(self):
         configurations = {"vscode": VscodeConfiguration(features=frozenset({"claude"}))}
         self.assertEqual(
-            VscodeFeature().integrated_feature_names(configurations), frozenset({"claude"})
+            VscodeFeature().integrated_feature_names_by_key(configurations),
+            {"features": frozenset({"claude"})},
         )
-        self.assertEqual(VscodeFeature().integrated_feature_names({}), frozenset())
+        self.assertEqual(
+            VscodeFeature().integrated_feature_names_by_key({}), {"features": frozenset()}
+        )
 
 
 class CollectVscodeExtensionsTest(unittest.TestCase):

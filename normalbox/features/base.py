@@ -18,10 +18,9 @@ class Integration(ABC):
 
 
 # Returns the configuration of a feature that the value describes, and takes
-# the context of the value for the errors. A configuration that names other
-# features checks them against the registry. Raises CommandError when the
-# value is not valid.
-ConfigurationParser = Callable[[str, object, "FeatureRegistry"], object]
+# the context of the value for the errors. Raises CommandError when the value
+# is not valid. A parser does not check the names of features in the value.
+ConfigurationParser = Callable[[str, object], object]
 
 
 class Feature(ABC):
@@ -37,13 +36,16 @@ class Feature(ABC):
         """Returns the parser of the configuration, or None when the feature takes none."""
         return None
 
-    def integrated_feature_names(self, configurations: Mapping[str, object]) -> frozenset[str]:
-        """Returns the names of the features whose integrations with this feature apply.
+    def integrated_feature_names_by_key(
+        self, configurations: Mapping[str, object]
+    ) -> Mapping[str, frozenset[str]]:
+        """Returns the names of the integrated features, by the key of the configuration.
 
-        `configurations` maps the name of a feature to its configuration. The
-        names come from the configuration of this feature.
+        An integrated feature is a feature whose integration with this
+        feature applies. `configurations` maps the name of a feature to its
+        configuration. The names come from the configuration of this feature.
         """
-        return frozenset()
+        return {}
 
 
 @dataclass(frozen=True)

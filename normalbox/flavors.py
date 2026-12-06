@@ -6,7 +6,7 @@ from functools import partial
 from types import MappingProxyType
 
 from .errors import CommandError
-from .feature_names import parse_feature_names
+from .feature_names import check_integrated_feature_names, parse_feature_names
 from .features.base import FeatureRegistry
 from .parsing import MappingReader, check_keys, entry_context
 
@@ -45,7 +45,10 @@ def _parse_configurations(
 ) -> dict[str, object]:
     """Returns the configurations that the mapping `value` gives, by the name of the feature.
 
-    A key whose value is null gives no configuration.
+    A key whose value is null gives no configuration. Raises CommandError
+    when a configuration names a feature that is not in `feature_registry`,
+    or a feature that has no integration with the feature of the
+    configuration.
     """
     mapping = check_keys(context, value, required=set(), optional=set(feature_registry))
     configurations = {}
@@ -58,7 +61,18 @@ def _parse_configurations(
             raise CommandError(
                 f"{configuration_context} is not allowed, because feature {name} has no settings"
             )
-        configurations[name] = parse_configuration(configuration_context, item, feature_registry)
+        configurations[name] = parse_configuration(configuration_context, item)
+    # The check runs after the loop, so that integrated_feature_names_by_key
+    # receives all the configurations, whatever the order of the keys.
+    for name in configurations:
+        names_by_key = feature_registry[name].integrated_feature_names_by_key(configurations)
+        for key, names in names_by_key.items():
+            check_integrated_feature_names(
+                entry_context(entry_context(context, key=name), key=key),
+                names,
+                target=name,
+                feature_registry=feature_registry,
+            )
     return configurations
 
 

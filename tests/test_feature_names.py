@@ -1,7 +1,7 @@
 import unittest
 
 from normalbox.errors import CommandError
-from normalbox.feature_names import parse_feature_names, parse_integrated_feature_names
+from normalbox.feature_names import check_integrated_feature_names, parse_feature_names
 from normalbox.features.base import FeatureRegistry
 from tests.feature_fixtures import Other, Plain, PlainOther
 
@@ -27,16 +27,13 @@ class ParseFeatureNamesTest(unittest.TestCase):
                 parse_feature_names("features", value, feature_registry=self.registry)
 
 
-class ParseIntegratedFeatureNamesTest(unittest.TestCase):
+class CheckIntegratedFeatureNamesTest(unittest.TestCase):
     def setUp(self):
         self.registry = FeatureRegistry([Plain(), Other()], [PlainOther()])
 
-    def test_parses_the_names_of_features_that_integrate_with_the_target(self):
-        self.assertEqual(
-            parse_integrated_feature_names(
-                "features", ["plain"], target="other", feature_registry=self.registry
-            ),
-            {"plain"},
+    def test_accepts_the_names_of_features_that_integrate_with_the_target(self):
+        check_integrated_feature_names(
+            "features", ["plain"], target="other", feature_registry=self.registry
         )
 
     def test_rejects_an_unknown_name_and_a_name_without_an_integration(self):
@@ -49,7 +46,7 @@ class ParseIntegratedFeatureNamesTest(unittest.TestCase):
         }
         for label, (value, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_integrated_feature_names(
+                check_integrated_feature_names(
                     "features", value, target="other", feature_registry=self.registry
                 )
 

@@ -1,6 +1,6 @@
 """Parses the names of features in the configuration files."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from .errors import CommandError
 from .features.base import FeatureRegistry
@@ -42,19 +42,16 @@ def parse_feature_names(
     return names
 
 
-def parse_integrated_feature_names(
-    context: str, value: object, *, target: str, feature_registry: FeatureRegistry
-) -> frozenset[str]:
-    """Returns the names of the features in the list `value` that integrate with `target`.
+def check_integrated_feature_names(
+    context: str, names: Collection[str], *, target: str, feature_registry: FeatureRegistry
+) -> None:
+    """Raises CommandError unless each of `names` integrates with the feature `target`.
 
-    Raises CommandError unless `value` is a list of names of features in
-    `feature_registry` without a duplicate, and each of the features has an
-    integration with the feature `target`.
+    A name that is not in `feature_registry` also raises CommandError.
     """
-    names = parse_feature_names(context, value, feature_registry=feature_registry)
+    check_feature_names(context, names, feature_registry=feature_registry)
     unintegrated = feature_registry.find_name_without_integration(names, target=target)
     if unintegrated is not None:
         raise CommandError(
             f"feature {unintegrated!r} in {context} has no integration with feature {target}"
         )
-    return names
