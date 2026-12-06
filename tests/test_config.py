@@ -27,7 +27,6 @@ class ParseConfigTest(unittest.TestCase):
             b"  DATABASE_URL: 'postgres://localhost/db'\n"
             b"  NGINX_TOKEN: {from: proxy_token}\n"
             b"  TEMPLATE_LOOKALIKE: '{from: proxy_token}'\n"
-            b"extensions:\n  - rust-lang.rust-analyzer\n  - anthropic.claude-code@2.1.0\n"
             b"features: [claude, dind]\n"
             b"upstreams: [gitlab, rxkv]\n",
         )
@@ -39,9 +38,6 @@ class ParseConfigTest(unittest.TestCase):
                 "NGINX_TOKEN": GeneratedSource.PROXY_TOKEN,
                 "TEMPLATE_LOOKALIKE": "{from: proxy_token}",
             },
-        )
-        self.assertEqual(
-            config.extensions, ("rust-lang.rust-analyzer", "anthropic.claude-code@2.1.0")
         )
         self.assertEqual(config.features, frozenset({"claude", "dind"}))
         self.assertEqual(config.upstreams, ("gitlab", "rxkv"))
@@ -69,7 +65,7 @@ class ParseConfigTest(unittest.TestCase):
             "timestamp tag": b"env:\n  A: !!timestamp x\n",
             "invalid date": b"user: 2020-99-99\n",
             "long integer": b"user: " + b"9" * (sys.get_int_max_str_digits() + 1) + b"\n",
-            "deep nesting": b"extensions: " + b"[" * depth + b"]" * depth + b"\n",
+            "deep nesting": b"features: " + b"[" * depth + b"]" * depth + b"\n",
         }
         for label, data in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, "not valid YAML"):
@@ -111,15 +107,7 @@ class ParseConfigTest(unittest.TestCase):
                 b"env:\n  A: {from: proxy_token}\n",
                 "upstreams is empty",
             ),
-            "extensions not a list": (b"extensions: a.b\n", "extensions must be a list"),
-            "extension null": (b"extensions: [~]\n", "item of type NoneType"),
-            "extension list": (b"extensions: [[a.b]]\n", "item of type list"),
-            "extension with shell": (
-                b"extensions:\n  - 'a.b; rm x'\n",
-                r"invalid item: 'a.b; rm x'. An item must have the form publisher.name\[@version\]",
-            ),
-            "extension with trailing newline": (b'extensions:\n  - "a.b\\n"\n', "invalid item"),
-            "extension twice": (b"extensions: [a.b, a.b]\n", "twice"),
+            "extensions": (b"extensions: [a.b]\n", "unknown keys: 'extensions'"),
             "features not a list": (b"features: dind\n", "features must be a list"),
             "feature twice": (b"features: [dind, dind]\n", "twice"),
             "upstream with dot": (b"upstreams: [gitlab.com]\n", "invalid item"),
@@ -139,7 +127,7 @@ class ParseConfigTest(unittest.TestCase):
         levels = ["&l0 [x, x]"] + [
             f"&l{level} [*l{level - 1}, *l{level - 1}]" for level in range(1, 40)
         ]
-        data = ("extensions:\n  - [" + ", ".join(levels) + "]\n").encode()
+        data = ("features:\n  - [" + ", ".join(levels) + "]\n").encode()
         with self.assertRaisesRegex(CommandError, "item of type list"):
             parse_config(data)
 

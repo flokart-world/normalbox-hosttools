@@ -36,6 +36,7 @@ from .forward import Forward, ForwardChange
 from .messages import say
 from .trust import Trust, load_trust
 from .workspace import Workspace
+from .workspace_dependencies import resolve_dependencies
 
 # An open request waits until Chrome starts, which can take tens of seconds.
 _SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS = 60
@@ -146,11 +147,14 @@ def _start(
     The status is that of the open when the start succeeds and `open_window`
     is true. Raises CommandError when the window does not open.
     """
+    config = ws.load_config()
     spec = lifecycle.StartSpec(
         ws=ws,
         trust=trust,
-        feature_registry=feature_registry,
-        config=ws.load_config(feature_registry),
+        config=config,
+        workspace_dependencies=resolve_dependencies(
+            ws.grant.flavor, config.features, feature_registry
+        ),
         port=ws.reserve_port(),
         rebuild=rebuild,
     )
@@ -212,13 +216,12 @@ def _stop_supervisor(ws: Workspace) -> int:
     return exit_status.SUCCESS
 
 
-def _stop(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry) -> int:
+def _stop(ws: Workspace, trust: Trust) -> int:
     return _retry_after_lock_release(
         ws,
         lambda: lifecycle.clean_up_leftover(
             ws,
             trust,
-            feature_registry=feature_registry,
             if_lock_taken_by_other=lambda: _stop_supervisor(ws),
         ),
     )
@@ -232,7 +235,7 @@ def _restart(
     rebuild: bool,
     open_window: bool,
 ) -> int:
-    status = _stop(ws, trust, feature_registry=feature_registry)
+    status = _stop(ws, trust)
     if status != exit_status.SUCCESS:
         return status
     return _start(
@@ -437,9 +440,7 @@ _SUBCOMMANDS = {
     ),
     "stop": _Subcommand(
         help="closes the windows and cleans up, also after a failed run",
-        run=lambda invocation: _stop(
-            invocation.ws, invocation.trust, feature_registry=invocation.feature_registry
-        ),
+        run=lambda invocation: _stop(invocation.ws, invocation.trust),
     ),
     "status": _Subcommand(
         help="shows whether the workspace runs. The status is"

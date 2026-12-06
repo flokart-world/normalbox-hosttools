@@ -10,8 +10,6 @@ from pathlib import Path
 from . import APP_DIR_NAME, tokens
 from .config import CONFIG_FILE_NAME, MAX_CONFIG_BYTES, Config, parse_config
 from .errors import CommandError
-from .feature_names import check_feature_names
-from .features.base import FeatureRegistry
 from .files import (
     CopyLimits,
     copy_directory,
@@ -100,7 +98,7 @@ class Workspace:
                 dir_fd, source_path=normalbox_dir, target_dir=target, limits=NORMALBOX_COPY_LIMITS
             )
 
-    def load_config(self, feature_registry: FeatureRegistry) -> Config:
+    def load_config(self) -> Config:
         """Returns the configuration of the workspace.
 
         Raises CommandError in the following cases:
@@ -110,7 +108,6 @@ class Workspace:
           regular file.
         - The configuration is larger than MAX_CONFIG_BYTES bytes or is not
           valid.
-        - The configuration names a feature that is not in `feature_registry`.
         """
         # Both opens refuse a link, and the file is opened in the directory
         # that the first open found, so a link made between the opens is
@@ -127,11 +124,7 @@ class Workspace:
             except CommandError as read_error:
                 # The error names the path relative to the directory.
                 raise CommandError(f"{normalbox_dir}: {read_error}") from None
-        config = parse_config(config_file.data)
-        # TODO: Check the names when the features of the workspace are
-        # resolved, which also needs the registry.
-        check_feature_names("features", config.features, feature_registry=feature_registry)
-        return config
+        return parse_config(config_file.data)
 
     def issue_token(self) -> str:
         """Returns a new connection token, which replaces the old one on disk."""

@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import ClassVar
 
@@ -35,6 +36,22 @@ class Feature(ABC):
     def configuration_parser(self) -> ConfigurationParser | None:
         """Returns the parser of the configuration, or None when the feature takes none."""
         return None
+
+    def integrated_feature_names(self, configurations: Mapping[str, object]) -> frozenset[str]:
+        """Returns the names of the features whose integrations with this feature apply.
+
+        `configurations` maps the name of a feature to its configuration. The
+        names come from the configuration of this feature.
+        """
+        return frozenset()
+
+
+@dataclass(frozen=True)
+class DependencySet:
+    """The names of a set of features, and integrations between the features."""
+
+    feature_names: frozenset[str]
+    integrations: tuple[Integration, ...] = ()
 
 
 class FeatureRegistry(Mapping[str, Feature]):

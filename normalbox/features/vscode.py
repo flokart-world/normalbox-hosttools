@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from types import MappingProxyType
@@ -10,6 +10,10 @@ from ..json_values import parse_json_object
 from ..parsing import MappingReader
 from ..vscode_extensions import parse_extension_ids
 from .base import ConfigurationParser, Feature, FeatureRegistry, Integration
+
+# The parser and the accessor of the configuration take the name from here,
+# so that they do not refer to VscodeFeature, which refers to them.
+_NAME = "vscode"
 
 
 @dataclass(frozen=True)
@@ -36,7 +40,7 @@ def _parse_configuration(
                 "features",
                 parse=partial(
                     parse_integrated_feature_names,
-                    target=VscodeFeature.name,
+                    target=_NAME,
                     feature_registry=feature_registry,
                 ),
                 default=defaults.features,
@@ -50,16 +54,6 @@ def _parse_configuration(
         )
 
 
-class VscodeFeature(Feature):
-    """VS Code, which runs as serve-web and shows in the editor window."""
-
-    name = "vscode"
-    can_be_app = True
-
-    def configuration_parser(self) -> ConfigurationParser:
-        return _parse_configuration
-
-
 def find_vscode_configuration(configurations: Mapping[str, object]) -> VscodeConfiguration:
     """Returns the configuration of vscode in `configurations`.
 
@@ -68,7 +62,20 @@ def find_vscode_configuration(configurations: Mapping[str, object]) -> VscodeCon
     """
     # The registry holds 1 feature for each name, and the parser of vscode
     # gives each configuration under its name.
-    return cast(VscodeConfiguration, configurations.get(VscodeFeature.name, VscodeConfiguration()))
+    return cast(VscodeConfiguration, configurations.get(_NAME, VscodeConfiguration()))
+
+
+class VscodeFeature(Feature):
+    """VS Code, which runs as serve-web and shows in the editor window."""
+
+    name = _NAME
+    can_be_app = True
+
+    def configuration_parser(self) -> ConfigurationParser:
+        return _parse_configuration
+
+    def integrated_feature_names(self, configurations: Mapping[str, object]) -> frozenset[str]:
+        return find_vscode_configuration(configurations).features
 
 
 class VscodeIntegration(Integration):
@@ -76,7 +83,25 @@ class VscodeIntegration(Integration):
 
     target = VscodeFeature.name
 
-    # TODO: Install the extensions. No code reads the extensions yet.
     @property
     @abstractmethod
     def extensions(self) -> tuple[str, ...]: ...
+
+
+def collect_vscode_extensions(
+    integrations: Iterable[Integration], configurations: Mapping[str, object]
+) -> tuple[str, ...]:
+    """Returns the IDs of the extensions that vscode installs.
+
+    The extensions come from the integrations with vscode in `integrations`,
+    in their order, and then from the configuration of vscode in
+    `configurations`.
+    """
+    integrated = (
+        extension
+        for integration in integrations
+        if isinstance(integration, VscodeIntegration)
+        for extension in integration.extensions
+    )
+    configured = find_vscode_configuration(configurations).extensions
+    return (*integrated, *configured)

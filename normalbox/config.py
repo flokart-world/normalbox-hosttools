@@ -18,7 +18,6 @@ from .errors import CommandError
 from .feature_names import parse_unchecked_feature_names
 from .names import NAME_RE, NAME_RULE
 from .parsing import check_keys, parse_matching_strings, parse_member
-from .vscode_extensions import parse_extension_ids
 
 CONFIG_FILE_NAME = "config.yaml"
 MAX_CONFIG_BYTES = 64 * 1024
@@ -68,10 +67,6 @@ def _parse_env(value: object) -> Mapping[str, str | GeneratedSource]:
     return env
 
 
-def _parse_extensions(value: object) -> tuple[str, ...]:
-    return parse_extension_ids("extensions", value)
-
-
 def _parse_upstreams(value: object) -> tuple[str, ...]:
     return parse_matching_strings("upstreams", value, pattern=NAME_RE, rule=NAME_RULE)
 
@@ -88,7 +83,6 @@ class Config:
     env: Mapping[str, str | GeneratedSource] = field(
         default_factory=dict, metadata={"parser": _parse_env}
     )
-    extensions: tuple[str, ...] = field(default=(), metadata={"parser": _parse_extensions})
     features: frozenset[str] = field(default=frozenset(), metadata={"parser": _parse_features})
     upstreams: tuple[str, ...] = field(default=(), metadata={"parser": _parse_upstreams})
 

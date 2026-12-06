@@ -1,0 +1,47 @@
+"""Resolves the features and the integrations that a run of a workspace depends on."""
+
+from collections.abc import Iterable
+
+from .config import CONFIG_FILE_NAME
+from .feature_names import check_feature_names
+from .features.base import DependencySet, FeatureRegistry
+from .flavors import Flavor
+
+
+def resolve_dependencies(
+    flavor: Flavor, requested_names: Iterable[str], feature_registry: FeatureRegistry
+) -> DependencySet:
+    """Returns the dependencies of a workspace with `flavor`.
+
+    `requested_names` are the names of the features that config.yaml of the
+    workspace requests.
+
+    The workspace depends on the following features:
+    - The app of `flavor`.
+    - The features of `flavor`.
+    - The features in the list of integrations in the configuration of the
+      app.
+    - The features of `requested_names`.
+
+    The workspace depends on the integrations of the features in that list
+    of integrations, and on no other integration.
+
+    Raises CommandError when a name in `requested_names` is not in
+    `feature_registry`.
+    """
+    requested = frozenset(requested_names)
+    check_feature_names(
+        f"features of {CONFIG_FILE_NAME}", requested, feature_registry=feature_registry
+    )
+    integrated_names = feature_registry[flavor.app].integrated_feature_names(flavor.configurations)
+    integrations = []
+    for name in sorted(integrated_names):
+        integration = feature_registry.find_integration(source=name, target=flavor.app)
+        # The parser of the configuration accepts only a name with an
+        # integration with the feature of the configuration.
+        assert integration is not None
+        integrations.append(integration)
+    return DependencySet(
+        feature_names=frozenset({flavor.app}) | flavor.features | integrated_names | requested,
+        integrations=tuple(integrations),
+    )

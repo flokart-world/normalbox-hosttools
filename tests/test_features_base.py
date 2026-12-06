@@ -4,6 +4,11 @@ from normalbox.features.base import FeatureRegistry
 from tests.feature_fixtures import Other, Plain, PlainOther
 
 
+class FeatureTest(unittest.TestCase):
+    def test_a_feature_takes_no_integration_by_default(self):
+        self.assertEqual(Plain().integrated_feature_names({"plain": object()}), frozenset())
+
+
 class FeatureRegistryTest(unittest.TestCase):
     def setUp(self):
         self.plain = Plain()

@@ -18,10 +18,13 @@ def stop_dind_containers(name: str, dind_root: Path, *, timeout_in_seconds: floa
     - Docker fails, or does not finish in `timeout_in_seconds` seconds.
     """
     dind_socket = dind_root / name / DIND_SOCKET_NAME
-    hint = f"Check that dind@{name} has stopped its containers."
-    # The directory is mounted in the box, so the AI can remove the socket
-    # or replace it with a link to another daemon, such as the daemon of the
-    # host. The open does not follow a link.
+    # The AI can remove the socket from the box, where the directory is
+    # mounted, or through its own dind. A missing socket therefore does not
+    # show that dind has stopped, so the hint also names a restart, which
+    # creates the socket again.
+    hint = f"Start the dind of workspace {name}, or restart it if it runs."
+    # The AI can also replace the socket with a link to another daemon, such
+    # as the daemon of the host, so the open does not follow a link.
     try:
         socket_fd = os.open(dind_socket, os.O_PATH | os.O_NOFOLLOW)
     except OSError as open_error:

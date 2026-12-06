@@ -16,10 +16,15 @@ from normalbox.compose import (
 )
 from normalbox.config import Config, GeneratedSource
 from normalbox.errors import CommandError
+from normalbox.features.base import DependencySet
+from normalbox.features.vscode import VscodeConfiguration
+from normalbox.flavors import Flavor
+from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.seccomp import build_profile
 from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
+from tests.workspace_dependencies_fixtures import DIND_DEPENDENCIES, VSCODE_ONLY_DEPENDENCIES
 
 
 class FakeNginxImageSource:
@@ -56,16 +61,35 @@ class BuildPlanTest(unittest.TestCase):
     def workspace(self, **grant):
         return Workspace(make_grant(name="ws", path=self.root, **grant))
 
-    def draft(self, config=None, *, ws=None, host_home=None):
+    def draft(
+        self,
+        config=None,
+        *,
+        workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
+        ws=None,
+        host_home=None,
+    ):
         return build_plan_draft(
             ws or self.workspace(),
             config or Config(),
+            workspace_dependencies=workspace_dependencies,
             trust=Trust(home=host_home, dind_root=self.base / "dockerbot"),
             port=47100,
         )
 
-    def build(self, config=None, *, ws=None, host_home=None):
-        return self.finish(self.draft(config, ws=ws, host_home=host_home))
+    def build(
+        self,
+        config=None,
+        *,
+        workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
+        ws=None,
+        host_home=None,
+    ):
+        return self.finish(
+            self.draft(
+                config, workspace_dependencies=workspace_dependencies, ws=ws, host_home=host_home
+            )
+        )
 
     def finish(self, draft, nginx_image_source=None):
         return draft.finish(nginx_image_source=nginx_image_source or self.nginx_image_source)
@@ -172,6 +196,30 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(env["A"], "1")
         self.assertEqual(env["NORMALBOX_WORKSPACE"], "/workspaces/ws")
 
+    def test_box_installs_the_extensions_of_the_integrations_and_of_the_flavor(self):
+        flavor = Flavor(
+            app="vscode",
+            configurations={
+                "vscode": VscodeConfiguration(
+                    features=frozenset({"claude"}), extensions=("rust-lang.rust-analyzer",)
+                )
+            },
+        )
+        workspace_dependencies = DependencySet(
+            feature_names=frozenset({"vscode", "claude"}), integrations=(ClaudeVscodeIntegration(),)
+        )
+        box = self.build(
+            workspace_dependencies=workspace_dependencies, ws=self.workspace(flavor=flavor)
+        ).document["services"]["box"]
+        self.assertEqual(
+            box["environment"]["NORMALBOX_EXTENSIONS"],
+            "Anthropic.claude-code rust-lang.rust-analyzer",
+        )
+
+    def test_box_installs_no_extension_without_one_in_the_features_or_the_flavor(self):
+        box = self.build().document["services"]["box"]
+        self.assertEqual(box["environment"]["NORMALBOX_EXTENSIONS"], "")
+
     def test_box_listens_on_the_port_that_is_published(self):
         box = self.build().document["services"]["box"]
         self.assertEqual(box["environment"]["NORMALBOX_EDITOR_PORT"], "8000")
@@ -191,7 +239,7 @@ class BuildPlanTest(unittest.TestCase):
             listener.bind(os.fspath(agent))
             (self.base / "dockerbot" / "ws").mkdir(parents=True)
             plan = self.build(
-                Config(features=frozenset({"dind"})), ws=self.workspace(ssh_agent=agent)
+                workspace_dependencies=DIND_DEPENDENCIES, ws=self.workspace(ssh_agent=agent)
             )
         self.assertEqual(
             set(plan.document["services"]["box"]["environment"])
@@ -250,22 +298,36 @@ class BuildPlanTest(unittest.TestCase):
             self.build(ws=self.workspace(ssh_agent=not_socket))
 
     def test_a_workspace_without_dind_needs_no_dind_root(self):
-        draft = build_plan_draft(self.workspace(), Config(), trust=Trust(), port=47100)
+        draft = build_plan_draft(
+            self.workspace(),
+            Config(),
+            workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
+            trust=Trust(),
+            port=47100,
+        )
         box = self.finish(draft).document["services"]["box"]
         self.assertNotIn("DOCKER_HOST", box["environment"])
         self.assertNotIn("/run/dind", {mount["target"] for mount in box["volumes"]})
 
     def test_dind_requires_the_dind_root(self):
-        config = Config(features=frozenset({"dind"}))
-        with self.assertRaisesRegex(CommandError, "trust.yaml has no dind_root"):
-            build_plan_draft(self.workspace(), config, trust=Trust(), port=47100)
+        with self.assertRaisesRegex(
+            CommandError, "workspace ws has the feature dind, but trust.yaml has no dind_root"
+        ):
+            build_plan_draft(
+                self.workspace(),
+                Config(),
+                workspace_dependencies=DIND_DEPENDENCIES,
+                trust=Trust(),
+                port=47100,
+            )
 
     def test_dind_requires_directory(self):
-        config = Config(features=frozenset({"dind"}))
-        with self.assertRaisesRegex(CommandError, "Start dind@ws on the host first"):
-            self.build(config)
+        with self.assertRaisesRegex(
+            CommandError, "Start the dind of workspace ws on the host first"
+        ):
+            self.build(workspace_dependencies=DIND_DEPENDENCIES)
         (self.base / "dockerbot" / "ws").mkdir(parents=True)
-        box = self.build(config).document["services"]["box"]
+        box = self.build(workspace_dependencies=DIND_DEPENDENCIES).document["services"]["box"]
         self.assertEqual(box["environment"]["DOCKER_HOST"], "unix:///run/dind/docker.sock")
         self.assertIn(
             str(self.base / "dockerbot" / "ws"), {mount["source"] for mount in box["volumes"]}

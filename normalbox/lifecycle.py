@@ -35,7 +35,13 @@ from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .dind import stop_dind_containers
 from .editor import editor_responds
 from .errors import CommandError
-from .features.base import FeatureRegistry
+from .feature_record import (
+    feature_record_path,
+    read_feature_record,
+    remove_feature_record,
+    write_feature_record,
+)
+from .features.base import DependencySet
 from .features.dind import DindFeature
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
@@ -307,8 +313,12 @@ def _remove_sidecars(ws: Workspace) -> None:
     )
 
 
-def _cleanup(ws: Workspace, config: Config, trust: Trust) -> bool:
-    """Removes the files and the containers of a run, and returns whether every step succeeded."""
+def _cleanup(ws: Workspace, feature_names: frozenset[str], trust: Trust) -> bool:
+    """Removes the files and the containers of a run, and returns whether every step succeeded.
+
+    The run used the features `feature_names`. This function does not remove
+    the record of the features.
+    """
     say("cleaning up")
     # The files hold the tokens. They are removed first, so that a cleanup
     # that stops in a later step leaves no token.
@@ -318,9 +328,7 @@ def _cleanup(ws: Workspace, config: Config, trust: Trust) -> bool:
         ("remove the launch page", lambda: browser.remove_launch_page(ws)),
         ("remove the copies of the build context", lambda: _remove_build_contexts(ws)),
     ]
-    # TODO: Use the union of the features of config.yaml and the features of
-    # the flavor.
-    if DindFeature.name in config.features:
+    if DindFeature.name in feature_names:
         steps.append((f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws)))
         steps.append(
             (
@@ -345,21 +353,30 @@ def _cleanup(ws: Workspace, config: Config, trust: Trust) -> bool:
     return all(results)
 
 
-def _down_locked(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry) -> int:
-    # TODO: Take the features of the workspace that the start resolves, in
-    # place of the registry.
-    try:
-        config = ws.load_config(feature_registry)
-        config_loaded = True
-    except CommandError as config_error:
-        warn(f"{config_error}. Cleaning up without dind.")
-        config = Config()
-        config_loaded = False
+def _remove_record(ws: Workspace) -> bool:
+    """Removes the record of the features of the run of `ws`, and returns whether it succeeded.
+
+    The caller must call it only after every other step of the cleanup
+    succeeded.
+    """
+    return _run_cleanup_step("remove the record of the features", lambda: remove_feature_record(ws))
+
+
+def _down_locked(ws: Workspace, trust: Trust) -> int:
     _ignore_stop_signals()
-    cleaned = _cleanup(ws, config, trust)
-    # Without the configuration, the steps of dind were skipped, so the
-    # cleanup is not complete.
-    return exit_status.SUCCESS if cleaned and config_loaded else exit_status.FAILURE
+    try:
+        feature_names = read_feature_record(ws)
+    except CommandError as record_error:
+        warn(
+            f"{record_error}. Cleaning up without the parts of the features. Remove"
+            f" {feature_record_path(ws)} after you stop the parts of the features."
+        )
+        # The parts of the features were not removed, so the cleanup is not
+        # complete, and the record stays for a person to check.
+        _cleanup(ws, frozenset(), trust)
+        return exit_status.FAILURE
+    cleaned = _cleanup(ws, feature_names, trust) and _remove_record(ws)
+    return exit_status.SUCCESS if cleaned else exit_status.FAILURE
 
 
 def find_leftover(ws: Workspace) -> str | None:
@@ -380,26 +397,27 @@ def find_leftover(ws: Workspace) -> str | None:
         )
     except CommandError as list_error:
         return f"the sidecars cannot be listed: {list_error}"
-    # The cleanup removes the files of the run first, and the containers
-    # last. A cleanup that stopped therefore leaves containers. A run that
-    # was killed before the containers started leaves the token.
+    # The cleanup removes the files of the run first, the containers next and
+    # the record of the features last. A cleanup that stopped therefore
+    # leaves containers. A run that was killed before the containers started
+    # leaves the token. A cleanup with a step that failed leaves the record.
     if containers.strip():
         return "a run left containers"
     if sidecars:
         return "a run left sidecars"
     if ws.token_path.exists():
         return "a run left files"
+    if feature_record_path(ws).exists():
+        return "a cleanup of a run did not finish"
     return None
 
 
-def _clean_up_found_leftover_locked(
-    ws: Workspace, trust: Trust, leftover: str, *, feature_registry: FeatureRegistry
-) -> int:
+def _clean_up_found_leftover_locked(ws: Workspace, trust: Trust, leftover: str) -> int:
     # Each step of the cleanup runs even when Docker fails, so the files are
     # removed also when the containers cannot be listed.
     say(f"{ws.name} is not running, but {leftover}")
     warn(browser.build_orphan_window_warning(ws.name))
-    return _down_locked(ws, trust, feature_registry=feature_registry)
+    return _down_locked(ws, trust)
 
 
 def _ignore_link(url: str) -> None:
@@ -436,8 +454,8 @@ class StartSpec:
 
     ws: Workspace
     trust: Trust
-    feature_registry: FeatureRegistry
     config: Config
+    workspace_dependencies: DependencySet
     port: int
     rebuild: bool
 
@@ -459,7 +477,9 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             ws, port=port, request_stop=_request_own_stop, print_warning=warn
         )
         token = ws.issue_token()
-        draft = build_plan_draft(ws, config, trust=trust, port=port)
+        draft = build_plan_draft(
+            ws, config, workspace_dependencies=spec.workspace_dependencies, trust=trust, port=port
+        )
         now = datetime.now(UTC)
         release = EditorReleaseSource(cooldown=trust.cooldown.vscode, now=now).select()
         plan = draft.finish(
@@ -476,6 +496,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         # The image must be on the host before a callback arrives. The forwards
         # build it when a person first creates a forward.
         sidecar_image_id = on_demand_sidecar_image.get_id() if ws.grant.callback_origins else None
+        write_feature_record(ws, spec.workspace_dependencies.feature_names)
         compose_file = write_plan(ws, plan)
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, port, token)
@@ -526,7 +547,8 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             relays_closed = relays is None or _run_cleanup_step(
                 "close the relays of the callbacks", relays.close
             )
-            return _cleanup(ws, config, trust) and forwards_closed and relays_closed
+            cleaned = _cleanup(ws, spec.workspace_dependencies.feature_names, trust)
+            return cleaned and forwards_closed and relays_closed and _remove_record(ws)
 
         all_steps_succeeded = (
             close_connections_and_clean_up()
@@ -561,9 +583,7 @@ def _start_locked(spec: StartSpec) -> int:
     # gets its token from a file, so its configuration does not change.
     leftover = find_leftover(ws)
     if leftover is not None:
-        cleanup_status = _clean_up_found_leftover_locked(
-            ws, spec.trust, leftover, feature_registry=spec.feature_registry
-        )
+        cleanup_status = _clean_up_found_leftover_locked(ws, spec.trust, leftover)
         if cleanup_status != exit_status.SUCCESS:
             return cleanup_status
     user_scope.enter_scope(_scope_name(ws))
@@ -596,32 +616,30 @@ def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
     )
 
 
-def _clean_up_leftover_locked(
-    ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry
-) -> int:
+def _clean_up_leftover_locked(ws: Workspace, trust: Trust) -> int:
     _wait_for_or_stop_scope_of_earlier_run_locked(ws)
     leftover = find_leftover(ws)
     if leftover is None:
         say(f"{ws.name} is not running")
         return exit_status.SUCCESS
-    return _clean_up_found_leftover_locked(ws, trust, leftover, feature_registry=feature_registry)
+    return _clean_up_found_leftover_locked(ws, trust, leftover)
 
 
 def clean_up_leftover(
     ws: Workspace,
     trust: Trust,
     *,
-    feature_registry: FeatureRegistry,
     if_lock_taken_by_other: Callable[[], int],
 ) -> int:
     """Cleans up what a run of `ws` left, and returns the exit status.
 
+    The cleanup removes the parts of the features that the run recorded.
     Stops the scope of the run when a process remains in it. Calls
     `if_lock_taken_by_other` in place of the cleanup when another process
     holds the lock of `ws`, and returns the status that it returns.
     """
     return workspace_lock.run_as_owner(
         ws,
-        lambda: _clean_up_leftover_locked(ws, trust, feature_registry=feature_registry),
+        lambda: _clean_up_leftover_locked(ws, trust),
         if_lock_taken_by_other=if_lock_taken_by_other,
     )

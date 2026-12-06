@@ -54,8 +54,8 @@ containers share the kernel of the host.
 - `xdg-open` that opens your default browser. Without it, a site that a
   new window or a new tab of the editor tries to load is not opened. In WSL, `xdg-open` must
   open the browser of Windows.
-- For a workspace that requests dind, the per-workspace Docker daemon
-  `dind@<name>`, which creates `<dind_root>/<name>/docker.sock`.
+- For a workspace that requests dind, a Docker daemon that runs for each
+  workspace and creates `<dind_root>/<name>/docker.sock`.
 
 ## Usage
 

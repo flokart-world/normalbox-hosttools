@@ -15,7 +15,9 @@ from pathlib import Path
 from . import callback_relay, proxy, seccomp, tokens
 from .config import CONFIG_FILE_NAME, Config, GeneratedSource
 from .errors import CommandError
+from .features.base import DependencySet
 from .features.dind import DindFeature
+from .features.vscode import collect_vscode_extensions
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .image import IMAGE_ENV_NAMES, image_name
 from .releases import NginxImageSource
@@ -214,11 +216,14 @@ def _build_ssh_agent_mount(ws: Workspace) -> dict | None:
 def _build_dind_mount(ws: Workspace, dind_root: Path | None) -> dict:
     if dind_root is None:
         raise CommandError(
-            f"{CONFIG_FILE_NAME} requests dind, but {TRUST_FILE_NAME} has no dind_root"
+            f"workspace {ws.name} has the feature {DindFeature.name}, but {TRUST_FILE_NAME}"
+            " has no dind_root"
         )
     dind_dir = dind_root / ws.name
     if not dind_dir.is_dir():
-        raise CommandError(f"{dind_dir} does not exist. Start dind@{ws.name} on the host first.")
+        raise CommandError(
+            f"{dind_dir} does not exist. Start the dind of workspace {ws.name} on the host first."
+        )
     return _build_bind_mount(dind_dir, _DIND_TARGET)
 
 
@@ -250,8 +255,19 @@ def _build_proxy_service(ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict
     }
 
 
-def build_plan_draft(ws: Workspace, config: Config, *, trust: Trust, port: int) -> PlanDraft:
+def build_plan_draft(
+    ws: Workspace,
+    config: Config,
+    *,
+    workspace_dependencies: DependencySet,
+    trust: Trust,
+    port: int,
+) -> PlanDraft:
     """Returns the draft of the plan of the Compose project of a run of `ws`.
+
+    `workspace_dependencies` holds the features and the integrations of the
+    run. The editor installs the extensions of these integrations and the
+    extensions in the flavor of `ws`.
 
     `trust` gives `home`, the directory on the host that holds the shared
     files of the person, such as `.claude/CLAUDE.md`, and `dind_root`, the
@@ -265,8 +281,8 @@ def build_plan_draft(ws: Workspace, config: Config, *, trust: Trust, port: int) 
     - `config` requests an upstream that the grant of `ws` does not have, or
       the proxy cannot be configured for an upstream.
     - The ssh-agent of the grant is not a socket.
-    - `config` requests dind, and `dind_root` is None or the directory of the
-      dind of `ws` does not exist.
+    - `workspace_dependencies` has dind, and `dind_root` is None or the
+      directory of the dind of `ws` does not exist.
     """
     _check_env_names(config)
     warnings: list[str] = []
@@ -275,7 +291,11 @@ def build_plan_draft(ws: Workspace, config: Config, *, trust: Trust, port: int) 
     host_env = {
         _WORKSPACE_VAR: ws.container_root,
         _EDITOR_PORT_VAR: str(EDITOR_PORT),
-        _EXTENSIONS_VAR: " ".join(config.extensions),
+        _EXTENSIONS_VAR: " ".join(
+            collect_vscode_extensions(
+                workspace_dependencies.integrations, ws.grant.flavor.configurations
+            )
+        ),
         # Claude Code 2.1.332 keeps .claude.json in this directory instead of
         # the home directory. The home directory is not a volume, so its
         # content is lost when the container is removed.
@@ -316,9 +336,7 @@ def build_plan_draft(ws: Workspace, config: Config, *, trust: Trust, port: int) 
         volumes.append(ssh_agent_mount)
         host_env[_SSH_AUTH_SOCK_VAR] = _SSH_AGENT_TARGET
 
-    # TODO: Use the union of the features of config.yaml and the features of
-    # the flavor.
-    if DindFeature.name in config.features:
+    if DindFeature.name in workspace_dependencies.feature_names:
         volumes.append(_build_dind_mount(ws, trust.dind_root))
         host_env[_DOCKER_HOST_VAR] = f"unix://{_DIND_TARGET}/docker.sock"
 

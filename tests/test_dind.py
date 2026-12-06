@@ -49,7 +49,9 @@ class DindTest(unittest.TestCase):
     def test_reports_a_missing_socket(self):
         with (
             mock.patch("subprocess.run") as run,
-            self.assertRaisesRegex(CommandError, "cannot open .*docker.sock.*dind@my-ws"),
+            self.assertRaisesRegex(
+                CommandError, "cannot open .*docker.sock.*dind of workspace my-ws"
+            ),
         ):
             stop_dind_containers("my-ws", self.base / "dind", timeout_in_seconds=5)
         run.assert_not_called()
