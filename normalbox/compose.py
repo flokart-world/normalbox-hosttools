@@ -36,12 +36,10 @@ _BOX_SERVICE = "box"
 _BOX_TMPFS = "/tmp:size=2g,mode=1777,exec"
 _PROXY_SERVICE = "proxy"
 _TOKEN_TARGET = "/run/normalbox/token"
-_SSH_AGENT_TARGET = "/run/normalbox/ssh-agent.sock"
 _TIMEZONE_FILE = "/etc/timezone"
 
 _WORKSPACE_VAR = "NORMALBOX_WORKSPACE"
 _EDITOR_PORT_VAR = "NORMALBOX_EDITOR_PORT"
-_SSH_AUTH_SOCK_VAR = "SSH_AUTH_SOCK"
 
 # A name is reserved even in a run that does not set it, so that the
 # validity of a config.yaml does not depend on the grants of the host.
@@ -49,7 +47,6 @@ RESERVED_ENV_NAMES = frozenset(
     {
         _WORKSPACE_VAR,
         _EDITOR_PORT_VAR,
-        _SSH_AUTH_SOCK_VAR,
     }
 )
 
@@ -124,19 +121,12 @@ def _build_volume_mount(*, name: str, target: str) -> dict:
 
 
 def _build_home_mounts(host_home: Path, container_home: str) -> list[dict]:
-    # The files are mounted read-only, because an AI that writes them could
-    # make the git of every other workspace run its code.
-    mounts = []
-    for source, target in (
-        (host_home / ".gitconfig", f"{container_home}/.gitconfig"),
-        # The key files stay on the host. Only the files that ssh reads to
-        # check hosts are given.
-        (host_home / ".ssh" / "known_hosts", f"{container_home}/.ssh/known_hosts"),
-        (host_home / ".ssh" / "config", f"{container_home}/.ssh/config"),
-    ):
-        if source.is_file():
-            mounts.append(_build_bind_mount(source, target, read_only=True))
-    return mounts
+    # The file is mounted read-only, because an AI that writes it could make
+    # the git of every other workspace run its code.
+    source = host_home / ".gitconfig"
+    if not source.is_file():
+        return []
+    return [_build_bind_mount(source, f"{container_home}/.gitconfig", read_only=True)]
 
 
 def _resolve_env(
@@ -196,15 +186,6 @@ def _build_workspace_env(config: Config, proxy_token: str | None) -> dict[str, s
     return env
 
 
-def _build_ssh_agent_mount(ws: Workspace) -> dict | None:
-    ssh_agent = ws.grant.ssh_agent
-    if ssh_agent is None:
-        return None
-    if not ssh_agent.is_socket():
-        raise CommandError(f"ssh_agent {ssh_agent} of workspace {ws.name} is not a socket")
-    return _build_bind_mount(ssh_agent, _SSH_AGENT_TARGET)
-
-
 def _build_proxy_service(ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
     # An upstream becomes a host name in the network of the project.
     names = [upstream.name for upstream in upstreams]
@@ -262,7 +243,6 @@ def build_plan_draft(
       use.
     - `config` requests an upstream that the grant of `ws` does not have, or
       the proxy cannot be configured for an upstream.
-    - The ssh-agent of the grant is not a socket.
     - The container recipe of a feature raises it.
     - The container recipe of a feature sets an environment variable that
       the feature did not reserve.
@@ -330,20 +310,9 @@ def build_plan_draft(
 
     host_home = trust.home
     if host_home is None:
-        warnings.append(
-            f"{TRUST_FILE_NAME} has no home, so .gitconfig and SSH host keys are not shared"
-        )
+        warnings.append(f"{TRUST_FILE_NAME} has no home, so .gitconfig is not shared")
     else:
         volumes.extend(_build_home_mounts(host_home, container_home))
-
-    ssh_agent_mount = _build_ssh_agent_mount(ws)
-    if ssh_agent_mount is None:
-        warnings.append(
-            f"{TRUST_FILE_NAME} gives workspace {ws.name} no ssh_agent, so git push over SSH fails"
-        )
-    else:
-        volumes.append(ssh_agent_mount)
-        host_env[_SSH_AUTH_SOCK_VAR] = _SSH_AGENT_TARGET
 
     box: dict = {
         "image": image_name(ws),

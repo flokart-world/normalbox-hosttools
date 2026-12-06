@@ -82,6 +82,10 @@ def _parse_configurations(
     return configurations
 
 
+def _flavor_context(name: str) -> str:
+    return f"flavors.{name}"
+
+
 def parse_flavor(name: str, value: object, feature_registry: FeatureRegistry) -> Flavor:
     """Returns the flavor `name` that the mapping `value` describes.
 
@@ -91,7 +95,7 @@ def parse_flavor(name: str, value: object, feature_registry: FeatureRegistry) ->
     Raises CommandError when `value` is not a valid flavor, or when the flavor
     enables a feature that does not allow the realm HOST to enable it.
     """
-    with MappingReader(f"flavors.{name}", value) as reader:
+    with MappingReader(_flavor_context(name), value) as reader:
         return Flavor(
             app_name=reader.required(
                 "app", parse=lambda context, item: _parse_app(context, item, feature_registry)
@@ -106,4 +110,27 @@ def parse_flavor(name: str, value: object, feature_registry: FeatureRegistry) ->
                 parse=lambda context, item: _parse_configurations(context, item, feature_registry),
                 default=_NO_CONFIGURATIONS,
             ),
+        )
+
+
+def check_flavor_across_scopes(
+    name: str,
+    flavor: Flavor,
+    *,
+    global_configurations: Mapping[str, object],
+    feature_registry: FeatureRegistry,
+) -> None:
+    """Calls the check across the scopes of each feature that `flavor` configures.
+
+    `name` is the name of the flavor, and `global_configurations` maps the
+    name of a feature to its configuration in the global scope. Each
+    configuration of `flavor` must come from a feature in
+    `feature_registry`. Raises CommandError when a check fails.
+    """
+    configurations_context = entry_context(_flavor_context(name), key="configurations")
+    for feature_name, configuration in flavor.configurations.items():
+        feature_registry[feature_name].check_across_scopes(
+            entry_context(configurations_context, key=feature_name),
+            flavor_configuration=configuration,
+            global_configuration=global_configurations.get(feature_name),
         )

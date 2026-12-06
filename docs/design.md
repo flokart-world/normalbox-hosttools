@@ -65,8 +65,8 @@ following:
   `127.0.0.1` in the default browser. The person opens such a port
   explicitly.
 - An AI can do on a Git hosting service, such as GitLab, whatever the
-  keys in its ssh-agent allow. Put in the agent only the keys of the
-  services that the AI may use.
+  keys in the ssh-agent that its flavor names allow. Put in the agent
+  only the keys of the services that the AI may use.
 - The harness (the extension that normalbox installs in the editor of
   each box) requires VS Code 1.93 or later, but the first release that
   accepts the removal of a key binding with a command that starts with

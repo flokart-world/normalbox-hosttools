@@ -20,8 +20,8 @@ from .errors import CommandError
 from .feature_configurations import ConfigurationScope, parse_feature_configurations
 from .features.base import FeatureRegistry
 from .files import read_regular_file
-from .flavors import DEFAULT_FLAVOR_NAME, Flavor, parse_flavor
-from .names import NAME_RE, NAME_RULE
+from .flavors import DEFAULT_FLAVOR_NAME, Flavor, check_flavor_across_scopes, parse_flavor
+from .names import check_name
 from .origins import extract_https_origin
 from .parsing import check_keys, parse_member, parse_path
 from .xdg import config_home
@@ -102,7 +102,6 @@ class WorkspaceGrant:
     path: Path
     flavor: Flavor
     upstreams: Mapping[str, Upstream] = field(default_factory=dict)
-    ssh_agent: Path | None = None
     callback_origins: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
@@ -165,18 +164,12 @@ class Trust:
         raise CommandError(f"{real} is not the path of a workspace in {TRUST_FILE_NAME}")
 
 
-def _check_name(context: str, name: object) -> str:
-    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        raise CommandError(f"{context} has the name {name!r}. A name must have {NAME_RULE}.")
-    return name
-
-
 def _named_entries(context: str, value: object) -> list[tuple[str, object]]:
     if value is None:
         return []
     if not isinstance(value, dict):
         raise CommandError(f"{context} must be a mapping")
-    return [(_check_name(context, name), item) for name, item in value.items()]
+    return [(check_name(context, name), item) for name, item in value.items()]
 
 
 def _parse_origin(context: str, value: object) -> str:
@@ -241,7 +234,6 @@ def _parse_granted_names(
 class _GrantableEntries:
     """The named entries of `trust.yaml` that a workspace can be granted."""
 
-    ssh_agents: Mapping[str, Path]
     upstreams: Mapping[str, Upstream]
     callback_sites: Mapping[str, frozenset[str]]
     flavors: Mapping[str, Flavor]
@@ -255,14 +247,6 @@ class _GrantableEntries:
             context, workspace, key="callback_sites", defined=self.callback_sites
         )
         return frozenset().union(*(self.callback_sites[name] for name in names))
-
-    def parse_ssh_agent(self, context: str, workspace: dict) -> Path | None:
-        name = workspace.get("ssh_agent")
-        if name is None:
-            return None
-        if not isinstance(name, str) or name not in self.ssh_agents:
-            raise CommandError(f"{context} has an undefined ssh_agent: {name!r}")
-        return self.ssh_agents[name]
 
     def resolve_flavor(self, context: str, workspace: dict) -> Flavor:
         name = workspace.get("flavor")
@@ -283,13 +267,12 @@ def _parse_workspace(name: str, value: object, grantable: _GrantableEntries) -> 
         context,
         value,
         required={"path"},
-        optional={"upstreams", "ssh_agent", "callback_sites", "flavor"},
+        optional={"upstreams", "callback_sites", "flavor"},
     )
     return WorkspaceGrant(
         name=name,
         path=parse_path(f"path of {context}", value["path"]),
         upstreams=grantable.parse_upstreams(context, value),
-        ssh_agent=grantable.parse_ssh_agent(context, value),
         callback_origins=grantable.parse_callback_origins(context, value),
         flavor=grantable.resolve_flavor(context, value),
     )
@@ -317,7 +300,6 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
         optional={
             "home",
             "configurations",
-            "ssh_agents",
             "upstreams",
             "callback_sites",
             "flavors",
@@ -326,12 +308,31 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
     )
 
     home = document.get("home")
-    global_configurations = document.get("configurations")
+    global_configurations_value = document.get("configurations")
+    global_configurations = (
+        {}
+        if global_configurations_value is None
+        else parse_feature_configurations(
+            "configurations",
+            global_configurations_value,
+            feature_registry=feature_registry,
+            scope=ConfigurationScope.GLOBAL,
+        )
+    )
+    flavors = {
+        name: parse_flavor(name, value, feature_registry)
+        for name, value in _named_entries("flavors", document.get("flavors"))
+    }
+    # A flavor that no workspace uses is checked too, so that a mistake does
+    # not wait until a workspace uses the flavor.
+    for name, flavor in flavors.items():
+        check_flavor_across_scopes(
+            name,
+            flavor,
+            global_configurations=global_configurations,
+            feature_registry=feature_registry,
+        )
     grantable = _GrantableEntries(
-        ssh_agents={
-            name: parse_path(f"ssh_agent {name}", value)
-            for name, value in _named_entries("ssh_agents", document.get("ssh_agents"))
-        },
         upstreams={
             name: _parse_upstream(name, value)
             for name, value in _named_entries("upstreams", document.get("upstreams"))
@@ -340,10 +341,7 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
             name: _parse_callback_site(name, value)
             for name, value in _named_entries("callback_sites", document.get("callback_sites"))
         },
-        flavors={
-            name: parse_flavor(name, value, feature_registry)
-            for name, value in _named_entries("flavors", document.get("flavors"))
-        },
+        flavors=flavors,
     )
     workspaces = {
         name: _parse_workspace(name, value, grantable)
@@ -358,16 +356,7 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
         owners[grant.path] = grant.name
     return Trust(
         home=None if home is None else parse_path("home", home),
-        global_configurations=(
-            {}
-            if global_configurations is None
-            else parse_feature_configurations(
-                "configurations",
-                global_configurations,
-                feature_registry=feature_registry,
-                scope=ConfigurationScope.GLOBAL,
-            )
-        ),
+        global_configurations=global_configurations,
         workspaces=workspaces,
     )
 

@@ -28,6 +28,7 @@ from normalbox.features.base import (
 )
 from normalbox.features.claude import ClaudeFeature
 from normalbox.features.dind import DindGlobalConfiguration
+from normalbox.features.ssh import SshFlavorConfiguration, SshGlobalConfiguration
 from normalbox.features.vscode import VscodeFeature, VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
@@ -128,7 +129,13 @@ class BuildPlanTest(unittest.TestCase):
         workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
         ws=None,
         host_home=None,
+        global_configurations=None,
     ):
+        """Returns the draft of a run of `ws`.
+
+        The global scope has the configuration of dind, with the
+        configurations of `global_configurations` added.
+        """
         return build_plan_draft(
             ws or self.workspace(),
             config or Config(),
@@ -137,25 +144,15 @@ class BuildPlanTest(unittest.TestCase):
             trust=Trust(
                 home=host_home,
                 global_configurations={
-                    "dind": DindGlobalConfiguration(root=self.base / "dockerbot")
+                    "dind": DindGlobalConfiguration(root=self.base / "dockerbot"),
+                    **(global_configurations or {}),
                 },
             ),
             port=47100,
         )
 
-    def build(
-        self,
-        config=None,
-        *,
-        workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
-        ws=None,
-        host_home=None,
-    ):
-        return self.finish(
-            self.draft(
-                config, workspace_dependencies=workspace_dependencies, ws=ws, host_home=host_home
-            )
-        )
+    def build(self, config=None, **draft_options):
+        return self.finish(self.draft(config, **draft_options))
 
     def finish(self, draft, select_nginx_image=None):
         return draft.finish(select_nginx_image=select_nginx_image or self.select_nginx_image)
@@ -269,11 +266,10 @@ class BuildPlanTest(unittest.TestCase):
         self.build(ws=self.workspace(callback_origins=frozenset({"https://a.example"})))
         self.assertEqual(self.select_nginx_image.call_count, 0)
 
-    def test_missing_home_and_ssh_agent_each_warn(self):
-        warnings = self.build().warnings
-        self.assertEqual(len(warnings), 2)
-        self.assertIn("has no home, so .gitconfig and SSH host keys are not shared", warnings[0])
-        self.assertIn("no ssh_agent", warnings[1])
+    def test_missing_home_warns(self):
+        self.assertEqual(
+            self.build().warnings, ("trust.yaml has no home, so .gitconfig is not shared",)
+        )
 
     def test_missing_home_warns_of_the_files_of_claude_code_with_claude(self):
         warnings = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES).warnings
@@ -330,15 +326,18 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_reserved_names_cover_every_name_that_the_compose_file_sets(self):
         agent = self.base / "agent.sock"
+        flavor = Flavor(
+            app_name="vscode", configurations={"ssh": SshFlavorConfiguration(agent="ai")}
+        )
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(os.fspath(agent))
             (self.base / "dockerbot" / "ws").mkdir(parents=True)
             plan = self.build(
                 workspace_dependencies=DependencySet(
-                    registry=BUILTIN_REGISTRY,
-                    feature_names=DIND_DEPENDENCIES.feature_names | {"claude"},
+                    registry=BUILTIN_REGISTRY, feature_names=frozenset(BUILTIN_REGISTRY)
                 ),
-                ws=self.workspace(ssh_agent=agent),
+                ws=self.workspace(flavor=flavor),
+                global_configurations={"ssh": SshGlobalConfiguration(agents={"ai": agent})},
             )
         # The layer of vscode sets the other names in the image.
         self.assertEqual(
@@ -388,11 +387,11 @@ class BuildPlanTest(unittest.TestCase):
             return FakeFeature(
                 reservation,
                 lambda inputs, env_mark: ContainerContribution(env={env_mark: "x"}),
-                env_name="SSH_AUTH_SOCK",
+                env_name="NORMALBOX_WORKSPACE",
             )
 
         with self.assertRaisesRegex(
-            CommandError, "feature fake sets names that are already set: SSH_AUTH_SOCK"
+            CommandError, "feature fake sets names that are already set: NORMALBOX_WORKSPACE"
         ):
             self.draft_with_fake_feature(factory)
 
@@ -449,20 +448,20 @@ class BuildPlanTest(unittest.TestCase):
         (home / ".claude" / "CLAUDE.md").write_text("x")
         (home / ".claude" / "projects" / "-workspaces-other").mkdir(parents=True)
         (home / ".gitconfig").write_text("x")
-        (home / ".ssh").mkdir()
-        for name in ("known_hosts", "config", "id_ed25519"):
-            (home / ".ssh" / name).write_text("x")
         plan = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES, host_home=home)
         mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
-        for target in (
-            "/home/vscode/.claude/CLAUDE.md",
-            "/home/vscode/.gitconfig",
-            "/home/vscode/.ssh/known_hosts",
-            "/home/vscode/.ssh/config",
-        ):
+        for target in ("/home/vscode/.claude/CLAUDE.md", "/home/vscode/.gitconfig"):
             with self.subTest(target):
                 self.assertTrue(mounts[target]["read_only"])
-        self.assertNotIn("/home/vscode/.ssh/id_ed25519", mounts)
+
+    def test_shares_no_file_of_ssh_in_the_host_home(self):
+        home = self.base / "home"
+        (home / ".ssh").mkdir(parents=True)
+        for name in ("known_hosts", "config", "id_ed25519"):
+            (home / ".ssh" / name).write_text("x")
+        box = self.build(host_home=home).document["services"]["box"]
+        sources = [mount["source"] for mount in box["volumes"]]
+        self.assertFalse(any(source.startswith(str(home / ".ssh")) for source in sources))
 
     def test_shares_only_the_projects_dir_of_the_workspace(self):
         home = self.base / "home"
@@ -477,21 +476,6 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(plan.host_directories, (home / ".claude/projects/-workspaces-ws",))
         # The plan only describes the directory, and write_plan creates it.
         self.assertFalse(home.exists())
-
-    def test_ssh_agent_of_the_grant_is_mounted(self):
-        agent = self.base / "agent.sock"
-        with socket.socket(socket.AF_UNIX) as listener:
-            listener.bind(os.fspath(agent))
-            plan = self.build(ws=self.workspace(ssh_agent=agent))
-        box = plan.document["services"]["box"]
-        self.assertIn(str(agent), {mount["source"] for mount in box["volumes"]})
-        self.assertEqual(box["environment"]["SSH_AUTH_SOCK"], "/run/normalbox/ssh-agent.sock")
-
-    def test_ssh_agent_must_be_a_socket(self):
-        not_socket = self.base / "agent.sock"
-        not_socket.write_text("")
-        with self.assertRaisesRegex(CommandError, "is not a socket"):
-            self.build(ws=self.workspace(ssh_agent=not_socket))
 
     def test_a_workspace_without_dind_needs_no_configuration_of_dind(self):
         draft = build_plan_draft(

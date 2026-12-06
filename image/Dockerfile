@@ -32,11 +32,6 @@ RUN : "${USER:?}" "${HOST_UID:?}" \
         exit 1; \
     fi
 
-# Without this directory, Docker would create it for root because of the bind
-# mounts of the files of SSH inside it, and the user could not write there.
-RUN group=$(id -gn "${USER}") \
-    && install -d -o "${USER}" -g "${group}" -m 0700 "/home/${USER}/.ssh"
-
 COPY entrypoint.sh /usr/local/lib/normalbox/entrypoint.sh
 
 USER ${USER}

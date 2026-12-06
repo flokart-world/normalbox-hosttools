@@ -206,7 +206,6 @@ if [ -z "${STUB_APP_EXIT_AT_ONCE:-}" ]; then
 fi
 exit "${STUB_APP_STATUS:-0}"
 """.replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
-MOUNT_POINT_DIRS = {".ssh": "700"}
 ENTRYPOINT_ENV = {"NORMALBOX_WORKSPACE": "/home/dev/ws"}
 FAILING_START_SCRIPT = "echo 'the start script ran'\nexit 1\n"
 # The start script outlives the run, so that the run ends only by the app.
@@ -298,15 +297,6 @@ class BuildLayerTest(unittest.TestCase):
         with layer_command(ws) as command:
             result = subprocess.run(with_check_call(command), text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_gives_the_user_the_directories_of_the_mount_points(self):
-        ws, result = self.build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        script = 'cd "$HOME" && stat -c "%U %a %n" ' + " ".join(MOUNT_POINT_DIRS)
-        output = self.run_shell(ws, script).splitlines()
-        self.assertEqual(
-            output, [f"dev {MOUNT_POINT_DIRS[name]} {name}" for name in MOUNT_POINT_DIRS]
-        )
 
     def test_stops_when_the_user_has_another_uid(self):
         _, result = self.build(base_uid=os.getuid() + 1)

@@ -33,6 +33,7 @@ class FeatureTest(unittest.TestCase):
             {
                 "claude": {Realm.HOST, Realm.GUEST},
                 "dind": {Realm.HOST, Realm.GUEST},
+                "ssh": {Realm.HOST},
                 "vscode": {Realm.HOST},
             },
         )
@@ -45,6 +46,13 @@ class FeatureTest(unittest.TestCase):
         self.assertIsNone(plain.container_recipe())
         self.assertIsNone(plain.app())
         self.assertIsNone(plain.cleanup())
+
+    def test_a_feature_checks_nothing_across_the_scopes_by_default(self):
+        self.assertIsNone(
+            create_feature(Plain).check_across_scopes(
+                "flavors.f", flavor_configuration=object(), global_configuration=None
+            )
+        )
 
 
 class DependencySetTest(unittest.TestCase):
@@ -119,6 +127,7 @@ class FeatureRegistryTest(unittest.TestCase):
                 "NORMALBOX_HARNESS_ID",
                 "CLAUDE_CONFIG_DIR",
                 "DOCKER_HOST",
+                "SSH_AUTH_SOCK",
             ],
         )
 

@@ -283,6 +283,19 @@ class Feature(ABC):
         """
         return None
 
+    def check_across_scopes(
+        self, context: str, *, flavor_configuration: object, global_configuration: object | None
+    ) -> None:
+        """Raises CommandError when `flavor_configuration` does not fit `global_configuration`.
+
+        The check exists because the parser of 1 scope cannot see the other
+        scope. `flavor_configuration` is the configuration of the feature in
+        1 flavor, at the place `context`. `global_configuration` is the
+        configuration of the feature in the global scope, or None when the
+        global scope has none. Checks nothing by default.
+        """
+        return None
+
     def image_layer(self) -> ImageLayer | None:
         """Returns the layer that the feature adds to the image, or None when it adds none."""
         return None

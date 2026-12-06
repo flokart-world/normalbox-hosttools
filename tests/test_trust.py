@@ -6,8 +6,12 @@ from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
+from normalbox.features.base import Feature, FeatureRegistry
 from normalbox.features.dind import DindGlobalConfiguration
+from normalbox.features.ssh import SshGlobalConfiguration
+from normalbox.realms import Realm
 from normalbox.trust import Trust, Upstream, UpstreamType, load_trust, parse_trust
+from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
 
 DEFAULT_FLAVOR_YAML = b"flavors:\n  default:\n    app: vscode\n"
@@ -19,8 +23,9 @@ home: ~/devcontainer-home
 configurations:
   dind:
     root: /run/dockerbot
-ssh_agents:
-  gundam: /run/user/1000/gundam.sock
+  ssh:
+    agents:
+      gundam: /run/user/1000/gundam.sock
 upstreams:
   gitlab:
     type: bearer
@@ -37,12 +42,39 @@ workspaces:
   rx-devcontainer:
     path: /src/rx-devcontainer
     upstreams: [rxkv, gitlab]
-    ssh_agent: gundam
     callback_sites: [claude-code, intranet]
   plain:
     path: /src/plain
 """
 )
+
+
+def _parse_as_is(context, value):
+    return value
+
+
+class _CheckedApp(Feature):
+    """An app that records each check across the scopes, and rejects the value 'bad'."""
+
+    name = "checked-app"
+    allowed_initiators = frozenset({Realm.HOST})
+
+    def __init__(self, reservation):
+        self.checks = []
+
+    def flavor_configuration_parser(self):
+        return _parse_as_is
+
+    def global_configuration_parser(self):
+        return _parse_as_is
+
+    def check_across_scopes(self, context, *, flavor_configuration, global_configuration):
+        self.checks.append((context, flavor_configuration, global_configuration))
+        if flavor_configuration == "bad":
+            raise CommandError(f"{context} is bad")
+
+    def app(self):
+        return FakeApp()
 
 
 class TempDirTest(unittest.TestCase):
@@ -81,12 +113,16 @@ class ParseTrustTest(unittest.TestCase):
         self.assertEqual(trust.home, Path("/home/person/devcontainer-home"))
         self.assertEqual(
             trust.global_configurations,
-            {"dind": DindGlobalConfiguration(root=Path("/run/dockerbot"))},
+            {
+                "dind": DindGlobalConfiguration(root=Path("/run/dockerbot")),
+                "ssh": SshGlobalConfiguration(
+                    agents={"gundam": Path("/run/user/1000/gundam.sock")}
+                ),
+            },
         )
         grant = trust.workspaces["rx-devcontainer"]
         self.assertEqual(grant.name, "rx-devcontainer")
         self.assertEqual(grant.path, Path("/src/rx-devcontainer"))
-        self.assertEqual(grant.ssh_agent, Path("/run/user/1000/gundam.sock"))
         self.assertEqual(
             grant.upstreams["gitlab"],
             Upstream(
@@ -99,7 +135,6 @@ class ParseTrustTest(unittest.TestCase):
         self.assertEqual(grant.upstreams["rxkv"].url, "http://rxkv.example.com:8080/api")
         plain = trust.workspaces["plain"]
         self.assertEqual(dict(plain.upstreams), {})
-        self.assertIsNone(plain.ssh_agent)
 
     def test_grants_the_origins_of_the_callback_sites(self):
         trust = parse_trust(FULL, BUILTIN_REGISTRY)
@@ -227,8 +262,10 @@ workspaces:
                 r"configurations\.dind\.root must be an absolute path",
             ),
             "cooldown": (b"cooldown:\n  vscode: 3d\n", "trust.yaml has unknown keys: 'cooldown'"),
-            "agents not a mapping": (b"ssh_agents: [a]\n", "ssh_agents must be a mapping"),
-            "agent name in capitals": (b"ssh_agents:\n  A: /a\n", "the name 'A'"),
+            "ssh_agents": (
+                b"ssh_agents:\n  a: /a.sock\n",
+                "trust.yaml has unknown keys: 'ssh_agents'",
+            ),
             "workspace name with slash": (
                 b"workspaces:\n  a/b:\n    path: /a\n",
                 "the name 'a/b'",
@@ -243,7 +280,7 @@ workspaces:
             ),
             "workspace name not a string": (b"workspaces:\n  1:\n    path: /a\n", "the name 1"),
             "workspace not a mapping": (workspace(b"    /a\n"), "workspace ws must be a mapping"),
-            "workspace without path": (workspace(b"    ssh_agent:\n"), "must have the keys: path"),
+            "workspace without path": (workspace(b"    upstreams:\n"), "must have the keys: path"),
             "unknown key in workspace": (
                 workspace(b"    path: /a\n    dind: true\n"),
                 "workspace ws has unknown keys: 'dind'",
@@ -276,13 +313,9 @@ workspaces:
                 workspace(b"    path: /a\n    upstreams: {}\n"),
                 "upstreams of workspace ws must be a list",
             ),
-            "undefined agent": (
+            "ssh_agent": (
                 workspace(b"    path: /a\n    ssh_agent: zaku\n"),
-                "undefined ssh_agent: 'zaku'",
-            ),
-            "agent as a list": (
-                workspace(b"    path: /a\n    ssh_agent: [zaku]\n"),
-                r"undefined ssh_agent: \['zaku'\]",
+                "workspace ws has unknown keys: 'ssh_agent'",
             ),
             "same path twice": (
                 DEFAULT_FLAVOR_YAML + b"workspaces:\n  a:\n    path: /a\n  b:\n    path: /a\n",
@@ -428,6 +461,62 @@ class ReadSecretTest(TempDirTest):
                 self.assertRaisesRegex(CommandError, "must be a regular file"),
             ):
                 self.upstream(path).read_secret()
+
+
+class CheckAcrossScopesTest(unittest.TestCase):
+    def setUp(self):
+        self.registry = FeatureRegistry([_CheckedApp], [])
+
+    def test_checks_each_configuration_of_each_flavor_with_the_global_configuration(self):
+        parse_trust(
+            b"""\
+configurations:
+  checked-app: global
+flavors:
+  used:
+    app: checked-app
+    configurations:
+      checked-app: used
+  unused:
+    app: checked-app
+    configurations:
+      checked-app: unused
+  unconfigured:
+    app: checked-app
+workspaces:
+  ws:
+    path: /a
+    flavor: used
+""",
+            self.registry,
+        )
+        self.assertEqual(
+            self.registry["checked-app"].checks,
+            [
+                ("flavors.used.configurations.checked-app", "used", "global"),
+                ("flavors.unused.configurations.checked-app", "unused", "global"),
+            ],
+        )
+
+    def test_gives_none_without_a_global_configuration(self):
+        parse_trust(
+            b"flavors:\n  f:\n    app: checked-app\n    configurations:\n      checked-app: a\n",
+            self.registry,
+        )
+        self.assertEqual(
+            self.registry["checked-app"].checks,
+            [("flavors.f.configurations.checked-app", "a", None)],
+        )
+
+    def test_a_failed_check_names_the_configuration_in_the_flavor(self):
+        with self.assertRaisesRegex(
+            CommandError, r"^flavors\.f\.configurations\.checked-app is bad$"
+        ):
+            parse_trust(
+                b"flavors:\n  f:\n    app: checked-app\n    configurations:\n"
+                b"      checked-app: bad\n",
+                self.registry,
+            )
 
 
 class LoadTrustTest(TempDirTest):

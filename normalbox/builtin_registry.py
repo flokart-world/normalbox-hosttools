@@ -3,10 +3,11 @@
 from .features.base import FeatureRegistry
 from .features.claude import ClaudeFeature
 from .features.dind import DindFeature
+from .features.ssh import SshFeature
 from .features.vscode import VscodeFeature
 from .integrations.claude_vscode import ClaudeVscodeIntegration
 
 BUILTIN_REGISTRY = FeatureRegistry(
-    feature_factories=[VscodeFeature, ClaudeFeature, DindFeature],
+    feature_factories=[VscodeFeature, ClaudeFeature, DindFeature, SshFeature],
     integrations=[ClaudeVscodeIntegration()],
 )

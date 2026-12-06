@@ -262,8 +262,9 @@ home: /home/me/normalbox-home   # shared files of the person
 configurations:                 # settings of the features for the whole host
   dind:
     root: /run/dockerbot        # parent of the per-workspace dind directories
-ssh_agents:
-  ai: /run/user/1000/ssh-agent-ai.sock
+  ssh:
+    agents:
+      ai: /run/user/1000/ssh-agent-ai.sock
 upstreams:
   gitlab:
     type: bearer
@@ -276,18 +277,16 @@ workspaces:
   my-project:
     path: /home/me/src/my-project
     upstreams: [gitlab]
-    ssh_agent: ai
     callback_sites: [claude-code]
 ```
 
 | Key | Use |
 |---|---|
-| `home` | Optional. A directory with `.claude/CLAUDE.md`, `.claude/projects/`, `.gitconfig` and `.ssh/{known_hosts,config}`. `CLAUDE.md`, `.gitconfig` and the SSH files are mounted read-only. Only the directory of the workspace in `projects/` is mounted. Key files in `.ssh/` are never mounted. |
-| `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. A feature that takes no settings here cannot have an entry. An entry of a feature that the tools do not have is ignored. `dind.root` is the parent of the per-workspace dind directories. A workspace that requests dind does not start without it. |
-| `ssh_agents` | Optional. Named sockets of ssh-agents that hold only the keys that an AI may use. Run each agent as a service on the host. |
+| `home` | Optional. A directory with `.claude/CLAUDE.md`, `.claude/projects/` and `.gitconfig`. `CLAUDE.md` and `.gitconfig` are mounted read-only. Only the directory of the workspace in `projects/` is mounted. |
+| `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. A feature that takes no settings here cannot have an entry. An entry of a feature that the tools do not have is ignored. `dind.root` is the parent of the per-workspace dind directories. A workspace that requests dind does not start without it. `ssh.agents` holds the named sockets of ssh-agents that hold only the keys that an AI may use. Run each agent as a service on the host. A flavor with the feature `ssh` names 1 of them in `configurations.ssh.agent`, and the container gets that agent in `SSH_AUTH_SOCK`. Each workspace with `ssh` keeps `~/.ssh` in a volume of its own, so an AI can write `known_hosts` and `config` there. |
 | `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
 | `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins". |
-| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams`, `ssh_agent` and `callback_sites` name the entries above that the workspace may use. |
+| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` name the entries above that the workspace may use. |
 
 A name in the file must be a lowercase RFC 1123 label: 1 to 63 lowercase
 letters, digits and `-`, with no `-` at the start or the end. A path must
