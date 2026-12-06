@@ -22,6 +22,7 @@ from normalbox.features.base import Cleanup, Feature, FeatureRegistry
 from normalbox.features.claude import ClaudeImageLayer
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.vscode import VscodeApp, VscodeImageLayer
+from normalbox.realms import Realm
 from normalbox.trust import Trust
 from normalbox.workspace import Workspace
 from tests.app_fixtures import mock_app
@@ -84,6 +85,7 @@ def _feature_with_cleanup(feature_name, calls, error=None):
 
     class _Feature(Feature):
         name = feature_name
+        allowed_initiators = frozenset(Realm)
 
         def cleanup(self):
             return _RecordingCleanup(feature_name, calls, error)

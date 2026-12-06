@@ -5,6 +5,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ..errors import CommandError
+from ..realms import Realm
 
 
 class Integration(ABC):
@@ -250,6 +251,16 @@ class Feature(ABC):
     @property
     @abstractmethod
     def name(self) -> str: ...
+
+    @property
+    @abstractmethod
+    def allowed_initiators(self) -> frozenset[Realm]:
+        """Returns the realms whose settings can enable the feature.
+
+        The realm HOST covers every place in trust.yaml that enables a
+        feature. A feature allows GUEST only when the guest may decide
+        whether its workspace has the feature.
+        """
 
     def __init__(self, reservation: EnvReservation) -> None:
         """Creates the feature. A registry passes `reservation` to it.

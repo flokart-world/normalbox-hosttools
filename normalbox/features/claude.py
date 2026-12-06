@@ -10,6 +10,7 @@ from typing import cast
 from .. import HOSTTOOLS_ROOT
 from ..json_values import parse_json_object
 from ..parsing import MappingReader
+from ..realms import Realm
 from .base import (
     BindMount,
     ConfigurationParser,
@@ -176,6 +177,9 @@ class ClaudeFeature(Feature):
     """Claude Code."""
 
     name = _NAME
+    # The guest may request the feature, because trust.yaml decides whether
+    # the feature shares files of the host.
+    allowed_initiators = frozenset({Realm.HOST, Realm.GUEST})
 
     def __init__(self, reservation: EnvReservation) -> None:
         self._config_dir_mark = reservation.reserve(_CONFIG_DIR_VAR)

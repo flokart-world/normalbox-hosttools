@@ -8,6 +8,7 @@ from typing import cast
 from ..commands import capture_checked, run_checked
 from ..errors import CommandError
 from ..parsing import MappingReader, parse_path
+from ..realms import Realm
 from .base import (
     BindMount,
     Cleanup,
@@ -151,6 +152,9 @@ class DindFeature(Feature):
     """The Docker daemon that the host runs for the workspace."""
 
     name = _NAME
+    # The guest may request the feature, because the host decides whether
+    # the dind of the workspace runs.
+    allowed_initiators = frozenset({Realm.HOST, Realm.GUEST})
 
     def __init__(self, reservation: EnvReservation) -> None:
         self._docker_host_mark = reservation.reserve(_DOCKER_HOST_VAR)

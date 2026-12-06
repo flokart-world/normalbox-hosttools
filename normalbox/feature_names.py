@@ -5,6 +5,7 @@ from collections.abc import Collection, Iterable
 from .errors import CommandError
 from .features.base import FeatureRegistry
 from .parsing import parse_unique_strings
+from .realms import Realm
 
 
 def parse_unchecked_feature_names(context: str, value: object) -> frozenset[str]:
@@ -27,6 +28,22 @@ def check_feature_names(
         if name not in feature_registry:
             values_text = ", ".join(sorted(feature_registry))
             raise CommandError(f"feature {name!r} in {context} must be one of: {values_text}")
+
+
+def check_initiator(
+    context: str, names: Iterable[str], *, initiator: Realm, feature_registry: FeatureRegistry
+) -> None:
+    """Raises CommandError unless each feature of `names` allows `initiator` to enable it.
+
+    Each of `names` must be the name of a feature in `feature_registry`. The
+    error names the first of the sorted `names` that does not allow
+    `initiator`.
+    """
+    for name in sorted(names):
+        if initiator not in feature_registry[name].allowed_initiators:
+            raise CommandError(
+                f"feature {name!r} in {context} cannot be enabled by {initiator.value}"
+            )
 
 
 def parse_feature_names(

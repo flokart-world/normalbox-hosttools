@@ -341,7 +341,10 @@ upstreams: [gitlab]     # upstreams of the credential proxy
 ```
 
 A request in `config.yaml` grants nothing. A run stops when the workspace
-requests an upstream that `trust.yaml` does not grant to it.
+requests an upstream that `trust.yaml` does not grant to it. `features` may
+name only `claude` and `dind`, because an AI can write `config.yaml`. A run
+stops when `features` names another feature, even when `trust.yaml`
+enables it for the workspace.
 
 ## Tests and checks
 

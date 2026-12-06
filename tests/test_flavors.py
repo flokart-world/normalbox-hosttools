@@ -2,11 +2,58 @@ import unittest
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
+from normalbox.feature_names import parse_unchecked_feature_names
+from normalbox.features.base import Feature, FeatureRegistry, Integration
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.vscode import VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
+from normalbox.parsing import MappingReader
+from normalbox.realms import Realm
 from normalbox.trust import parse_trust
+from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
+
+
+def _parse_integrated_names(context, value):
+    with MappingReader(context, value) as reader:
+        return reader.required("features", parse=parse_unchecked_feature_names)
+
+
+class _HostApp(Feature):
+    """An app that the host can enable, with the features of its integrations in `features`."""
+
+    name = "host-app"
+    allowed_initiators = frozenset({Realm.HOST})
+
+    def flavor_configuration_parser(self):
+        return _parse_integrated_names
+
+    def app(self):
+        return FakeApp()
+
+    def integrated_feature_names_by_key(self, flavor_configurations):
+        return {"features": flavor_configurations.get(self.name, frozenset())}
+
+
+class _GuestApp(Feature):
+    name = "guest-app"
+    allowed_initiators = frozenset({Realm.GUEST})
+
+    def app(self):
+        return FakeApp()
+
+
+class _GuestOnly(Feature):
+    name = "guest-only"
+    allowed_initiators = frozenset({Realm.GUEST})
+
+
+class _GuestOnlyHostApp(Integration):
+    source = _GuestOnly.name
+    target = _HostApp.name
+
+
+_REGISTRY_WITH_REALMS = FeatureRegistry([_HostApp, _GuestApp, _GuestOnly], [_GuestOnlyHostApp()])
 
 
 def _default_flavor_of(body):
@@ -293,6 +340,42 @@ class ParseFlavorTest(unittest.TestCase):
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
                 parse_trust(data, BUILTIN_REGISTRY)
+
+
+class FlavorRealmTest(unittest.TestCase):
+    def test_rejects_each_place_that_enables_a_feature_that_the_host_cannot_enable(self):
+        cases = {
+            "app": (b"    app: guest-app\n", r"flavors\.f\.app"),
+            "features": (
+                b"    app: host-app\n    features: [guest-only]\n",
+                r"flavors\.f\.features",
+            ),
+            "features of the configuration of the app": (
+                b"    app: host-app\n"
+                b"    configurations:\n"
+                b"      host-app:\n"
+                b"        features: [guest-only]\n",
+                r"flavors\.f\.configurations\.host-app\.features",
+            ),
+        }
+        for label, (body, context) in cases.items():
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(
+                    CommandError, f"feature '[a-z-]+' in {context} cannot be enabled by the host"
+                ),
+            ):
+                parse_trust(b"flavors:\n  f:\n" + body, _REGISTRY_WITH_REALMS)
+
+    def test_accepts_a_feature_that_the_host_can_enable_in_each_place(self):
+        flavor = _default_flavor_of(
+            b"    app: vscode\n"
+            b"    features: [dind]\n"
+            b"    configurations:\n"
+            b"      vscode:\n"
+            b"        features: [claude]\n"
+        )
+        self.assertEqual(flavor.features, {"dind"})
 
 
 if __name__ == "__main__":

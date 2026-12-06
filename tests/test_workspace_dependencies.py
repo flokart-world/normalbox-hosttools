@@ -2,10 +2,30 @@ import unittest
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
+from normalbox.features.base import Feature, FeatureRegistry
 from normalbox.features.vscode import VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
+from normalbox.realms import Realm
 from normalbox.workspace_dependencies import resolve_dependencies
+from tests.app_fixtures import FakeApp
+from tests.feature_fixtures import Plain
+
+
+class _App(Feature):
+    name = "app"
+    allowed_initiators = frozenset({Realm.HOST})
+
+    def app(self):
+        return FakeApp()
+
+
+class _HostOnly(Feature):
+    name = "host-only"
+    allowed_initiators = frozenset({Realm.HOST})
+
+
+_REGISTRY_WITH_REALMS = FeatureRegistry([_App, _HostOnly, Plain], [])
 
 
 def vscode_flavor(*, features=frozenset(), integrated=frozenset()):
@@ -67,6 +87,23 @@ class ResolveDependenciesTest(unittest.TestCase):
             [type(integration) for integration in workspace_dependencies.integrations],
             [ClaudeVscodeIntegration],
         )
+
+    def test_rejects_a_requested_feature_that_the_guest_cannot_enable(self):
+        cases = {
+            "feature that the flavor does not enable": Flavor(app_name="app"),
+            "feature that the flavor enables": Flavor(
+                app_name="app", features=frozenset({"host-only"})
+            ),
+        }
+        for label, flavor in cases.items():
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(
+                    CommandError,
+                    "feature 'host-only' in features of config.yaml cannot be enabled by the guest",
+                ),
+            ):
+                resolve_dependencies(flavor, ("plain", "host-only"), _REGISTRY_WITH_REALMS)
 
     def test_rejects_a_requested_feature_that_is_not_in_the_registry(self):
         cases = {

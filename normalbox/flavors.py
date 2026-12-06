@@ -2,14 +2,14 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import partial
 from types import MappingProxyType
 
 from .errors import CommandError
 from .feature_configurations import ConfigurationScope, parse_feature_configurations
-from .feature_names import check_integrated_feature_names, parse_feature_names
+from .feature_names import check_initiator, check_integrated_feature_names, parse_feature_names
 from .features.base import FeatureRegistry
 from .parsing import MappingReader, entry_context
+from .realms import Realm
 
 DEFAULT_FLAVOR_NAME = "default"
 
@@ -41,7 +41,16 @@ def _parse_app(context: str, value: object, feature_registry: FeatureRegistry) -
     )
     if not isinstance(value, str) or value not in app_names:
         raise CommandError(f"{context} must be one of: {', '.join(app_names)}")
+    check_initiator(context, (value,), initiator=Realm.HOST, feature_registry=feature_registry)
     return value
+
+
+def _parse_features(
+    context: str, value: object, feature_registry: FeatureRegistry
+) -> frozenset[str]:
+    names = parse_feature_names(context, value, feature_registry=feature_registry)
+    check_initiator(context, names, initiator=Realm.HOST, feature_registry=feature_registry)
+    return names
 
 
 def _parse_configurations(
@@ -52,7 +61,7 @@ def _parse_configurations(
     The result maps the name of a feature to its configuration. Raises
     CommandError in the cases of parse_feature_configurations, and when a
     configuration names a feature that has no integration with the feature
-    of the configuration.
+    of the configuration or that does not allow the realm HOST to enable it.
     """
     configurations = parse_feature_configurations(
         context, value, feature_registry=feature_registry, scope=ConfigurationScope.FLAVOR
@@ -63,11 +72,12 @@ def _parse_configurations(
     for name in configurations:
         names_by_key = feature_registry[name].integrated_feature_names_by_key(configurations)
         for key, names in names_by_key.items():
+            names_context = entry_context(entry_context(context, key=name), key=key)
             check_integrated_feature_names(
-                entry_context(entry_context(context, key=name), key=key),
-                names,
-                target=name,
-                feature_registry=feature_registry,
+                names_context, names, target=name, feature_registry=feature_registry
+            )
+            check_initiator(
+                names_context, names, initiator=Realm.HOST, feature_registry=feature_registry
             )
     return configurations
 
@@ -78,7 +88,8 @@ def parse_flavor(name: str, value: object, feature_registry: FeatureRegistry) ->
     The key `app` is required. A missing or null `features` or
     `configurations` gives none.
 
-    Raises CommandError when `value` is not a valid flavor.
+    Raises CommandError when `value` is not a valid flavor, or when the flavor
+    enables a feature that does not allow the realm HOST to enable it.
     """
     with MappingReader(f"flavors.{name}", value) as reader:
         return Flavor(
@@ -87,7 +98,7 @@ def parse_flavor(name: str, value: object, feature_registry: FeatureRegistry) ->
             ),
             features=reader.optional(
                 "features",
-                parse=partial(parse_feature_names, feature_registry=feature_registry),
+                parse=lambda context, item: _parse_features(context, item, feature_registry),
                 default=_NO_FEATURES,
             ),
             configurations=reader.optional(

@@ -3,6 +3,7 @@
 from unittest import mock
 
 from normalbox.features.base import App, Feature, FeatureRegistry
+from normalbox.realms import Realm
 
 
 class FakeApp(App):
@@ -33,6 +34,7 @@ def registry_with_app(app):
 
     class FakeAppFeature(Feature):
         name = "fake-app"
+        allowed_initiators = frozenset({Realm.HOST})
 
         def app(self):
             return app

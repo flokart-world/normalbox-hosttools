@@ -3,9 +3,10 @@
 from collections.abc import Iterable
 
 from .config import CONFIG_FILE_NAME
-from .feature_names import check_feature_names
+from .feature_names import check_feature_names, check_initiator
 from .features.base import DependencySet, FeatureRegistry
 from .flavors import Flavor
+from .realms import Realm
 
 
 def resolve_dependencies(
@@ -27,11 +28,16 @@ def resolve_dependencies(
     of integrations, and on no other integration.
 
     Raises CommandError when a name in `requested_names` is not in
-    `feature_registry`.
+    `feature_registry`, or names a feature that does not allow the realm
+    GUEST to enable it. The error is raised also when `flavor` enables that
+    feature, so that the validity of config.yaml does not depend on the
+    flavor.
     """
     requested = frozenset(requested_names)
-    check_feature_names(
-        f"features of {CONFIG_FILE_NAME}", requested, feature_registry=feature_registry
+    requested_context = f"features of {CONFIG_FILE_NAME}"
+    check_feature_names(requested_context, requested, feature_registry=feature_registry)
+    check_initiator(
+        requested_context, requested, initiator=Realm.GUEST, feature_registry=feature_registry
     )
     names_by_key = feature_registry[flavor.app_name].integrated_feature_names_by_key(
         flavor.configurations

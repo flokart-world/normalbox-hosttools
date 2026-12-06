@@ -31,6 +31,7 @@ from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.vscode import VscodeFeature, VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
+from normalbox.realms import Realm
 from normalbox.seccomp import build_profile
 from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
@@ -76,6 +77,7 @@ class FakeFeature(Feature):
     """
 
     name = "fake"
+    allowed_initiators = frozenset(Realm)
 
     def __init__(self, reservation, make_contribution=_fake_contribution, env_name="FAKE_VAR"):
         self.make_contribution = make_contribution

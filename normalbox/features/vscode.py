@@ -10,6 +10,7 @@ from .. import HOSTTOOLS_ROOT, editor, harness
 from ..feature_names import parse_unchecked_feature_names
 from ..json_values import parse_json_object
 from ..parsing import MappingReader
+from ..realms import Realm
 from ..releases import select_editor_release
 from ..vscode_extensions import parse_extension_ids
 from .base import (
@@ -156,6 +157,9 @@ class VscodeFeature(Feature):
     """VS Code, which runs as serve-web and shows in the editor window."""
 
     name = _NAME
+    # The feature is the app of a flavor, so the guest has no need to
+    # request it.
+    allowed_initiators = frozenset({Realm.HOST})
 
     def __init__(self, reservation: EnvReservation) -> None:
         self._extensions_mark = reservation.reserve(_EXTENSIONS_VAR)

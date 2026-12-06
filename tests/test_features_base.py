@@ -10,6 +10,7 @@ from normalbox.features.base import (
 )
 from normalbox.features.claude import ClaudeFeature, ClaudeImageLayer
 from normalbox.features.vscode import VscodeApp, VscodeFeature
+from normalbox.realms import Realm
 from tests.feature_fixtures import Other, Plain, PlainOther, create_feature
 
 
@@ -17,6 +18,23 @@ class FeatureTest(unittest.TestCase):
     def test_a_feature_takes_no_integration_by_default(self):
         self.assertEqual(
             create_feature(Plain).integrated_feature_names_by_key({"plain": object()}), {}
+        )
+
+    def test_a_feature_must_define_its_allowed_initiators(self):
+        class Unrealmed(Feature):
+            name = "unrealmed"
+
+        with self.assertRaisesRegex(TypeError, "allowed_initiators"):
+            FeatureRegistry([Unrealmed], [])
+
+    def test_the_built_in_features_allow_their_realms(self):
+        self.assertEqual(
+            {name: feature.allowed_initiators for name, feature in BUILTIN_REGISTRY.items()},
+            {
+                "claude": {Realm.HOST, Realm.GUEST},
+                "dind": {Realm.HOST, Realm.GUEST},
+                "vscode": {Realm.HOST},
+            },
         )
 
     def test_a_feature_has_no_part_by_default(self):
@@ -54,6 +72,8 @@ class FeatureRegistryTest(unittest.TestCase):
 
     def test_rejects_a_variable_that_another_feature_reserved(self):
         class Reserving(Feature):
+            allowed_initiators = frozenset(Realm)
+
             def __init__(self, reservation, name):
                 self._name = name
                 reservation.reserve("SHARED_VAR")
@@ -74,6 +94,7 @@ class FeatureRegistryTest(unittest.TestCase):
     def test_the_ledger_gives_the_feature_and_the_name_of_each_mark(self):
         class Reserving(Feature):
             name = "reserving"
+            allowed_initiators = frozenset(Realm)
 
             def __init__(self, reservation):
                 self.marks = (reservation.reserve("A_VAR"), reservation.reserve("B_VAR"))
