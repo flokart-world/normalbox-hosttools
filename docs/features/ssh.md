@@ -1,0 +1,34 @@
+# The feature ssh
+
+The ssh-agent that the flavor names.
+
+Only `trust.yaml` can enable this feature, because the agent gives the
+container the use of keys of the host. This feature cannot be the `app`
+of a flavor.
+
+## Requirements on the host
+
+Run each agent as a service on the host. Put in an agent only the keys
+that an AI may use.
+
+## What the container gets
+
+- The socket of the agent at `/run/normalbox/ssh-agent.sock`.
+- `SSH_AUTH_SOCK`, which names the socket.
+- The volume `~/.ssh`, so an AI can write `known_hosts` and `config` there.
+
+## Settings
+
+The global scope accepts these settings:
+
+| Setting | Use |
+|---|---|
+| `agents` | Required. The named sockets of the agents. |
+
+The flavor scope accepts these settings:
+
+| Setting | Use |
+|---|---|
+| `agent` | Required. The name of the agent in `agents` of the global scope that the container gets. A workspace with `ssh` does not start without it. |
+
+Workspaces that need different agents need different flavors.

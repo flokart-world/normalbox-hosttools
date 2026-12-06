@@ -2,10 +2,10 @@
 
 The host tools of normalbox.
 
-normalbox runs an AI agent and its editor (`code serve-web`) in 1
-container, which is called the box. A person uses the editor in a browser
-window on the host. The editor therefore reaches the host only through
-the browser, which treats the page as untrusted.
+normalbox runs an AI agent and an app in 1 container, which is called
+the box. The app is the program that a person uses in a browser window on
+the host, such as VS Code (`code serve-web`). The app therefore reaches
+the host only through the browser, which treats the page as untrusted.
 
 normalbox is named after the normal suit of the Universal Century. The
 normal suit protects a pilot in vacuum. In the same way, normalbox
@@ -47,16 +47,15 @@ containers share the kernel of the host.
 - Docker Engine with the Compose and Buildx plugins. The containers run
   on this daemon without privileges.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
-  the window of the editor through `powershell.exe`.
+  the window of the app through `powershell.exe`.
 - In WSL, `wsl.exe` and `setpriv` of util-linux. The tools start a
-  `wsl.exe` of their own, so that the window of the editor stays open after
+  `wsl.exe` of their own, so that the window of the app stays open after
   the terminal that ran `start` closes.
 - `xdg-open` that opens your default browser. Without it, a site that a
-  new window or a new tab of the editor tries to load is not opened. In WSL, `xdg-open` must
+  new window or a new tab of the app tries to load is not opened. In WSL, `xdg-open` must
   open the browser of Windows.
-- For a workspace that requests dind, a Docker daemon that runs for each
-  workspace and creates `<root>/<name>/docker.sock`, where `<root>` is
-  `configurations.dind.root` of `trust.yaml`.
+- For a workspace with the feature `dind`, a Docker daemon that runs for
+  each workspace. See [docs/features/dind.md](docs/features/dind.md).
 
 ## Usage
 
@@ -70,8 +69,8 @@ The subcommands follow `systemctl`:
 
 | Subcommand | Effect |
 |---|---|
-| `start <dir>` | Starts the workspace, and returns when the editor is ready. It opens no window without `--open`. |
-| `open <dir>` | Opens a window of the editor of a running workspace. Returns after Chrome has started, and does not wait for the window to close. |
+| `start <dir>` | Starts the workspace, and returns when the app is ready. It opens no window without `--open`. |
+| `open <dir>` | Opens a window of the app of a running workspace. Returns after Chrome has started, and does not wait for the window to close. |
 | `stop <dir>` | Closes the windows and cleans up, and returns when the cleanup ends. |
 | `restart <dir>` | Stops the workspace if it runs, and starts it. |
 | `status <dir>` | Shows whether the workspace runs. |
@@ -80,9 +79,9 @@ The subcommands follow `systemctl`:
 `start` does the following steps:
 
 1. Builds the image of the workspace from `.normalbox/Dockerfile`, and
-   adds the editor to it.
-2. Starts the containers and waits until the editor responds.
-3. Gives the token of the editor to a Chrome profile for this workspace.
+   adds the layers of the features to it.
+2. Starts the containers and waits until the app responds.
+3. Gives the token of the app to a Chrome profile for this workspace.
 
 `start` forks a supervisor, which does these steps and keeps running
 after `start` returns. Ctrl+C or closing the terminal during the steps
@@ -123,7 +122,7 @@ tries to clean up, but the cleanup can fail. When the host ends the
 processes of normalbox before the cleanup ends, for example with a forced
 stop, nothing cleans up. Then `status` reports what remains, and `stop`
 removes it. `start` also removes it before the start. Chrome may also
-leave the windows of the editor open after the supervisor ends. Close such
+leave the windows of the app open after the supervisor ends. Close such
 a window. The link hook runs in the supervisor, so no hook handles the
 links of that window.
 
@@ -136,13 +135,13 @@ distributions and the virtual machine. The page does not state whether
 the relay or its standard input ends. So the windows of Chrome of Windows
 can stay open after such a stop.
 
-`open` asks the supervisor to start Chrome with an app window of the
-editor. The pages of the profile stay on the editor. When a new page, such
+`open` asks the supervisor to start Chrome with a window in app mode that
+shows the app. The pages of the profile stay on the app. When a new page, such
 as the new window of a link or a new tab, tries to load another site, the
 page closes, and an http or https URL is given to `xdg-open`. `xdg-open`
 runs in a scope of its own, so a browser that it starts does not stay in
-the scope of the workspace. When a page of the editor tries to load
-another site, the page keeps the editor, and normalbox warns. Chrome itself gives a link of another scheme, such as
+the scope of the workspace. When a page of the app tries to load
+another site, the page keeps the app, and normalbox warns. Chrome itself gives a link of another scheme, such as
 mailto, to the handler of the scheme on the host.
 [docs/link-hook.md](docs/link-hook.md) lists the ways in which a page can
 reach another site. Before `xdg-open` opens a sign-in page that
@@ -151,15 +150,22 @@ reach another site. Before `xdg-open` opens a sign-in page that
 workspace.
 
 `stop` asks the supervisor to close Chrome, to stop the relays, and to
-stop and remove the containers. Named volumes stay, so the editor server,
-the extensions and `~/.claude` are kept. When no supervisor runs, `stop`
-cleans up what a failed run left. `start` does the same cleanup before
-the start.
+stop and remove the containers. Named volumes stay, so what the features
+keep in volumes, such as the extensions and `~/.claude`, is kept. When no
+supervisor runs, `stop` cleans up what a failed run left. `start` does the
+same cleanup before the start.
+
+The cleanup of the supervisor uses the `trust.yaml` that the run read at
+its start. The cleanup of what a failed run left reads `trust.yaml` again.
+So when you change `configurations.dind.root` after a failed run, the
+cleanup of what the run left uses the new value. When you remove the
+value, the cleanup of what the run left fails, and `status` keeps
+reporting what remains.
 
 `status` exits with 0 while the workspace starts, runs or stops, and with
 3 when the workspace does not run. For a running workspace, it also shows
-whether the editor responds, and 1 line for each forward of a port. The
-supervisor checks the container of the editor every 30 seconds, and warns
+whether the app responds, and 1 line for each forward of a port. The
+supervisor checks the box every 30 seconds, and warns
 when it has stopped.
 
 Options:
@@ -167,7 +173,7 @@ Options:
 | Option | Subcommands | Effect |
 |---|---|---|
 | `--rebuild` | `start`, `restart` | Builds the images without the cache. |
-| `--open` | `start`, `restart` | Opens a window of the editor, as `open` does, after a start that succeeds. A `start` that finds the workspace running opens the window too. When the window does not open, the command exits with 1, and the workspace keeps running. |
+| `--open` | `start`, `restart` | Opens a window of the app, as `open` does, after a start that succeeds. A `start` that finds the workspace running opens the window too. When the window does not open, the command exits with 1, and the workspace keeps running. |
 | `-c`, `--create [<host-port>:]<box-port>` | `forward` | Creates a forward. |
 | `-d`, `--delete <host-port>` | `forward` | Deletes the forward from the port of the host. |
 | `-D`, `--delete-all` | `forward` | Deletes every forward. |
@@ -210,7 +216,7 @@ each connection of the forward fails with a warning. Then delete the
 forward with `-d`, and create it again with another `forward`.
 
 Open a forwarded port in the default browser, and not in the window of the
-editor. Section 8.5 of RFC 6265 states that cookies do not provide
+app. Section 8.5 of RFC 6265 states that cookies do not provide
 isolation by port. So a page of the forwarded port can read the cookies of
 the other ports of `127.0.0.1` in that browser. Forward a port only when
 you accept this.
@@ -224,7 +230,7 @@ signs in on the page in the default browser, the page sends the browser
 to that URL. The browser runs on the host, so it cannot reach the port in
 the container.
 
-normalbox relays the port when the editor opens a link that meets all of
+normalbox relays the port when the app opens a link that meets all of
 the following conditions:
 
 - The origin of the link is in a `callback_sites` entry that `trust.yaml`
@@ -269,6 +275,15 @@ configurations:                 # settings of the features for the whole host
   ssh:
     agents:
       ai: /run/user/1000/ssh-agent-ai.sock
+flavors:
+  default:
+    app: vscode
+    features: [dind, git, ssh]
+    configurations:             # settings of the features for the flavor
+      ssh:
+        agent: ai
+      vscode:
+        features: [claude]      # features that vscode integrates
 upstreams:
   gitlab:
     type: bearer
@@ -286,11 +301,12 @@ workspaces:
 
 | Key | Use |
 |---|---|
-| `home` | Optional. A directory with `.claude/CLAUDE.md` and `.claude/projects/`. `CLAUDE.md` is mounted read-only. Only the directory of the workspace in `projects/` is mounted. |
-| `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. A feature that takes no settings here cannot have an entry. An entry of a feature that the tools do not have is ignored. `dind.root` is the parent of the per-workspace dind directories. A workspace that requests dind does not start without it. `git.system` holds the values of `/etc/gitconfig` of the container for a flavor with the feature `git`, by the names of the settings, such as `user.name`. A value must be a string, a boolean or an integer. A workspace with `git` does not start without it. The file replaces the `/etc/gitconfig` of the image of the workspace. git reads `~/.gitconfig` after it, so a value that an AI sets with `git config --global` takes precedence until the container is created again. `ssh.agents` holds the named sockets of ssh-agents that hold only the keys that an AI may use. Run each agent as a service on the host. A flavor with the feature `ssh` names 1 of them in `configurations.ssh.agent`, and the container gets that agent in `SSH_AUTH_SOCK`. Each workspace with `ssh` keeps `~/.ssh` in a volume of its own, so an AI can write `known_hosts` and `config` there. |
+| `home` | Optional. A directory with the files of the person that the feature `claude` shares with the container. See [docs/features/claude.md](docs/features/claude.md). |
+| `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. See "Features" and "Settings of the features". |
+| `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See "Flavors". |
 | `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
 | `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins". |
-| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` name the entries above that the workspace may use. |
+| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` name the entries above that the workspace may use. `flavor` names the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
 
 A name in the file must be a lowercase RFC 1123 label: 1 to 63 lowercase
 letters, digits and `-`, with no `-` at the start or the end. A path must
@@ -298,6 +314,95 @@ be absolute, and `~` is expanded.
 
 A subcommand accepts `<dir>` only when the real path of `<dir>` is the `path`
 of a workspace. The workspace takes its name from this registration.
+
+### Features
+
+A feature is a unit of what normalbox adds to a workspace. The tools have
+the following features. The document of each feature states which files
+can enable the feature, whether the feature can be the app of a flavor,
+what the container gets, and the settings of the feature.
+
+| Feature | Effect |
+|---|---|
+| [`vscode`](docs/features/vscode.md) | VS Code as `code serve-web`. |
+| [`claude`](docs/features/claude.md) | Claude Code. |
+| [`dind`](docs/features/dind.md) | The Docker daemon that the host runs for the workspace. |
+| [`ssh`](docs/features/ssh.md) | The ssh-agent that the flavor names. |
+| [`git`](docs/features/git.md) | The system configuration of git. |
+
+Each workspace has volumes of its own.
+
+### Flavors
+
+A flavor has the following keys:
+
+| Key | Use |
+|---|---|
+| `app` | Required. The feature whose program the window that `open` opens shows. The feature must be one that can be the app. |
+| `features` | Optional. The features that the flavor enables. |
+| `configurations` | Optional. The settings of the features in the flavor scope, by the name of the feature. See "Settings of the features". |
+
+A workspace gets the following features:
+
+- The app of its flavor.
+- The features in `features` of its flavor.
+- The features in `configurations.vscode.features` of its flavor. These
+  features also get their integrations with `vscode`.
+- The features in `features` of `config.yaml`.
+
+normalbox does not choose an app or a feature for you, so it has no
+built-in flavor.
+
+A flavor can reuse the keys of another flavor with the anchors, the
+aliases and the merge keys of YAML. A merge key merges only the keys at
+its own level, and does not merge the mappings under them. So give each
+level an anchor to change a deeper value. A merge key cannot
+merge lists, so write the whole list to add an item to it. The following
+flavor `rust` adds an extension to the flavor `default`:
+
+```yaml
+flavors:
+  default: &default
+    app: vscode
+    features: [dind, git, ssh]
+    configurations: &default-configurations
+      ssh:
+        agent: ai
+      vscode: &default-vscode
+        features: [claude]
+        settings:
+          claudeCode.useTerminal: true
+  rust:
+    <<: *default
+    configurations:
+      <<: *default-configurations
+      vscode:
+        <<: *default-vscode
+        extensions: [rust-lang.rust-analyzer]
+workspaces:
+  my-project:
+    path: /home/me/src/my-project
+    flavor: rust
+```
+
+### Settings of the features
+
+`configurations` at the top level of `trust.yaml` holds the settings in
+the global scope, which is the whole host. `configurations` of a flavor
+holds the settings in the flavor scope. Each feature defines the scopes
+in which it accepts settings, and how it uses the settings of the 2
+scopes. Both scopes follow these rules:
+
+- An entry with a name that is not a feature of the tools is ignored.
+- An entry of a feature that accepts no settings in the scope is an
+  error.
+- An entry of a feature that no workspace enables is checked, but has no
+  effect. So you can remove a feature from `features` and keep its
+  settings.
+- A key in an entry that the feature does not define is an error.
+
+The document of each feature lists the settings that the feature accepts
+in each scope.
 
 ## Environment variables
 
@@ -307,7 +412,7 @@ of a workspace. The workspace takes its name from this registration.
 | `NORMALBOX_PROFILE_ROOT` | WSL only. The Windows directory for the Chrome profiles, on a drive such as `C:\`. The default is `%LOCALAPPDATA%\normalbox`. |
 
 In WSL, the tools read the variables of Windows with `cmd.exe`, start
-their own `wsl.exe`, and start the window of the editor through
+their own `wsl.exe`, and start the window of the app through
 `powershell.exe`. WSL finds the 3 programs through the `PATH` of Windows by
 default. When `appendWindowsPath` is disabled, set `NORMALBOX_CHROME` and
 `NORMALBOX_PROFILE_ROOT`, and add the directories of `wsl.exe` and
@@ -326,28 +431,29 @@ run exceeds. `config.yaml` must not be a symbolic link either.
 |---|---|
 | `Dockerfile` | The image of the workspace. The copy of `.normalbox/` is the build context. The image must contain `bash`, `curl`, `sha256sum`, `tar`, `id` and `install`, and the user that `config.yaml` names. That user must have the uid of the host user. The build gets the uid and the gid of the host user as the build args `HOST_UID` and `HOST_GID`. |
 | `config.yaml` | The settings that the workspace requests. |
-| `start.sh` | Optional. Runs in the container after the editor starts. |
+| `start.sh` | Optional. Runs in the container after the app starts. |
 | `stop.sh` | Optional. Runs in the container during the cleanup, when the container still runs, before the tools stop what the features leave, such as the containers that remain on the dind. Use it to stop the services that the workspace started, such as the services on the dind. |
 
 `config.yaml` accepts only these keys:
 
 ```yaml
-user: vscode            # the user that runs the editor
+user: vscode            # the user that runs the app
 env:                    # variables of the container, as quoted strings
   DATABASE_URL: "postgres://localhost:5432/db"
   GITLAB_TOKEN:         # the token of the credential proxy
     from: proxy_token
-extensions:             # extensions to install from the marketplace
-  - rust-lang.rust-analyzer
-features: [dind]        # mount the per-workspace dind at /run/dind
+features: [dind]        # features that the workspace requests
 upstreams: [gitlab]     # upstreams of the credential proxy
 ```
 
 A request in `config.yaml` grants nothing. A run stops when the workspace
 requests an upstream that `trust.yaml` does not grant to it. `features` may
-name only `claude` and `dind`, because an AI can write `config.yaml`. A run
+name only the features whose documents state that `config.yaml` can enable
+them, because an AI can write `config.yaml`. A run
 stops when `features` names another feature, even when `trust.yaml`
-enables it for the workspace.
+enables it for the workspace. `config.yaml` holds no settings of the
+features. A feature in `features` gets its settings from `trust.yaml`, in
+the scopes that the feature accepts.
 
 ## Tests and checks
 

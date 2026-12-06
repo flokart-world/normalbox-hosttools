@@ -1,7 +1,7 @@
-# Ways out of the editor
+# Ways out of the app
 
 The link hook of `normalbox/links.py` keeps the pages of the profile of the
-workspace on the editor. It gives the URL of some pages to `xdg-open`, and
+workspace on the app. It gives the URL of some pages to `xdg-open`, and
 so to the default browser of the person. This file lists the ways in which
 a page can reach another site, and how each one is handled. Check a new
 feature of browsers against this list. Then add the feature to the list
@@ -14,7 +14,7 @@ Chrome:
 
 1. **A page loads a site only with a request of a document.** The hook
    pauses each request of a document in the whole browser. It loads a
-   document of the editor, and stops the other documents of a page. So a
+   document of the app, and stops the other documents of a page. So a
    new way to load a page is stopped when Chrome makes such a request for
    it. A way that loads a site without such a request is outside the hook.
 2. **A new page opens only just after an action of the person.** The hook
@@ -41,24 +41,24 @@ to `xdg-open`.
 
 | Way | Handling | Checked with |
 |---|---|---|
-| `window.open` or a link to `_blank` after an action | 1 page for each action. | Chrome 158 on Linux with a script, and on Windows with a Ctrl+click on a link of the editor |
+| `window.open` or a link to `_blank` after an action | 1 page for each action. | Chrome 158 on Linux with a script, and on Windows with a Ctrl+click on a link of VS Code |
 | `window.open` without an action, including after a delay of 10 seconds | The popup blocker opens no page. | Chrome 158 on Linux and on Windows |
 | A form to `_blank` without an action | The popup blocker opens no page. | Chrome 158 on Linux |
 | An opener that navigates its popup of `about:blank` many times without an action | 1 URL opens, because the hook closes the popup at its first request. | Chrome 158 on Linux |
-| A new page that an editor URL redirects to another site | The redirected request is paused too, and 1 URL opens. | Chrome 158 on Linux |
+| A new page that a URL of the app redirects to another site | The redirected request is paused too, and 1 URL opens. | Chrome 158 on Linux |
 | A new tab, such as one that the person opens with Ctrl+T in a browser window of the profile | The hook closes the tab, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Target.createTarget`, and on Windows with Ctrl+T |
-| A URL typed in the address bar of a browser window that the person opens with "Open in browser window" in the menu of the title bar of the editor | The hook closes the window, and gives the URL to `xdg-open` without a warning. The window of the editor stays. | Chrome 158 on Windows |
+| A URL typed in the address bar of a browser window that the person opens with "Open in browser window" in the menu of the title bar of the window of the app | The hook closes the window, and gives the URL to `xdg-open` without a warning. The window of the app stays. | Chrome 158 on Windows |
 | A page that Chrome announces after the request of the page | The hook asks Chrome whether the frame is a page. | Tests only |
 
 A URL of a new page can also start a relay of a callback, before
 `xdg-open` opens the URL. "Callbacks of sign-ins" in the README describes
 when a relay starts and when it closes. Rule 2 limits these URLs too, so
-the editor can start a relay only immediately after an action of the
+the app can start a relay only immediately after an action of the
 person. While a relay runs, the programs and the pages on the host can
 connect to the port of the relay, and reach the program in the container
 that listens on the port.
 
-## Ways that navigate a page of the editor
+## Ways that navigate a page of the app
 
 Some of these ways, such as setting `location.href`, need no action of the
 person. So the hook stops each of these ways and warns. It does not give
@@ -67,16 +67,16 @@ the URL to `xdg-open`.
 | Way | Checked with |
 |---|---|
 | `location.href` set by a script without an action | Chrome 158 on Linux |
-| `window.open` to the name of a window that shows the editor | Chrome 158 on Linux |
-| An editor URL that redirects to another site | Chrome 158 on Linux |
-| A URL typed in the address bar of a tab that shows the editor | Chrome 158 on Linux |
+| `window.open` to the name of a window that shows the app | Chrome 158 on Linux |
+| A URL of the app that redirects to another site | Chrome 158 on Linux |
+| A URL typed in the address bar of a tab that shows the app | Chrome 158 on Linux |
 
-With Chrome 158 on Windows, a link dropped on the window of the editor
+With Chrome 158 on Windows, a link dropped on the window of the app
 changed nothing that the person saw.
 
 ## Frames inside a page
 
-A frame inside a page, such as a webview of the editor, loads a document of
+A frame inside a page, such as a webview of VS Code, loads a document of
 any site. Such a frame is not a page, so its URL is not given to
 `xdg-open`. With Chrome 158 on Linux, an iframe of another origin loaded.
 With Chrome 158 on Windows, the preview of Markdown and the page of an
@@ -103,5 +103,5 @@ not stop the page, because the hook sees only requests. Then the person
 could sign in to the site in the profile.
 
 With Chrome 158 on Linux, the person entered a search in the address bar
-of the editor, and Chrome had not loaded the search in advance. The search
+of a tab that shows the app, and Chrome had not loaded the search in advance. The search
 made a new request, and the hook stopped it.

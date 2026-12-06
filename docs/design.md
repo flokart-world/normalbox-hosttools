@@ -5,6 +5,7 @@ README do not show:
 
 - The threat model.
 - The risks that normalbox accepts.
+- The roles of the image and of the volumes.
 - The alternatives that normalbox did not take, and the reasons.
 
 This document uses the terms that the README defines, such as the box.
@@ -20,7 +21,7 @@ following:
 - Run code on the host.
 - Read the credentials that the host keeps, such as the credentials of
   git, Docker and SSH, and the tokens of services.
-- Reach the containers, the databases and the editor of another
+- Reach the containers, the databases and the app of another
   workspace.
 
 ### Assumptions
@@ -31,8 +32,8 @@ following:
   `security.insecure` of BuildKit, so a build of a workspace cannot run
   a privileged step.
 - The host runs systemd with the user manager.
-- The editor is `code serve-web` in the box, and the person uses it in an
-  app window of Chrome.
+- The app runs in the box, and the person uses it in a window of Chrome
+  in app mode.
 
 ### What normalbox does not protect
 
@@ -40,7 +41,7 @@ following:
 - A vulnerability of the browser, because the browser is the last
   boundary.
 - Data that leaves through a granted upstream or a granted site.
-- What the person handles in the editor, such as an open file or a secret
+- What the person handles in the app, such as an open file or a secret
   that the person types in the terminal. The AI can see it.
 - What the person takes out of the browser, such as a downloaded file or
   the clipboard.
@@ -67,7 +68,7 @@ following:
 - An AI can do on a Git hosting service, such as GitLab, whatever the
   keys in the ssh-agent that its flavor names allow. Put in the agent
   only the keys of the services that the AI may use.
-- The harness (the extension that normalbox installs in the editor of
+- The harness (the extension that normalbox installs in VS Code of
   each box) requires VS Code 1.93 or later, but the first release that
   accepts the removal of a key binding with a command that starts with
   `-` is not known. On a release of 1.93 or later that does not accept
@@ -81,6 +82,25 @@ following:
 - The cleanup after a stop of the host without `stop` is best effort. A
   logout stops the workspace, because normalbox does not enable
   lingering.
+
+## Images and volumes
+
+- The image decides the releases of the tools, in the same way as it
+  decides the releases of the packages of apt. A build of the image
+  updates them. So the feature `claude` has no build arg that selects the
+  release of Claude Code.
+- A volume keeps only what must stay when the container is created again,
+  such as `~/.claude`, `~/.ssh`, and the servers and the extensions that
+  VS Code downloads.
+- The home directory is not a volume, because of the following reasons:
+  - Docker copies the content of the image into a named volume only when
+    the volume is empty. So what the Dockerfile puts in the home
+    directory, such as rustup, would stay as it was when the volume was
+    created.
+  - A change that an AI makes in the home directory would stay after the
+    container is created again.
+- normalbox does not stop the updates of Claude Code, because the
+  person decides whether to stop them.
 
 ## Alternatives not taken
 
@@ -104,9 +124,23 @@ following:
   that writes a value into a configuration decides what the configuration
   accepts, so the part that writes the value checks the form.
 
+### Cleanup
+
+- The features to clean up from `config.yaml`. An AI can change
+  `config.yaml` during the run, so the cleanup uses the record of the
+  features that the run writes at its start.
+- A skip of the steps of dind when the socket of the dind is missing. An
+  AI can remove the socket from the box or through its own dind, so a
+  missing socket does not show that the dind has stopped.
+- A record of the values of `trust.yaml` at the start of a run, for the
+  cleanup of what the run left. The README states which `trust.yaml`
+  each cleanup reads. A record of the values would need a way to record
+  the settings of every feature in the global scope, and only each
+  feature knows the form of its settings.
+
 ### Releases
 
-- Pinned releases of the editor and of nginx. A pinned release does not
+- Pinned releases of VS Code and of nginx. A pinned release does not
   receive the fixes of vulnerabilities.
 - A minimum age of the releases that a run uses, so that a malicious
   release is withdrawn before a run uses it. It would not work for the
@@ -123,7 +157,7 @@ following:
     have no minimum age.
 - A mode that works offline. Most of the work in a box needs the
   network.
-- The commit of the editor in the environment that Compose sets. The CLI
+- The commit of VS Code in the environment that Compose sets. The CLI
   and the server must take their release from the same value, which is
   the `ENV` of the image.
 
@@ -144,7 +178,7 @@ following:
 - `ssh-add -h`. The keys in the agent are already limited to the hosts
   that the AI may use.
 
-### The editor
+### The app
 
 - A language other than English for the UI. A language pack can fail to
   match the release of the server.
@@ -169,9 +203,9 @@ following:
   has no `--load-extension`.
 - The port of remote debugging for the link hook. The box can reach the
   port.
-- The opener of VS Code for the links of the editor. The box can change
+- The opener of VS Code for its links. The box can change
   it.
-- Giving the URL to `xdg-open` when a page of the editor navigates to
+- Giving the URL to `xdg-open` when a page of the app navigates to
   another site. A page can change `location.href` many times without an
   action of the person.
 - `docker exec` for the relay of a callback. It enters every namespace
