@@ -1,14 +1,52 @@
+import contextlib
+import json
+import os
+import re
+import subprocess
+import tempfile
 import unittest
+import uuid
+import zipfile
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
 
+from normalbox import HOSTTOOLS_ROOT, harness, image
 from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.config import Config
+from normalbox.cooldown import Cooldown
+from normalbox.features import vscode
+from normalbox.features.base import LayerInputs, RecipeInputs
 from normalbox.features.claude import ClaudeConfiguration
 from normalbox.features.vscode import (
     VscodeConfiguration,
+    VscodeImageLayer,
     VscodeIntegration,
     collect_vscode_extensions,
     find_vscode_configuration,
 )
+from normalbox.flavors import Flavor
+from normalbox.releases import EditorRelease
+from normalbox.workspace import Workspace
+from tests.docker_build_fixtures import (
+    NOW,
+    RELEASE,
+    assert_declares_every_build_arg,
+    layer_build_commands,
+    layer_inputs,
+    with_check_call,
+)
 from tests.feature_fixtures import PlainOther
+from tests.grant_fixtures import make_grant
+
+LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "vscode" / "Dockerfile"
+# VS Code 1.148.0, so that the build of the layer can download its CLI. The
+# hash is sha256hash of
+# https://update.code.visualstudio.com/api/versions/commit:661626d0e72f97806550790a98fb87116c9db825/cli-alpine-x64/stable
+REAL_RELEASE = EditorRelease(
+    commit="661626d0e72f97806550790a98fb87116c9db825",
+    cli_sha256="2b31f4889230c5a70eeba92ff94c90a448c6c20f831c6aa542c89423b25496ae",
+)
 
 
 class FirstVscodeIntegration(VscodeIntegration):
@@ -45,6 +83,133 @@ class VscodeFeatureTest(unittest.TestCase):
         )
 
 
+@contextlib.contextmanager
+def selecting(release):
+    """Makes the layer of vscode select `release`, and gives the mock of the source."""
+    with mock.patch.object(vscode, "EditorReleaseSource") as source:
+        source.return_value.select.return_value = release
+        yield source
+
+
+def context_files(inputs):
+    """Returns the files of the context of the layer for `inputs`, by name."""
+    with tempfile.TemporaryDirectory() as directory_name:
+        directory = Path(directory_name)
+        VscodeImageLayer().write_context(directory, inputs)
+        return {path.name: path.read_bytes() for path in directory.iterdir()}
+
+
+def configuration_defaults(configurations):
+    """Returns the defaults of the settings in the harness of the context for `configurations`."""
+    files = context_files(layer_inputs(configurations))
+    with tempfile.TemporaryDirectory() as directory_name:
+        vsix = Path(directory_name) / harness.VSIX_FILE_NAME
+        vsix.write_bytes(files[harness.VSIX_FILE_NAME])
+        with zipfile.ZipFile(vsix) as archive:
+            package = json.loads(archive.read("extension/package.json"))
+    return package["contributes"]["configurationDefaults"]
+
+
+class VscodeImageLayerTest(unittest.TestCase):
+    def test_the_feature_has_the_layer(self):
+        self.assertIsInstance(BUILTIN_REGISTRY["vscode"].image_layer(), VscodeImageLayer)
+
+    def test_the_context_holds_the_dockerfile_of_the_layer_and_the_harness(self):
+        files = context_files(layer_inputs({}))
+        self.assertEqual(sorted(files), ["Dockerfile", harness.VSIX_FILE_NAME])
+        self.assertEqual(files["Dockerfile"], LAYER_DOCKERFILE.read_bytes())
+
+    def test_the_build_args_give_the_release_that_the_cooldown_of_vscode_selects(self):
+        cooldown = Cooldown(vscode=timedelta(days=5), nginx=timedelta(days=1))
+        inputs = LayerInputs(configurations={}, cooldown=cooldown, now=NOW)
+        with selecting(RELEASE) as source:
+            args = VscodeImageLayer().build_args(inputs)
+        source.assert_called_once_with(cooldown=timedelta(days=5), now=NOW)
+        self.assertEqual(
+            args,
+            {
+                "VSCODE_COMMIT": RELEASE.commit,
+                "VSCODE_CLI_URL": RELEASE.cli_url,
+                "VSCODE_CLI_SHA256": RELEASE.cli_sha256,
+                "HARNESS_ID": "normalbox.harness",
+            },
+        )
+
+    def test_the_harness_gives_the_settings_of_vscode_in_the_flavor(self):
+        configurations = {"vscode": VscodeConfiguration(settings={"claudeCode.useTerminal": True})}
+        self.assertEqual(
+            configuration_defaults(configurations),
+            {
+                "terminal.integrated.enableKittyKeyboardProtocol": False,
+                "terminal.integrated.rightClickBehavior": "nothing",
+                "claudeCode.useTerminal": True,
+            },
+        )
+
+    def test_the_harness_gives_only_its_defaults_without_a_configuration_of_vscode(self):
+        self.assertEqual(
+            configuration_defaults({}),
+            {
+                "terminal.integrated.enableKittyKeyboardProtocol": False,
+                "terminal.integrated.rightClickBehavior": "nothing",
+            },
+        )
+
+    def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
+        ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
+        with (
+            selecting(RELEASE),
+            layer_build_commands(ws, Config(), (VscodeImageLayer(),)) as commands,
+        ):
+            assert_declares_every_build_arg(self, LAYER_DOCKERFILE.read_text(), commands[0])
+
+    def test_the_feature_reserves_each_variable_that_the_dockerfile_sets(self):
+        names = set(re.findall(r"^ENV (\w+)=", LAYER_DOCKERFILE.read_text(), re.MULTILINE))
+        reserved = {
+            entry.env_name
+            for entry in BUILTIN_REGISTRY.env_ledger.values()
+            if entry.feature_name == "vscode"
+        }
+        self.assertEqual(names, {"NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID"})
+        self.assertLessEqual(names, reserved)
+
+
+class VscodeContainerRecipeTest(unittest.TestCase):
+    def contribute(self, *, configurations=None, integrations=()):
+        return (
+            BUILTIN_REGISTRY["vscode"]
+            .container_recipe()
+            .contribute(
+                RecipeInputs(
+                    container_root="/workspaces/ws",
+                    container_home="/home/dev",
+                    host_home=None,
+                    configurations=configurations or {},
+                    integrations=integrations,
+                )
+            )
+        )
+
+    def test_the_recipe_gives_the_volumes_of_the_cli_and_the_server(self):
+        self.assertEqual(
+            dict(self.contribute().volumes),
+            {"vscode-cli": "/home/dev/.vscode/cli", "vscode-server": "/home/dev/.vscode-server"},
+        )
+
+    def test_the_recipe_sets_the_extensions_of_the_integrations_and_of_the_configuration(self):
+        contribution = self.contribute(
+            configurations={"vscode": VscodeConfiguration(extensions=("configured.one",))},
+            integrations=(FirstVscodeIntegration(), PlainOther()),
+        )
+        self.assertEqual(
+            {
+                BUILTIN_REGISTRY.env_ledger[mark].env_name: value
+                for mark, value in contribution.env.items()
+            },
+            {"NORMALBOX_EXTENSIONS": "first.one shared.one configured.one"},
+        )
+
+
 class CollectVscodeExtensionsTest(unittest.TestCase):
     def test_lists_the_extensions_of_the_integrations_and_then_of_the_configuration(self):
         configurations = {
@@ -59,6 +224,101 @@ class CollectVscodeExtensionsTest(unittest.TestCase):
 
     def test_ignores_an_integration_with_another_feature(self):
         self.assertEqual(collect_vscode_extensions([PlainOther()], {}), ())
+
+
+# The base image needs the commands that the layer runs.
+BASE_DOCKERFILE = """\
+FROM debian:trixie-slim
+ARG BASE_UID
+RUN apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null \\
+    && useradd -m -u "$BASE_UID" dev
+USER dev
+"""
+VOLUME_DIRS = {".vscode": "755", ".vscode/cli": "755", ".vscode-server": "755"}
+
+
+@unittest.skipUnless(
+    os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
+    "set NORMALBOX_DOCKER_TESTS=1 to build images with Docker and the network",
+)
+class BuildVscodeLayerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        flavor = Flavor(
+            app="vscode",
+            configurations={"vscode": VscodeConfiguration(settings={"a": 1})},
+        )
+        cls.ws = Workspace(
+            make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w"), flavor=flavor)
+        )
+        cls.layer_image = image.feature_image_name(cls.ws, 0)
+        for image_name in (image.base_image_name(cls.ws), cls.layer_image):
+            cls.addClassCleanup(
+                subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
+            )
+        subprocess.run(
+            ["docker", "build", "-q", "-t", image.base_image_name(cls.ws)]
+            + ["--build-arg", f"BASE_UID={os.getuid()}", "-"],
+            input=BASE_DOCKERFILE,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        cls.result = cls.build_layer(REAL_RELEASE)
+
+    @classmethod
+    def build_layer(cls, release, *, check_only=False):
+        """Builds the layer of vscode with `release`, and returns the result.
+
+        With `check_only`, the build only checks the Dockerfile.
+        """
+        with (
+            selecting(release),
+            layer_build_commands(cls.ws, Config(user="dev"), (VscodeImageLayer(),)) as commands,
+        ):
+            command = with_check_call(commands[0]) if check_only else commands[0]
+            return subprocess.run(command, text=True, capture_output=True)
+
+    def run_shell(self, script):
+        """Returns the output of `script`, which runs in the image of the layer."""
+        return subprocess.run(
+            ["docker", "run", "--rm", self.layer_image, "sh", "-c", script],
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    def test_passes_the_build_checks(self):
+        result = self.build_layer(REAL_RELEASE, check_only=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_ends_as_the_user(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self.assertEqual(self.run_shell("id -un"), "dev\n")
+
+    def test_installs_the_cli_of_the_release(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        output = self.run_shell('echo "$NORMALBOX_COMMIT"; code --version').splitlines()
+        self.assertEqual(output[0], REAL_RELEASE.commit)
+        self.assertIn(f"(commit {REAL_RELEASE.commit})", output[1])
+
+    def test_installs_the_harness_with_its_id(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        output = self.run_shell(
+            'echo "$NORMALBOX_HARNESS_ID"; test -f /usr/local/lib/normalbox/harness.vsix && echo ok'
+        )
+        self.assertEqual(output, "normalbox.harness\nok\n")
+
+    def test_gives_the_user_the_mount_points_of_the_volumes(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        script = 'cd /home/dev && stat -c "%U %a %n" ' + " ".join(VOLUME_DIRS)
+        output = self.run_shell(script).splitlines()
+        self.assertEqual(output, [f"dev {VOLUME_DIRS[name]} {name}" for name in VOLUME_DIRS])
+
+    def test_stops_when_the_cli_has_another_hash(self):
+        result = self.build_layer(EditorRelease(commit=REAL_RELEASE.commit, cli_sha256="0" * 64))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"the CLI of VS Code {REAL_RELEASE.commit} does not have", result.stderr)
 
 
 if __name__ == "__main__":

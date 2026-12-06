@@ -43,3 +43,5 @@ RUN --mount=type=bind,source=.claude.json,target=/tmp/normalbox/.claude.json \
     group=$(id -gn "${USER}") \
     && install -o "${USER}" -g "${group}" -m 0600 /tmp/normalbox/.claude.json \
         "/home/${USER}/.claude/.claude.json"
+
+USER ${USER}

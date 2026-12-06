@@ -31,6 +31,7 @@ from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
 from .config import Config
+from .cooldown import Cooldown
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .dind import stop_dind_containers
 from .editor import editor_responds
@@ -48,13 +49,7 @@ from .forward import ForwardRegistry
 from .image import base_build_command, layer_build_commands
 from .messages import say, warn
 from .paths import make_app_state_home
-from .releases import (
-    NGINX_HISTORY_FILE_NAME,
-    EditorRelease,
-    EditorReleaseSource,
-    ImageHistory,
-    NginxImageSource,
-)
+from .releases import NGINX_HISTORY_FILE_NAME, ImageHistory, NginxImageSource
 from .supervisor import SupervisorContext
 from .trust import TRUST_FILE_NAME, Trust
 from .workspace import NORMALBOX_DIR_NAME, Workspace
@@ -152,9 +147,10 @@ def _install_signal_handlers() -> None:
 def _build_images(
     ws: Workspace,
     config: Config,
-    release: EditorRelease,
     *,
     image_layers: Sequence[ImageLayer],
+    cooldown: Cooldown,
+    now: datetime,
     rebuild: bool,
 ) -> None:
     # The Docker client follows a symbolic link in the path of the build
@@ -168,14 +164,16 @@ def _build_images(
         dockerfile = context_dir / _DOCKERFILE_NAME
         if not dockerfile.is_file():
             raise CommandError(f"{ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME} does not exist")
-        run_checked(
-            base_build_command(ws, dockerfile=dockerfile, context_dir=context_dir, no_cache=rebuild)
-        )
-    with layer_build_commands(
-        ws, config, release, image_layers=image_layers, no_cache=rebuild
-    ) as commands:
-        for command in commands:
-            run_checked(command)
+        with layer_build_commands(
+            ws, config, image_layers=image_layers, cooldown=cooldown, now=now, no_cache=rebuild
+        ) as layer_commands:
+            run_checked(
+                base_build_command(
+                    ws, dockerfile=dockerfile, context_dir=context_dir, no_cache=rebuild
+                )
+            )
+            for command in layer_commands:
+                run_checked(command)
 
 
 def _running_box_id(ws: Workspace) -> str | None:
@@ -495,7 +493,6 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             port=port,
         )
         now = datetime.now(UTC)
-        release = EditorReleaseSource(cooldown=trust.cooldown.vscode, now=now).select()
         plan = draft.finish(
             nginx_image_source=NginxImageSource(
                 cooldown=trust.cooldown.nginx,
@@ -508,8 +505,9 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         _build_images(
             ws,
             config,
-            release,
             image_layers=spec.workspace_dependencies.image_layers,
+            cooldown=trust.cooldown,
+            now=now,
             rebuild=spec.rebuild,
         )
         on_demand_sidecar_image = sidecar_image.OnDemandImage(no_cache=spec.rebuild)

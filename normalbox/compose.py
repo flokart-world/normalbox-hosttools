@@ -16,11 +16,10 @@ from pathlib import Path
 from . import callback_relay, proxy, seccomp, tokens
 from .config import CONFIG_FILE_NAME, Config, GeneratedSource
 from .errors import CommandError
-from .features.base import DependencySet, EnvEntry, EnvMark, RunPaths
+from .features.base import DependencySet, EnvEntry, EnvMark, RecipeInputs
 from .features.dind import DindFeature
-from .features.vscode import collect_vscode_extensions
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
-from .image import IMAGE_ENV_NAMES, image_name
+from .image import image_name
 from .releases import NginxImageSource
 from .trust import TRUST_FILE_NAME, Trust, Upstream
 from .workspace import Workspace
@@ -45,7 +44,6 @@ _TIMEZONE_FILE = "/etc/timezone"
 
 _WORKSPACE_VAR = "NORMALBOX_WORKSPACE"
 _EDITOR_PORT_VAR = "NORMALBOX_EDITOR_PORT"
-_EXTENSIONS_VAR = "NORMALBOX_EXTENSIONS"
 _SSH_AUTH_SOCK_VAR = "SSH_AUTH_SOCK"
 _DOCKER_HOST_VAR = "DOCKER_HOST"
 
@@ -55,10 +53,6 @@ RESERVED_ENV_NAMES = frozenset(
     {
         _WORKSPACE_VAR,
         _EDITOR_PORT_VAR,
-        # The image sets them, and the environment of the service would
-        # replace the values of the image.
-        *IMAGE_ENV_NAMES,
-        _EXTENSIONS_VAR,
         _SSH_AUTH_SOCK_VAR,
         _DOCKER_HOST_VAR,
     }
@@ -269,9 +263,9 @@ def build_plan_draft(
     """Returns the draft of the plan of the Compose project of a run of `ws`.
 
     `workspace_dependencies` holds the features and the integrations of the
-    run. The editor installs the extensions of these integrations and the
-    extensions in the flavor of `ws`. The container gets the contributions of
-    the container recipes of these features.
+    run. The container gets the contributions of the container recipes of
+    these features. The recipes get these integrations and the
+    configurations in the flavor of `ws`.
 
     `trust` gives `home`, the directory on the host that holds the shared
     files of the person, such as `.gitconfig`, and `dind_root`, the
@@ -299,31 +293,25 @@ def build_plan_draft(
     )
     warnings: list[str] = []
     container_home = f"/home/{config.user}"
-    run_paths = RunPaths(
-        container_root=ws.container_root, container_home=container_home, host_home=trust.home
+    recipe_inputs = RecipeInputs(
+        container_root=ws.container_root,
+        container_home=container_home,
+        host_home=trust.home,
+        configurations=ws.grant.flavor.configurations,
+        integrations=workspace_dependencies.integrations,
     )
     host_env = {
         _WORKSPACE_VAR: ws.container_root,
         _EDITOR_PORT_VAR: str(EDITOR_PORT),
-        _EXTENSIONS_VAR: " ".join(
-            collect_vscode_extensions(
-                workspace_dependencies.integrations, ws.grant.flavor.configurations
-            )
-        ),
     }
-    # FIXME: Remove old servers from the volume of the server. A run with a
-    # new commit makes the box download a new server, and the old ones stay.
-    named_volumes = {
-        f"{ws.project}-vscode-cli": f"{container_home}/.vscode/cli",
-        f"{ws.project}-vscode-server": f"{container_home}/.vscode-server",
-    }
+    named_volumes: dict[str, str] = {}
     feature_mounts = []
     host_directories = []
     for feature in workspace_dependencies.features:
         recipe = feature.container_recipe()
         if recipe is None:
             continue
-        contribution = recipe.contribute(run_paths)
+        contribution = recipe.contribute(recipe_inputs)
         feature_env = _resolve_env(
             feature.name, contribution.env, workspace_dependencies.registry.env_ledger
         )

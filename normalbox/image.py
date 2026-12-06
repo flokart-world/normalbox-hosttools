@@ -9,20 +9,16 @@ import os
 import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
-from . import HOSTTOOLS_ROOT, harness
+from . import HOSTTOOLS_ROOT
 from .config import Config
-from .features.base import ImageLayer
-from .features.vscode import find_vscode_configuration
-from .releases import EditorRelease
+from .cooldown import Cooldown
+from .features.base import ImageLayer, LayerInputs
 from .workspace import Workspace
 
 LAYER_CONTEXT = HOSTTOOLS_ROOT / "image"
-COMMIT_VAR = "NORMALBOX_COMMIT"
-HARNESS_ID_VAR = "NORMALBOX_HARNESS_ID"
-IMAGE_ENV_NAMES = frozenset({COMMIT_VAR, HARNESS_ID_VAR})
-HARNESS_CONTEXT = "harness"
 
 
 def base_image_name(ws: Workspace) -> str:
@@ -67,24 +63,26 @@ def feature_image_name(ws: Workspace, index: int) -> str:
 def layer_build_commands(
     ws: Workspace,
     config: Config,
-    release: EditorRelease,
     *,
     image_layers: Sequence[ImageLayer],
+    cooldown: Cooldown,
+    now: datetime,
     no_cache: bool,
 ) -> Iterator[list[list[str]]]:
     """Gives the commands that build the image of the container of `ws`, in order.
 
     The commands build each of `image_layers` in order, on the base image or
     on the layer before it, and then the layer of the host tools on the last
-    one. The layer of the host tools contains the CLI of `release`, and
-    requires that the user of `config` has the uid of the current process.
-    The harness in that layer gives the settings of the configuration of
-    vscode in the flavor of `ws` as defaults.
+    one. The layers get the configurations in the flavor of `ws`, `cooldown`
+    and `now`. The layer of the host tools requires that the user of
+    `config` has the uid of the current process.
 
     The commands must run inside the `with` block, because they read the
     files of the builds from a temporary directory that the block removes.
+
+    Raises CommandError when the build args of a layer cannot be determined.
     """
-    configurations = ws.grant.flavor.configurations
+    inputs = LayerInputs(configurations=ws.grant.flavor.configurations, cooldown=cooldown, now=now)
     commands = []
     image_below = base_image_name(ws)
     with tempfile.TemporaryDirectory() as build_dir_name:
@@ -92,12 +90,16 @@ def layer_build_commands(
         for index, layer in enumerate(image_layers):
             context_dir = build_dir / f"feature-{index}"
             context_dir.mkdir()
-            layer.write_context(context_dir, configurations)
+            layer.write_context(context_dir, inputs)
+            build_args = {
+                **layer.build_args(inputs),
+                "BASE": image_below,
+                "USER": config.user,
+            }
             layer_image = feature_image_name(ws, index)
-            feature_build_args = {"BASE": image_below, "USER": config.user}
             commands.append(
                 [
-                    *_build_command_prefix(layer_image, feature_build_args, no_cache=no_cache),
+                    *_build_command_prefix(layer_image, build_args, no_cache=no_cache),
                     str(context_dir),
                 ]
             )
@@ -106,19 +108,10 @@ def layer_build_commands(
             "BASE": image_below,
             "USER": config.user,
             "HOST_UID": str(os.getuid()),
-            "VSCODE_COMMIT": release.commit,
-            "VSCODE_CLI_URL": release.cli_url,
-            "VSCODE_CLI_SHA256": release.cli_sha256,
-            "HARNESS_ID": harness.extension_id(),
         }
-        harness_dir = build_dir / HARNESS_CONTEXT
-        harness_dir.mkdir()
-        harness.write_vsix(harness_dir, settings=find_vscode_configuration(configurations).settings)
         commands.append(
             [
                 *_build_command_prefix(image_name(ws), hosttools_build_args, no_cache=no_cache),
-                "--build-context",
-                f"{HARNESS_CONTEXT}={harness_dir}",
                 str(LAYER_CONTEXT),
             ]
         )

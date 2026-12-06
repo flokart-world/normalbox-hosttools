@@ -1,7 +1,6 @@
 import contextlib
 import enum
 import io
-import json
 import os
 import re
 import subprocess
@@ -9,51 +8,38 @@ import tarfile
 import tempfile
 import unittest
 import uuid
-import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from normalbox import harness, image
+from normalbox import image
 from normalbox.config import Config
-from normalbox.features.base import ImageLayer
-from normalbox.features.vscode import VscodeConfiguration
+from normalbox.cooldown import Cooldown
+from normalbox.features.base import ImageLayer, LayerInputs
+from normalbox.features.claude import ClaudeConfiguration
 from normalbox.flavors import Flavor
-from normalbox.releases import EditorRelease
 from normalbox.workspace import Workspace
 from tests.docker_build_fixtures import (
+    NOW,
     RELEASE,
     assert_declares_every_build_arg,
     build_args,
-    option_values,
+    layer_build_commands,
     with_check_call,
 )
 from tests.grant_fixtures import make_grant
 
 DOCKERFILE = (image.LAYER_CONTEXT / "Dockerfile").read_text()
-# VS Code 1.148.0, so that the build of the layer can download its CLI. The
-# hash is sha256hash of
-# https://update.code.visualstudio.com/api/versions/commit:661626d0e72f97806550790a98fb87116c9db825/cli-alpine-x64/stable
-REAL_RELEASE = EditorRelease(
-    commit="661626d0e72f97806550790a98fb87116c9db825",
-    cli_sha256="2b31f4889230c5a70eeba92ff94c90a448c6c20f831c6aa542c89423b25496ae",
-)
-# The base image needs the commands that the layer runs.
+# The layer of vscode creates the directory of the record of the extensions
+# in the image of a box. The entrypoint needs the directory, so the base image
+# creates it instead.
 BASE_DOCKERFILE = """\
 FROM debian:trixie-slim
 ARG BASE_UID
-RUN apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null \\
-    && useradd -m -u "$BASE_UID" dev
+RUN useradd -m -u "$BASE_UID" dev \\
+    && install -d -o dev -g dev /home/dev/.vscode-server
 """
-
-
-def build_contexts(command):
-    """Returns the directory of each named build context of `command`."""
-    return {
-        name: Path(directory)
-        for name, directory in option_values(command, "--build-context").items()
-    }
 
 
 class LayerBuild(NamedTuple):
@@ -92,22 +78,27 @@ class BaseBuildCommandTest(unittest.TestCase):
 
 
 class FakeImageLayer(ImageLayer):
-    """A layer whose context holds a Dockerfile with `text`, and the configurations it got."""
+    """A layer whose context holds a Dockerfile with `text`, and the inputs it got.
 
-    def __init__(self, text):
+    The layer returns `layer_build_args`.
+    """
+
+    def __init__(self, text, layer_build_args=None):
         self.text = text
+        self.layer_build_args = layer_build_args or {}
 
-    def write_context(self, directory, configurations):
+    def build_args(self, inputs):
+        return self.layer_build_args
+
+    def write_context(self, directory, inputs):
         (directory / "Dockerfile").write_text(self.text)
-        (directory / "configurations").write_text(repr(dict(configurations)))
+        (directory / "inputs").write_text(repr(inputs))
 
 
 @contextlib.contextmanager
-def layer_command(ws, *, user="dev", release=RELEASE, no_cache=False):
+def layer_command(ws, *, user="dev", no_cache=False):
     """Gives the command that builds the layer of the host tools for `ws` without features."""
-    with image.layer_build_commands(
-        ws, Config(user=user), release, image_layers=(), no_cache=no_cache
-    ) as commands:
+    with layer_build_commands(ws, Config(user=user), (), no_cache=no_cache) as commands:
         (command,) = commands
         yield command
 
@@ -120,35 +111,51 @@ class BuildLayerCommandTest(unittest.TestCase):
         return layer_command(ws or self.ws, no_cache=no_cache)
 
     def test_builds_the_layers_of_the_features_in_order_before_the_layer_of_the_host_tools(self):
-        flavor = Flavor(app="vscode", configurations={"vscode": VscodeConfiguration()})
+        flavor = Flavor(app="vscode", configurations={"claude": ClaudeConfiguration()})
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws"), flavor=flavor))
-        layers = (FakeImageLayer("FROM first\n"), FakeImageLayer("FROM second\n"))
-        with image.layer_build_commands(
-            ws, Config(user="dev"), RELEASE, image_layers=layers, no_cache=True
-        ) as commands:
+        layers = (
+            FakeImageLayer("FROM first\n", {"FIRST": "1"}),
+            FakeImageLayer("FROM second\n"),
+        )
+        with layer_build_commands(ws, Config(user="dev"), layers, no_cache=True) as commands:
             first, second, last = commands
-            for command, name, base, text in (
-                (first, "normalbox-ws-feature-0", "normalbox-ws-base", "FROM first\n"),
-                (second, "normalbox-ws-feature-1", "normalbox-ws-feature-0", "FROM second\n"),
+            for command, name, args, text in (
+                (
+                    first,
+                    "normalbox-ws-feature-0",
+                    {"BASE": "normalbox-ws-base", "USER": "dev", "FIRST": "1"},
+                    "FROM first\n",
+                ),
+                (
+                    second,
+                    "normalbox-ws-feature-1",
+                    {"BASE": "normalbox-ws-feature-0", "USER": "dev"},
+                    "FROM second\n",
+                ),
             ):
                 with self.subTest(name):
                     self.assertEqual(command[command.index("-t") + 1], name)
                     self.assertIn("--no-cache", command)
-                    self.assertEqual(build_args(command), {"BASE": base, "USER": "dev"})
+                    self.assertEqual(build_args(command), args)
                     context_dir = Path(command[-1])
                     self.assertEqual((context_dir / "Dockerfile").read_text(), text)
                     self.assertEqual(
-                        (context_dir / "configurations").read_text(),
-                        repr({"vscode": VscodeConfiguration()}),
+                        (context_dir / "inputs").read_text(),
+                        repr(
+                            LayerInputs(
+                                configurations=flavor.configurations,
+                                cooldown=Cooldown(),
+                                now=NOW,
+                            )
+                        ),
                     )
             self.assertEqual(last[last.index("-t") + 1], "normalbox-ws")
             self.assertEqual(build_args(last)["BASE"], "normalbox-ws-feature-1")
 
-    def test_passes_the_directory_of_the_harness(self):
-        with self.command() as command:
-            files = sorted(path.name for path in build_contexts(command)["harness"].iterdir())
-        self.assertEqual(files, ["harness.vsix"])
-        self.assertIn("COPY --from=harness harness.vsix ", DOCKERFILE)
+    def test_the_host_tools_give_base_and_user_over_the_build_args_of_a_layer(self):
+        layer = FakeImageLayer("FROM first\n", {"BASE": "other", "USER": "other"})
+        with layer_build_commands(self.ws, Config(user="dev"), (layer,)) as commands:
+            self.assertEqual(build_args(commands[0]), {"BASE": "normalbox-ws-base", "USER": "dev"})
 
     def test_builds_the_image_of_the_box_from_the_base_image(self):
         with self.command() as command:
@@ -166,50 +173,6 @@ class BuildLayerCommandTest(unittest.TestCase):
         self.assertEqual(args["USER"], "dev")
         self.assertEqual(args["HOST_UID"], "1234")
 
-    def test_passes_the_release_of_the_editor(self):
-        with self.command() as command:
-            args = build_args(command)
-        self.assertEqual(args["VSCODE_COMMIT"], RELEASE.commit)
-        self.assertEqual(args["VSCODE_CLI_URL"], RELEASE.cli_url)
-        self.assertEqual(args["VSCODE_CLI_SHA256"], RELEASE.cli_sha256)
-
-    def test_passes_the_id_of_the_harness(self):
-        with self.command() as command:
-            self.assertEqual(build_args(command)["HARNESS_ID"], "normalbox.harness")
-
-    def configuration_defaults(self, ws):
-        with self.command(ws=ws) as command:
-            directory = build_contexts(command)["harness"]
-            with zipfile.ZipFile(directory / harness.VSIX_FILE_NAME) as archive:
-                package = json.loads(archive.read("extension/package.json"))
-        return package["contributes"]["configurationDefaults"]
-
-    def test_the_harness_gives_the_settings_of_vscode_in_the_flavor(self):
-        flavor = Flavor(
-            app="vscode",
-            configurations={
-                "vscode": VscodeConfiguration(settings={"claudeCode.useTerminal": True})
-            },
-        )
-        ws = Workspace(make_grant(name="ws", path=Path("/w/ws"), flavor=flavor))
-        self.assertEqual(
-            self.configuration_defaults(ws),
-            {
-                "terminal.integrated.enableKittyKeyboardProtocol": False,
-                "terminal.integrated.rightClickBehavior": "nothing",
-                "claudeCode.useTerminal": True,
-            },
-        )
-
-    def test_the_harness_gives_only_its_defaults_without_a_configuration_of_vscode(self):
-        self.assertEqual(
-            self.configuration_defaults(self.ws),
-            {
-                "terminal.integrated.enableKittyKeyboardProtocol": False,
-                "terminal.integrated.rightClickBehavior": "nothing",
-            },
-        )
-
 
 class DockerfileTest(unittest.TestCase):
     def test_declares_every_build_arg_of_the_command(self):
@@ -217,10 +180,8 @@ class DockerfileTest(unittest.TestCase):
         with layer_command(ws) as command:
             assert_declares_every_build_arg(self, DOCKERFILE, command)
 
-    def test_sets_the_names_of_the_image(self):
-        names = set(re.findall(r"^ENV (\w+)=", DOCKERFILE, re.MULTILINE))
-        self.assertEqual(names, {"NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID"})
-        self.assertEqual(image.IMAGE_ENV_NAMES, names)
+    def test_sets_no_environment_variable(self):
+        self.assertNotRegex(DOCKERFILE, re.compile(r"^ENV ", re.MULTILINE))
 
 
 # The stub editor waits at most this long for each of its 2 events.
@@ -294,12 +255,7 @@ for _ in $(seq @STUB_WAIT_IN_SEC@); do
 done
 exit 9
 """.replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
-VOLUME_DIRS = {
-    ".vscode": "755",
-    ".vscode/cli": "755",
-    ".vscode-server": "755",
-    ".ssh": "700",
-}
+MOUNT_POINT_DIRS = {".ssh": "700"}
 RECORD_NAME = "configured-extensions"
 RECORD_PATH = f"/home/dev/.vscode-server/normalbox/{RECORD_NAME}"
 RECORD_SENTINEL = "sentinel"
@@ -325,6 +281,9 @@ def uninstall_calls(read):
 
 
 ENTRYPOINT_ENV = {
+    # The layer of vscode sets these variables in the image of a box.
+    "NORMALBOX_COMMIT": RELEASE.commit,
+    "NORMALBOX_HARNESS_ID": "normalbox.harness",
     "NORMALBOX_WORKSPACE": "/home/dev/ws",
     "NORMALBOX_EDITOR_PORT": "8000",
     "NORMALBOX_EXTENSIONS": "bad.extension good.extension NormalBox.Configured@1.0.0",
@@ -375,16 +334,16 @@ class BuildLayerTest(unittest.TestCase):
         return ws
 
     @classmethod
-    def build(cls, *, base_uid=None, user="dev", release=REAL_RELEASE):
+    def build(cls, *, base_uid=None, user="dev"):
         """Builds the layer on a base image whose user dev has `base_uid`.
 
         Returns the workspace and the result of the build of the layer. A
         call with the arguments of an earlier call returns the earlier build.
         """
-        key = (base_uid, user, release)
+        key = (base_uid, user)
         if key not in cls._builds:
             ws = cls.build_base(base_uid=base_uid)
-            with layer_command(ws, user=user, release=release) as command:
+            with layer_command(ws, user=user) as command:
                 result = subprocess.run(command, text=True, capture_output=True)
             cls._builds[key] = LayerBuild(ws, result)
         return cls._builds[key]
@@ -480,31 +439,25 @@ class BuildLayerTest(unittest.TestCase):
 
         return EntrypointRun(run, read)
 
-    def test_installs_the_cli_of_the_release(self):
+    def test_runs_as_the_user(self):
         ws, result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)
-        script = 'id -u; echo "$NORMALBOX_COMMIT"; code --version'
-        output = subprocess.run(
-            ["docker", "run", "--rm", "--entrypoint", "sh", image.image_name(ws), "-c", script],
-            text=True,
-            capture_output=True,
-            check=True,
-        ).stdout.splitlines()
-        self.assertEqual(output[:2], [str(os.getuid()), REAL_RELEASE.commit])
-        self.assertIn(f"(commit {REAL_RELEASE.commit})", output[2])
+        self.assertEqual(self.run_shell(ws, "id -u"), f"{os.getuid()}\n")
 
     def test_passes_the_build_checks(self):
         ws = self.build_base()
-        with layer_command(ws, release=REAL_RELEASE) as command:
+        with layer_command(ws) as command:
             result = subprocess.run(with_check_call(command), text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_gives_the_user_the_mount_points_of_the_volumes(self):
+    def test_gives_the_user_the_directories_of_the_mount_points(self):
         ws, result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)
-        script = 'cd "$HOME" && stat -c "%U %a %n" ' + " ".join(VOLUME_DIRS)
+        script = 'cd "$HOME" && stat -c "%U %a %n" ' + " ".join(MOUNT_POINT_DIRS)
         output = self.run_shell(ws, script).splitlines()
-        self.assertEqual(output, [f"dev {VOLUME_DIRS[name]} {name}" for name in VOLUME_DIRS])
+        self.assertEqual(
+            output, [f"dev {MOUNT_POINT_DIRS[name]} {name}" for name in MOUNT_POINT_DIRS]
+        )
 
     def test_stops_when_the_user_has_another_uid(self):
         _, result = self.build(base_uid=os.getuid() + 1)
@@ -515,12 +468,6 @@ class BuildLayerTest(unittest.TestCase):
         _, result = self.build(user="absent")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the image has no user absent", result.stderr)
-
-    def test_stops_when_the_cli_has_another_hash(self):
-        release = EditorRelease(commit=REAL_RELEASE.commit, cli_sha256="0" * 64)
-        _, result = self.build(release=release)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(f"the CLI of VS Code {REAL_RELEASE.commit} does not have", result.stderr)
 
     def run_built_entrypoint(self, env=ENTRYPOINT_ENV, *, record=None):
         ws, result = self.build()

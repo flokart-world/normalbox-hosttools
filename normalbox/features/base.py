@@ -1,9 +1,12 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import ClassVar
+
+from ..cooldown import Cooldown
 
 
 class Integration(ABC):
@@ -24,24 +27,46 @@ class Integration(ABC):
 ConfigurationParser = Callable[[str, object], object]
 
 
+@dataclass(frozen=True)
+class LayerInputs:
+    """What the layers of the features get for the build of the image of a run."""
+
+    # The configuration of each feature in the flavor, by the name of the
+    # feature.
+    configurations: Mapping[str, object]
+    cooldown: Cooldown
+    # The time of the run, which the cooldown counts from.
+    now: datetime
+
+
 class ImageLayer(ABC):
     """A layer that a feature adds to the image of the container.
 
     The Dockerfile of the layer gets the following build args:
     - BASE, the image that the layer builds on.
     - USER, the user of the container, whose home is /home/$USER.
+    - The build args that build_args returns. BASE and USER of the host
+      tools replace the build args with the same names.
 
     The layer builds on the image that the workspace defines, or on the layer
-    of another feature. The layer of the host tools, which holds the editor,
-    builds on the last layer.
+    of another feature. The layer of the host tools builds on the last layer.
+    The Dockerfile must end with USER $USER, because the next layer starts
+    with the user that the layer ends with.
     """
 
+    def build_args(self, inputs: LayerInputs) -> Mapping[str, str]:
+        """Returns the values of the build args of the layer other than BASE and USER, by name.
+
+        A layer may read the network to select a release. Raises CommandError
+        when a value cannot be determined.
+        """
+        return {}
+
     @abstractmethod
-    def write_context(self, directory: Path, configurations: Mapping[str, object]) -> None:
+    def write_context(self, directory: Path, inputs: LayerInputs) -> None:
         """Writes the build context of the layer into the empty `directory`.
 
-        The context must hold the file Dockerfile. `configurations` maps the
-        name of a feature to its configuration in the flavor.
+        The context must hold the file Dockerfile.
         """
 
 
@@ -89,13 +114,17 @@ class EnvReservation:
 
 
 @dataclass(frozen=True)
-class RunPaths:
-    """The paths of a run that the container recipes need."""
+class RecipeInputs:
+    """What the container recipes get from a run."""
 
     container_root: str
     container_home: str
     # The directory on the host that holds the shared files of the person.
     host_home: Path | None
+    # The configuration of each feature in the flavor, by the name of the
+    # feature.
+    configurations: Mapping[str, object]
+    integrations: tuple[Integration, ...]
 
 
 @dataclass(frozen=True)
@@ -134,8 +163,8 @@ class ContainerRecipe(ABC):
     """
 
     @abstractmethod
-    def contribute(self, paths: RunPaths) -> ContainerContribution:
-        """Returns what the recipe adds to the container of the run of `paths`."""
+    def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
+        """Returns what the recipe adds to the container of the run of `inputs`."""
 
 
 class Feature(ABC):
@@ -150,8 +179,8 @@ class Feature(ABC):
     def __init__(self, reservation: EnvReservation) -> None:
         """Creates the feature. A registry passes `reservation` to it.
 
-        A subclass that has a container recipe reserves in `reservation` the
-        environment variables that the recipe sets.
+        A subclass reserves in `reservation` the environment variables that
+        its layer sets in the image or its container recipe sets.
         """
         return None
 

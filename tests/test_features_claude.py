@@ -10,14 +10,19 @@ from pathlib import Path
 from normalbox import HOSTTOOLS_ROOT, image
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.config import Config
-from normalbox.features.base import RunPaths
+from normalbox.features.base import RecipeInputs
 from normalbox.features.claude import (
     ClaudeConfiguration,
     ClaudeImageLayer,
 )
 from normalbox.flavors import Flavor
 from normalbox.workspace import Workspace
-from tests.docker_build_fixtures import RELEASE, assert_declares_every_build_arg, with_check_call
+from tests.docker_build_fixtures import (
+    assert_declares_every_build_arg,
+    layer_build_commands,
+    layer_inputs,
+    with_check_call,
+)
 from tests.grant_fixtures import make_grant
 
 LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "claude" / "Dockerfile"
@@ -27,7 +32,7 @@ def context_files(configurations):
     """Returns the files of the context of the layer for `configurations`, by name."""
     with tempfile.TemporaryDirectory() as directory_name:
         directory = Path(directory_name)
-        ClaudeImageLayer().write_context(directory, configurations)
+        ClaudeImageLayer().write_context(directory, layer_inputs(configurations))
         return {path.name: path.read_text() for path in directory.iterdir()}
 
 
@@ -37,8 +42,12 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
             BUILTIN_REGISTRY["claude"]
             .container_recipe()
             .contribute(
-                RunPaths(
-                    container_root="/workspaces/ws", container_home="/home/dev", host_home=None
+                RecipeInputs(
+                    container_root="/workspaces/ws",
+                    container_home="/home/dev",
+                    host_home=None,
+                    configurations={},
+                    integrations=(),
                 )
             )
         )
@@ -54,6 +63,9 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
 class ClaudeImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
         self.assertIsInstance(BUILTIN_REGISTRY["claude"].image_layer(), ClaudeImageLayer)
+
+    def test_the_layer_has_no_build_args_of_its_own(self):
+        self.assertEqual(ClaudeImageLayer().build_args(layer_inputs({})), {})
 
     def test_the_context_holds_the_dockerfile_of_the_layer(self):
         files = context_files({})
@@ -85,9 +97,7 @@ class ClaudeImageLayerTest(unittest.TestCase):
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
-        with image.layer_build_commands(
-            ws, Config(), RELEASE, image_layers=(ClaudeImageLayer(),), no_cache=False
-        ) as commands:
+        with layer_build_commands(ws, Config(), (ClaudeImageLayer(),)) as commands:
             assert_declares_every_build_arg(self, LAYER_DOCKERFILE.read_text(), commands[0])
 
 
@@ -138,9 +148,7 @@ class BuildClaudeLayerTest(unittest.TestCase):
     @contextlib.contextmanager
     def layer_command(cls):
         """Gives the command that builds the layer of claude."""
-        with image.layer_build_commands(
-            cls.ws, Config(user="dev"), RELEASE, image_layers=(ClaudeImageLayer(),), no_cache=False
-        ) as commands:
+        with layer_build_commands(cls.ws, Config(user="dev"), (ClaudeImageLayer(),)) as commands:
             yield commands[0]
 
     @classmethod
@@ -184,6 +192,10 @@ class BuildClaudeLayerTest(unittest.TestCase):
         with self.layer_command() as command:
             result = subprocess.run(with_check_call(command), text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_layer_ends_as_the_user(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self.assertEqual(self.run_shell("id -un"), "dev\n")
 
     def test_the_user_installs_claude_code(self):
         self.assertEqual(self.result.returncode, 0, self.result.stderr)

@@ -4,6 +4,7 @@ import socket
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
@@ -11,6 +12,7 @@ from unittest import mock
 from normalbox import browser, lifecycle, user_scope, workspace_lock
 from normalbox.compose import compose_file_path
 from normalbox.config import Config
+from normalbox.cooldown import Cooldown
 from normalbox.errors import CommandError
 from normalbox.feature_record import (
     feature_record_path,
@@ -18,6 +20,7 @@ from normalbox.feature_record import (
     write_feature_record,
 )
 from normalbox.features.claude import ClaudeImageLayer
+from normalbox.features.vscode import VscodeImageLayer
 from normalbox.trust import Trust
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
@@ -91,6 +94,17 @@ class LifecycleTest(WorkspaceTestCase):
             config=Config(),
             workspace_dependencies=workspace_dependencies,
             port=port,
+            rebuild=rebuild,
+        )
+
+    def build_images(self, *, rebuild):
+        """Runs lifecycle._build_images for the workspace without layers of features."""
+        lifecycle._build_images(
+            self.ws,
+            Config(),
+            image_layers=(),
+            cooldown=Cooldown(),
+            now=datetime(2026, 12, 6, tzinfo=UTC),
             rebuild=rebuild,
         )
 
@@ -533,7 +547,6 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch.object(
                 lifecycle, "build_plan_draft", return_value=draft
             ) as build_plan_draft,
-            mock.patch.object(lifecycle, "EditorReleaseSource"),
             mock.patch.object(lifecycle, "layer_build_commands", layer),
             mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
             mock.patch.object(lifecycle, "editor_responds", return_value=True) as responds,
@@ -598,7 +611,18 @@ class LifecycleTest(WorkspaceTestCase):
     def test_the_image_of_the_container_has_the_layers_of_the_features_of_the_run(self):
         mocks = self.run_with_plan(workspace_dependencies=CLAUDE_DEPENDENCIES)
         layers = mocks.layer_build_commands.call_args.kwargs["image_layers"]
-        self.assertEqual([type(layer) for layer in layers], [ClaudeImageLayer])
+        self.assertEqual([type(layer) for layer in layers], [ClaudeImageLayer, VscodeImageLayer])
+
+    def test_the_layers_get_the_cooldown_of_the_trust_and_the_time_of_the_nginx_release(self):
+        mocks = self.run_with_plan()
+        layer_arguments = mocks.layer_build_commands.call_args.kwargs
+        draft = mocks.build_plan_draft.return_value
+        self.assertIs(
+            layer_arguments["cooldown"], mocks.build_plan_draft.call_args.kwargs["trust"].cooldown
+        )
+        self.assertIs(
+            layer_arguments["now"], draft.finish.call_args.kwargs["nginx_image_source"].now
+        )
 
     def test_the_supervisor_on_linux_starts_no_keeper_of_the_interop_server(self):
         mocks = self.run_with_plan(wsl=False)
@@ -1001,7 +1025,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", side_effect=build),
             mock.patch.object(lifecycle, "layer_build_commands", layer),
         ):
-            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=False)
+            self.build_images(rebuild=False)
         context_dir, dockerfile, text = builds[0]
         self.assertEqual(context_dir.parent, self.ws.runtime_dir)
         self.assertEqual(dockerfile, context_dir / "Dockerfile")
@@ -1014,7 +1038,19 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run") as run,
             self.assertRaisesRegex(CommandError, r"\.normalbox/Dockerfile does not exist"),
         ):
-            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=False)
+            self.build_images(rebuild=False)
+        run.assert_not_called()
+
+    def test_build_starts_no_build_when_a_layer_cannot_give_its_build_args(self):
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        layer = mock.MagicMock()
+        layer.return_value.__enter__.side_effect = CommandError("no release")
+        with (
+            mock.patch("subprocess.run") as run,
+            mock.patch.object(lifecycle, "layer_build_commands", layer),
+            self.assertRaisesRegex(CommandError, "no release"),
+        ):
+            self.build_images(rebuild=False)
         run.assert_not_called()
 
     def test_build_refuses_a_linked_normalbox_dir(self):
@@ -1028,7 +1064,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run") as run,
             self.assertRaisesRegex(CommandError, "must be a directory and not a symbolic link"),
         ):
-            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=False)
+            self.build_images(rebuild=False)
         run.assert_not_called()
 
     def test_the_layers_are_built_in_order_after_the_base_image(self):
@@ -1042,7 +1078,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", return_value=completed()) as run,
             mock.patch.object(lifecycle, "layer_build_commands", layer),
         ):
-            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=False)
+            self.build_images(rebuild=False)
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[1:], [["docker", "build", "1"], ["docker", "build", "2"]])
 
@@ -1053,7 +1089,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", return_value=completed()) as run,
             mock.patch.object(lifecycle, "layer_build_commands", layer),
         ):
-            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=True)
+            self.build_images(rebuild=True)
         self.assertEqual(run.call_args_list[0].args[0][:3], ["docker", "build", "--no-cache"])
         self.assertTrue(layer.call_args.kwargs["no_cache"])
 

@@ -86,7 +86,12 @@ class FeatureRegistryTest(unittest.TestCase):
         self.assertEqual(dict(self.registry.env_ledger), {})
         self.assertEqual(
             [entry.env_name for entry in BUILTIN_REGISTRY.env_ledger.values()],
-            ["CLAUDE_CONFIG_DIR"],
+            [
+                "NORMALBOX_EXTENSIONS",
+                "NORMALBOX_COMMIT",
+                "NORMALBOX_HARNESS_ID",
+                "CLAUDE_CONFIG_DIR",
+            ],
         )
 
     def test_finds_a_feature_by_its_name(self):

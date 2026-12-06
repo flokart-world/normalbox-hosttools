@@ -1,17 +1,37 @@
+import shutil
 from abc import abstractmethod
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
+from .. import HOSTTOOLS_ROOT, harness
 from ..feature_names import parse_unchecked_feature_names
 from ..json_values import parse_json_object
 from ..parsing import MappingReader
+from ..releases import EditorReleaseSource
 from ..vscode_extensions import parse_extension_ids
-from .base import ConfigurationParser, Feature, Integration
+from .base import (
+    ConfigurationParser,
+    ContainerContribution,
+    ContainerRecipe,
+    EnvMark,
+    EnvReservation,
+    Feature,
+    ImageLayer,
+    Integration,
+    LayerInputs,
+    RecipeInputs,
+)
 
 _NAME = "vscode"
 _FEATURES_KEY = "features"
+_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "vscode"
+_EXTENSIONS_VAR = "NORMALBOX_EXTENSIONS"
+# The layer sets these variables in the image. They are reserved, because the
+# environment of the container would replace the values of the image.
+_IMAGE_ENV_NAMES = ("NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID")
 
 
 @dataclass(frozen=True)
@@ -55,14 +75,76 @@ def find_vscode_configuration(configurations: Mapping[str, object]) -> VscodeCon
     return cast(VscodeConfiguration, configurations.get(_NAME, VscodeConfiguration()))
 
 
+class VscodeImageLayer(ImageLayer):
+    """The layer that installs the CLI of VS Code and the harness."""
+
+    def build_args(self, inputs: LayerInputs) -> Mapping[str, str]:
+        """Returns the build args of the CLI of a release and of the id of the harness.
+
+        The release is the newest stable release older than the cooldown of
+        vscode, which the call selects from the update service.
+
+        Raises CommandError when no release can be selected.
+        """
+        release = EditorReleaseSource(cooldown=inputs.cooldown.vscode, now=inputs.now).select()
+        return {
+            "VSCODE_COMMIT": release.commit,
+            "VSCODE_CLI_URL": release.cli_url,
+            "VSCODE_CLI_SHA256": release.cli_sha256,
+            "HARNESS_ID": harness.extension_id(),
+        }
+
+    def write_context(self, directory: Path, inputs: LayerInputs) -> None:
+        """Writes the Dockerfile and the VSIX file of the harness into `directory`.
+
+        The harness gives the settings of the configuration of vscode as
+        defaults.
+        """
+        shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
+        harness.write_vsix(
+            directory, settings=find_vscode_configuration(inputs.configurations).settings
+        )
+
+
+class VscodeContainerRecipe(ContainerRecipe):
+    """The volumes of the CLI and the server of VS Code, and the extensions that it installs."""
+
+    def __init__(self, extensions_mark: EnvMark) -> None:
+        self._extensions_mark = extensions_mark
+
+    def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
+        """Returns the volumes of ~/.vscode/cli and ~/.vscode-server, and NORMALBOX_EXTENSIONS."""
+        extensions = collect_vscode_extensions(inputs.integrations, inputs.configurations)
+        # FIXME: Remove old servers from the volume of the server. A run with a
+        # new commit makes the box download a new server, and the old ones stay.
+        return ContainerContribution(
+            env={self._extensions_mark: " ".join(extensions)},
+            volumes={
+                "vscode-cli": f"{inputs.container_home}/.vscode/cli",
+                "vscode-server": f"{inputs.container_home}/.vscode-server",
+            },
+        )
+
+
 class VscodeFeature(Feature):
     """VS Code, which runs as serve-web and shows in the editor window."""
 
     name = _NAME
     can_be_app = True
 
+    def __init__(self, reservation: EnvReservation) -> None:
+        self._extensions_mark = reservation.reserve(_EXTENSIONS_VAR)
+        for env_name in _IMAGE_ENV_NAMES:
+            reservation.reserve(env_name)
+
     def configuration_parser(self) -> ConfigurationParser:
         return _parse_configuration
+
+    def image_layer(self) -> ImageLayer:
+        return VscodeImageLayer()
+
+    def container_recipe(self) -> ContainerRecipe:
+        return VscodeContainerRecipe(self._extensions_mark)
 
     def integrated_feature_names_by_key(
         self, configurations: Mapping[str, object]

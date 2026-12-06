@@ -19,7 +19,8 @@ from .base import (
     EnvReservation,
     Feature,
     ImageLayer,
-    RunPaths,
+    LayerInputs,
+    RecipeInputs,
 )
 
 _NAME = "claude"
@@ -82,7 +83,7 @@ def find_claude_configuration(configurations: Mapping[str, object]) -> ClaudeCon
 class ClaudeImageLayer(ImageLayer):
     """The layer that installs Claude Code, with its initial .claude.json."""
 
-    def write_context(self, directory: Path, configurations: Mapping[str, object]) -> None:
+    def write_context(self, directory: Path, inputs: LayerInputs) -> None:
         """Writes the Dockerfile and the initial .claude.json into `directory`.
 
         The file .claude.json holds DEFAULT_GLOBAL_SETTINGS with the global
@@ -91,7 +92,7 @@ class ClaudeImageLayer(ImageLayer):
         build cache of Docker stays until a setting changes.
         """
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
-        settings = find_claude_configuration(configurations).global_settings
+        settings = find_claude_configuration(inputs.configurations).global_settings
         content = json.dumps({**DEFAULT_GLOBAL_SETTINGS, **settings}, indent=2, sort_keys=True)
         (directory / GLOBAL_CONFIG_FILE_NAME).write_text(content + "\n", encoding="utf-8")
 
@@ -111,14 +112,14 @@ class ClaudeContainerRecipe(ContainerRecipe):
     def __init__(self, config_dir_mark: EnvMark) -> None:
         self._config_dir_mark = config_dir_mark
 
-    def contribute(self, paths: RunPaths) -> ContainerContribution:
+    def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
         """Returns the volume of ~/.claude and CLAUDE_CONFIG_DIR, with the files of the host.
 
         When the host has a home, the container also gets the directory of
         the transcripts of the workspace in ~/.claude/projects, and CLAUDE.md
         when the home has it. Without a home, a warning takes their place.
         """
-        config_dir = f"{paths.container_home}/.claude"
+        config_dir = f"{inputs.container_home}/.claude"
         env = {
             # Claude Code 2.1.332 keeps .claude.json in this directory instead
             # of the home directory. The home directory is not a volume, so
@@ -126,7 +127,7 @@ class ClaudeContainerRecipe(ContainerRecipe):
             self._config_dir_mark: config_dir
         }
         volumes = {_VOLUME_NAME: config_dir}
-        if paths.host_home is None:
+        if inputs.host_home is None:
             return ContainerContribution(
                 env=env,
                 volumes=volumes,
@@ -136,7 +137,7 @@ class ClaudeContainerRecipe(ContainerRecipe):
                 ),
             )
         bind_mounts = []
-        instructions = paths.host_home / ".claude" / _INSTRUCTIONS_FILE_NAME
+        instructions = inputs.host_home / ".claude" / _INSTRUCTIONS_FILE_NAME
         if instructions.is_file():
             # The file is mounted read-only, because an AI that writes it
             # could give instructions to the AI of every other workspace.
@@ -148,9 +149,9 @@ class ClaudeContainerRecipe(ContainerRecipe):
         # transcripts of a working directory outside the workspace, such as
         # the working directory of a `claude -p` run, stay in the volume of
         # ~/.claude, and the host does not receive them.
-        workspace_projects_dir_name = _workspace_projects_dir_name(paths.container_root)
+        workspace_projects_dir_name = _workspace_projects_dir_name(inputs.container_root)
         shared_projects_dir = (
-            paths.host_home / ".claude" / _PROJECTS_DIR_NAME / workspace_projects_dir_name
+            inputs.host_home / ".claude" / _PROJECTS_DIR_NAME / workspace_projects_dir_name
         )
         bind_mounts.append(
             BindMount(

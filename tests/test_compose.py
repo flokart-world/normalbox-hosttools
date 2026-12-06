@@ -40,33 +40,35 @@ from tests.workspace_dependencies_fixtures import (
     VSCODE_ONLY_DEPENDENCIES,
 )
 
+BUILTIN_ENV_NAMES = frozenset(entry.env_name for entry in BUILTIN_REGISTRY.env_ledger.values())
 
-def _fake_contribution(paths, env_mark):
-    if paths.host_home is None:
+
+def _fake_contribution(inputs, env_mark):
+    if inputs.host_home is None:
         return ContainerContribution(warnings=("fake.conf is not shared",))
     return ContainerContribution(
-        env={env_mark: f"{paths.container_root} {paths.container_home}"},
-        volumes={"fake": f"{paths.container_home}/.fake"},
-        bind_mounts=(BindMount(paths.host_home / "fake", "/fake", read_only=True),),
-        host_directories=(paths.host_home / "fake",),
+        env={env_mark: f"{inputs.container_root} {inputs.container_home}"},
+        volumes={"fake": f"{inputs.container_home}/.fake"},
+        bind_mounts=(BindMount(inputs.host_home / "fake", "/fake", read_only=True),),
+        host_directories=(inputs.host_home / "fake",),
     )
 
 
 class FakeContainerRecipe(ContainerRecipe):
-    """A recipe that returns what `make_contribution` makes of the paths and `env_mark`."""
+    """A recipe that returns what `make_contribution` makes of the inputs and `env_mark`."""
 
     def __init__(self, make_contribution, env_mark):
         self.make_contribution = make_contribution
         self.env_mark = env_mark
 
-    def contribute(self, paths):
-        return self.make_contribution(paths, self.env_mark)
+    def contribute(self, inputs):
+        return self.make_contribution(inputs, self.env_mark)
 
 
 class FakeFeature(Feature):
     """A feature that is not built in, and reserves the environment variable `env_name`.
 
-    Its recipe returns what `make_contribution` makes of the paths and the
+    Its recipe returns what `make_contribution` makes of the inputs and the
     variable.
     """
 
@@ -308,7 +310,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_rejects_env_that_sets_a_name_of_the_host_tools_or_of_a_feature(self):
         # The run has no claude, but claude can set its name in another run.
-        for name in sorted(RESERVED_ENV_NAMES | {"CLAUDE_CONFIG_DIR"}):
+        for name in sorted(RESERVED_ENV_NAMES | BUILTIN_ENV_NAMES):
             with (
                 self.subTest(name),
                 self.assertRaisesRegex(CommandError, f"must not set .*: {name}"),
@@ -327,10 +329,11 @@ class BuildPlanTest(unittest.TestCase):
                 ),
                 ws=self.workspace(ssh_agent=agent),
             )
+        # The layer of vscode sets the other names in the image.
         self.assertEqual(
             set(plan.document["services"]["box"]["environment"])
             | {"NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID"},
-            RESERVED_ENV_NAMES | {"CLAUDE_CONFIG_DIR"},
+            RESERVED_ENV_NAMES | BUILTIN_ENV_NAMES,
         )
 
     def draft_with_fake_feature(self, factory=FakeFeature, *, host_home=None):
@@ -372,7 +375,7 @@ class BuildPlanTest(unittest.TestCase):
         def factory(reservation):
             return FakeFeature(
                 reservation,
-                lambda paths, env_mark: ContainerContribution(env={env_mark: "x"}),
+                lambda inputs, env_mark: ContainerContribution(env={env_mark: "x"}),
                 env_name="DOCKER_HOST",
             )
 
@@ -384,7 +387,7 @@ class BuildPlanTest(unittest.TestCase):
     def test_rejects_a_recipe_that_sets_a_variable_without_a_mark_of_the_ledger(self):
         def factory(reservation):
             return FakeFeature(
-                reservation, lambda paths, env_mark: ContainerContribution(env={EnvMark(): "x"})
+                reservation, lambda inputs, env_mark: ContainerContribution(env={EnvMark(): "x"})
             )
 
         with self.assertRaisesRegex(
@@ -403,7 +406,7 @@ class BuildPlanTest(unittest.TestCase):
         def factory(reservation):
             return FakeFeature(
                 reservation,
-                lambda paths, env_mark: ContainerContribution(env={claude_mark(): "x"}),
+                lambda inputs, env_mark: ContainerContribution(env={claude_mark(): "x"}),
             )
 
         registry = FeatureRegistry([VscodeFeature, ClaudeFeature, factory], [])
@@ -415,15 +418,16 @@ class BuildPlanTest(unittest.TestCase):
         ):
             self.draft(workspace_dependencies=workspace_dependencies)
 
-    def test_rejects_a_recipe_that_replaces_a_volume(self):
+    def test_rejects_recipes_that_set_the_same_volume(self):
         def factory(reservation):
             return FakeFeature(
                 reservation,
-                lambda paths, env_mark: ContainerContribution(volumes={"vscode-cli": "/x"}),
+                lambda inputs, env_mark: ContainerContribution(volumes={"vscode-cli": "/x"}),
             )
 
+        # The recipes contribute in the order of the names of their features.
         with self.assertRaisesRegex(
-            CommandError, "feature fake sets names that are already set: normalbox-ws-vscode-cli"
+            CommandError, "feature vscode sets names that are already set: normalbox-ws-vscode-cli"
         ):
             self.draft_with_fake_feature(factory)
 

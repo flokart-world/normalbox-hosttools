@@ -18,6 +18,7 @@ from types import MappingProxyType
 import yaml
 
 from . import APP_DIR_NAME
+from .cooldown import Cooldown
 from .errors import CommandError
 from .features.base import FeatureRegistry
 from .files import read_regular_file
@@ -121,18 +122,6 @@ class WorkspaceGrant:
                 + ", ".join(repr(name) for name in denied)
             )
         return tuple(self.upstreams[name] for name in requested)
-
-
-@dataclass(frozen=True)
-class Cooldown:
-    """How old a release must be before a run uses it.
-
-    A release that is younger than this can still be withdrawn when it is
-    found to be malicious.
-    """
-
-    vscode: timedelta = timedelta(days=3)
-    nginx: timedelta = timedelta(days=7)
 
 
 @dataclass(frozen=True)
