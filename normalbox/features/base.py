@@ -31,7 +31,10 @@ class LayerInputs:
 
     # The configuration of each feature in the flavor, by the name of the
     # feature.
-    configurations: Mapping[str, object]
+    flavor_configurations: Mapping[str, object]
+    # The configuration of each feature in the global scope, by the name of
+    # the feature.
+    global_configurations: Mapping[str, object]
 
 
 class ImageLayer(ABC):
@@ -112,13 +115,17 @@ class EnvReservation:
 class RecipeInputs:
     """What the container recipes get from a run."""
 
+    workspace_name: str
     container_root: str
     container_home: str
     # The directory on the host that holds the shared files of the person.
     host_home: Path | None
     # The configuration of each feature in the flavor, by the name of the
     # feature.
-    configurations: Mapping[str, object]
+    flavor_configurations: Mapping[str, object]
+    # The configuration of each feature in the global scope, by the name of
+    # the feature.
+    global_configurations: Mapping[str, object]
     integrations: tuple[Integration, ...]
 
 
@@ -159,7 +166,43 @@ class ContainerRecipe(ABC):
 
     @abstractmethod
     def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
-        """Returns what the recipe adds to the container of the run of `inputs`."""
+        """Returns what the recipe adds to the container of the run of `inputs`.
+
+        Raises CommandError when the run cannot have the feature, for example
+        when the host lacks what the feature needs.
+        """
+
+
+@dataclass(frozen=True)
+class CleanupInputs:
+    """What the cleanup parts get from the cleanup of a run."""
+
+    workspace_name: str
+    # The configuration of each feature in the global scope at the time of
+    # the cleanup, by the name of the feature. The configurations in the
+    # flavor are not given, because the flavor of the workspace can change
+    # during the run.
+    global_configurations: Mapping[str, object]
+    # The limit of each command that the part runs.
+    timeout_in_seconds: float
+
+
+class Cleanup(ABC):
+    """The part of a feature that stops what the feature leaves on the host after a run.
+
+    The host tools run the part after a run that used the feature, before
+    they remove the containers of the run. The containers can have stopped
+    already, and only the files of the run can remain.
+    """
+
+    @abstractmethod
+    def run(self, inputs: CleanupInputs) -> None:
+        """Stops what the feature left after the run of the workspace of `inputs`.
+
+        Raises CommandError when it fails. The part can run again for the
+        same run after a failure, so it must also succeed when an earlier
+        call stopped some or all of what the feature left.
+        """
 
 
 class App(ABC):
@@ -216,8 +259,17 @@ class Feature(ABC):
         """
         return None
 
-    def configuration_parser(self) -> ConfigurationParser | None:
-        """Returns the parser of the configuration, or None when the feature takes none."""
+    def flavor_configuration_parser(self) -> ConfigurationParser | None:
+        """Returns the parser of the configuration in a flavor, or None when there is none."""
+        return None
+
+    def global_configuration_parser(self) -> ConfigurationParser | None:
+        """Returns the parser of the configuration in the global scope, or None when there is none.
+
+        The host tools do not merge the configuration in the global scope
+        with the configuration in a flavor. A feature that takes both defines
+        how they relate.
+        """
         return None
 
     def image_layer(self) -> ImageLayer | None:
@@ -232,14 +284,19 @@ class Feature(ABC):
         """Returns the app of the feature, or None when the feature cannot be the app."""
         return None
 
+    def cleanup(self) -> Cleanup | None:
+        """Returns the cleanup part of the feature, or None when the feature has none."""
+        return None
+
     def integrated_feature_names_by_key(
-        self, configurations: Mapping[str, object]
+        self, flavor_configurations: Mapping[str, object]
     ) -> Mapping[str, frozenset[str]]:
         """Returns the names of the integrated features, by the key of the configuration.
 
         An integrated feature is a feature whose integration with this
-        feature applies. `configurations` maps the name of a feature to its
-        configuration. The names come from the configuration of this feature.
+        feature applies. `flavor_configurations` maps the name of a feature
+        to its configuration in a flavor. The names come from the
+        configuration of this feature.
         """
         return {}
 

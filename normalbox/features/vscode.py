@@ -38,7 +38,7 @@ _IMAGE_ENV_NAMES = ("NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID")
 
 
 @dataclass(frozen=True)
-class VscodeConfiguration:
+class VscodeFlavorConfiguration:
     # The features whose integrations with vscode apply.
     features: frozenset[str] = frozenset()
     # The extensions that no integration adds.
@@ -51,10 +51,10 @@ class VscodeConfiguration:
         object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
 
 
-def _parse_configuration(context: str, value: object) -> VscodeConfiguration:
-    defaults = VscodeConfiguration()
+def _parse_flavor_configuration(context: str, value: object) -> VscodeFlavorConfiguration:
+    defaults = VscodeFlavorConfiguration()
     with MappingReader(context, value) as reader:
-        return VscodeConfiguration(
+        return VscodeFlavorConfiguration(
             features=reader.optional(
                 _FEATURES_KEY, parse=parse_unchecked_feature_names, default=defaults.features
             ),
@@ -67,15 +67,20 @@ def _parse_configuration(context: str, value: object) -> VscodeConfiguration:
         )
 
 
-def find_vscode_configuration(configurations: Mapping[str, object]) -> VscodeConfiguration:
-    """Returns the configuration of vscode in `configurations`.
+def find_vscode_flavor_configuration(
+    flavor_configurations: Mapping[str, object],
+) -> VscodeFlavorConfiguration:
+    """Returns the configuration of vscode in `flavor_configurations`.
 
-    `configurations` maps the name of a feature to its configuration. Returns
-    the default configuration when `configurations` has none for vscode.
+    `flavor_configurations` maps the name of a feature to its configuration
+    in a flavor. Returns the default configuration when
+    `flavor_configurations` has none for vscode.
     """
     # The registry holds 1 feature for each name, and the parser of vscode
     # gives each configuration under its name.
-    return cast(VscodeConfiguration, configurations.get(_NAME, VscodeConfiguration()))
+    return cast(
+        VscodeFlavorConfiguration, flavor_configurations.get(_NAME, VscodeFlavorConfiguration())
+    )
 
 
 class VscodeImageLayer(ImageLayer):
@@ -106,7 +111,8 @@ class VscodeImageLayer(ImageLayer):
         for name in ("Dockerfile", _APP_SCRIPT_NAME):
             shutil.copyfile(_LAYER_SOURCE_DIR / name, directory / name)
         harness.write_vsix(
-            directory, settings=find_vscode_configuration(inputs.configurations).settings
+            directory,
+            settings=find_vscode_flavor_configuration(inputs.flavor_configurations).settings,
         )
 
 
@@ -118,7 +124,7 @@ class VscodeContainerRecipe(ContainerRecipe):
 
     def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
         """Returns the volumes of ~/.vscode/cli and ~/.vscode-server, and NORMALBOX_EXTENSIONS."""
-        extensions = collect_vscode_extensions(inputs.integrations, inputs.configurations)
+        extensions = collect_vscode_extensions(inputs.integrations, inputs.flavor_configurations)
         # FIXME: Remove old servers from the volume of the server. A run with a
         # new commit makes the box download a new server, and the old ones stay.
         return ContainerContribution(
@@ -156,8 +162,8 @@ class VscodeFeature(Feature):
         for env_name in _IMAGE_ENV_NAMES:
             reservation.reserve(env_name)
 
-    def configuration_parser(self) -> ConfigurationParser:
-        return _parse_configuration
+    def flavor_configuration_parser(self) -> ConfigurationParser:
+        return _parse_flavor_configuration
 
     def image_layer(self) -> ImageLayer:
         return VscodeImageLayer()
@@ -169,9 +175,9 @@ class VscodeFeature(Feature):
         return VscodeApp()
 
     def integrated_feature_names_by_key(
-        self, configurations: Mapping[str, object]
+        self, flavor_configurations: Mapping[str, object]
     ) -> Mapping[str, frozenset[str]]:
-        return {_FEATURES_KEY: find_vscode_configuration(configurations).features}
+        return {_FEATURES_KEY: find_vscode_flavor_configuration(flavor_configurations).features}
 
 
 class VscodeIntegration(Integration):
@@ -185,13 +191,13 @@ class VscodeIntegration(Integration):
 
 
 def collect_vscode_extensions(
-    integrations: Iterable[Integration], configurations: Mapping[str, object]
+    integrations: Iterable[Integration], flavor_configurations: Mapping[str, object]
 ) -> tuple[str, ...]:
     """Returns the IDs of the extensions that vscode installs.
 
     The extensions come from the integrations with vscode in `integrations`,
     in their order, and then from the configuration of vscode in
-    `configurations`.
+    `flavor_configurations`, the configurations in a flavor.
     """
     integrated = (
         extension
@@ -199,5 +205,5 @@ def collect_vscode_extensions(
         if isinstance(integration, VscodeIntegration)
         for extension in integration.extensions
     )
-    configured = find_vscode_configuration(configurations).extensions
+    configured = find_vscode_flavor_configuration(flavor_configurations).extensions
     return (*integrated, *configured)

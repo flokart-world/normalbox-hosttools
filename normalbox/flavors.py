@@ -6,9 +6,10 @@ from functools import partial
 from types import MappingProxyType
 
 from .errors import CommandError
+from .feature_configurations import ConfigurationScope, parse_feature_configurations
 from .feature_names import check_integrated_feature_names, parse_feature_names
 from .features.base import FeatureRegistry
-from .parsing import MappingReader, check_keys, entry_context
+from .parsing import MappingReader, entry_context
 
 DEFAULT_FLAVOR_NAME = "default"
 
@@ -46,27 +47,19 @@ def _parse_app(context: str, value: object, feature_registry: FeatureRegistry) -
 def _parse_configurations(
     context: str, value: object, feature_registry: FeatureRegistry
 ) -> dict[str, object]:
-    """Returns the configurations that the mapping `value` gives, by the name of the feature.
+    """Returns the configurations in the flavor that the mapping `value` gives.
 
-    A key whose value is null gives no configuration. Raises CommandError
-    when a configuration names a feature that is not in `feature_registry`,
-    or a feature that has no integration with the feature of the
-    configuration.
+    The result maps the name of a feature to its configuration. Raises
+    CommandError in the cases of parse_feature_configurations, and when a
+    configuration names a feature that has no integration with the feature
+    of the configuration.
     """
-    mapping = check_keys(context, value, required=set(), optional=set(feature_registry))
-    configurations = {}
-    for name, item in mapping.items():
-        if item is None:
-            continue
-        configuration_context = entry_context(context, key=name)
-        parse_configuration = feature_registry[name].configuration_parser()
-        if parse_configuration is None:
-            raise CommandError(
-                f"{configuration_context} is not allowed, because feature {name} has no settings"
-            )
-        configurations[name] = parse_configuration(configuration_context, item)
-    # The check runs after the loop, so that integrated_feature_names_by_key
-    # receives all the configurations, whatever the order of the keys.
+    configurations = parse_feature_configurations(
+        context, value, feature_registry=feature_registry, scope=ConfigurationScope.FLAVOR
+    )
+    # The check runs after all the configurations are parsed, so that
+    # integrated_feature_names_by_key receives all the configurations,
+    # whatever the order of the keys.
     for name in configurations:
         names_by_key = feature_registry[name].integrated_feature_names_by_key(configurations)
         for key, names in names_by_key.items():

@@ -2,7 +2,7 @@ import unittest
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.vscode import VscodeConfiguration
+from normalbox.features.vscode import VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.workspace_dependencies import resolve_dependencies
@@ -12,7 +12,7 @@ def vscode_flavor(*, features=frozenset(), integrated=frozenset()):
     return Flavor(
         app_name="vscode",
         features=features,
-        configurations={"vscode": VscodeConfiguration(features=integrated)},
+        configurations={"vscode": VscodeFlavorConfiguration(features=integrated)},
     )
 
 

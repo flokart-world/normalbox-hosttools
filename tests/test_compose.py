@@ -27,7 +27,8 @@ from normalbox.features.base import (
     FeatureRegistry,
 )
 from normalbox.features.claude import ClaudeFeature
-from normalbox.features.vscode import VscodeConfiguration, VscodeFeature
+from normalbox.features.dind import DindGlobalConfiguration
+from normalbox.features.vscode import VscodeFeature, VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.seccomp import build_profile
@@ -131,7 +132,12 @@ class BuildPlanTest(unittest.TestCase):
             config or Config(),
             workspace_dependencies=workspace_dependencies,
             app=APP,
-            trust=Trust(home=host_home, dind_root=self.base / "dockerbot"),
+            trust=Trust(
+                home=host_home,
+                global_configurations={
+                    "dind": DindGlobalConfiguration(root=self.base / "dockerbot")
+                },
+            ),
             port=47100,
         )
 
@@ -284,7 +290,7 @@ class BuildPlanTest(unittest.TestCase):
         flavor = Flavor(
             app_name="vscode",
             configurations={
-                "vscode": VscodeConfiguration(
+                "vscode": VscodeFlavorConfiguration(
                     features=frozenset({"claude"}), extensions=("rust-lang.rust-analyzer",)
                 )
             },
@@ -380,11 +386,11 @@ class BuildPlanTest(unittest.TestCase):
             return FakeFeature(
                 reservation,
                 lambda inputs, env_mark: ContainerContribution(env={env_mark: "x"}),
-                env_name="DOCKER_HOST",
+                env_name="SSH_AUTH_SOCK",
             )
 
         with self.assertRaisesRegex(
-            CommandError, "feature fake sets names that are already set: DOCKER_HOST"
+            CommandError, "feature fake sets names that are already set: SSH_AUTH_SOCK"
         ):
             self.draft_with_fake_feature(factory)
 
@@ -485,7 +491,7 @@ class BuildPlanTest(unittest.TestCase):
         with self.assertRaisesRegex(CommandError, "is not a socket"):
             self.build(ws=self.workspace(ssh_agent=not_socket))
 
-    def test_a_workspace_without_dind_needs_no_dind_root(self):
+    def test_a_workspace_without_dind_needs_no_configuration_of_dind(self):
         draft = build_plan_draft(
             self.workspace(),
             Config(),
@@ -498,24 +504,13 @@ class BuildPlanTest(unittest.TestCase):
         self.assertNotIn("DOCKER_HOST", box["environment"])
         self.assertNotIn("/run/dind", {mount["target"] for mount in box["volumes"]})
 
-    def test_dind_requires_the_dind_root(self):
-        with self.assertRaisesRegex(
-            CommandError, "workspace ws has the feature dind, but trust.yaml has no dind_root"
-        ):
-            build_plan_draft(
-                self.workspace(),
-                Config(),
-                workspace_dependencies=DIND_DEPENDENCIES,
-                app=APP,
-                trust=Trust(),
-                port=47100,
-            )
-
-    def test_dind_requires_directory(self):
+    def test_an_error_of_a_recipe_stops_the_plan(self):
         with self.assertRaisesRegex(
             CommandError, "Start the dind of workspace ws on the host first"
         ):
             self.build(workspace_dependencies=DIND_DEPENDENCIES)
+
+    def test_a_run_with_dind_mounts_the_directory_of_its_dind(self):
         (self.base / "dockerbot" / "ws").mkdir(parents=True)
         box = self.build(workspace_dependencies=DIND_DEPENDENCIES).document["services"]["box"]
         self.assertEqual(box["environment"]["DOCKER_HOST"], "unix:///run/dind/docker.sock")

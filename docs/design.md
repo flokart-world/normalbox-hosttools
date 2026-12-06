@@ -92,8 +92,9 @@ following:
   create a directory with the name of another workspace elsewhere and
   receive its grants, such as its upstreams, its dind and its directory in
   `projects/`.
-- A grant of dind in `trust.yaml`. The person who starts the dind of a
-  workspace grants dind already.
+- A grant of dind to each workspace in `trust.yaml`. The person who starts
+  the dind of a workspace in `configurations.dind.root` grants dind
+  already.
 - Syntax of substitution in a string of `env`. A generated value is a
   mapping, such as `{from: proxy_token}`, so no value needs an escape.
 - Names of variables in `trust.yaml`. The proxy relays only to the

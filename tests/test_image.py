@@ -11,7 +11,8 @@ from unittest import mock
 from normalbox import image
 from normalbox.config import Config
 from normalbox.features.base import ImageLayer, LayerInputs
-from normalbox.features.claude import ClaudeConfiguration
+from normalbox.features.claude import ClaudeFlavorConfiguration
+from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.flavors import Flavor
 from normalbox.workspace import Workspace
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
@@ -78,7 +79,7 @@ class FakeImageLayer(ImageLayer):
 def layer_command(ws, *, user="dev", no_cache=False):
     """Gives the command that builds the layer of the host tools for `ws` without features."""
     with image.layer_build_commands(
-        ws, Config(user=user), image_layers=(), no_cache=no_cache
+        ws, Config(user=user), global_configurations={}, image_layers=(), no_cache=no_cache
     ) as commands:
         (command,) = commands
         yield command
@@ -92,14 +93,19 @@ class BuildLayerCommandTest(unittest.TestCase):
         return layer_command(ws or self.ws, no_cache=no_cache)
 
     def test_builds_the_layers_of_the_features_in_order_before_the_layer_of_the_host_tools(self):
-        flavor = Flavor(app_name="vscode", configurations={"claude": ClaudeConfiguration()})
+        flavor = Flavor(app_name="vscode", configurations={"claude": ClaudeFlavorConfiguration()})
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws"), flavor=flavor))
         layers = (
             FakeImageLayer("FROM first\n", {"FIRST": "1"}),
             FakeImageLayer("FROM second\n"),
         )
+        global_configurations = {"dind": DindGlobalConfiguration(root=Path("/run/dind"))}
         with image.layer_build_commands(
-            ws, Config(user="dev"), image_layers=layers, no_cache=True
+            ws,
+            Config(user="dev"),
+            global_configurations=global_configurations,
+            image_layers=layers,
+            no_cache=True,
         ) as commands:
             first, second, last = commands
             for command, name, args, text in (
@@ -124,7 +130,12 @@ class BuildLayerCommandTest(unittest.TestCase):
                     self.assertEqual((context_dir / "Dockerfile").read_text(), text)
                     self.assertEqual(
                         (context_dir / "inputs").read_text(),
-                        repr(LayerInputs(configurations=flavor.configurations)),
+                        repr(
+                            LayerInputs(
+                                flavor_configurations=flavor.configurations,
+                                global_configurations=global_configurations,
+                            )
+                        ),
                     )
             self.assertEqual(last[last.index("-t") + 1], "normalbox-ws")
             self.assertEqual(build_args(last)["BASE"], "normalbox-ws-feature-1")
@@ -132,7 +143,11 @@ class BuildLayerCommandTest(unittest.TestCase):
     def test_the_host_tools_give_base_and_user_over_the_build_args_of_a_layer(self):
         layer = FakeImageLayer("FROM first\n", {"BASE": "other", "USER": "other"})
         with image.layer_build_commands(
-            self.ws, Config(user="dev"), image_layers=(layer,), no_cache=False
+            self.ws,
+            Config(user="dev"),
+            global_configurations={},
+            image_layers=(layer,),
+            no_cache=False,
         ) as commands:
             self.assertEqual(build_args(commands[0]), {"BASE": "normalbox-ws-base", "USER": "dev"})
 

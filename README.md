@@ -55,7 +55,8 @@ containers share the kernel of the host.
   new window or a new tab of the editor tries to load is not opened. In WSL, `xdg-open` must
   open the browser of Windows.
 - For a workspace that requests dind, a Docker daemon that runs for each
-  workspace and creates `<dind_root>/<name>/docker.sock`.
+  workspace and creates `<root>/<name>/docker.sock`, where `<root>` is
+  `configurations.dind.root` of `trust.yaml`.
 
 ## Usage
 
@@ -258,7 +259,9 @@ write it.
 
 ```yaml
 home: /home/me/normalbox-home   # shared files of the person
-dind_root: /run/dockerbot       # parent of the per-workspace dind directories
+configurations:                 # settings of the features for the whole host
+  dind:
+    root: /run/dockerbot        # parent of the per-workspace dind directories
 ssh_agents:
   ai: /run/user/1000/ssh-agent-ai.sock
 upstreams:
@@ -280,7 +283,7 @@ workspaces:
 | Key | Use |
 |---|---|
 | `home` | Optional. A directory with `.claude/CLAUDE.md`, `.claude/projects/`, `.gitconfig` and `.ssh/{known_hosts,config}`. `CLAUDE.md`, `.gitconfig` and the SSH files are mounted read-only. Only the directory of the workspace in `projects/` is mounted. Key files in `.ssh/` are never mounted. |
-| `dind_root` | Optional. The parent of the per-workspace dind directories. A workspace that requests dind does not start without it. |
+| `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. A feature that takes no settings here cannot have an entry. An entry of a feature that the tools do not have is ignored. `dind.root` is the parent of the per-workspace dind directories. A workspace that requests dind does not start without it. |
 | `ssh_agents` | Optional. Named sockets of ssh-agents that hold only the keys that an AI may use. Run each agent as a service on the host. |
 | `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
 | `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins". |
@@ -321,7 +324,7 @@ run exceeds. `config.yaml` must not be a symbolic link either.
 | `Dockerfile` | The image of the workspace. The copy of `.normalbox/` is the build context. The image must contain `bash`, `curl`, `sha256sum`, `tar`, `id` and `install`, and the user that `config.yaml` names. That user must have the uid of the host user. The build gets the uid and the gid of the host user as the build args `HOST_UID` and `HOST_GID`. |
 | `config.yaml` | The settings that the workspace requests. |
 | `start.sh` | Optional. Runs in the container after the editor starts. |
-| `stop.sh` | Optional. Runs in the container during the cleanup of a workspace that requests dind, before the tools stop the containers that remain on the dind. Use it to stop the services on the dind. |
+| `stop.sh` | Optional. Runs in the container during the cleanup, when the container still runs, before the tools stop what the features leave, such as the containers that remain on the dind. Use it to stop the services that the workspace started, such as the services on the dind. |
 
 `config.yaml` accepts only these keys:
 

@@ -12,7 +12,7 @@ from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.config import Config
 from normalbox.features.base import LayerInputs, RecipeInputs
 from normalbox.features.claude import (
-    ClaudeConfiguration,
+    ClaudeFlavorConfiguration,
     ClaudeImageLayer,
 )
 from normalbox.flavors import Flavor
@@ -30,7 +30,9 @@ def context_files(configurations):
     """Returns the files of the context of the layer for `configurations`, by name."""
     with tempfile.TemporaryDirectory() as directory_name:
         directory = Path(directory_name)
-        ClaudeImageLayer().write_context(directory, LayerInputs(configurations=configurations))
+        ClaudeImageLayer().write_context(
+            directory, LayerInputs(flavor_configurations=configurations, global_configurations={})
+        )
         return {path.name: path.read_text() for path in directory.iterdir()}
 
 
@@ -41,10 +43,12 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
             .container_recipe()
             .contribute(
                 RecipeInputs(
+                    workspace_name="ws",
                     container_root="/workspaces/ws",
                     container_home="/home/dev",
                     host_home=None,
-                    configurations={},
+                    flavor_configurations={},
+                    global_configurations={},
                     integrations=(),
                 )
             )
@@ -63,7 +67,12 @@ class ClaudeImageLayerTest(unittest.TestCase):
         self.assertIsInstance(BUILTIN_REGISTRY["claude"].image_layer(), ClaudeImageLayer)
 
     def test_the_layer_has_no_build_args_of_its_own(self):
-        self.assertEqual(ClaudeImageLayer().build_args(LayerInputs(configurations={})), {})
+        self.assertEqual(
+            ClaudeImageLayer().build_args(
+                LayerInputs(flavor_configurations={}, global_configurations={})
+            ),
+            {},
+        )
 
     def test_the_context_holds_the_dockerfile_of_the_layer(self):
         files = context_files({})
@@ -71,7 +80,7 @@ class ClaudeImageLayerTest(unittest.TestCase):
         self.assertEqual(files["Dockerfile"], LAYER_DOCKERFILE.read_text())
 
     def test_claude_json_has_the_global_settings_over_the_defaults(self):
-        configuration = ClaudeConfiguration(
+        configuration = ClaudeFlavorConfiguration(
             global_settings={"leftArrowOpensAgents": False, "copyOnSelect": True}
         )
         self.assertEqual(
@@ -89,14 +98,18 @@ class ClaudeImageLayerTest(unittest.TestCase):
         settings = {"a": 1, "b": 2}
         reversed_settings = dict(reversed(settings.items()))
         self.assertEqual(
-            context_files({"claude": ClaudeConfiguration(global_settings=settings)}),
-            context_files({"claude": ClaudeConfiguration(global_settings=reversed_settings)}),
+            context_files({"claude": ClaudeFlavorConfiguration(global_settings=settings)}),
+            context_files({"claude": ClaudeFlavorConfiguration(global_settings=reversed_settings)}),
         )
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
         with image.layer_build_commands(
-            ws, Config(), image_layers=(ClaudeImageLayer(),), no_cache=False
+            ws,
+            Config(),
+            global_configurations={},
+            image_layers=(ClaudeImageLayer(),),
+            no_cache=False,
         ) as commands:
             assert_declares_every_build_arg(self, LAYER_DOCKERFILE.read_text(), commands[0])
 
@@ -149,7 +162,11 @@ class BuildClaudeLayerTest(unittest.TestCase):
     def layer_command(cls):
         """Gives the command that builds the layer of claude."""
         with image.layer_build_commands(
-            cls.ws, Config(user="dev"), image_layers=(ClaudeImageLayer(),), no_cache=False
+            cls.ws,
+            Config(user="dev"),
+            global_configurations={},
+            image_layers=(ClaudeImageLayer(),),
+            no_cache=False,
         ) as commands:
             yield commands[0]
 
@@ -157,7 +174,7 @@ class BuildClaudeLayerTest(unittest.TestCase):
     def setUpClass(cls):
         flavor = Flavor(
             app_name="vscode",
-            configurations={"claude": ClaudeConfiguration(global_settings={"a": 1})},
+            configurations={"claude": ClaudeFlavorConfiguration(global_settings={"a": 1})},
         )
         cls.ws = Workspace(
             make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w"), flavor=flavor)

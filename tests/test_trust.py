@@ -6,6 +6,7 @@ from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
+from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.trust import Trust, Upstream, UpstreamType, load_trust, parse_trust
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
 
@@ -15,7 +16,9 @@ FULL = (
     DEFAULT_FLAVOR_YAML
     + b"""\
 home: ~/devcontainer-home
-dind_root: /run/dockerbot
+configurations:
+  dind:
+    root: /run/dockerbot
 ssh_agents:
   gundam: /run/user/1000/gundam.sock
 upstreams:
@@ -65,10 +68,21 @@ class ParseTrustTest(unittest.TestCase):
     def test_empty_file_grants_nothing(self):
         self.assertEqual(parse_trust(b"", BUILTIN_REGISTRY), Trust())
 
+    def test_a_configuration_of_a_feature_that_the_host_tools_do_not_have_is_ignored(self):
+        trust = parse_trust(b"configurations:\n  gpu:\n    count: 1\n", BUILTIN_REGISTRY)
+        self.assertEqual(trust.global_configurations, {})
+
+    def test_a_null_configuration_in_the_global_scope_gives_none(self):
+        trust = parse_trust(b"configurations:\n  dind:\n", BUILTIN_REGISTRY)
+        self.assertEqual(trust.global_configurations, {})
+
     def test_parses_every_section(self):
         trust = parse_trust(FULL, BUILTIN_REGISTRY)
         self.assertEqual(trust.home, Path("/home/person/devcontainer-home"))
-        self.assertEqual(trust.dind_root, Path("/run/dockerbot"))
+        self.assertEqual(
+            trust.global_configurations,
+            {"dind": DindGlobalConfiguration(root=Path("/run/dockerbot"))},
+        )
         grant = trust.workspaces["rx-devcontainer"]
         self.assertEqual(grant.name, "rx-devcontainer")
         self.assertEqual(grant.path, Path("/src/rx-devcontainer"))
@@ -194,7 +208,24 @@ workspaces:
                 "home must be an absolute path without '.', '..', '//' or a '/' at the end",
             ),
             "home not a string": (b"home: [/a]\n", "home must be a path"),
-            "relative dind_root": (b"dind_root: run\n", "dind_root must be an absolute path"),
+            "dind_root": (b"dind_root: /run\n", "trust.yaml has unknown keys: 'dind_root'"),
+            "configurations not a mapping": (
+                b"configurations: [dind]\n",
+                "configurations must be a mapping",
+            ),
+            "configuration of a feature without one in the global scope": (
+                b"configurations:\n  claude: {}\n",
+                r"configurations\.claude is not allowed, because feature claude has no settings"
+                " in the global scope",
+            ),
+            "dind without root": (
+                b"configurations:\n  dind: {}\n",
+                r"configurations\.dind must have the keys: root",
+            ),
+            "relative root of dind": (
+                b"configurations:\n  dind:\n    root: run\n",
+                r"configurations\.dind\.root must be an absolute path",
+            ),
             "cooldown": (b"cooldown:\n  vscode: 3d\n", "trust.yaml has unknown keys: 'cooldown'"),
             "agents not a mapping": (b"ssh_agents: [a]\n", "ssh_agents must be a mapping"),
             "agent name in capitals": (b"ssh_agents:\n  A: /a\n", "the name 'A'"),

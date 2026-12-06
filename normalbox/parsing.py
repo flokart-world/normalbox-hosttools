@@ -1,8 +1,10 @@
 """Parses the values of loaded YAML data."""
 
+import os
 import re
 from collections.abc import Callable, Iterable
 from enum import Enum
+from pathlib import Path
 from typing import TypeVar
 
 from .errors import CommandError
@@ -57,6 +59,25 @@ def parse_member(context: str, value: object, enum_type: type[_MemberT]) -> _Mem
     except ValueError:
         values_text = ", ".join(sorted(member.value for member in enum_type))
         raise CommandError(f"{context} must be one of: {values_text}") from None
+
+
+def parse_path(context: str, value: object) -> Path:
+    """Returns the absolute path that the string `value` gives.
+
+    A leading `~` is expanded to the home of the current user. Raises
+    CommandError unless the path is absolute and has no '.', '..', '//' or
+    '/' at the end.
+    """
+    if not isinstance(value, str):
+        raise CommandError(f"{context} must be a path")
+    path = os.path.expanduser(value)
+    # normpath keeps a leading '//', because POSIX lets a system give it a
+    # meaning of its own.
+    if not os.path.isabs(path) or os.path.normpath(path) != path or path.startswith("//"):
+        raise CommandError(
+            f"{context} must be an absolute path without '.', '..', '//' or a '/' at the end"
+        )
+    return Path(path)
 
 
 def parse_unique_strings(context: str, value: object) -> tuple[str, ...]:

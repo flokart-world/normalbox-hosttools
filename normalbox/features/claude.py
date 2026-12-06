@@ -51,7 +51,7 @@ DEFAULT_GLOBAL_SETTINGS: Mapping[str, object] = MappingProxyType(
 
 
 @dataclass(frozen=True)
-class ClaudeConfiguration:
+class ClaudeFlavorConfiguration:
     # The settings of $CLAUDE_CONFIG_DIR/.claude.json.
     global_settings: Mapping[str, object] = field(default_factory=dict)
 
@@ -59,25 +59,30 @@ class ClaudeConfiguration:
         object.__setattr__(self, "global_settings", MappingProxyType(dict(self.global_settings)))
 
 
-def _parse_configuration(context: str, value: object) -> ClaudeConfiguration:
-    defaults = ClaudeConfiguration()
+def _parse_flavor_configuration(context: str, value: object) -> ClaudeFlavorConfiguration:
+    defaults = ClaudeFlavorConfiguration()
     with MappingReader(context, value) as reader:
-        return ClaudeConfiguration(
+        return ClaudeFlavorConfiguration(
             global_settings=reader.optional(
                 "global", parse=parse_json_object, default=defaults.global_settings
             )
         )
 
 
-def find_claude_configuration(configurations: Mapping[str, object]) -> ClaudeConfiguration:
-    """Returns the configuration of claude in `configurations`.
+def find_claude_flavor_configuration(
+    flavor_configurations: Mapping[str, object],
+) -> ClaudeFlavorConfiguration:
+    """Returns the configuration of claude in `flavor_configurations`.
 
-    `configurations` maps the name of a feature to its configuration. Returns
-    the default configuration when `configurations` has none for claude.
+    `flavor_configurations` maps the name of a feature to its configuration
+    in a flavor. Returns the default configuration when
+    `flavor_configurations` has none for claude.
     """
     # The registry holds 1 feature for each name, and the parser of claude
     # gives each configuration under its name.
-    return cast(ClaudeConfiguration, configurations.get(_NAME, ClaudeConfiguration()))
+    return cast(
+        ClaudeFlavorConfiguration, flavor_configurations.get(_NAME, ClaudeFlavorConfiguration())
+    )
 
 
 class ClaudeImageLayer(ImageLayer):
@@ -92,7 +97,7 @@ class ClaudeImageLayer(ImageLayer):
         build cache of Docker stays until a setting changes.
         """
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
-        settings = find_claude_configuration(inputs.configurations).global_settings
+        settings = find_claude_flavor_configuration(inputs.flavor_configurations).global_settings
         content = json.dumps({**DEFAULT_GLOBAL_SETTINGS, **settings}, indent=2, sort_keys=True)
         (directory / GLOBAL_CONFIG_FILE_NAME).write_text(content + "\n", encoding="utf-8")
 
@@ -175,8 +180,8 @@ class ClaudeFeature(Feature):
     def __init__(self, reservation: EnvReservation) -> None:
         self._config_dir_mark = reservation.reserve(_CONFIG_DIR_VAR)
 
-    def configuration_parser(self) -> ConfigurationParser:
-        return _parse_configuration
+    def flavor_configuration_parser(self) -> ConfigurationParser:
+        return _parse_flavor_configuration
 
     def image_layer(self) -> ImageLayer:
         return ClaudeImageLayer()

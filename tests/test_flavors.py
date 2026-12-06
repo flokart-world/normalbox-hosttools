@@ -2,8 +2,8 @@ import unittest
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.claude import ClaudeConfiguration
-from normalbox.features.vscode import VscodeConfiguration
+from normalbox.features.claude import ClaudeFlavorConfiguration
+from normalbox.features.vscode import VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 from normalbox.trust import parse_trust
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
@@ -29,7 +29,7 @@ class ParseFlavorTest(unittest.TestCase):
                 app_name="vscode",
                 features=frozenset({"dind"}),
                 configurations={
-                    "vscode": VscodeConfiguration(
+                    "vscode": VscodeFlavorConfiguration(
                         features=frozenset({"claude"}),
                         extensions=("rust-lang.rust-analyzer",),
                         settings={"claudeCode.useTerminal": True},
@@ -49,8 +49,14 @@ class ParseFlavorTest(unittest.TestCase):
         )
         self.assertEqual(
             flavor.configurations,
-            {"claude": ClaudeConfiguration(global_settings={"copyOnSelect": True})},
+            {"claude": ClaudeFlavorConfiguration(global_settings={"copyOnSelect": True})},
         )
+
+    def test_ignores_a_configuration_of_a_feature_that_the_host_tools_do_not_have(self):
+        flavor = _default_flavor_of(
+            b"    app: vscode\n    configurations:\n      gpu:\n        count: 1\n"
+        )
+        self.assertEqual(flavor, Flavor(app_name="vscode"))
 
     def test_holds_no_configuration_of_a_feature_that_it_does_not_configure(self):
         flavor = _default_flavor_of(b"    app: vscode\n")
@@ -76,7 +82,7 @@ class ParseFlavorTest(unittest.TestCase):
         )
         self.assertEqual(
             flavor.configurations,
-            {"vscode": VscodeConfiguration(), "claude": ClaudeConfiguration()},
+            {"vscode": VscodeFlavorConfiguration(), "claude": ClaudeFlavorConfiguration()},
         )
 
     def test_parses_the_features_of_the_flavor_and_of_the_app(self):
@@ -130,17 +136,17 @@ class ParseFlavorTest(unittest.TestCase):
     def test_settings_of_a_direct_construction_are_read_only_at_the_top_level(self):
         source = {"a": 1}
         for settings in (
-            VscodeConfiguration(settings=source).settings,
-            ClaudeConfiguration(global_settings=source).global_settings,
-            VscodeConfiguration().settings,
+            VscodeFlavorConfiguration(settings=source).settings,
+            ClaudeFlavorConfiguration(global_settings=source).global_settings,
+            VscodeFlavorConfiguration().settings,
         ):
             with self.subTest(settings), self.assertRaises(TypeError):
                 settings["a"] = 2
 
     def test_configurations_are_read_only(self):
-        flavor = Flavor(app_name="vscode", configurations={"vscode": VscodeConfiguration()})
+        flavor = Flavor(app_name="vscode", configurations={"vscode": VscodeFlavorConfiguration()})
         with self.assertRaises(TypeError):
-            flavor.configurations["claude"] = ClaudeConfiguration()
+            flavor.configurations["claude"] = ClaudeFlavorConfiguration()
 
     def test_settings_keep_a_value_that_2_keys_share(self):
         flavor = _default_flavor_of(b"""\
@@ -191,10 +197,6 @@ class ParseFlavorTest(unittest.TestCase):
                 flavor_document(b"    features: [gpu]\n"),
                 r"feature 'gpu' in flavors\.f\.features must be one of: claude, dind, vscode",
             ),
-            "unknown name in configurations": (
-                flavor_document(b"    configurations:\n      gpu:\n"),
-                r"flavors\.f\.configurations has unknown keys: 'gpu'",
-            ),
             "app that is not an app": (
                 b"flavors:\n  f:\n    app: claude\n",
                 r"flavors\.f\.app must be one of: vscode",
@@ -215,7 +217,7 @@ class ParseFlavorTest(unittest.TestCase):
             "configuration of a feature without one": (
                 flavor_document(b"    configurations:\n      dind: {}\n"),
                 r"flavors\.f\.configurations\.dind is not allowed, because feature dind has no"
-                " settings",
+                " settings in a flavor",
             ),
             "unknown key in vscode": (
                 vscode_document(b"        keybindings: []\n"),

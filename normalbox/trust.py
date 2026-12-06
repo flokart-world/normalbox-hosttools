@@ -17,12 +17,13 @@ import yaml
 
 from . import APP_DIR_NAME
 from .errors import CommandError
+from .feature_configurations import ConfigurationScope, parse_feature_configurations
 from .features.base import FeatureRegistry
 from .files import read_regular_file
 from .flavors import DEFAULT_FLAVOR_NAME, Flavor, parse_flavor
 from .names import NAME_RE, NAME_RULE
 from .origins import extract_https_origin
-from .parsing import check_keys, parse_member
+from .parsing import check_keys, parse_member, parse_path
 from .xdg import config_home
 
 TRUST_FILE_NAME = "trust.yaml"
@@ -126,10 +127,15 @@ class Trust:
     """The grants of the host."""
 
     home: Path | None = None
-    dind_root: Path | None = None
+    # The configuration of each feature in the global scope, by the name of
+    # the feature.
+    global_configurations: Mapping[str, object] = field(default_factory=dict)
     workspaces: Mapping[str, WorkspaceGrant] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "global_configurations", MappingProxyType(dict(self.global_configurations))
+        )
         object.__setattr__(self, "workspaces", MappingProxyType(dict(self.workspaces)))
 
     def find_grant(self, directory: str) -> WorkspaceGrant:
@@ -163,19 +169,6 @@ def _check_name(context: str, name: object) -> str:
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         raise CommandError(f"{context} has the name {name!r}. A name must have {NAME_RULE}.")
     return name
-
-
-def _parse_path(context: str, value: object) -> Path:
-    if not isinstance(value, str):
-        raise CommandError(f"{context} must be a path")
-    path = os.path.expanduser(value)
-    # normpath keeps a leading '//', because POSIX lets a system give it a
-    # meaning of its own.
-    if not os.path.isabs(path) or os.path.normpath(path) != path or path.startswith("//"):
-        raise CommandError(
-            f"{context} must be an absolute path without '.', '..', '//' or a '/' at the end"
-        )
-    return Path(path)
 
 
 def _named_entries(context: str, value: object) -> list[tuple[str, object]]:
@@ -218,7 +211,7 @@ def _parse_upstream(name: str, value: object) -> Upstream:
         name=name,
         type=upstream_type,
         url=url,
-        secret_path=_parse_path(f"secret of {context}", value["secret"]),
+        secret_path=parse_path(f"secret of {context}", value["secret"]),
     )
 
 
@@ -294,7 +287,7 @@ def _parse_workspace(name: str, value: object, grantable: _GrantableEntries) -> 
     )
     return WorkspaceGrant(
         name=name,
-        path=_parse_path(f"path of {context}", value["path"]),
+        path=parse_path(f"path of {context}", value["path"]),
         upstreams=grantable.parse_upstreams(context, value),
         ssh_agent=grantable.parse_ssh_agent(context, value),
         callback_origins=grantable.parse_callback_origins(context, value),
@@ -323,7 +316,7 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
         required=set(),
         optional={
             "home",
-            "dind_root",
+            "configurations",
             "ssh_agents",
             "upstreams",
             "callback_sites",
@@ -333,10 +326,10 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
     )
 
     home = document.get("home")
-    dind_root = document.get("dind_root")
+    global_configurations = document.get("configurations")
     grantable = _GrantableEntries(
         ssh_agents={
-            name: _parse_path(f"ssh_agent {name}", value)
+            name: parse_path(f"ssh_agent {name}", value)
             for name, value in _named_entries("ssh_agents", document.get("ssh_agents"))
         },
         upstreams={
@@ -364,8 +357,17 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
             )
         owners[grant.path] = grant.name
     return Trust(
-        home=None if home is None else _parse_path("home", home),
-        dind_root=None if dind_root is None else _parse_path("dind_root", dind_root),
+        home=None if home is None else parse_path("home", home),
+        global_configurations=(
+            {}
+            if global_configurations is None
+            else parse_feature_configurations(
+                "configurations",
+                global_configurations,
+                feature_registry=feature_registry,
+                scope=ConfigurationScope.GLOBAL,
+            )
+        ),
         workspaces=workspaces,
     )
 

@@ -13,8 +13,9 @@ import signal
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from . import (
@@ -31,7 +32,6 @@ from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
 from .config import Config
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
-from .dind import stop_dind_containers
 from .errors import CommandError
 from .feature_record import (
     feature_record_path,
@@ -39,15 +39,21 @@ from .feature_record import (
     remove_feature_record,
     write_feature_record,
 )
-from .features.base import App, DependencySet, ImageLayer
-from .features.dind import DindFeature
+from .features.base import (
+    App,
+    CleanupInputs,
+    DependencySet,
+    Feature,
+    FeatureRegistry,
+    ImageLayer,
+)
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
 from .image import base_build_command, layer_build_commands
 from .messages import say, warn
 from .releases import select_nginx_image
 from .supervisor import SupervisorContext
-from .trust import TRUST_FILE_NAME, Trust
+from .trust import Trust
 from .workspace import NORMALBOX_DIR_NAME, Workspace
 
 
@@ -144,6 +150,7 @@ def _build_images(
     ws: Workspace,
     config: Config,
     *,
+    global_configurations: Mapping[str, object],
     image_layers: Sequence[ImageLayer],
     rebuild: bool,
 ) -> None:
@@ -159,7 +166,11 @@ def _build_images(
         if not dockerfile.is_file():
             raise CommandError(f"{ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME} does not exist")
         with layer_build_commands(
-            ws, config, image_layers=image_layers, no_cache=rebuild
+            ws,
+            config,
+            global_configurations=global_configurations,
+            image_layers=image_layers,
+            no_cache=rebuild,
         ) as layer_commands:
             run_checked(
                 base_build_command(
@@ -254,7 +265,7 @@ def _wait_ready(ws: Workspace, *, app: App, port: int, token: str) -> None:
 
 def _run_stop_script(ws: Workspace) -> None:
     # The script runs in the box, so it cannot run when the box has stopped.
-    # The step after it stops the containers on dind in any case.
+    # The cleanup parts of the features after it run in any case.
     if not _box_running(ws):
         return
     stop_script = f"{ws.container_root}/{NORMALBOX_DIR_NAME}/{_STOP_SCRIPT_NAME}"
@@ -269,18 +280,11 @@ def _run_stop_script(ws: Workspace) -> None:
         stop_script,
         ws.container_root,
     ]
-    # The services on dind are defined by files that the AI can write. Those
-    # files are used only inside the container, because the Compose client
-    # reads build contexts on the machine that runs it.
+    # The services that the workspace starts, such as the services on dind,
+    # are defined by files that the AI can write. Those files are used only
+    # inside the container, because the Compose client reads build contexts
+    # on the machine that runs it.
     run_compose(ws.project, args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS)
-
-
-def _stop_granted_dind(ws: Workspace, trust: Trust) -> None:
-    if trust.dind_root is None:
-        raise CommandError(f"{TRUST_FILE_NAME} has no dind_root")
-    stop_dind_containers(
-        ws.name, trust.dind_root, timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS
-    )
 
 
 def _remove_build_contexts(ws: Workspace) -> None:
@@ -315,11 +319,12 @@ def _remove_sidecars(ws: Workspace) -> None:
     )
 
 
-def _cleanup(ws: Workspace, feature_names: frozenset[str], trust: Trust) -> bool:
+def _cleanup(ws: Workspace, features: Sequence[Feature], trust: Trust) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded.
 
-    The run used the features `feature_names`. This function does not remove
-    the record of the features.
+    The run used `features`, whose cleanup parts run in the order of
+    `features` and get the configurations in the global scope of `trust`.
+    This function does not remove the record of the features.
     """
     say("cleaning up")
     # The files hold the tokens. They are removed first, so that a cleanup
@@ -330,14 +335,16 @@ def _cleanup(ws: Workspace, feature_names: frozenset[str], trust: Trust) -> bool
         ("remove the launch page", lambda: browser.remove_launch_page(ws)),
         ("remove the copies of the build context", lambda: _remove_build_contexts(ws)),
     ]
-    if DindFeature.name in feature_names:
-        steps.append((f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws)))
-        steps.append(
-            (
-                "stop the containers on dind",
-                lambda: _stop_granted_dind(ws, trust),
-            )
-        )
+    steps.append((f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws)))
+    cleanup_inputs = CleanupInputs(
+        workspace_name=ws.name,
+        global_configurations=trust.global_configurations,
+        timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
+    )
+    for feature in features:
+        cleanup = feature.cleanup()
+        if cleanup is not None:
+            steps.append((f"clean up feature {feature.name}", partial(cleanup.run, cleanup_inputs)))
     # Compose does not manage the sidecars, and a supervisor that was killed
     # leaves them.
     steps.append(("remove the sidecars", lambda: _remove_sidecars(ws)))
@@ -364,7 +371,7 @@ def _remove_record(ws: Workspace) -> bool:
     return _run_cleanup_step("remove the record of the features", lambda: remove_feature_record(ws))
 
 
-def _down_locked(ws: Workspace, trust: Trust) -> int:
+def _down_locked(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry) -> int:
     _ignore_stop_signals()
     try:
         feature_names = read_feature_record(ws)
@@ -375,9 +382,27 @@ def _down_locked(ws: Workspace, trust: Trust) -> int:
         )
         # The parts of the features were not removed, so the cleanup is not
         # complete, and the record stays for a person to check.
-        _cleanup(ws, frozenset(), trust)
+        _cleanup(ws, (), trust)
         return exit_status.FAILURE
-    cleaned = _cleanup(ws, feature_names, trust) and _remove_record(ws)
+    # A custom feature can be removed from the host after the run. The other
+    # features are still cleaned up, but the record stays, because what the
+    # removed feature left is not stopped.
+    unknown_names = sorted(name for name in feature_names if name not in feature_registry)
+    if unknown_names:
+        warn(
+            "the host tools do not have the features that the run used: "
+            + ", ".join(unknown_names)
+            + f". Remove {feature_record_path(ws)} after you stop what they left."
+        )
+    known_dependencies = DependencySet(
+        registry=feature_registry,
+        feature_names=frozenset(feature_names - set(unknown_names)),
+    )
+    cleaned = (
+        _cleanup(ws, known_dependencies.features, trust)
+        and not unknown_names
+        and _remove_record(ws)
+    )
     return exit_status.SUCCESS if cleaned else exit_status.FAILURE
 
 
@@ -414,12 +439,14 @@ def find_leftover(ws: Workspace) -> str | None:
     return None
 
 
-def _clean_up_found_leftover_locked(ws: Workspace, trust: Trust, leftover: str) -> int:
+def _clean_up_found_leftover_locked(
+    ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry, leftover: str
+) -> int:
     # Each step of the cleanup runs even when Docker fails, so the files are
     # removed also when the containers cannot be listed.
     say(f"{ws.name} is not running, but {leftover}")
     warn(browser.build_orphan_window_warning(ws.name))
-    return _down_locked(ws, trust)
+    return _down_locked(ws, trust, feature_registry=feature_registry)
 
 
 def _ignore_link(url: str) -> None:
@@ -501,6 +528,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         _build_images(
             ws,
             config,
+            global_configurations=trust.global_configurations,
             image_layers=spec.workspace_dependencies.image_layers,
             rebuild=spec.rebuild,
         )
@@ -562,7 +590,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             relays_closed = relays is None or _run_cleanup_step(
                 "close the relays of the callbacks", relays.close
             )
-            cleaned = _cleanup(ws, spec.workspace_dependencies.feature_names, trust)
+            cleaned = _cleanup(ws, spec.workspace_dependencies.features, trust)
             return cleaned and forwards_closed and relays_closed and _remove_record(ws)
 
         all_steps_succeeded = (
@@ -598,7 +626,12 @@ def _start_locked(spec: StartSpec) -> int:
     # gets its token from a file, so its configuration does not change.
     leftover = find_leftover(ws)
     if leftover is not None:
-        cleanup_status = _clean_up_found_leftover_locked(ws, spec.trust, leftover)
+        cleanup_status = _clean_up_found_leftover_locked(
+            ws,
+            spec.trust,
+            feature_registry=spec.workspace_dependencies.registry,
+            leftover=leftover,
+        )
         if cleanup_status != exit_status.SUCCESS:
             return cleanup_status
     user_scope.enter_scope(_scope_name(ws))
@@ -631,30 +664,36 @@ def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
     )
 
 
-def _clean_up_leftover_locked(ws: Workspace, trust: Trust) -> int:
+def _clean_up_leftover_locked(
+    ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry
+) -> int:
     _wait_for_or_stop_scope_of_earlier_run_locked(ws)
     leftover = find_leftover(ws)
     if leftover is None:
         say(f"{ws.name} is not running")
         return exit_status.SUCCESS
-    return _clean_up_found_leftover_locked(ws, trust, leftover)
+    return _clean_up_found_leftover_locked(
+        ws, trust, feature_registry=feature_registry, leftover=leftover
+    )
 
 
 def clean_up_leftover(
     ws: Workspace,
     trust: Trust,
     *,
+    feature_registry: FeatureRegistry,
     if_lock_taken_by_other: Callable[[], int],
 ) -> int:
     """Cleans up what a run of `ws` left, and returns the exit status.
 
-    The cleanup removes the parts of the features that the run recorded.
+    The cleanup removes the parts of the features that the run recorded,
+    with the cleanup parts of these features in `feature_registry`.
     Stops the scope of the run when a process remains in it. Calls
     `if_lock_taken_by_other` in place of the cleanup when another process
     holds the lock of `ws`, and returns the status that it returns.
     """
     return workspace_lock.run_as_owner(
         ws,
-        lambda: _clean_up_leftover_locked(ws, trust),
+        lambda: _clean_up_leftover_locked(ws, trust, feature_registry=feature_registry),
         if_lock_taken_by_other=if_lock_taken_by_other,
     )

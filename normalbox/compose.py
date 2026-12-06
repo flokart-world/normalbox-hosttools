@@ -17,7 +17,6 @@ from . import callback_relay, proxy, seccomp, tokens
 from .config import CONFIG_FILE_NAME, Config, GeneratedSource
 from .errors import CommandError
 from .features.base import App, DependencySet, EnvEntry, EnvMark, RecipeInputs
-from .features.dind import DindFeature
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .image import image_name
 from .trust import TRUST_FILE_NAME, Trust, Upstream
@@ -38,13 +37,11 @@ _BOX_TMPFS = "/tmp:size=2g,mode=1777,exec"
 _PROXY_SERVICE = "proxy"
 _TOKEN_TARGET = "/run/normalbox/token"
 _SSH_AGENT_TARGET = "/run/normalbox/ssh-agent.sock"
-_DIND_TARGET = "/run/dind"
 _TIMEZONE_FILE = "/etc/timezone"
 
 _WORKSPACE_VAR = "NORMALBOX_WORKSPACE"
 _EDITOR_PORT_VAR = "NORMALBOX_EDITOR_PORT"
 _SSH_AUTH_SOCK_VAR = "SSH_AUTH_SOCK"
-_DOCKER_HOST_VAR = "DOCKER_HOST"
 
 # A name is reserved even in a run that does not set it, so that the
 # validity of a config.yaml does not depend on the grants of the host.
@@ -53,7 +50,6 @@ RESERVED_ENV_NAMES = frozenset(
         _WORKSPACE_VAR,
         _EDITOR_PORT_VAR,
         _SSH_AUTH_SOCK_VAR,
-        _DOCKER_HOST_VAR,
     }
 )
 
@@ -209,20 +205,6 @@ def _build_ssh_agent_mount(ws: Workspace) -> dict | None:
     return _build_bind_mount(ssh_agent, _SSH_AGENT_TARGET)
 
 
-def _build_dind_mount(ws: Workspace, dind_root: Path | None) -> dict:
-    if dind_root is None:
-        raise CommandError(
-            f"workspace {ws.name} has the feature {DindFeature.name}, but {TRUST_FILE_NAME}"
-            " has no dind_root"
-        )
-    dind_dir = dind_root / ws.name
-    if not dind_dir.is_dir():
-        raise CommandError(
-            f"{dind_dir} does not exist. Start the dind of workspace {ws.name} on the host first."
-        )
-    return _build_bind_mount(dind_dir, _DIND_TARGET)
-
-
 def _build_proxy_service(ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
     # An upstream becomes a host name in the network of the project.
     names = [upstream.name for upstream in upstreams]
@@ -268,8 +250,8 @@ def build_plan_draft(
     configurations in the flavor of `ws`. The box runs `app`.
 
     `trust` gives `home`, the directory on the host that holds the shared
-    files of the person, such as `.gitconfig`, and `dind_root`, the
-    directory on the host that holds 1 directory of dind for each workspace.
+    files of the person, such as `.gitconfig`, and the configurations in the
+    global scope, which the recipes also get.
     The editor is published on 127.0.0.1:`port`. The call issues a new proxy
     token and reads the secrets of the requested upstreams to check them,
     but uses no network and changes no file.
@@ -281,8 +263,7 @@ def build_plan_draft(
     - `config` requests an upstream that the grant of `ws` does not have, or
       the proxy cannot be configured for an upstream.
     - The ssh-agent of the grant is not a socket.
-    - `workspace_dependencies` has dind, and `dind_root` is None or the
-      directory of the dind of `ws` does not exist.
+    - The container recipe of a feature raises it.
     - The container recipe of a feature sets an environment variable that
       the feature did not reserve.
     - The container recipe of a feature sets a name of an environment
@@ -294,10 +275,12 @@ def build_plan_draft(
     warnings: list[str] = []
     container_home = f"/home/{config.user}"
     recipe_inputs = RecipeInputs(
+        workspace_name=ws.name,
         container_root=ws.container_root,
         container_home=container_home,
         host_home=trust.home,
-        configurations=ws.grant.flavor.configurations,
+        flavor_configurations=ws.grant.flavor.configurations,
+        global_configurations=trust.global_configurations,
         integrations=workspace_dependencies.integrations,
     )
     host_env = {
@@ -361,10 +344,6 @@ def build_plan_draft(
     else:
         volumes.append(ssh_agent_mount)
         host_env[_SSH_AUTH_SOCK_VAR] = _SSH_AGENT_TARGET
-
-    if DindFeature.name in workspace_dependencies.feature_names:
-        volumes.append(_build_dind_mount(ws, trust.dind_root))
-        host_env[_DOCKER_HOST_VAR] = f"unix://{_DIND_TARGET}/docker.sock"
 
     box: dict = {
         "image": image_name(ws),

@@ -19,11 +19,14 @@ class FeatureTest(unittest.TestCase):
             create_feature(Plain).integrated_feature_names_by_key({"plain": object()}), {}
         )
 
-    def test_a_feature_has_no_layer_no_container_recipe_and_no_app_by_default(self):
+    def test_a_feature_has_no_part_by_default(self):
         plain = create_feature(Plain)
+        self.assertIsNone(plain.flavor_configuration_parser())
+        self.assertIsNone(plain.global_configuration_parser())
         self.assertIsNone(plain.image_layer())
         self.assertIsNone(plain.container_recipe())
         self.assertIsNone(plain.app())
+        self.assertIsNone(plain.cleanup())
 
 
 class DependencySetTest(unittest.TestCase):
@@ -94,6 +97,7 @@ class FeatureRegistryTest(unittest.TestCase):
                 "NORMALBOX_COMMIT",
                 "NORMALBOX_HARNESS_ID",
                 "CLAUDE_CONFIG_DIR",
+                "DOCKER_HOST",
             ],
         )
 
