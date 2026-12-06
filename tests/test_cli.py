@@ -14,6 +14,7 @@ from normalbox.flavors import Flavor
 from normalbox.forward import Forward, ForwardChange
 from normalbox.trust import Trust
 from normalbox.workspace import Workspace
+from tests.app_fixtures import mock_app, registry_with_app
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
 from tests.workspace_case import WorkspaceTestCase
@@ -26,6 +27,7 @@ def _status_message(state, **fields):
     """Returns the message of a status reply in `state`, with `fields` in place of the defaults."""
     return {
         "state": state,
+        "app_name": "fake-app",
         "port": 47100,
         "started_at": None,
         "chrome_running": False,
@@ -173,7 +175,7 @@ class CliTest(WorkspaceTestCase):
         self.hold_lock()
         stdout = io.StringIO()
         with redirect_stdout(stdout):
-            self.assertEqual(cli._status(self.ws), 0)
+            self.assertEqual(cli._status(self.ws, feature_registry=BUILTIN_REGISTRY), 0)
         self.assertEqual(stdout.getvalue(), "my-ws: starting or stopping\n")
 
     def test_start_takes_the_lock_again_after_a_probe_held_it(self):
@@ -212,7 +214,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "find_leftover", return_value=None),
             redirect_stdout(stdout),
         ):
-            self.assertEqual(cli._status(self.ws), 3)
+            self.assertEqual(cli._status(self.ws, feature_registry=BUILTIN_REGISTRY), 3)
         hold_lock.assert_not_called()
         self.assertEqual(stdout.getvalue(), "my-ws: stopped\n")
 
@@ -346,13 +348,13 @@ class CliTest(WorkspaceTestCase):
         )
         stdout = io.StringIO()
         self.ws.issue_token()
+        app = mock_app(responds=False)
         with (
             mock.patch.object(cli, "send_request", return_value=reply),
-            mock.patch.object(cli, "editor_responds", return_value=False) as responds,
             redirect_stdout(stdout),
         ):
-            self.assertEqual(cli._status(self.ws), 0)
-        responds.assert_called_once_with(47100, self.ws.token_path.read_text())
+            self.assertEqual(cli._status(self.ws, feature_registry=registry_with_app(app)), 0)
+        app.responds.assert_called_once_with(47100, self.ws.token_path.read_text())
         self.assertEqual(
             stdout.getvalue().splitlines()[:7],
             [
@@ -373,7 +375,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(cli, "send_request", return_value=_status_message("starting")),
             redirect_stdout(stdout),
         ):
-            self.assertEqual(cli._status(self.ws), 0)
+            self.assertEqual(cli._status(self.ws, feature_registry=BUILTIN_REGISTRY), 0)
         self.assertNotIn("forward", stdout.getvalue())
 
     def run_forward(self, *arguments, reply=None):
@@ -494,20 +496,39 @@ class CliTest(WorkspaceTestCase):
             "starting": ("starting", True, "not checked"),
         }
         for label, (state, responds, shown) in cases.items():
-            with (
-                self.subTest(label),
-                mock.patch.object(cli, "editor_responds", return_value=responds),
-            ):
+            with self.subTest(label):
                 self.assertEqual(
-                    cli._describe_editor(self.ws, StatusReply.from_message(_status_message(state))),
+                    cli._describe_editor(
+                        self.ws,
+                        StatusReply.from_message(_status_message(state)),
+                        registry_with_app(mock_app(responds=responds)),
+                    ),
                     shown,
                 )
 
+    def test_status_checks_the_app_of_the_run(self):
+        # The flavor of the grant has the app vscode, which the run did not
+        # start.
+        self.ws.issue_token()
+        app = mock_app(responds=True)
+        status = StatusReply.from_message(_status_message("running"))
+        self.assertEqual(cli._describe_editor(self.ws, status, registry_with_app(app)), "responds")
+        app.responds.assert_called_once()
+
+    def test_status_does_not_check_an_app_that_the_host_tools_do_not_have(self):
+        # A supervisor of another version of the host tools can report it.
+        self.ws.issue_token()
+        status = StatusReply.from_message(_status_message("running", app_name="absent"))
+        self.assertEqual(
+            cli._describe_editor(self.ws, status, registry_with_app(mock_app())),
+            "not checked, because the host tools have no app of feature absent",
+        )
+
     def test_status_reports_a_running_workspace_without_a_token(self):
         status = StatusReply.from_message(_status_message("running"))
-        with mock.patch.object(cli, "editor_responds") as responds:
-            self.assertEqual(cli._describe_editor(self.ws, status), "no token")
-        responds.assert_not_called()
+        app = mock_app()
+        self.assertEqual(cli._describe_editor(self.ws, status, registry_with_app(app)), "no token")
+        app.responds.assert_not_called()
 
     def test_status_of_a_stopped_workspace_is_3(self):
         cases = {
@@ -530,7 +551,7 @@ class CliTest(WorkspaceTestCase):
                 mock.patch("subprocess.run", return_value=listing),
                 redirect_stdout(stdout),
             ):
-                self.assertEqual(cli._status(self.ws), 3)
+                self.assertEqual(cli._status(self.ws, feature_registry=BUILTIN_REGISTRY), 3)
             self.assertTrue(stdout.getvalue().startswith(output), stdout.getvalue())
 
     def test_stop_cleans_up_the_files_when_docker_is_down(self):
@@ -618,7 +639,7 @@ class CliTest(WorkspaceTestCase):
 
     def test_start_runs_with_the_features_of_the_flavor_and_of_the_config(self):
         (self.root / ".normalbox" / "config.yaml").write_text("features: [dind]\n")
-        flavor = Flavor(app="vscode", features=frozenset({"claude"}))
+        flavor = Flavor(app_name="vscode", features=frozenset({"claude"}))
         ws = Workspace(make_grant(name="my-ws", path=self.root, flavor=flavor))
         spec = self.start_with_mocked_lifecycle(ws).call_args.args[0]
         self.assertEqual(
@@ -722,7 +743,10 @@ class CliTest(WorkspaceTestCase):
     def test_status_reports_a_token_that_cannot_be_read(self):
         self.ws.token_path.mkdir(parents=True)
         status = StatusReply.from_message(_status_message("running"))
-        self.assertRegex(cli._describe_editor(self.ws, status), "^cannot read the token: ")
+        self.assertRegex(
+            cli._describe_editor(self.ws, status, registry_with_app(mock_app())),
+            "^cannot read the token: ",
+        )
 
     def test_stop_reports_a_failed_cleanup(self):
         with (
@@ -780,7 +804,7 @@ class CliTest(WorkspaceTestCase):
                 ),
             ),
             "stop": (["stop"], "_stop", ((self.ws, trust), {})),
-            "status": (["status"], "_status", ((self.ws,), {})),
+            "status": (["status"], "_status", ((self.ws,), {"feature_registry": BUILTIN_REGISTRY})),
             "open": (["open"], "_open", ((self.ws,), {})),
             "forward": (
                 ["forward"],

@@ -4,9 +4,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import ClassVar
 
 from ..cooldown import Cooldown
+from ..errors import CommandError
 
 
 class Integration(ABC):
@@ -167,10 +167,47 @@ class ContainerRecipe(ABC):
         """Returns what the recipe adds to the container of the run of `inputs`."""
 
 
+class App(ABC):
+    """The part of a feature that runs as the app of the container, which the window shows.
+
+    The command must run as long as the app runs, because the container
+    stops when the command exits. The command gets the following environment
+    variables:
+    - NORMALBOX_WORKSPACE, the path of the workspace in the container.
+    - NORMALBOX_EDITOR_PORT, the port in the container that the app must
+      serve the window on.
+    - NORMALBOX_STATUS_DIR, the directory of the status of the start. The
+      command must append each problem of the start as 1 line to the file
+      problems in the directory. The command should append its output after
+      the start of the app to the file start.log in the directory.
+
+    The file /run/normalbox/token in the container holds the token that the
+    app must require from the window.
+    """
+
+    @abstractmethod
+    def command(self) -> tuple[str, ...]:
+        """Returns the command in the container that starts the app."""
+
+    @abstractmethod
+    def window_url(self, port: int) -> str:
+        """Returns the URL that the window opens for the app on `port` of the host."""
+
+    @abstractmethod
+    def token_url(self, port: int, token: str) -> str:
+        """Returns the URL that gives `token` to the app on `port` of the host.
+
+        The browser opens the URL 1 time before the window, so that its
+        profile keeps the token for the window.
+        """
+
+    @abstractmethod
+    def responds(self, port: int, token: str) -> bool:
+        """Returns whether the app on `port` of the host accepts `token` and can show the window."""
+
+
 class Feature(ABC):
     """A unit that the host tools add to a workspace."""
-
-    can_be_app: ClassVar[bool] = False
 
     @property
     @abstractmethod
@@ -194,6 +231,10 @@ class Feature(ABC):
 
     def container_recipe(self) -> ContainerRecipe | None:
         """Returns the container recipe of the feature, or None when the feature has none."""
+        return None
+
+    def app(self) -> App | None:
+        """Returns the app of the feature, or None when the feature cannot be the app."""
         return None
 
     def integrated_feature_names_by_key(
@@ -272,6 +313,23 @@ class FeatureRegistry(Mapping[str, Feature]):
     def env_ledger(self) -> Mapping[EnvMark, EnvEntry]:
         """Returns the entry of each mark of an environment variable that the registry issued."""
         return self._env_ledger
+
+    def find_app(self, name: str) -> App | None:
+        """Returns the app of the feature `name`, or None when there is no such app."""
+        feature = self._by_name.get(name)
+        return None if feature is None else feature.app()
+
+    def require_app(self, name: str) -> App:
+        """Returns the app of the feature `name`.
+
+        Raises CommandError when the registry has no feature `name` or the
+        feature has no app, for example when another version of the host
+        tools gave the name.
+        """
+        app = self.find_app(name)
+        if app is None:
+            raise CommandError(f"the host tools have no app of feature {name}")
+        return app
 
     def find_name_without_integration(self, names: Iterable[str], *, target: str) -> str | None:
         """Returns the first of the sorted `names` without an integration with `target`, or None."""

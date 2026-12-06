@@ -205,6 +205,7 @@ class ControlTest(unittest.TestCase):
     def test_a_status_reply_has_a_fixed_form(self):
         message = {
             "state": "running",
+            "app_name": "vscode",
             "port": 47100,
             "started_at": None,
             "chrome_running": True,
@@ -213,6 +214,7 @@ class ControlTest(unittest.TestCase):
         }
         reply = control.StatusReply(
             state=control.WorkspaceState.RUNNING,
+            app_name="vscode",
             port=47100,
             started_at=None,
             chrome_running=True,

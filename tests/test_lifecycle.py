@@ -20,9 +20,10 @@ from normalbox.feature_record import (
     write_feature_record,
 )
 from normalbox.features.claude import ClaudeImageLayer
-from normalbox.features.vscode import VscodeImageLayer
+from normalbox.features.vscode import VscodeApp, VscodeImageLayer
 from normalbox.trust import Trust
 from normalbox.workspace import Workspace
+from tests.app_fixtures import mock_app
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
 from tests.workspace_case import WorkspaceTestCase
@@ -59,6 +60,7 @@ def _context_class(events=None, *, stop_result=None):
 
 
 class _RunMocks(NamedTuple):
+    app: mock.Mock
     responds: mock.Mock
     context: mock.Mock
     launcher: mock.Mock
@@ -86,8 +88,22 @@ class LifecycleTest(WorkspaceTestCase):
         return Trust(dind_root=self.base / "dind")
 
     def start_spec(
-        self, *, port=47100, rebuild=False, workspace_dependencies=VSCODE_ONLY_DEPENDENCIES
+        self,
+        *,
+        port=47100,
+        rebuild=False,
+        workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
+        app=None,
     ):
+        """Returns the spec of a start whose app is `app`, or a responding mock without `app`."""
+        self.enterContext(
+            mock.patch.object(
+                lifecycle.StartSpec,
+                "app",
+                new_callable=mock.PropertyMock,
+                return_value=app or mock_app(responds=True),
+            )
+        )
         return lifecycle.StartSpec(
             ws=self.ws,
             trust=Trust(),
@@ -96,6 +112,17 @@ class LifecycleTest(WorkspaceTestCase):
             port=port,
             rebuild=rebuild,
         )
+
+    def test_the_spec_gives_the_app_of_the_flavor_of_the_workspace(self):
+        spec = lifecycle.StartSpec(
+            ws=self.ws,
+            trust=Trust(),
+            config=Config(),
+            workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
+            port=47100,
+            rebuild=False,
+        )
+        self.assertIsInstance(spec.app, VscodeApp)
 
     def build_images(self, *, rebuild):
         """Runs lifecycle._build_images for the workspace without layers of features."""
@@ -515,7 +542,7 @@ class LifecycleTest(WorkspaceTestCase):
         completion = mock.Mock()
         completion.move_output_and_report_ready.side_effect = lambda: events.append("ready")
 
-        def set_up_profile(launcher, *, port, token):
+        def set_up_profile(launcher, *, app, port, token):
             events.append("profile")
             if profile_error is not None:
                 raise profile_error
@@ -543,13 +570,13 @@ class LifecycleTest(WorkspaceTestCase):
 
         layer = _layer_build_commands(["docker", "build", "layer"])
         browser_steps = mock.Mock()
+        app = mock_app(responds=True)
         with (
             mock.patch.object(
                 lifecycle, "build_plan_draft", return_value=draft
             ) as build_plan_draft,
             mock.patch.object(lifecycle, "layer_build_commands", layer),
             mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
-            mock.patch.object(lifecycle, "editor_responds", return_value=True) as responds,
             mock.patch.object(lifecycle.browser, "is_wsl", return_value=wsl),
             mock.patch.object(lifecycle.browser, "prepare_launcher") as prepare_launcher,
             mock.patch.object(
@@ -574,13 +601,15 @@ class LifecycleTest(WorkspaceTestCase):
                         port=self.ws.reserve_port(),
                         rebuild=rebuild,
                         workspace_dependencies=workspace_dependencies,
+                        app=app,
                     ),
                     completion=completion,
                 ),
                 status,
             )
         return _RunMocks(
-            responds=responds,
+            app=app,
+            responds=app.responds,
             context=context,
             launcher=prepare_launcher.return_value,
             set_up_profile=set_up_profile_mock,
@@ -607,6 +636,7 @@ class LifecycleTest(WorkspaceTestCase):
         mocks = self.run_with_plan(workspace_dependencies=CLAUDE_DEPENDENCIES)
         arguments = mocks.build_plan_draft.call_args.kwargs
         self.assertIs(arguments["workspace_dependencies"], CLAUDE_DEPENDENCIES)
+        self.assertIs(arguments["app"], mocks.app)
 
     def test_the_image_of_the_container_has_the_layers_of_the_features_of_the_run(self):
         mocks = self.run_with_plan(workspace_dependencies=CLAUDE_DEPENDENCIES)
@@ -637,9 +667,12 @@ class LifecycleTest(WorkspaceTestCase):
         # check that the editor responds.
         token = mocks.responds.call_args.args[1]
         port = self.ws.reserve_port()
-        mocks.set_up_profile.assert_called_once_with(mocks.launcher, port=port, token=token)
+        mocks.set_up_profile.assert_called_once_with(
+            mocks.launcher, app=mocks.app, port=port, token=token
+        )
         mocks.context.enter_running.assert_called_once_with(
             launcher=mocks.launcher,
+            app=mocks.app,
             before_open=lifecycle._ignore_link,
             forward_registry=forward_registry_class.return_value,
         )
@@ -1097,11 +1130,10 @@ class LifecycleTest(WorkspaceTestCase):
         results = [completed(stdout=""), completed(stdout="box failed\n")]
         log = self.ws.state_dir / "box.log"
         with (
-            mock.patch.object(lifecycle, "editor_responds", return_value=False),
             mock.patch("subprocess.run", side_effect=results) as run,
             self.assertRaisesRegex(CommandError, f"the container stopped. See its log in {log}"),
         ):
-            lifecycle._wait_ready(self.ws, 47100, "t")
+            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
         self.assertEqual(run.call_args.args[0][4:], ["logs", "--no-color", "box"])
         self.assertEqual(run.call_args.kwargs["errors"], "replace")
         self.assertTrue(run.call_args.kwargs["start_new_session"])
@@ -1113,39 +1145,35 @@ class LifecycleTest(WorkspaceTestCase):
         self.ws.state_dir.parent.mkdir(parents=True)
         self.ws.state_dir.write_text("not a directory")
         with (
-            mock.patch.object(lifecycle, "editor_responds", return_value=False),
             mock.patch("subprocess.run", side_effect=results),
             self.assertRaisesRegex(CommandError, "Its log cannot be saved: cannot write"),
         ):
-            lifecycle._wait_ready(self.ws, 47100, "t")
+            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
 
     def test_wait_ready_reports_a_log_that_cannot_be_saved(self):
         results = [completed(stdout=""), completed(returncode=1, stderr="no such service")]
         with (
-            mock.patch.object(lifecycle, "editor_responds", return_value=False),
             mock.patch("subprocess.run", side_effect=results),
             self.assertRaisesRegex(CommandError, "Its log cannot be saved: .*no such service"),
         ):
-            lifecycle._wait_ready(self.ws, 47100, "t")
+            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
 
     def test_wait_ready_reports_a_failure_of_compose(self):
         failed = completed(returncode=1, stderr="daemon is down")
         with (
-            mock.patch.object(lifecycle, "editor_responds", return_value=False),
             mock.patch("subprocess.run", return_value=failed),
             self.assertRaisesRegex(CommandError, "daemon is down"),
         ):
-            lifecycle._wait_ready(self.ws, 47100, "t")
+            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
 
     def test_wait_ready_gives_up_at_the_deadline(self):
         with (
-            mock.patch.object(lifecycle, "editor_responds", return_value=False),
             mock.patch("subprocess.run", return_value=completed(stdout="id\n")),
             mock.patch.object(lifecycle.time, "monotonic", side_effect=[0, 0, 601]),
             mock.patch.object(lifecycle.time, "sleep"),
             self.assertRaisesRegex(CommandError, "did not start in time"),
         ):
-            lifecycle._wait_ready(self.ws, 47100, "t")
+            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
 
 
 if __name__ == "__main__":

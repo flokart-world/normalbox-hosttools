@@ -33,6 +33,7 @@ from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.seccomp import build_profile
 from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
+from tests.app_fixtures import FakeApp
 from tests.grant_fixtures import make_grant
 from tests.workspace_dependencies_fixtures import (
     CLAUDE_DEPENDENCIES,
@@ -41,6 +42,7 @@ from tests.workspace_dependencies_fixtures import (
 )
 
 BUILTIN_ENV_NAMES = frozenset(entry.env_name for entry in BUILTIN_REGISTRY.env_ledger.values())
+APP = FakeApp()
 
 
 def _fake_contribution(inputs, env_mark):
@@ -128,6 +130,7 @@ class BuildPlanTest(unittest.TestCase):
             ws or self.workspace(),
             config or Config(),
             workspace_dependencies=workspace_dependencies,
+            app=APP,
             trust=Trust(home=host_home, dind_root=self.base / "dockerbot"),
             port=47100,
         )
@@ -279,7 +282,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_box_installs_the_extensions_of_the_integrations_and_of_the_flavor(self):
         flavor = Flavor(
-            app="vscode",
+            app_name="vscode",
             configurations={
                 "vscode": VscodeConfiguration(
                     features=frozenset({"claude"}), extensions=("rust-lang.rust-analyzer",)
@@ -345,6 +348,7 @@ class BuildPlanTest(unittest.TestCase):
             workspace_dependencies=DependencySet(
                 registry=registry, feature_names=frozenset(registry)
             ),
+            app=APP,
             trust=Trust(home=host_home),
             port=47100,
         )
@@ -486,6 +490,7 @@ class BuildPlanTest(unittest.TestCase):
             self.workspace(),
             Config(),
             workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
+            app=APP,
             trust=Trust(),
             port=47100,
         )
@@ -501,6 +506,7 @@ class BuildPlanTest(unittest.TestCase):
                 self.workspace(),
                 Config(),
                 workspace_dependencies=DIND_DEPENDENCIES,
+                app=APP,
                 trust=Trust(),
                 port=47100,
             )
@@ -576,6 +582,10 @@ class BuildPlanTest(unittest.TestCase):
             "services"
         ]
         self.assertEqual(services["proxy"]["image"], "nginx:alpine@sha256:" + "d" * 64)
+
+    def test_box_runs_the_command_of_the_app(self):
+        box = self.build().document["services"]["box"]
+        self.assertEqual(box["command"], ["/usr/local/bin/fake-app", "--fake"])
 
     def test_box_takes_the_commit_of_the_editor_from_its_image(self):
         environment = self.build().document["services"]["box"]["environment"]

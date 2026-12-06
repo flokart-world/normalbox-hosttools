@@ -34,7 +34,6 @@ from .config import Config
 from .cooldown import Cooldown
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .dind import stop_dind_containers
-from .editor import editor_responds
 from .errors import CommandError
 from .feature_record import (
     feature_record_path,
@@ -42,7 +41,7 @@ from .feature_record import (
     remove_feature_record,
     write_feature_record,
 )
-from .features.base import DependencySet, ImageLayer
+from .features.base import App, DependencySet, ImageLayer
 from .features.dind import DindFeature
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
@@ -240,11 +239,11 @@ def _save_box_log(ws: Workspace) -> Path:
     return path
 
 
-def _wait_ready(ws: Workspace, port: int, token: str) -> None:
+def _wait_ready(ws: Workspace, *, app: App, port: int, token: str) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_IN_SECONDS
     say("waiting for the editor")
     while time.monotonic() < deadline:
-        if editor_responds(port, token):
+        if app.responds(port, token):
             return
         if not _box_running(ws):
             # The cleanup removes the container and its log, so the log is
@@ -467,6 +466,14 @@ class StartSpec:
     port: int
     rebuild: bool
 
+    @property
+    def app(self) -> App:
+        """Returns the app of the flavor of `ws`, from the registry of `workspace_dependencies`."""
+        app = self.workspace_dependencies.registry.find_app(self.ws.grant.flavor.app_name)
+        # The parser of the flavor accepts only the name of a feature with an app.
+        assert app is not None
+        return app
+
 
 def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
     """Starts the workspace, completes the start with `completion`, and serves until a stop.
@@ -474,7 +481,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
     Returns the exit status. Raises CommandError when the start fails, after
     the cleanup.
     """
-    ws, trust, config, port = spec.ws, spec.trust, spec.config, spec.port
+    ws, trust, config, port, app = spec.ws, spec.trust, spec.config, spec.port, spec.app
     _install_signal_handlers()
     context: SupervisorContext | None = None
     relays: CallbackRelayRegistry | None = None
@@ -489,6 +496,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             ws,
             config,
             workspace_dependencies=spec.workspace_dependencies,
+            app=app,
             trust=trust,
             port=port,
         )
@@ -517,7 +525,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         write_feature_record(ws, spec.workspace_dependencies.feature_names)
         compose_file = write_plan(ws, plan)
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
-        _wait_ready(ws, port, token)
+        _wait_ready(ws, app=app, port=port, token=token)
         if browser.is_wsl():
             # The window of the editor must stay open after the terminal of
             # the start closes. The search of Chrome also starts programs of
@@ -540,9 +548,12 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
                 warn=context.warn,
             )
             before_open = relays.start_relay_for
-        browser.set_up_profile(launcher, port=port, token=token)
+        browser.set_up_profile(launcher, app=app, port=port, token=token)
         context.enter_running(
-            launcher=launcher, before_open=before_open, forward_registry=forward_registry
+            launcher=launcher,
+            app=app,
+            before_open=before_open,
+            forward_registry=forward_registry,
         )
         completion.move_output_and_report_ready()
         ready = True

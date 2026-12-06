@@ -23,6 +23,7 @@ from .control import (
     parse_forward_change,
 )
 from .errors import CommandError
+from .features.base import App
 from .forward import ForwardRegistry
 from .workspace import Workspace
 
@@ -85,13 +86,18 @@ class _EditorChromeRegistry:
         return False
 
     def accept_windows(
-        self, launcher: browser.ChromeLauncher, *, port: int, before_open: Callable[[str], None]
+        self,
+        launcher: browser.ChromeLauncher,
+        *,
+        app: App,
+        port: int,
+        before_open: Callable[[str], None],
     ) -> None:
-        """Lets open start Chrome with `launcher` and a window of the editor on `port`."""
+        """Lets open start Chrome with `launcher` and a window of `app` on `port`."""
 
         def start_window() -> browser.EditorChrome:
             return browser.start_editor_window(
-                launcher, port=port, before_open=before_open, warn=self._warn
+                launcher, app=app, port=port, before_open=before_open, warn=self._warn
             )
 
         with self._chromes_lock:
@@ -220,6 +226,7 @@ class SupervisorContext:
             forward_registry = self._forward_registry
         return StatusReply(
             state=state,
+            app_name=self._ws.grant.flavor.app_name,
             port=self._port,
             started_at=started_at,
             chrome_running=self._editor_chromes.any_running(),
@@ -288,17 +295,20 @@ class SupervisorContext:
         self,
         *,
         launcher: browser.ChromeLauncher,
+        app: App,
         before_open: Callable[[str], None],
         forward_registry: ForwardRegistry,
     ) -> None:
         """Moves to the state RUNNING.
 
-        In the state RUNNING, an open request starts Chrome with `launcher`, a
-        forward request changes `forward_registry`, and a status request lists
-        the forwards of `forward_registry`. The profile of `launcher` must hold
-        the token that the editor accepts.
+        In the state RUNNING, an open request starts Chrome with `launcher` and
+        a window of `app`, a forward request changes `forward_registry`, and a
+        status request lists the forwards of `forward_registry`. The profile of
+        `launcher` must hold the token that `app` accepts.
         """
-        self._editor_chromes.accept_windows(launcher, port=self._port, before_open=before_open)
+        self._editor_chromes.accept_windows(
+            launcher, app=app, port=self._port, before_open=before_open
+        )
         with self._state_lock:
             self._started_at = datetime.now(UTC)
             self._state = WorkspaceState.RUNNING

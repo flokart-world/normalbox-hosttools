@@ -16,7 +16,7 @@ from pathlib import Path
 from . import callback_relay, proxy, seccomp, tokens
 from .config import CONFIG_FILE_NAME, Config, GeneratedSource
 from .errors import CommandError
-from .features.base import DependencySet, EnvEntry, EnvMark, RecipeInputs
+from .features.base import App, DependencySet, EnvEntry, EnvMark, RecipeInputs
 from .features.dind import DindFeature
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .image import image_name
@@ -257,6 +257,7 @@ def build_plan_draft(
     config: Config,
     *,
     workspace_dependencies: DependencySet,
+    app: App,
     trust: Trust,
     port: int,
 ) -> PlanDraft:
@@ -265,7 +266,7 @@ def build_plan_draft(
     `workspace_dependencies` holds the features and the integrations of the
     run. The container gets the contributions of the container recipes of
     these features. The recipes get these integrations and the
-    configurations in the flavor of `ws`.
+    configurations in the flavor of `ws`. The box runs `app`.
 
     `trust` gives `home`, the directory on the host that holds the shared
     files of the person, such as `.gitconfig`, and `dind_root`, the
@@ -368,6 +369,7 @@ def build_plan_draft(
 
     box: dict = {
         "image": image_name(ws),
+        "command": list(app.command()),
         "init": True,
         "user": config.user,
         "working_dir": ws.container_root,

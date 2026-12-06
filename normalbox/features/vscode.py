@@ -6,13 +6,14 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
-from .. import HOSTTOOLS_ROOT, harness
+from .. import HOSTTOOLS_ROOT, editor, harness
 from ..feature_names import parse_unchecked_feature_names
 from ..json_values import parse_json_object
 from ..parsing import MappingReader
 from ..releases import EditorReleaseSource
 from ..vscode_extensions import parse_extension_ids
 from .base import (
+    App,
     ConfigurationParser,
     ContainerContribution,
     ContainerRecipe,
@@ -29,6 +30,8 @@ _NAME = "vscode"
 _FEATURES_KEY = "features"
 _LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "vscode"
 _EXTENSIONS_VAR = "NORMALBOX_EXTENSIONS"
+_APP_SCRIPT_NAME = "vscode-app.sh"
+_APP_SCRIPT = f"/usr/local/lib/normalbox/{_APP_SCRIPT_NAME}"
 # The layer sets these variables in the image. They are reserved, because the
 # environment of the container would replace the values of the image.
 _IMAGE_ENV_NAMES = ("NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID")
@@ -76,7 +79,7 @@ def find_vscode_configuration(configurations: Mapping[str, object]) -> VscodeCon
 
 
 class VscodeImageLayer(ImageLayer):
-    """The layer that installs the CLI of VS Code and the harness."""
+    """The layer that installs the CLI of VS Code, the harness and the script of the app."""
 
     def build_args(self, inputs: LayerInputs) -> Mapping[str, str]:
         """Returns the build args of the CLI of a release and of the id of the harness.
@@ -95,12 +98,13 @@ class VscodeImageLayer(ImageLayer):
         }
 
     def write_context(self, directory: Path, inputs: LayerInputs) -> None:
-        """Writes the Dockerfile and the VSIX file of the harness into `directory`.
+        """Writes the Dockerfile, the script of the app and the harness into `directory`.
 
         The harness gives the settings of the configuration of vscode as
         defaults.
         """
-        shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
+        for name in ("Dockerfile", _APP_SCRIPT_NAME):
+            shutil.copyfile(_LAYER_SOURCE_DIR / name, directory / name)
         harness.write_vsix(
             directory, settings=find_vscode_configuration(inputs.configurations).settings
         )
@@ -126,11 +130,26 @@ class VscodeContainerRecipe(ContainerRecipe):
         )
 
 
+class VscodeApp(App):
+    """VS Code as serve-web, which installs the harness and the extensions in its server."""
+
+    def command(self) -> tuple[str, ...]:
+        return (_APP_SCRIPT,)
+
+    def window_url(self, port: int) -> str:
+        return editor.editor_url(port)
+
+    def token_url(self, port: int, token: str) -> str:
+        return editor.token_url(port, token)
+
+    def responds(self, port: int, token: str) -> bool:
+        return editor.editor_responds(port, token)
+
+
 class VscodeFeature(Feature):
     """VS Code, which runs as serve-web and shows in the editor window."""
 
     name = _NAME
-    can_be_app = True
 
     def __init__(self, reservation: EnvReservation) -> None:
         self._extensions_mark = reservation.reserve(_EXTENSIONS_VAR)
@@ -145,6 +164,9 @@ class VscodeFeature(Feature):
 
     def container_recipe(self) -> ContainerRecipe:
         return VscodeContainerRecipe(self._extensions_mark)
+
+    def app(self) -> App:
+        return VscodeApp()
 
     def integrated_feature_names_by_key(
         self, configurations: Mapping[str, object]

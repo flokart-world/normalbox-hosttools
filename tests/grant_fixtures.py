@@ -3,7 +3,7 @@
 from normalbox.flavors import Flavor
 from normalbox.trust import WorkspaceGrant
 
-VSCODE_ONLY_FLAVOR = Flavor(app="vscode")
+VSCODE_ONLY_FLAVOR = Flavor(app_name="vscode")
 
 
 def make_grant(**fields) -> WorkspaceGrant:

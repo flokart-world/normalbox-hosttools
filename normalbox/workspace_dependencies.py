@@ -33,18 +33,18 @@ def resolve_dependencies(
     check_feature_names(
         f"features of {CONFIG_FILE_NAME}", requested, feature_registry=feature_registry
     )
-    names_by_key = feature_registry[flavor.app].integrated_feature_names_by_key(
+    names_by_key = feature_registry[flavor.app_name].integrated_feature_names_by_key(
         flavor.configurations
     )
     integrated_names = frozenset[str]().union(*names_by_key.values())
     integrations = []
     for name in sorted(integrated_names):
-        integration = feature_registry.find_integration(source=name, target=flavor.app)
+        integration = feature_registry.find_integration(source=name, target=flavor.app_name)
         # The parser of the flavor accepts only a name with an integration
         # with the feature of the configuration.
         assert integration is not None
         integrations.append(integration)
-    feature_names = frozenset({flavor.app}) | flavor.features | integrated_names | requested
+    feature_names = frozenset({flavor.app_name}) | flavor.features | integrated_names | requested
     return DependencySet(
         registry=feature_registry,
         feature_names=feature_names,

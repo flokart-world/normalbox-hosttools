@@ -37,8 +37,8 @@ from typing import IO, Self
 
 from . import APP_DIR_NAME, windows_relay, wsl_interop
 from .devtools_pipe import CommandSender, Message
-from .editor import editor_url, token_url
 from .errors import CommandError
+from .features.base import App
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .links import start_link_hook
 from .workspace import Workspace
@@ -536,8 +536,8 @@ def _run_headless_chrome(launcher: ChromeLauncher, page_url: str) -> None:
         raise CommandError(f"headless {launcher.executable} exited with status {status}")
 
 
-def _build_app_switch(port: int) -> str:
-    return f"--app={editor_url(port)}"
+def _build_app_switch(url: str) -> str:
+    return f"--app={url}"
 
 
 class EditorChrome:
@@ -605,10 +605,10 @@ class EditorChrome:
         return True
 
 
-def set_up_profile(launcher: ChromeLauncher, *, port: int, token: str) -> None:
-    """Gives `token` to the editor on `port` in the profile of `launcher`, through headless Chrome.
+def set_up_profile(launcher: ChromeLauncher, *, app: App, port: int, token: str) -> None:
+    """Gives `token` to `app` on `port` in the profile of `launcher`, through headless Chrome.
 
-    `token` must be the token that the editor on `port` accepts. The function
+    `token` must be the token that `app` on `port` accepts. The function
     returns when headless Chrome exits with 0, and start_editor_window then
     opens the editor without the token. Headless Chrome 158 on Linux also
     exited with 0 when the page was missing and when the editor did not
@@ -628,7 +628,7 @@ def set_up_profile(launcher: ChromeLauncher, *, port: int, token: str) -> None:
     ws = launcher.ws
     page = launch_page_path(ws)
     make_private_directory(page.parent)
-    write_atomically(page, _render_launch_page(token_url(port, token)), mode=PRIVATE_FILE_MODE)
+    write_atomically(page, _render_launch_page(app.token_url(port, token)), mode=PRIVATE_FILE_MODE)
     try:
         _run_headless_chrome(launcher, launcher.to_file_url(page))
     except BaseException:
@@ -639,13 +639,14 @@ def set_up_profile(launcher: ChromeLauncher, *, port: int, token: str) -> None:
 def start_editor_window(
     launcher: ChromeLauncher,
     *,
+    app: App,
     port: int,
     before_open: Callable[[str], None],
     warn: Callable[[str], None],
 ) -> EditorChrome:
-    """Starts Chrome with `launcher` and an app window of the editor on `port`, and hooks its links.
+    """Starts Chrome with `launcher` and an app window of `app` on `port`, and hooks its links.
 
-    set_up_profile must have run with `launcher` and `port`. The link hook
+    set_up_profile must have run with `launcher`, `app` and `port`. The link hook
     keeps the pages of Chrome on the editor, and opens the URLs of other
     origins in the default browser. `before_open` receives each such URL
     before the default browser opens it, as start_link_hook describes.
@@ -668,12 +669,13 @@ def start_editor_window(
     - On WSL, wslpath or powershell.exe cannot run when it is needed.
     - On WSL, the command line of powershell.exe is too long for Windows.
     """
-    piped_chrome = launcher.start_with_devtools_pipe(_build_app_switch(port))
+    window_url = app.window_url(port)
+    piped_chrome = launcher.start_with_devtools_pipe(_build_app_switch(window_url))
     try:
         send_command = start_link_hook(
             piped_chrome.from_chrome,
             piped_chrome.to_chrome,
-            editor_url=editor_url(port),
+            editor_url=window_url,
             before_open=before_open,
             warn=warn,
         )

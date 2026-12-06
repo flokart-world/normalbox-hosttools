@@ -1,14 +1,9 @@
 import contextlib
-import enum
-import io
 import os
 import re
 import subprocess
-import tarfile
-import tempfile
 import unittest
 import uuid
-from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
@@ -20,37 +15,24 @@ from normalbox.features.base import ImageLayer, LayerInputs
 from normalbox.features.claude import ClaudeConfiguration
 from normalbox.flavors import Flavor
 from normalbox.workspace import Workspace
+from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import (
     NOW,
-    RELEASE,
     assert_declares_every_build_arg,
     build_args,
     layer_build_commands,
     with_check_call,
 )
+from tests.docker_run_fixtures import STARTUP_MARGIN_IN_SEC, run_container
 from tests.grant_fixtures import make_grant
 
 DOCKERFILE = (image.LAYER_CONTEXT / "Dockerfile").read_text()
-# The layer of vscode creates the directory of the record of the extensions
-# in the image of a box. The entrypoint needs the directory, so the base image
-# creates it instead.
-BASE_DOCKERFILE = """\
-FROM debian:trixie-slim
-ARG BASE_UID
-RUN useradd -m -u "$BASE_UID" dev \\
-    && install -d -o dev -g dev /home/dev/.vscode-server
-"""
+BASE_DOCKERFILE = dev_user_dockerfile()
 
 
 class LayerBuild(NamedTuple):
     ws: Workspace
     result: subprocess.CompletedProcess
-
-
-class EntrypointRun(NamedTuple):
-    result: subprocess.CompletedProcess
-    # Reads a file of the stopped container.
-    read: Callable[[str], str]
 
 
 class BaseBuildCommandTest(unittest.TestCase):
@@ -111,7 +93,7 @@ class BuildLayerCommandTest(unittest.TestCase):
         return layer_command(ws or self.ws, no_cache=no_cache)
 
     def test_builds_the_layers_of_the_features_in_order_before_the_layer_of_the_host_tools(self):
-        flavor = Flavor(app="vscode", configurations={"claude": ClaudeConfiguration()})
+        flavor = Flavor(app_name="vscode", configurations={"claude": ClaudeConfiguration()})
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws"), flavor=flavor))
         layers = (
             FakeImageLayer("FROM first\n", {"FIRST": "1"}),
@@ -184,119 +166,39 @@ class DockerfileTest(unittest.TestCase):
         self.assertNotRegex(DOCKERFILE, re.compile(r"^ENV ", re.MULTILINE))
 
 
-# The stub editor waits at most this long for each of its 2 events.
+# The stub app waits at most this long for the start script.
 STUB_WAIT_IN_SEC = 60
-# The time for the start of the container and for the steps of the
-# entrypoint, which take a few seconds.
-STARTUP_MARGIN_IN_SEC = 30
-ENTRYPOINT_RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
-# Replaces `code serve-web`. The stub has the following modes:
-# - It records NORMALBOX_STATUS_DIR of its environment, and the mode of
-#   XDG_RUNTIME_DIR when the variable is set.
-# - By default, it makes a server CLI after the first request, and runs until
-#   the start script has run. The CLI records its arguments, and fails for
-#   bad.extension. Its list of the installed extensions has the following
-#   ids, and an uninstalled id leaves the list. Like the real CLI, it
-#   ignores the case of an id.
-#   - normalbox.harness, the harness.
-#   - normalbox.status, a dropped extension of normalbox.
-#   - normalbox.configured, which the configuration names in another case.
-#   - Other.Extension, of another publisher, which the configuration does
-#     not name.
-#   - Removed.Extension, which a test can put in the record.
-# - STUB_FAIL_HARNESS makes the CLI fail for the harness.
-# - STUB_FAIL_LIST makes the CLI fail to list the installed extensions.
-# - STUB_FAIL_UNINSTALL makes the CLI fail to uninstall an extension.
-# - STUB_NO_SERVER makes no CLI.
-# - STUB_EDITOR_STATUS makes the stub exit at once with that status.
-STUB_EDITOR = """\
+ENTRYPOINT_RUN_TIMEOUT_IN_SEC = STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
+STUB_APP_PATH = "/usr/local/bin/stub-app"
+# Replaces the command of an app. The stub records its arguments, its
+# NORMALBOX_STATUS_DIR, and the mode of XDG_RUNTIME_DIR when the variable is
+# set. It prints a line, and runs until the entrypoint has reported the
+# failure of the start script in the problems and in the log. Then it exits
+# with STUB_APP_STATUS, or with 0 when the variable is not set.
+# STUB_APP_EXIT_AT_ONCE makes it exit at once.
+STUB_APP = """\
 #!/bin/sh
-echo "${NORMALBOX_STATUS_DIR:-}" >/tmp/editor-status-dir
+echo "$*" >/tmp/app-arguments
+echo "${NORMALBOX_STATUS_DIR:-}" >/tmp/app-status-dir
 if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
-    stat -c %a "$XDG_RUNTIME_DIR" >/tmp/editor-runtime-dir-mode
+    stat -c %a "$XDG_RUNTIME_DIR" >/tmp/app-runtime-dir-mode
 fi
-if [ -n "${STUB_EDITOR_STATUS:-}" ]; then
-    exit "$STUB_EDITOR_STATUS"
-fi
-if [ -z "${STUB_NO_SERVER:-}" ]; then
-    # serve-web downloads the server on the first request.
+echo "the app ran"
+if [ -z "${STUB_APP_EXIT_AT_ONCE:-}" ]; then
     for _ in $(seq @STUB_WAIT_IN_SEC@); do
-        [ -e /tmp/curl-config ] && break
+        grep -qF "start.sh failed" "$NORMALBOX_STATUS_DIR/problems" \\
+            && grep -qF "start.sh failed" "$NORMALBOX_STATUS_DIR/start.log" \\
+            && break
         sleep 1
     done
-    cli="$HOME/.vscode/cli/serve-web/$NORMALBOX_COMMIT/bin/code-server"
-    mkdir -p "${cli%/*}"
-    cat >"$cli" <<'CLI'
-#!/bin/sh
-echo "$*" >>/tmp/stub-calls
-: >>/tmp/stub-uninstalled
-case "$1" in
-    --list-extensions)
-        [ -z "${STUB_FAIL_LIST:-}" ] || exit 1
-        printf '%s\\n' normalbox.harness normalbox.status normalbox.configured \\
-            Other.Extension Removed.Extension \\
-            | grep -vixF -f /tmp/stub-uninstalled
-        exit 0 ;;
-    --uninstall-extension)
-        [ -z "${STUB_FAIL_UNINSTALL:-}" ] || exit 1
-        echo "$2" >>/tmp/stub-uninstalled
-        exit 0 ;;
-esac
-case "$2" in
-    bad.extension) exit 1 ;;
-    *.vsix) [ -z "${STUB_FAIL_HARNESS:-}" ] ;;
-esac
-CLI
-    chmod 755 "$cli"
 fi
-for _ in $(seq @STUB_WAIT_IN_SEC@); do
-    [ -e /tmp/start-script-ran ] && exit 0
-    sleep 1
-done
-exit 9
+exit "${STUB_APP_STATUS:-0}"
 """.replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
 MOUNT_POINT_DIRS = {".ssh": "700"}
-RECORD_NAME = "configured-extensions"
-RECORD_PATH = f"/home/dev/.vscode-server/normalbox/{RECORD_NAME}"
-RECORD_SENTINEL = "sentinel"
-
-
-class BrokenRecord(enum.Enum):
-    # The record is a directory with the file RECORD_SENTINEL, so cat cannot
-    # read it.
-    UNREADABLE = enum.auto()
-    # The directory of the record is a file, so the record can be neither
-    # read nor written.
-    UNWRITABLE = enum.auto()
-
-
-# The record that the configuration of ENTRYPOINT_ENV makes. The record keeps
-# the ids in lower case.
-CONFIGURED_RECORD = "bad.extension\ngood.extension\nnormalbox.configured\n"
-
-
-def uninstall_calls(read):
-    """Returns the calls of the stub CLI that uninstalled an extension."""
-    return [call for call in read("/tmp/stub-calls").splitlines() if "--uninstall" in call]
-
-
-ENTRYPOINT_ENV = {
-    # The layer of vscode sets these variables in the image of a box.
-    "NORMALBOX_COMMIT": RELEASE.commit,
-    "NORMALBOX_HARNESS_ID": "normalbox.harness",
-    "NORMALBOX_WORKSPACE": "/home/dev/ws",
-    "NORMALBOX_EDITOR_PORT": "8000",
-    "NORMALBOX_EXTENSIONS": "bad.extension good.extension NormalBox.Configured@1.0.0",
-}
-
-
-# Replaces curl, and records its arguments and its config from stdin.
-STUB_CURL = """\
-#!/bin/sh
-echo "$*" >>/tmp/curl-argv
-cat >>/tmp/curl-config
-"""
-FAILING_START_SCRIPT = "touch /tmp/start-script-ran\necho 'the start script ran'\nexit 1\n"
+ENTRYPOINT_ENV = {"NORMALBOX_WORKSPACE": "/home/dev/ws"}
+FAILING_START_SCRIPT = "echo 'the start script ran'\nexit 1\n"
+# The start script outlives the run, so that the run ends only by the app.
+ENDLESS_START_SCRIPT = "sleep 600\n"
 
 
 @unittest.skipUnless(
@@ -323,13 +225,8 @@ class BuildLayerTest(unittest.TestCase):
         ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
         for name in (image.image_name(ws), image.base_image_name(ws)):
             cls.addClassCleanup(subprocess.run, ["docker", "rmi", "-f", name], capture_output=True)
-        subprocess.run(
-            ["docker", "build", "-q", "-t", image.base_image_name(ws)]
-            + ["--build-arg", f"BASE_UID={base_uid or os.getuid()}", "-"],
-            input=BASE_DOCKERFILE,
-            text=True,
-            capture_output=True,
-            check=True,
+        build_dev_user_image(
+            image.base_image_name(ws), dockerfile=BASE_DOCKERFILE, base_uid=base_uid
         )
         return ws
 
@@ -357,87 +254,27 @@ class BuildLayerTest(unittest.TestCase):
             check=True,
         ).stdout
 
-    def run_entrypoint(self, ws, *, env, server_download_timeout_in_sec=None, record=None):
-        """Runs the entrypoint of the image of `ws` with the stub editor.
-
-        When `record` is a string, the record of the configured extensions
-        holds it. A BrokenRecord makes a record that the entrypoint cannot
-        use.
-        When `server_download_timeout_in_sec` is given, the entrypoint of the
-        image is replaced with a copy that has only that value changed.
-        The files are copied, because the source of a bind mount
-        can be on another machine than the Docker daemon.
-        """
-        container = f"normalbox-{ws.name}-{uuid.uuid4().hex[:8]}"
-        self.addCleanup(subprocess.run, ["docker", "rm", "-f", container], capture_output=True)
-        options = [item for name, value in env.items() for item in ("-e", f"{name}={value}")]
-        subprocess.run(
-            ["docker", "create", "--name", container, *options, image.image_name(ws)],
-            capture_output=True,
-            check=True,
+    def run_entrypoint(
+        self,
+        env=ENTRYPOINT_ENV,
+        *,
+        command=(STUB_APP_PATH, "--port", "8000"),
+        start_script=FAILING_START_SCRIPT,
+    ):
+        """Runs the entrypoint of the built layer with `command` and the stub app."""
+        ws, result = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return run_container(
+            self,
+            image.image_name(ws),
+            env=env,
+            command=command,
+            files={
+                "/usr/local/bin": {"stub-app": STUB_APP},
+                "/home/dev": {"ws/.normalbox/start.sh": start_script},
+            },
+            timeout_in_seconds=ENTRYPOINT_RUN_TIMEOUT_IN_SEC,
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            files = Path(tmp)
-            (files / "normalbox").mkdir()
-            (files / "normalbox" / "token").write_text("token\n")
-            (files / "ws" / ".normalbox").mkdir(parents=True)
-            (files / "ws" / ".normalbox" / "start.sh").write_text(FAILING_START_SCRIPT)
-            (files / "code").write_text(STUB_EDITOR)
-            (files / "code").chmod(0o755)
-            (files / "curl").write_text(STUB_CURL)
-            (files / "curl").chmod(0o755)
-            copies = [
-                ("curl", "/usr/local/bin/curl"),
-                ("normalbox", "/run/"),
-                ("ws", "/home/dev/"),
-                ("code", "/usr/local/bin/code"),
-            ]
-            if record is not None:
-                record_dir = files / "record" / "normalbox"
-                record_dir.parent.mkdir()
-                if record is BrokenRecord.UNWRITABLE:
-                    record_dir.write_text("")
-                elif record is BrokenRecord.UNREADABLE:
-                    (record_dir / RECORD_NAME).mkdir(parents=True)
-                    (record_dir / RECORD_NAME / RECORD_SENTINEL).write_text("")
-                else:
-                    record_dir.mkdir()
-                    (record_dir / RECORD_NAME).write_text(record)
-                copies.append(("record/normalbox", "/home/dev/.vscode-server/"))
-            if server_download_timeout_in_sec is not None:
-                setting = "server_download_timeout_in_sec="
-                original_entrypoint = (image.LAYER_CONTEXT / "entrypoint.sh").read_text()
-                self.assertEqual(original_entrypoint.count(f"\n{setting}"), 1)
-                short_timeout_entrypoint = re.sub(
-                    rf"^{setting}\d+$",
-                    f"{setting}{server_download_timeout_in_sec}",
-                    original_entrypoint,
-                    flags=re.MULTILINE,
-                )
-                (files / "entrypoint.sh").write_text(short_timeout_entrypoint)
-                (files / "entrypoint.sh").chmod(0o755)
-                copies.append(("entrypoint.sh", "/usr/local/lib/normalbox/entrypoint.sh"))
-            for source, target in copies:
-                subprocess.run(
-                    ["docker", "cp", str(files / source), f"{container}:{target}"],
-                    capture_output=True,
-                    check=True,
-                )
-        run = subprocess.run(
-            ["docker", "start", "-a", container],
-            text=True,
-            capture_output=True,
-            timeout=ENTRYPOINT_RUN_TIMEOUT_IN_SEC,
-        )
-
-        def read(path):
-            archive = subprocess.run(
-                ["docker", "cp", f"{container}:{path}", "-"], capture_output=True, check=True
-            ).stdout
-            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-                return tar.extractfile(Path(path).name).read().decode()
-
-        return EntrypointRun(run, read)
 
     def test_runs_as_the_user(self):
         ws, result = self.build()
@@ -469,164 +306,50 @@ class BuildLayerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the image has no user absent", result.stderr)
 
-    def run_built_entrypoint(self, env=ENTRYPOINT_ENV, *, record=None):
-        ws, result = self.build()
+    def test_entrypoint_runs_the_command_of_the_app_with_the_status_dir(self):
+        result, read = self.run_entrypoint()
         self.assertEqual(result.returncode, 0, result.stderr)
-        run = self.run_entrypoint(ws, env=env, record=record)
-        self.assertEqual(run.result.returncode, 0, run.result.stderr)
-        return run
+        self.assertEqual(read("/tmp/app-arguments"), "--port 8000\n")
+        self.assertEqual(read("/tmp/app-status-dir"), "/tmp/normalbox\n")
 
-    def test_entrypoint_keeps_the_editor_after_failures(self):
-        result, read = self.run_built_entrypoint()
-        problems = ["cannot install bad.extension", "/home/dev/ws/.normalbox/start.sh failed"]
-        self.assertEqual(read("/tmp/normalbox/problems").splitlines(), problems)
+    def test_entrypoint_keeps_the_app_after_a_failed_start_script(self):
+        result, read = self.run_entrypoint()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        problem = "/home/dev/ws/.normalbox/start.sh failed"
+        self.assertEqual(read("/tmp/normalbox/problems").splitlines(), [problem])
+        self.assertIn(f"normalbox: {problem}", result.stderr)
         log = read("/tmp/normalbox/start.log")
         self.assertIn("the start script ran", log)
-        for problem in problems:
-            self.assertIn(f"normalbox: {problem}", result.stderr)
-            self.assertIn(f"normalbox: {problem}", log)
+        self.assertIn(f"normalbox: {problem}", log)
+        self.assertNotIn("the app ran", log)
 
-    def test_entrypoint_installs_the_harness_first_and_removes_dropped_extensions(self):
-        _, read = self.run_built_entrypoint()
-        self.assertEqual(
-            read("/tmp/stub-calls").splitlines(),
-            [
-                "--install-extension /usr/local/lib/normalbox/harness.vsix",
-                "--list-extensions",
-                "--uninstall-extension normalbox.status",
-                "--list-extensions",
-                "--install-extension bad.extension",
-                "--install-extension good.extension",
-                "--install-extension NormalBox.Configured@1.0.0",
-            ],
-        )
-
-    def test_entrypoint_records_the_configured_extensions(self):
-        _, read = self.run_built_entrypoint()
-        self.assertEqual(read(RECORD_PATH), CONFIGURED_RECORD)
-
-    def test_entrypoint_removes_extensions_that_the_configuration_no_longer_names(self):
-        _, read = self.run_built_entrypoint(
-            record="removed.extension\ngood.extension\nnormalbox.status\n"
-        )
-        self.assertEqual(
-            uninstall_calls(read),
-            [
-                "--uninstall-extension normalbox.status",
-                "--uninstall-extension removed.extension",
-            ],
-        )
-        self.assertEqual(read(RECORD_PATH), CONFIGURED_RECORD)
-
-    def test_entrypoint_keeps_a_harness_whose_id_has_another_case(self):
-        _, read = self.run_built_entrypoint(
-            {**ENTRYPOINT_ENV, "NORMALBOX_HARNESS_ID": "NormalBox.Harness"}
-        )
-        self.assertEqual(uninstall_calls(read), ["--uninstall-extension normalbox.status"])
-
-    def test_entrypoint_keeps_a_record_that_cannot_be_read(self):
-        _, read = self.run_built_entrypoint(record=BrokenRecord.UNREADABLE)
-        self.assertIn(
-            f"cannot read {RECORD_PATH}, so the extensions that the record lists were not removed",
-            read("/tmp/normalbox/problems").splitlines(),
-        )
-        self.assertEqual(uninstall_calls(read), ["--uninstall-extension normalbox.status"])
-        self.assertEqual(read(f"{RECORD_PATH}/{RECORD_SENTINEL}"), "")
-        for new_record in (f"{RECORD_PATH}.new", f"{RECORD_PATH}/{RECORD_NAME}.new"):
-            with self.assertRaises(subprocess.CalledProcessError):
-                read(new_record)
-
-    def test_entrypoint_reports_a_record_that_cannot_be_written(self):
-        _, read = self.run_built_entrypoint(record=BrokenRecord.UNWRITABLE)
-        self.assertIn(
-            f"cannot write {RECORD_PATH}, so an extension that is later removed from"
-            " the configuration can remain installed",
-            read("/tmp/normalbox/problems").splitlines(),
-        )
-        self.assertIn("--install-extension good.extension", read("/tmp/stub-calls").splitlines())
-
-    def test_entrypoint_gives_the_token_to_curl_only_through_stdin(self):
-        _, read = self.run_built_entrypoint()
-        self.assertNotIn("token", read("/tmp/curl-argv"))
-        self.assertIn('url = "http://127.0.0.1:8000/?tkn=token"', read("/tmp/curl-config"))
-
-    def test_entrypoint_gives_the_editor_the_status_dir(self):
-        _, read = self.run_built_entrypoint()
-        self.assertEqual(read("/tmp/editor-status-dir"), "/tmp/normalbox\n")
-
-    def test_entrypoint_creates_the_runtime_dir_before_the_editor_starts(self):
-        _, read = self.run_built_entrypoint(
+    def test_entrypoint_creates_the_runtime_dir_before_the_app_starts(self):
+        result, read = self.run_entrypoint(
             {**ENTRYPOINT_ENV, "XDG_RUNTIME_DIR": "/tmp/user/runtime"}
         )
-        self.assertEqual(read("/tmp/editor-runtime-dir-mode"), "700\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(read("/tmp/app-runtime-dir-mode"), "700\n")
 
     def test_entrypoint_reports_a_runtime_dir_that_cannot_be_created(self):
-        result, read = self.run_built_entrypoint(
-            {**ENTRYPOINT_ENV, "XDG_RUNTIME_DIR": "/proc/runtime"}
-        )
+        result, read = self.run_entrypoint({**ENTRYPOINT_ENV, "XDG_RUNTIME_DIR": "/proc/runtime"})
+        self.assertEqual(result.returncode, 0, result.stderr)
         problem = "cannot create the directory /proc/runtime of XDG_RUNTIME_DIR"
         self.assertIn(problem, read("/tmp/normalbox/problems").splitlines())
         self.assertIn(f"normalbox: {problem}", result.stderr)
 
-    def test_entrypoint_reports_a_list_that_cannot_be_read(self):
-        _, read = self.run_built_entrypoint(
-            {**ENTRYPOINT_ENV, "STUB_FAIL_LIST": "1"}, record="removed.extension\ngood.extension\n"
-        )
-        problems = read("/tmp/normalbox/problems").splitlines()
-        self.assertIn(
-            "cannot list the installed extensions, so no dropped extension was removed", problems
-        )
-        self.assertIn(
-            "cannot list the installed extensions, so the record keeps every recorded extension",
-            problems,
-        )
-        self.assertIn("--install-extension good.extension", read("/tmp/stub-calls").splitlines())
-        self.assertEqual(
-            read(RECORD_PATH),
-            CONFIGURED_RECORD + "removed.extension\n",
-        )
+    def test_entrypoint_exits_with_the_status_of_the_app(self):
+        result, _ = self.run_entrypoint({**ENTRYPOINT_ENV, "STUB_APP_STATUS": "3"})
+        self.assertEqual(result.returncode, 3)
 
-    def test_entrypoint_reports_an_extension_that_cannot_be_uninstalled(self):
-        _, read = self.run_built_entrypoint(
-            {**ENTRYPOINT_ENV, "STUB_FAIL_UNINSTALL": "1"}, record="removed.extension\n"
-        )
-        problems = read("/tmp/normalbox/problems").splitlines()
-        self.assertIn("cannot uninstall normalbox.status", problems)
-        self.assertIn("cannot uninstall removed.extension", problems)
-        self.assertIn("--install-extension good.extension", read("/tmp/stub-calls").splitlines())
-        self.assertEqual(read(RECORD_PATH), CONFIGURED_RECORD + "removed.extension\n")
+    def test_entrypoint_stops_with_the_app_while_the_start_script_runs(self):
+        env = {**ENTRYPOINT_ENV, "STUB_APP_EXIT_AT_ONCE": "1", "STUB_APP_STATUS": "3"}
+        result, _ = self.run_entrypoint(env, start_script=ENDLESS_START_SCRIPT)
+        self.assertEqual(result.returncode, 3)
 
-    def test_entrypoint_reports_a_harness_that_cannot_be_installed(self):
-        _, read = self.run_built_entrypoint({**ENTRYPOINT_ENV, "STUB_FAIL_HARNESS": "1"})
-        self.assertEqual(
-            read("/tmp/normalbox/problems").splitlines()[0],
-            "cannot install the harness of normalbox",
-        )
-
-    def test_entrypoint_reports_a_server_that_is_not_downloaded(self):
-        ws, result = self.build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        run, read = self.run_entrypoint(
-            ws, env={**ENTRYPOINT_ENV, "STUB_NO_SERVER": "1"}, server_download_timeout_in_sec=2
-        )
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(
-            read("/tmp/normalbox/problems").splitlines(),
-            [
-                "the server of the editor was not downloaded, so no extension was installed",
-                "/home/dev/ws/.normalbox/start.sh failed",
-            ],
-        )
-
-    def test_entrypoint_exits_with_an_editor_that_exits(self):
-        ws, result = self.build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        for editor_status, expected_entrypoint_status in ((3, 3), (0, 1)):
-            with self.subTest(editor_status=editor_status):
-                env = {**ENTRYPOINT_ENV, "STUB_EDITOR_STATUS": str(editor_status)}
-                run, _ = self.run_entrypoint(ws, env=env)
-                self.assertEqual(run.returncode, expected_entrypoint_status)
-                self.assertIn("the editor exited before its server was downloaded", run.stderr)
+    def test_entrypoint_stops_without_a_command_of_the_app(self):
+        result, _ = self.run_entrypoint(command=())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("normalbox: no command of the app was given", result.stderr)
 
 
 if __name__ == "__main__":

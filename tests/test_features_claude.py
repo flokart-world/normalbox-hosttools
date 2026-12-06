@@ -154,7 +154,7 @@ class BuildClaudeLayerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         flavor = Flavor(
-            app="vscode",
+            app_name="vscode",
             configurations={"claude": ClaudeConfiguration(global_settings={"a": 1})},
         )
         cls.ws = Workspace(

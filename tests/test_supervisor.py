@@ -63,6 +63,7 @@ class SupervisorContextTest(unittest.TestCase):
             )
         )
         self.launcher = mock.Mock()
+        self.app = mock.Mock()
         self.before_open = mock.Mock()
         self.forward_registry = mock.Mock(spec=ForwardRegistry)
         self.forward_registry.snapshot.return_value = ()
@@ -116,6 +117,7 @@ class SupervisorContextTest(unittest.TestCase):
     def enter_running(self):
         self.context.enter_running(
             launcher=self.launcher,
+            app=self.app,
             before_open=self.before_open,
             forward_registry=self.forward_registry,
         )
@@ -142,6 +144,7 @@ class SupervisorContextTest(unittest.TestCase):
             self.request("status"),
             {
                 "state": "starting",
+                "app_name": "vscode",
                 "port": PORT,
                 "started_at": None,
                 "chrome_running": False,
@@ -161,7 +164,11 @@ class SupervisorContextTest(unittest.TestCase):
         self.enter_running()
         self.assertEqual(self.request("open"), {"warnings": {"count": 0, "last": None}})
         self.start_window.assert_called_once_with(
-            self.launcher, port=PORT, before_open=self.before_open, warn=self.context.warn
+            self.launcher,
+            app=self.app,
+            port=PORT,
+            before_open=self.before_open,
+            warn=self.context.warn,
         )
         self.assertTrue(self.request("status")["chrome_running"])
 
@@ -387,7 +394,7 @@ class EditorChromeRegistryTest(unittest.TestCase):
     def test_refuses_to_open_after_close_all(self):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
         registry = supervisor._EditorChromeRegistry(ws, warn=mock.Mock())
-        registry.accept_windows(mock.Mock(), port=PORT, before_open=mock.Mock())
+        registry.accept_windows(mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock())
         self.assertTrue(registry.close_all())
         with (
             mock.patch.object(supervisor.browser, "start_editor_window") as start_window,
@@ -400,7 +407,7 @@ class EditorChromeRegistryTest(unittest.TestCase):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
         warnings = []
         registry = supervisor._EditorChromeRegistry(ws, warn=warnings.append)
-        registry.accept_windows(mock.Mock(), port=PORT, before_open=mock.Mock())
+        registry.accept_windows(mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock())
         chrome = _FakeChrome()
 
         def start_window(*args, **kwargs):

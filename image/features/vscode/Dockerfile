@@ -1,6 +1,6 @@
 # check=skip=InvalidDefaultArgInFrom
-# Adds the CLI of VS Code and the harness to the image of the container, for
-# the feature vscode.
+# Adds the CLI of VS Code, the harness and the script of the app to the image
+# of the container, for the feature vscode.
 
 # BASE has no default value, because the host tools always give it. The skip
 # of the check on the first line is safe, because a build without BASE fails
@@ -42,5 +42,7 @@ ENV NORMALBOX_COMMIT=${VSCODE_COMMIT}
 COPY harness.vsix /usr/local/lib/normalbox/harness.vsix
 ARG HARNESS_ID
 ENV NORMALBOX_HARNESS_ID=${HARNESS_ID}
+
+COPY --chmod=0755 vscode-app.sh /usr/local/lib/normalbox/vscode-app.sh
 
 USER ${USER}

@@ -33,7 +33,7 @@ workspaces:
 """
 
 DEFAULT_FLAVOR = Flavor(
-    app="vscode",
+    app_name="vscode",
     features=frozenset({"dind"}),
     configurations={
         "vscode": VscodeConfiguration(

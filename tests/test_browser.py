@@ -13,12 +13,14 @@ from unittest import mock
 from normalbox import browser, windows_relay
 from normalbox.errors import CommandError
 from normalbox.workspace import Workspace
+from tests.app_fixtures import FakeApp
 from tests.grant_fixtures import make_grant
 
 TOKEN = "0123456789abcdef"
 PORT = 47100
-TOKEN_URL = f"http://localhost:{PORT}/?tkn={TOKEN}"
-EDITOR_URL = f"http://localhost:{PORT}/"
+APP = FakeApp()
+TOKEN_URL = APP.token_url(PORT, TOKEN)
+EDITOR_URL = APP.window_url(PORT)
 PROFILE_SETUP_ARGS = [
     "--headless",
     "--accept-lang=en-US",
@@ -220,7 +222,7 @@ class BrowserTest(unittest.TestCase):
 
     def start_window(self, launcher):
         return browser.start_editor_window(
-            launcher, port=PORT, before_open=self.before_open, warn=self.warnings.append
+            launcher, app=APP, port=PORT, before_open=self.before_open, warn=self.warnings.append
         )
 
     def run_editor(
@@ -244,7 +246,7 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
             launcher = browser.prepare_launcher(self.ws)
-            browser.set_up_profile(launcher, port=PORT, token=TOKEN)
+            browser.set_up_profile(launcher, app=APP, port=PORT, token=TOKEN)
             self.start_window(launcher).wait()
         return popen
 

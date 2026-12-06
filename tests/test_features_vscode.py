@@ -11,7 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
-from normalbox import HOSTTOOLS_ROOT, harness, image
+from normalbox import HOSTTOOLS_ROOT, editor, harness, image
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.config import Config
 from normalbox.cooldown import Cooldown
@@ -19,6 +19,7 @@ from normalbox.features import vscode
 from normalbox.features.base import LayerInputs, RecipeInputs
 from normalbox.features.claude import ClaudeConfiguration
 from normalbox.features.vscode import (
+    VscodeApp,
     VscodeConfiguration,
     VscodeImageLayer,
     VscodeIntegration,
@@ -39,7 +40,9 @@ from tests.docker_build_fixtures import (
 from tests.feature_fixtures import PlainOther
 from tests.grant_fixtures import make_grant
 
-LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "vscode" / "Dockerfile"
+LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "vscode"
+LAYER_DOCKERFILE = LAYER_SOURCE_DIR / "Dockerfile"
+APP_SCRIPT_NAME = "vscode-app.sh"
 # VS Code 1.148.0, so that the build of the layer can download its CLI. The
 # hash is sha256hash of
 # https://update.code.visualstudio.com/api/versions/commit:661626d0e72f97806550790a98fb87116c9db825/cli-alpine-x64/stable
@@ -114,10 +117,11 @@ class VscodeImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
         self.assertIsInstance(BUILTIN_REGISTRY["vscode"].image_layer(), VscodeImageLayer)
 
-    def test_the_context_holds_the_dockerfile_of_the_layer_and_the_harness(self):
+    def test_the_context_holds_the_dockerfile_the_script_of_the_app_and_the_harness(self):
         files = context_files(layer_inputs({}))
-        self.assertEqual(sorted(files), ["Dockerfile", harness.VSIX_FILE_NAME])
+        self.assertEqual(sorted(files), ["Dockerfile", harness.VSIX_FILE_NAME, APP_SCRIPT_NAME])
         self.assertEqual(files["Dockerfile"], LAYER_DOCKERFILE.read_bytes())
+        self.assertEqual(files[APP_SCRIPT_NAME], (LAYER_SOURCE_DIR / APP_SCRIPT_NAME).read_bytes())
 
     def test_the_build_args_give_the_release_that_the_cooldown_of_vscode_selects(self):
         cooldown = Cooldown(vscode=timedelta(days=5), nginx=timedelta(days=1))
@@ -172,6 +176,29 @@ class VscodeImageLayerTest(unittest.TestCase):
         }
         self.assertEqual(names, {"NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID"})
         self.assertLessEqual(names, reserved)
+
+
+class VscodeAppTest(unittest.TestCase):
+    def test_the_feature_has_the_app(self):
+        self.assertIsInstance(BUILTIN_REGISTRY["vscode"].app(), VscodeApp)
+
+    def test_the_command_runs_the_script_that_the_layer_installs(self):
+        (installed,) = re.findall(
+            rf"^COPY .*\b{re.escape(APP_SCRIPT_NAME)} (\S+)$",
+            LAYER_DOCKERFILE.read_text(),
+            re.MULTILINE,
+        )
+        self.assertEqual(VscodeApp().command(), (installed,))
+
+    def test_the_urls_are_those_of_serve_web(self):
+        app = VscodeApp()
+        self.assertEqual(app.window_url(47100), "http://localhost:47100/")
+        self.assertEqual(app.token_url(47100, "t"), "http://localhost:47100/?tkn=t")
+
+    def test_the_check_of_the_response_gives_the_port_and_the_token_to_serve_web(self):
+        with mock.patch.object(editor, "editor_responds", return_value=True) as responds:
+            self.assertTrue(VscodeApp().responds(47100, "t"))
+        responds.assert_called_once_with(47100, "t")
 
 
 class VscodeContainerRecipeTest(unittest.TestCase):
@@ -245,7 +272,7 @@ class BuildVscodeLayerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         flavor = Flavor(
-            app="vscode",
+            app_name="vscode",
             configurations={"vscode": VscodeConfiguration(settings={"a": 1})},
         )
         cls.ws = Workspace(

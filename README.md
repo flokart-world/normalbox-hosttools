@@ -350,7 +350,8 @@ requests an upstream that `trust.yaml` does not grant to it.
 ```
 python3 -m unittest discover -s tests -t .
 uvx ruff check . && uvx ruff format --check .
-uvx --from shellcheck-py shellcheck image/entrypoint.sh tests/systemd/run.sh
+uvx --from shellcheck-py shellcheck image/entrypoint.sh image/features/vscode/vscode-app.sh \
+    tests/systemd/run.sh
 ```
 
 The tests of the scopes of the systemd user manager need

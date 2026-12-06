@@ -1,6 +1,7 @@
 import unittest
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.errors import CommandError
 from normalbox.features.base import (
     DependencySet,
     EnvEntry,
@@ -8,6 +9,7 @@ from normalbox.features.base import (
     FeatureRegistry,
 )
 from normalbox.features.claude import ClaudeFeature, ClaudeImageLayer
+from normalbox.features.vscode import VscodeApp, VscodeFeature
 from tests.feature_fixtures import Other, Plain, PlainOther, create_feature
 
 
@@ -17,10 +19,11 @@ class FeatureTest(unittest.TestCase):
             create_feature(Plain).integrated_feature_names_by_key({"plain": object()}), {}
         )
 
-    def test_a_feature_has_no_layer_and_no_container_recipe_by_default(self):
+    def test_a_feature_has_no_layer_no_container_recipe_and_no_app_by_default(self):
         plain = create_feature(Plain)
         self.assertIsNone(plain.image_layer())
         self.assertIsNone(plain.container_recipe())
+        self.assertIsNone(plain.app())
 
 
 class DependencySetTest(unittest.TestCase):
@@ -110,6 +113,24 @@ class FeatureRegistryTest(unittest.TestCase):
             self.registry.find_name_without_integration(["plain", "other"], target="plain"),
             "other",
         )
+
+    def test_finds_the_app_of_a_feature_by_its_name(self):
+        registry = FeatureRegistry([Plain, VscodeFeature], [])
+        self.assertIsInstance(registry.find_app("vscode"), VscodeApp)
+        self.assertIsNone(registry.find_app("plain"))
+        self.assertIsNone(registry.find_app("absent"))
+
+    def test_requires_the_app_of_a_feature_by_its_name(self):
+        registry = FeatureRegistry([Plain, VscodeFeature], [])
+        self.assertIsInstance(registry.require_app("vscode"), VscodeApp)
+        for name in ("plain", "absent"):
+            with (
+                self.subTest(name),
+                self.assertRaisesRegex(
+                    CommandError, f"^the host tools have no app of feature {name}$"
+                ),
+            ):
+                registry.require_app(name)
 
     def test_rejects_an_integration_with_an_unknown_feature(self):
         with self.assertRaisesRegex(ValueError, "names the unknown feature other"):

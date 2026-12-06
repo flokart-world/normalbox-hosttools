@@ -29,7 +29,6 @@ from .control import (
     find_error,
     send_request,
 )
-from .editor import editor_responds
 from .errors import CommandError
 from .features.base import FeatureRegistry
 from .forward import Forward, ForwardChange
@@ -243,18 +242,24 @@ def _restart(
     )
 
 
-def _describe_editor(ws: Workspace, status: StatusReply) -> str:
+def _describe_editor(ws: Workspace, status: StatusReply, feature_registry: FeatureRegistry) -> str:
     # The editor can fail while its box runs, and the watch of the box finds
     # a stopped box only at its next check, so the status asks the editor.
     if status.state != WorkspaceState.RUNNING:
         return "not checked"
+    # The app comes from the run, because trust.yaml can give the workspace
+    # another flavor while it runs.
+    try:
+        app = feature_registry.require_app(status.app_name)
+    except CommandError as app_error:
+        return f"not checked, because {app_error}"
     try:
         token = ws.token_path.read_text()
     except FileNotFoundError:
         return "no token"
     except OSError as read_error:
         return f"cannot read the token: {read_error}"
-    return "responds" if editor_responds(status.port, token) else "does not respond"
+    return "responds" if app.responds(status.port, token) else "does not respond"
 
 
 def _describe_stopped(ws: Workspace) -> str:
@@ -265,10 +270,10 @@ def _describe_stopped(ws: Workspace) -> str:
     return f"{ws.name}: stopped, but {leftover}. Run `normalbox stop`. {orphan_window_warning}"
 
 
-def _print_status(ws: Workspace) -> int:
+def _print_status(ws: Workspace, feature_registry: FeatureRegistry) -> int:
     status = _request_status(ws)
     print(f"{ws.name}: {status.state}")
-    print(f"  editor: 127.0.0.1:{status.port} ({_describe_editor(ws, status)})")
+    print(f"  editor: 127.0.0.1:{status.port} ({_describe_editor(ws, status, feature_registry)})")
     if status.started_at is not None:
         print(f"  running since: {status.started_at}")
     print(f"  Chrome: {'running' if status.chrome_running else 'not running'}")
@@ -282,11 +287,11 @@ def _print_status(ws: Workspace) -> int:
     return exit_status.SUCCESS
 
 
-def _status(ws: Workspace) -> int:
+def _status(ws: Workspace, *, feature_registry: FeatureRegistry) -> int:
     # The status does not take the lock, so that it cannot make a start or
     # a stop fail.
     try:
-        return _print_status(ws)
+        return _print_status(ws, feature_registry)
     except _NotRunningError:
         print(_describe_stopped(ws))
         return exit_status.NOT_RUNNING
@@ -445,7 +450,7 @@ _SUBCOMMANDS = {
     "status": _Subcommand(
         help="shows whether the workspace runs. The status is"
         f" {exit_status.NOT_RUNNING} when it does not run",
-        run=lambda invocation: _status(invocation.ws),
+        run=lambda invocation: _status(invocation.ws, feature_registry=invocation.feature_registry),
     ),
     "open": _Subcommand(
         help="opens a window of the editor of a running workspace",

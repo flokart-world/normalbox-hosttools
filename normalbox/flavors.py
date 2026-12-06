@@ -20,7 +20,8 @@ _NO_CONFIGURATIONS: Mapping[str, object] = MappingProxyType({})
 class Flavor:
     """An app and the features that a workspace uses, with their settings."""
 
-    app: str
+    # The name of the feature whose app the workspace uses.
+    app_name: str
     # The features that the flavor lists directly, not in the configuration
     # of another feature.
     features: frozenset[str] = _NO_FEATURES
@@ -34,7 +35,9 @@ class Flavor:
 
 
 def _parse_app(context: str, value: object, feature_registry: FeatureRegistry) -> str:
-    app_names = sorted(name for name, feature in feature_registry.items() if feature.can_be_app)
+    app_names = sorted(
+        name for name in feature_registry if feature_registry.find_app(name) is not None
+    )
     if not isinstance(value, str) or value not in app_names:
         raise CommandError(f"{context} must be one of: {', '.join(app_names)}")
     return value
@@ -86,7 +89,7 @@ def parse_flavor(name: str, value: object, feature_registry: FeatureRegistry) ->
     """
     with MappingReader(f"flavors.{name}", value) as reader:
         return Flavor(
-            app=reader.required(
+            app_name=reader.required(
                 "app", parse=lambda context, item: _parse_app(context, item, feature_registry)
             ),
             features=reader.optional(

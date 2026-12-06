@@ -26,7 +26,7 @@ class ParseFlavorTest(unittest.TestCase):
         self.assertEqual(
             trust.workspaces["rx-devcontainer"].flavor,
             Flavor(
-                app="vscode",
+                app_name="vscode",
                 features=frozenset({"dind"}),
                 configurations={
                     "vscode": VscodeConfiguration(
@@ -54,7 +54,7 @@ class ParseFlavorTest(unittest.TestCase):
 
     def test_holds_no_configuration_of_a_feature_that_it_does_not_configure(self):
         flavor = _default_flavor_of(b"    app: vscode\n")
-        self.assertEqual(flavor, Flavor(app="vscode"))
+        self.assertEqual(flavor, Flavor(app_name="vscode"))
 
     def test_a_null_entry_in_a_flavor_gives_nothing(self):
         bodies = [
@@ -64,7 +64,7 @@ class ParseFlavorTest(unittest.TestCase):
         for body in bodies:
             with self.subTest(body):
                 self.assertEqual(
-                    _default_flavor_of(b"    app: vscode\n" + body), Flavor(app="vscode")
+                    _default_flavor_of(b"    app: vscode\n" + body), Flavor(app_name="vscode")
                 )
 
     def test_a_null_entry_in_a_configuration_takes_the_default(self):
@@ -138,7 +138,7 @@ class ParseFlavorTest(unittest.TestCase):
                 settings["a"] = 2
 
     def test_configurations_are_read_only(self):
-        flavor = Flavor(app="vscode", configurations={"vscode": VscodeConfiguration()})
+        flavor = Flavor(app_name="vscode", configurations={"vscode": VscodeConfiguration()})
         with self.assertRaises(TypeError):
             flavor.configurations["claude"] = ClaudeConfiguration()
 

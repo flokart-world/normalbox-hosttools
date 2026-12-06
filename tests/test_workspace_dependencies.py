@@ -10,7 +10,7 @@ from normalbox.workspace_dependencies import resolve_dependencies
 
 def vscode_flavor(*, features=frozenset(), integrated=frozenset()):
     return Flavor(
-        app="vscode",
+        app_name="vscode",
         features=features,
         configurations={"vscode": VscodeConfiguration(features=integrated)},
     )
@@ -23,7 +23,8 @@ class ResolveDependenciesTest(unittest.TestCase):
         self.assertIs(dependencies.registry, BUILTIN_REGISTRY)
 
     def test_the_app_is_a_feature(self):
-        workspace_dependencies = resolve_dependencies(Flavor(app="vscode"), (), BUILTIN_REGISTRY)
+        flavor = Flavor(app_name="vscode")
+        workspace_dependencies = resolve_dependencies(flavor, (), BUILTIN_REGISTRY)
         self.assertEqual(workspace_dependencies.feature_names, frozenset({"vscode"}))
         self.assertEqual(workspace_dependencies.integrations, ())
 
@@ -74,7 +75,7 @@ class ResolveDependenciesTest(unittest.TestCase):
         }
         for label, (name, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                resolve_dependencies(Flavor(app="vscode"), (name,), BUILTIN_REGISTRY)
+                resolve_dependencies(Flavor(app_name="vscode"), (name,), BUILTIN_REGISTRY)
 
 
 if __name__ == "__main__":

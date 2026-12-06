@@ -151,6 +151,8 @@ class StatusReply(_Reply):
     """The reply to a status request."""
 
     state: WorkspaceState
+    # The name of the feature whose app the run started.
+    app_name: str
     port: int
     started_at: str | None
     chrome_running: bool
