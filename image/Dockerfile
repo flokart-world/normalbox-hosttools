@@ -1,7 +1,9 @@
 # check=skip=InvalidDefaultArgInFrom
 # Adds the parts that every normalbox container needs to the image of a
 # workspace. This layer comes from this repository and not from the
-# workspace, so a workspace cannot change how the editor starts.
+# workspace, so a workspace cannot change how the editor starts. It builds
+# on the layers of the features, so that a change of the editor does not
+# build them again.
 
 # BASE has no default value, because no image can replace the base image of
 # an unknown workspace. The skip of the check on the first line is safe,
@@ -35,23 +37,10 @@ RUN : "${USER:?}" "${HOST_UID:?}" \
 # would belong to root, and the user could not write there.
 RUN group=$(id -gn "${USER}") \
     && install -d -o "${USER}" -g "${group}" -m 0755 \
-        "/home/${USER}/.claude" \
-        "/home/${USER}/.claude/projects" \
         "/home/${USER}/.vscode" \
         "/home/${USER}/.vscode/cli" \
         "/home/${USER}/.vscode-server" \
     && install -d -o "${USER}" -g "${group}" -m 0700 "/home/${USER}/.ssh"
-
-# With copyOnSelect on, Claude Code 2.1.335 copies when the mouse button is
-# released. Chromium refuses that write when the button was pressed more
-# than 5 seconds before (kActivationLifespan,
-# https://chromium.googlesource.com/chromium/src/+/34405967ec5e88b04d0374c76af145717674aabc/third_party/blink/public/common/frame/user_activation_state.h#23).
-# With copyOnSelect off, ctrl+c copies. The mode is 0600 because Claude Code
-# 2.1.335 writes the file with that mode.
-RUN group=$(id -gn "${USER}") \
-    && printf '{\n  "copyOnSelect": false\n}\n' \
-    | install -o "${USER}" -g "${group}" -m 0600 /dev/stdin \
-        "/home/${USER}/.claude/.claude.json"
 
 COPY entrypoint.sh /usr/local/lib/normalbox/entrypoint.sh
 COPY --from=harness harness.vsix /usr/local/lib/normalbox/harness.vsix

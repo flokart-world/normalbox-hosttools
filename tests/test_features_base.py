@@ -1,22 +1,96 @@
 import unittest
 
-from normalbox.features.base import FeatureRegistry
-from tests.feature_fixtures import Other, Plain, PlainOther
+from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.features.base import (
+    DependencySet,
+    EnvEntry,
+    Feature,
+    FeatureRegistry,
+)
+from normalbox.features.claude import ClaudeFeature, ClaudeImageLayer
+from tests.feature_fixtures import Other, Plain, PlainOther, create_feature
 
 
 class FeatureTest(unittest.TestCase):
     def test_a_feature_takes_no_integration_by_default(self):
-        self.assertEqual(Plain().integrated_feature_names_by_key({"plain": object()}), {})
+        self.assertEqual(
+            create_feature(Plain).integrated_feature_names_by_key({"plain": object()}), {}
+        )
+
+    def test_a_feature_has_no_layer_and_no_container_recipe_by_default(self):
+        plain = create_feature(Plain)
+        self.assertIsNone(plain.image_layer())
+        self.assertIsNone(plain.container_recipe())
+
+
+class DependencySetTest(unittest.TestCase):
+    def test_holds_the_features_in_the_order_of_their_names(self):
+        registry = FeatureRegistry([Plain, ClaudeFeature, Other], [])
+        dependencies = DependencySet(
+            registry=registry, feature_names=frozenset({"plain", "claude", "other"})
+        )
+        self.assertEqual(
+            dependencies.features, (registry["claude"], registry["other"], registry["plain"])
+        )
+
+    def test_gives_the_layers_of_only_the_features_that_have_them(self):
+        registry = FeatureRegistry([Plain, ClaudeFeature], [])
+        dependencies = DependencySet(
+            registry=registry, feature_names=frozenset({"plain", "claude"})
+        )
+        self.assertEqual([type(layer) for layer in dependencies.image_layers], [ClaudeImageLayer])
 
 
 class FeatureRegistryTest(unittest.TestCase):
     def setUp(self):
-        self.plain = Plain()
         self.integration = PlainOther()
-        self.registry = FeatureRegistry([self.plain, Other()], [self.integration])
+        self.registry = FeatureRegistry([Plain, Other], [self.integration])
+
+    def test_rejects_a_variable_that_another_feature_reserved(self):
+        class Reserving(Feature):
+            def __init__(self, reservation, name):
+                self._name = name
+                reservation.reserve("SHARED_VAR")
+
+            @property
+            def name(self):
+                return self._name
+
+        with self.assertRaisesRegex(
+            ValueError, "feature second reserves SHARED_VAR, which feature first reserved"
+        ):
+            FeatureRegistry(
+                [lambda reservation: Reserving(reservation, "first")]
+                + [lambda reservation: Reserving(reservation, "second")],
+                [],
+            )
+
+    def test_the_ledger_gives_the_feature_and_the_name_of_each_mark(self):
+        class Reserving(Feature):
+            name = "reserving"
+
+            def __init__(self, reservation):
+                self.marks = (reservation.reserve("A_VAR"), reservation.reserve("B_VAR"))
+
+        registry = FeatureRegistry([Reserving], [])
+        a_mark, b_mark = registry["reserving"].marks
+        self.assertEqual(
+            dict(registry.env_ledger),
+            {
+                a_mark: EnvEntry(feature_name="reserving", env_name="A_VAR"),
+                b_mark: EnvEntry(feature_name="reserving", env_name="B_VAR"),
+            },
+        )
+
+    def test_reserves_the_env_names_of_the_features(self):
+        self.assertEqual(dict(self.registry.env_ledger), {})
+        self.assertEqual(
+            [entry.env_name for entry in BUILTIN_REGISTRY.env_ledger.values()],
+            ["CLAUDE_CONFIG_DIR"],
+        )
 
     def test_finds_a_feature_by_its_name(self):
-        self.assertIs(self.registry["plain"], self.plain)
+        self.assertIsInstance(self.registry["plain"], Plain)
         self.assertEqual(set(self.registry), {"plain", "other"})
 
     def test_finds_an_integration_by_its_source_and_target(self):
@@ -34,7 +108,7 @@ class FeatureRegistryTest(unittest.TestCase):
 
     def test_rejects_an_integration_with_an_unknown_feature(self):
         with self.assertRaisesRegex(ValueError, "names the unknown feature other"):
-            FeatureRegistry([self.plain], [self.integration])
+            FeatureRegistry([Plain], [self.integration])
 
 
 if __name__ == "__main__":

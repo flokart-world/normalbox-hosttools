@@ -44,7 +44,9 @@ def resolve_dependencies(
         # with the feature of the configuration.
         assert integration is not None
         integrations.append(integration)
+    feature_names = frozenset({flavor.app}) | flavor.features | integrated_names | requested
     return DependencySet(
-        feature_names=frozenset({flavor.app}) | flavor.features | integrated_names | requested,
+        registry=feature_registry,
+        feature_names=feature_names,
         integrations=tuple(integrations),
     )

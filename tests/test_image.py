@@ -1,3 +1,4 @@
+import contextlib
 import enum
 import io
 import json
@@ -16,13 +17,20 @@ from unittest import mock
 
 from normalbox import harness, image
 from normalbox.config import Config
+from normalbox.features.base import ImageLayer
 from normalbox.features.vscode import VscodeConfiguration
 from normalbox.flavors import Flavor
 from normalbox.releases import EditorRelease
 from normalbox.workspace import Workspace
+from tests.docker_build_fixtures import (
+    RELEASE,
+    assert_declares_every_build_arg,
+    build_args,
+    option_values,
+    with_check_call,
+)
 from tests.grant_fixtures import make_grant
 
-RELEASE = EditorRelease(commit="a" * 40, cli_sha256="b" * 64)
 DOCKERFILE = (image.LAYER_CONTEXT / "Dockerfile").read_text()
 # VS Code 1.148.0, so that the build of the layer can download its CLI. The
 # hash is sha256hash of
@@ -40,9 +48,12 @@ RUN apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
 """
 
 
-def build_args(command):
-    values = [command[index + 1] for index, item in enumerate(command) if item == "--build-arg"]
-    return dict(value.split("=", 1) for value in values)
+def build_contexts(command):
+    """Returns the directory of each named build context of `command`."""
+    return {
+        name: Path(directory)
+        for name, directory in option_values(command, "--build-context").items()
+    }
 
 
 class LayerBuild(NamedTuple):
@@ -80,18 +91,63 @@ class BaseBuildCommandTest(unittest.TestCase):
         self.assertEqual(build_args(command), {"HOST_UID": "1234", "HOST_GID": "5678"})
 
 
+class FakeImageLayer(ImageLayer):
+    """A layer whose context holds a Dockerfile with `text`, and the configurations it got."""
+
+    def __init__(self, text):
+        self.text = text
+
+    def write_context(self, directory, configurations):
+        (directory / "Dockerfile").write_text(self.text)
+        (directory / "configurations").write_text(repr(dict(configurations)))
+
+
+@contextlib.contextmanager
+def layer_command(ws, *, user="dev", release=RELEASE, no_cache=False):
+    """Gives the command that builds the layer of the host tools for `ws` without features."""
+    with image.layer_build_commands(
+        ws, Config(user=user), release, image_layers=(), no_cache=no_cache
+    ) as commands:
+        (command,) = commands
+        yield command
+
+
 class BuildLayerCommandTest(unittest.TestCase):
     def setUp(self):
         self.ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
 
-    def command(self, *, no_cache=False):
-        return image.layer_build_command(self.ws, Config(user="dev"), RELEASE, no_cache=no_cache)
+    def command(self, *, ws=None, no_cache=False):
+        return layer_command(ws or self.ws, no_cache=no_cache)
+
+    def test_builds_the_layers_of_the_features_in_order_before_the_layer_of_the_host_tools(self):
+        flavor = Flavor(app="vscode", configurations={"vscode": VscodeConfiguration()})
+        ws = Workspace(make_grant(name="ws", path=Path("/w/ws"), flavor=flavor))
+        layers = (FakeImageLayer("FROM first\n"), FakeImageLayer("FROM second\n"))
+        with image.layer_build_commands(
+            ws, Config(user="dev"), RELEASE, image_layers=layers, no_cache=True
+        ) as commands:
+            first, second, last = commands
+            for command, name, base, text in (
+                (first, "normalbox-ws-feature-0", "normalbox-ws-base", "FROM first\n"),
+                (second, "normalbox-ws-feature-1", "normalbox-ws-feature-0", "FROM second\n"),
+            ):
+                with self.subTest(name):
+                    self.assertEqual(command[command.index("-t") + 1], name)
+                    self.assertIn("--no-cache", command)
+                    self.assertEqual(build_args(command), {"BASE": base, "USER": "dev"})
+                    context_dir = Path(command[-1])
+                    self.assertEqual((context_dir / "Dockerfile").read_text(), text)
+                    self.assertEqual(
+                        (context_dir / "configurations").read_text(),
+                        repr({"vscode": VscodeConfiguration()}),
+                    )
+            self.assertEqual(last[last.index("-t") + 1], "normalbox-ws")
+            self.assertEqual(build_args(last)["BASE"], "normalbox-ws-feature-1")
 
     def test_passes_the_directory_of_the_harness(self):
         with self.command() as command:
-            name, directory = command[command.index("--build-context") + 1].split("=", 1)
-            files = sorted(path.name for path in Path(directory).iterdir())
-        self.assertEqual((name, files), ("harness", ["harness.vsix"]))
+            files = sorted(path.name for path in build_contexts(command)["harness"].iterdir())
+        self.assertEqual(files, ["harness.vsix"])
         self.assertIn("COPY --from=harness harness.vsix ", DOCKERFILE)
 
     def test_builds_the_image_of_the_box_from_the_base_image(self):
@@ -122,9 +178,9 @@ class BuildLayerCommandTest(unittest.TestCase):
             self.assertEqual(build_args(command)["HARNESS_ID"], "normalbox.harness")
 
     def configuration_defaults(self, ws):
-        with image.layer_build_command(ws, Config(), RELEASE, no_cache=False) as command:
-            directory = command[command.index("--build-context") + 1].split("=", 1)[1]
-            with zipfile.ZipFile(Path(directory) / harness.VSIX_FILE_NAME) as archive:
+        with self.command(ws=ws) as command:
+            directory = build_contexts(command)["harness"]
+            with zipfile.ZipFile(directory / harness.VSIX_FILE_NAME) as archive:
                 package = json.loads(archive.read("extension/package.json"))
         return package["contributes"]["configurationDefaults"]
 
@@ -157,11 +213,9 @@ class BuildLayerCommandTest(unittest.TestCase):
 
 class DockerfileTest(unittest.TestCase):
     def test_declares_every_build_arg_of_the_command(self):
-        # Docker ignores an undeclared build arg with only a warning.
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
-        declared = set(re.findall(r"^ARG (\w+)$", DOCKERFILE, re.MULTILINE))
-        with image.layer_build_command(ws, Config(), RELEASE, no_cache=False) as command:
-            self.assertEqual(declared, set(build_args(command)))
+        with layer_command(ws) as command:
+            assert_declares_every_build_arg(self, DOCKERFILE, command)
 
     def test_sets_the_names_of_the_image(self):
         names = set(re.findall(r"^ENV (\w+)=", DOCKERFILE, re.MULTILINE))
@@ -241,8 +295,6 @@ done
 exit 9
 """.replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
 VOLUME_DIRS = {
-    ".claude": "755",
-    ".claude/projects": "755",
     ".vscode": "755",
     ".vscode/cli": "755",
     ".vscode-server": "755",
@@ -293,14 +345,25 @@ FAILING_START_SCRIPT = "touch /tmp/start-script-ran\necho 'the start script ran'
     "set NORMALBOX_DOCKER_TESTS=1 to build images with Docker and the network",
 )
 class BuildLayerTest(unittest.TestCase):
-    def build_base(self, *, base_uid=None):
+    # The builds of the class by their arguments. A test only reads an image
+    # and runs containers from it, so the tests share 1 build for the same
+    # arguments.
+    _builds: dict[tuple, LayerBuild]
+
+    @classmethod
+    def setUpClass(cls):
+        cls._builds = {}
+
+    @classmethod
+    def build_base(cls, *, base_uid=None):
         """Builds a base image whose user dev has `base_uid`.
 
-        Returns the workspace of the base image.
+        Returns the workspace of the base image. The images of the workspace
+        are removed after the tests of the class.
         """
         ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
         for name in (image.image_name(ws), image.base_image_name(ws)):
-            self.addCleanup(subprocess.run, ["docker", "rmi", "-f", name], capture_output=True)
+            cls.addClassCleanup(subprocess.run, ["docker", "rmi", "-f", name], capture_output=True)
         subprocess.run(
             ["docker", "build", "-q", "-t", image.base_image_name(ws)]
             + ["--build-arg", f"BASE_UID={base_uid or os.getuid()}", "-"],
@@ -311,15 +374,29 @@ class BuildLayerTest(unittest.TestCase):
         )
         return ws
 
-    def build(self, *, base_uid=None, user="dev", release=REAL_RELEASE):
+    @classmethod
+    def build(cls, *, base_uid=None, user="dev", release=REAL_RELEASE):
         """Builds the layer on a base image whose user dev has `base_uid`.
 
-        Returns the workspace and the result of the build of the layer.
+        Returns the workspace and the result of the build of the layer. A
+        call with the arguments of an earlier call returns the earlier build.
         """
-        ws = self.build_base(base_uid=base_uid)
-        with image.layer_build_command(ws, Config(user=user), release, no_cache=False) as command:
-            result = subprocess.run(command, text=True, capture_output=True)
-        return LayerBuild(ws, result)
+        key = (base_uid, user, release)
+        if key not in cls._builds:
+            ws = cls.build_base(base_uid=base_uid)
+            with layer_command(ws, user=user, release=release) as command:
+                result = subprocess.run(command, text=True, capture_output=True)
+            cls._builds[key] = LayerBuild(ws, result)
+        return cls._builds[key]
+
+    def run_shell(self, ws, script):
+        """Returns the output of `script`, which runs in the image of `ws` as its user."""
+        return subprocess.run(
+            ["docker", "run", "--rm", "--entrypoint", "sh", image.image_name(ws), "-c", script],
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
 
     def run_entrypoint(self, ws, *, env, server_download_timeout_in_sec=None, record=None):
         """Runs the entrypoint of the image of `ws` with the stub editor.
@@ -418,39 +495,16 @@ class BuildLayerTest(unittest.TestCase):
 
     def test_passes_the_build_checks(self):
         ws = self.build_base()
-        with image.layer_build_command(
-            ws, Config(user="dev"), REAL_RELEASE, no_cache=False
-        ) as command:
-            # A build succeeds with warnings, but a check fails with them.
-            options_start = command.index("build") + 1
-            check_command = [*command[:options_start], "--call=check", *command[options_start:]]
-            result = subprocess.run(check_command, text=True, capture_output=True)
+        with layer_command(ws, release=REAL_RELEASE) as command:
+            result = subprocess.run(with_check_call(command), text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_gives_the_user_the_mount_points_of_the_volumes(self):
         ws, result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)
         script = 'cd "$HOME" && stat -c "%U %a %n" ' + " ".join(VOLUME_DIRS)
-        output = subprocess.run(
-            ["docker", "run", "--rm", "--entrypoint", "sh", image.image_name(ws), "-c", script],
-            text=True,
-            capture_output=True,
-            check=True,
-        ).stdout.splitlines()
+        output = self.run_shell(ws, script).splitlines()
         self.assertEqual(output, [f"dev {VOLUME_DIRS[name]} {name}" for name in VOLUME_DIRS])
-
-    def test_turns_off_copy_on_select_of_claude_code(self):
-        ws, result = self.build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        script = 'cd "$HOME" && stat -c "%U %a" .claude/.claude.json && cat .claude/.claude.json'
-        stat_line, file_content = subprocess.run(
-            ["docker", "run", "--rm", "--entrypoint", "sh", image.image_name(ws), "-c", script],
-            text=True,
-            capture_output=True,
-            check=True,
-        ).stdout.split("\n", 1)
-        self.assertEqual(stat_line, "dev 600")
-        self.assertEqual(json.loads(file_content), {"copyOnSelect": False})
 
     def test_stops_when_the_user_has_another_uid(self):
         _, result = self.build(base_uid=os.getuid() + 1)

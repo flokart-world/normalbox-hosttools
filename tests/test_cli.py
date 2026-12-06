@@ -10,7 +10,6 @@ from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.control import StatusReply
 from normalbox.errors import CommandError
 from normalbox.feature_record import feature_record_path, write_feature_record
-from normalbox.features.base import DependencySet
 from normalbox.flavors import Flavor
 from normalbox.forward import Forward, ForwardChange
 from normalbox.trust import Trust
@@ -623,9 +622,11 @@ class CliTest(WorkspaceTestCase):
         ws = Workspace(make_grant(name="my-ws", path=self.root, flavor=flavor))
         spec = self.start_with_mocked_lifecycle(ws).call_args.args[0]
         self.assertEqual(
-            spec.workspace_dependencies,
-            DependencySet(feature_names=frozenset({"vscode", "claude", "dind"})),
+            spec.workspace_dependencies.feature_names, frozenset({"vscode", "claude", "dind"})
         )
+        self.assertEqual(spec.workspace_dependencies.integrations, ())
+        # The plan reserves the names of every feature of the registry.
+        self.assertIs(spec.workspace_dependencies.registry, BUILTIN_REGISTRY)
 
     def test_start_rejects_a_config_with_an_unknown_feature(self):
         (self.root / ".normalbox" / "config.yaml").write_text("features: [gpu]\n")

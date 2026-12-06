@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT
+from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.compose import (
     RESERVED_ENV_NAMES,
     ProjectPlan,
@@ -16,15 +17,67 @@ from normalbox.compose import (
 )
 from normalbox.config import Config, GeneratedSource
 from normalbox.errors import CommandError
-from normalbox.features.base import DependencySet
-from normalbox.features.vscode import VscodeConfiguration
+from normalbox.features.base import (
+    BindMount,
+    ContainerContribution,
+    ContainerRecipe,
+    DependencySet,
+    EnvMark,
+    Feature,
+    FeatureRegistry,
+)
+from normalbox.features.claude import ClaudeFeature
+from normalbox.features.vscode import VscodeConfiguration, VscodeFeature
 from normalbox.flavors import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.seccomp import build_profile
 from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
-from tests.workspace_dependencies_fixtures import DIND_DEPENDENCIES, VSCODE_ONLY_DEPENDENCIES
+from tests.workspace_dependencies_fixtures import (
+    CLAUDE_DEPENDENCIES,
+    DIND_DEPENDENCIES,
+    VSCODE_ONLY_DEPENDENCIES,
+)
+
+
+def _fake_contribution(paths, env_mark):
+    if paths.host_home is None:
+        return ContainerContribution(warnings=("fake.conf is not shared",))
+    return ContainerContribution(
+        env={env_mark: f"{paths.container_root} {paths.container_home}"},
+        volumes={"fake": f"{paths.container_home}/.fake"},
+        bind_mounts=(BindMount(paths.host_home / "fake", "/fake", read_only=True),),
+        host_directories=(paths.host_home / "fake",),
+    )
+
+
+class FakeContainerRecipe(ContainerRecipe):
+    """A recipe that returns what `make_contribution` makes of the paths and `env_mark`."""
+
+    def __init__(self, make_contribution, env_mark):
+        self.make_contribution = make_contribution
+        self.env_mark = env_mark
+
+    def contribute(self, paths):
+        return self.make_contribution(paths, self.env_mark)
+
+
+class FakeFeature(Feature):
+    """A feature that is not built in, and reserves the environment variable `env_name`.
+
+    Its recipe returns what `make_contribution` makes of the paths and the
+    variable.
+    """
+
+    name = "fake"
+
+    def __init__(self, reservation, make_contribution=_fake_contribution, env_name="FAKE_VAR"):
+        self.make_contribution = make_contribution
+        self.env_mark = reservation.reserve(env_name)
+
+    def container_recipe(self):
+        return FakeContainerRecipe(self.make_contribution, self.env_mark)
 
 
 class FakeNginxImageSource:
@@ -151,8 +204,8 @@ class BuildPlanTest(unittest.TestCase):
             box["volumes"],
         )
 
-    def test_state_of_the_editor_is_kept_in_named_volumes(self):
-        document = self.build().document
+    def test_state_of_the_editor_and_of_claude_code_is_kept_in_named_volumes(self):
+        document = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES).document
         names = ["normalbox-ws-claude", "normalbox-ws-vscode-cli", "normalbox-ws-vscode-server"]
         self.assertEqual(document["volumes"], {name: {"name": name} for name in names})
         volumes = document["services"]["box"]["volumes"]
@@ -167,6 +220,25 @@ class BuildPlanTest(unittest.TestCase):
                 "normalbox-ws-vscode-server": "/home/vscode/.vscode-server",
             },
         )
+        environment = document["services"]["box"]["environment"]
+        self.assertEqual(environment["CLAUDE_CONFIG_DIR"], "/home/vscode/.claude")
+
+    def test_a_run_without_claude_has_no_volume_and_no_mount_of_claude_code(self):
+        home = self.base / "home"
+        (home / ".claude").mkdir(parents=True)
+        (home / ".claude" / "CLAUDE.md").write_text("x")
+        (home / ".gitconfig").write_text("x")
+        plan = self.build(host_home=home)
+        self.assertEqual(
+            set(plan.document["volumes"]),
+            {"normalbox-ws-vscode-cli", "normalbox-ws-vscode-server"},
+        )
+        box = plan.document["services"]["box"]
+        targets = [mount["target"] for mount in box["volumes"]]
+        self.assertFalse(any(target.startswith("/home/vscode/.claude") for target in targets))
+        self.assertIn("/home/vscode/.gitconfig", targets)
+        self.assertNotIn("CLAUDE_CONFIG_DIR", box["environment"])
+        self.assertEqual(plan.host_directories, ())
 
     def test_box_mounts_the_workspace(self):
         box = self.build().document["services"]["box"]
@@ -187,8 +259,15 @@ class BuildPlanTest(unittest.TestCase):
     def test_missing_home_and_ssh_agent_each_warn(self):
         warnings = self.build().warnings
         self.assertEqual(len(warnings), 2)
-        self.assertIn("has no home", warnings[0])
+        self.assertIn("has no home, so .gitconfig and SSH host keys are not shared", warnings[0])
         self.assertIn("no ssh_agent", warnings[1])
+
+    def test_missing_home_warns_of_the_files_of_claude_code_with_claude(self):
+        warnings = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES).warnings
+        self.assertIn(
+            "the host has no home, so CLAUDE.md and projects of Claude Code are not shared",
+            warnings,
+        )
 
     def test_config_env_reaches_the_box(self):
         plan = self.build(Config(env={"A": "1"}))
@@ -206,7 +285,9 @@ class BuildPlanTest(unittest.TestCase):
             },
         )
         workspace_dependencies = DependencySet(
-            feature_names=frozenset({"vscode", "claude"}), integrations=(ClaudeVscodeIntegration(),)
+            registry=BUILTIN_REGISTRY,
+            feature_names=CLAUDE_DEPENDENCIES.feature_names,
+            integrations=(ClaudeVscodeIntegration(),),
         )
         box = self.build(
             workspace_dependencies=workspace_dependencies, ws=self.workspace(flavor=flavor)
@@ -225,8 +306,9 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(box["environment"]["NORMALBOX_EDITOR_PORT"], "8000")
         self.assertEqual(box["ports"], ["127.0.0.1:47100:8000"])
 
-    def test_rejects_env_that_sets_a_name_of_the_host_tools(self):
-        for name in sorted(RESERVED_ENV_NAMES):
+    def test_rejects_env_that_sets_a_name_of_the_host_tools_or_of_a_feature(self):
+        # The run has no claude, but claude can set its name in another run.
+        for name in sorted(RESERVED_ENV_NAMES | {"CLAUDE_CONFIG_DIR"}):
             with (
                 self.subTest(name),
                 self.assertRaisesRegex(CommandError, f"must not set .*: {name}"),
@@ -239,13 +321,111 @@ class BuildPlanTest(unittest.TestCase):
             listener.bind(os.fspath(agent))
             (self.base / "dockerbot" / "ws").mkdir(parents=True)
             plan = self.build(
-                workspace_dependencies=DIND_DEPENDENCIES, ws=self.workspace(ssh_agent=agent)
+                workspace_dependencies=DependencySet(
+                    registry=BUILTIN_REGISTRY,
+                    feature_names=DIND_DEPENDENCIES.feature_names | {"claude"},
+                ),
+                ws=self.workspace(ssh_agent=agent),
             )
         self.assertEqual(
             set(plan.document["services"]["box"]["environment"])
             | {"NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID"},
-            RESERVED_ENV_NAMES,
+            RESERVED_ENV_NAMES | {"CLAUDE_CONFIG_DIR"},
         )
+
+    def draft_with_fake_feature(self, factory=FakeFeature, *, host_home=None):
+        """Returns the draft of a run with vscode and the feature that `factory` creates."""
+        registry = FeatureRegistry([VscodeFeature, factory], [])
+        return build_plan_draft(
+            self.workspace(),
+            Config(user="dev"),
+            workspace_dependencies=DependencySet(
+                registry=registry, feature_names=frozenset(registry)
+            ),
+            trust=Trust(home=host_home),
+            port=47100,
+        )
+
+    def test_container_gets_the_contributions_of_the_recipes_of_the_features(self):
+        home = self.base / "home"
+        plan = self.finish(self.draft_with_fake_feature(host_home=home))
+        box = plan.document["services"]["box"]
+        self.assertEqual(box["environment"]["FAKE_VAR"], "/workspaces/ws /home/dev")
+        self.assertEqual(
+            plan.document["volumes"]["normalbox-ws-fake"], {"name": "normalbox-ws-fake"}
+        )
+        self.assertIn(
+            {"type": "volume", "source": "normalbox-ws-fake", "target": "/home/dev/.fake"},
+            box["volumes"],
+        )
+        self.assertIn(
+            {"type": "bind", "source": str(home / "fake"), "target": "/fake", "read_only": True},
+            box["volumes"],
+        )
+        self.assertEqual(plan.host_directories, (home / "fake",))
+
+    def test_the_warnings_of_a_recipe_reach_the_plan(self):
+        warnings = self.finish(self.draft_with_fake_feature()).warnings
+        self.assertIn("fake.conf is not shared", warnings)
+
+    def test_rejects_a_recipe_that_sets_a_name_of_the_host_tools(self):
+        def factory(reservation):
+            return FakeFeature(
+                reservation,
+                lambda paths, env_mark: ContainerContribution(env={env_mark: "x"}),
+                env_name="DOCKER_HOST",
+            )
+
+        with self.assertRaisesRegex(
+            CommandError, "feature fake sets names that are already set: DOCKER_HOST"
+        ):
+            self.draft_with_fake_feature(factory)
+
+    def test_rejects_a_recipe_that_sets_a_variable_without_a_mark_of_the_ledger(self):
+        def factory(reservation):
+            return FakeFeature(
+                reservation, lambda paths, env_mark: ContainerContribution(env={EnvMark(): "x"})
+            )
+
+        with self.assertRaisesRegex(
+            CommandError, "feature fake sets an environment variable that it did not reserve"
+        ):
+            self.draft_with_fake_feature(factory)
+
+    def test_rejects_a_recipe_that_sets_a_variable_of_another_feature(self):
+        def claude_mark():
+            return next(
+                mark
+                for mark, entry in registry.env_ledger.items()
+                if entry.feature_name == "claude"
+            )
+
+        def factory(reservation):
+            return FakeFeature(
+                reservation,
+                lambda paths, env_mark: ContainerContribution(env={claude_mark(): "x"}),
+            )
+
+        registry = FeatureRegistry([VscodeFeature, ClaudeFeature, factory], [])
+        workspace_dependencies = DependencySet(
+            registry=registry, feature_names=frozenset({"vscode", "fake"})
+        )
+        with self.assertRaisesRegex(
+            CommandError, "feature fake sets an environment variable that it did not reserve"
+        ):
+            self.draft(workspace_dependencies=workspace_dependencies)
+
+    def test_rejects_a_recipe_that_replaces_a_volume(self):
+        def factory(reservation):
+            return FakeFeature(
+                reservation,
+                lambda paths, env_mark: ContainerContribution(volumes={"vscode-cli": "/x"}),
+            )
+
+        with self.assertRaisesRegex(
+            CommandError, "feature fake sets names that are already set: normalbox-ws-vscode-cli"
+        ):
+            self.draft_with_fake_feature(factory)
 
     def test_shares_the_files_of_the_host_home_read_only(self):
         home = self.base / "home"
@@ -256,7 +436,7 @@ class BuildPlanTest(unittest.TestCase):
         (home / ".ssh").mkdir()
         for name in ("known_hosts", "config", "id_ed25519"):
             (home / ".ssh" / name).write_text("x")
-        plan = self.build(host_home=home)
+        plan = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES, host_home=home)
         mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
         for target in (
             "/home/vscode/.claude/CLAUDE.md",
@@ -270,7 +450,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_shares_only_the_projects_dir_of_the_workspace(self):
         home = self.base / "home"
-        plan = self.build(host_home=home)
+        plan = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES, host_home=home)
         mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
         project_dir = mounts["/home/vscode/.claude/projects/-workspaces-ws"]
         self.assertNotIn("read_only", project_dir)

@@ -7,6 +7,6 @@ from .features.vscode import VscodeFeature
 from .integrations.claude_vscode import ClaudeVscodeIntegration
 
 BUILTIN_REGISTRY = FeatureRegistry(
-    features=[VscodeFeature(), ClaudeFeature(), DindFeature()],
+    feature_factories=[VscodeFeature, ClaudeFeature, DindFeature],
     integrations=[ClaudeVscodeIntegration()],
 )

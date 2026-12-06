@@ -1,9 +1,9 @@
 import unittest
 
+from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.features.claude import ClaudeConfiguration
 from normalbox.features.vscode import (
     VscodeConfiguration,
-    VscodeFeature,
     VscodeIntegration,
     collect_vscode_extensions,
     find_vscode_configuration,
@@ -36,11 +36,12 @@ class VscodeFeatureTest(unittest.TestCase):
     def test_integrated_features_come_from_the_configuration_of_vscode(self):
         configurations = {"vscode": VscodeConfiguration(features=frozenset({"claude"}))}
         self.assertEqual(
-            VscodeFeature().integrated_feature_names_by_key(configurations),
+            BUILTIN_REGISTRY["vscode"].integrated_feature_names_by_key(configurations),
             {"features": frozenset({"claude"})},
         )
         self.assertEqual(
-            VscodeFeature().integrated_feature_names_by_key({}), {"features": frozenset()}
+            BUILTIN_REGISTRY["vscode"].integrated_feature_names_by_key({}),
+            {"features": frozenset()},
         )
 
 

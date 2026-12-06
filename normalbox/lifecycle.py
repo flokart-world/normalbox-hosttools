@@ -13,7 +13,7 @@ import signal
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,11 +41,11 @@ from .feature_record import (
     remove_feature_record,
     write_feature_record,
 )
-from .features.base import DependencySet
+from .features.base import DependencySet, ImageLayer
 from .features.dind import DindFeature
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
-from .image import base_build_command, layer_build_command
+from .image import base_build_command, layer_build_commands
 from .messages import say, warn
 from .paths import make_app_state_home
 from .releases import (
@@ -149,7 +149,14 @@ def _install_signal_handlers() -> None:
     signal.signal(signal.SIGTERM, handler)
 
 
-def _build_images(ws: Workspace, config: Config, release: EditorRelease, *, rebuild: bool) -> None:
+def _build_images(
+    ws: Workspace,
+    config: Config,
+    release: EditorRelease,
+    *,
+    image_layers: Sequence[ImageLayer],
+    rebuild: bool,
+) -> None:
     # The Docker client follows a symbolic link in the path of the build
     # context and of the Dockerfile (Docker Buildx v0.39.1), and an AI can
     # make such a link at any time. The build therefore reads a copy that
@@ -164,8 +171,11 @@ def _build_images(ws: Workspace, config: Config, release: EditorRelease, *, rebu
         run_checked(
             base_build_command(ws, dockerfile=dockerfile, context_dir=context_dir, no_cache=rebuild)
         )
-    with layer_build_command(ws, config, release, no_cache=rebuild) as command:
-        run_checked(command)
+    with layer_build_commands(
+        ws, config, release, image_layers=image_layers, no_cache=rebuild
+    ) as commands:
+        for command in commands:
+            run_checked(command)
 
 
 def _running_box_id(ws: Workspace) -> str | None:
@@ -478,7 +488,11 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         )
         token = ws.issue_token()
         draft = build_plan_draft(
-            ws, config, workspace_dependencies=spec.workspace_dependencies, trust=trust, port=port
+            ws,
+            config,
+            workspace_dependencies=spec.workspace_dependencies,
+            trust=trust,
+            port=port,
         )
         now = datetime.now(UTC)
         release = EditorReleaseSource(cooldown=trust.cooldown.vscode, now=now).select()
@@ -491,7 +505,13 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         )
         for warning in plan.warnings:
             warn(warning)
-        _build_images(ws, config, release, rebuild=spec.rebuild)
+        _build_images(
+            ws,
+            config,
+            release,
+            image_layers=spec.workspace_dependencies.image_layers,
+            rebuild=spec.rebuild,
+        )
         on_demand_sidecar_image = sidecar_image.OnDemandImage(no_cache=spec.rebuild)
         # The image must be on the host before a callback arrives. The forwards
         # build it when a person first creates a forward.

@@ -8,7 +8,7 @@ from tests.feature_fixtures import Other, Plain, PlainOther
 
 class ParseFeatureNamesTest(unittest.TestCase):
     def setUp(self):
-        self.registry = FeatureRegistry([Plain(), Other()], [])
+        self.registry = FeatureRegistry([Plain, Other], [])
 
     def test_parses_the_names_of_features(self):
         self.assertEqual(
@@ -29,7 +29,7 @@ class ParseFeatureNamesTest(unittest.TestCase):
 
 class CheckIntegratedFeatureNamesTest(unittest.TestCase):
     def setUp(self):
-        self.registry = FeatureRegistry([Plain(), Other()], [PlainOther()])
+        self.registry = FeatureRegistry([Plain, Other], [PlainOther()])
 
     def test_accepts_the_names_of_features_that_integrate_with_the_target(self):
         check_integrated_feature_names(

@@ -1,21 +1,22 @@
 """Builds the Compose project of a workspace.
 
 The mounts, capabilities, devices and published ports of the containers
-come only from this module. A workspace cannot add any of them, because a
-container on the rootful daemon could then reach the host.
+come only from this module and from the features of the host. A workspace
+cannot add any of them, because a container on the rootful daemon could then
+reach the host.
 """
 
 import copy
 import json
 import os
-import re
+from collections.abc import Mapping, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import callback_relay, proxy, seccomp, tokens
 from .config import CONFIG_FILE_NAME, Config, GeneratedSource
 from .errors import CommandError
-from .features.base import DependencySet
+from .features.base import DependencySet, EnvEntry, EnvMark, RunPaths
 from .features.dind import DindFeature
 from .features.vscode import collect_vscode_extensions
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
@@ -45,7 +46,6 @@ _TIMEZONE_FILE = "/etc/timezone"
 _WORKSPACE_VAR = "NORMALBOX_WORKSPACE"
 _EDITOR_PORT_VAR = "NORMALBOX_EDITOR_PORT"
 _EXTENSIONS_VAR = "NORMALBOX_EXTENSIONS"
-_CLAUDE_CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"
 _SSH_AUTH_SOCK_VAR = "SSH_AUTH_SOCK"
 _DOCKER_HOST_VAR = "DOCKER_HOST"
 
@@ -59,7 +59,6 @@ RESERVED_ENV_NAMES = frozenset(
         # replace the values of the image.
         *IMAGE_ENV_NAMES,
         _EXTENSIONS_VAR,
-        _CLAUDE_CONFIG_DIR_VAR,
         _SSH_AUTH_SOCK_VAR,
         _DOCKER_HOST_VAR,
     }
@@ -135,31 +134,11 @@ def _build_volume_mount(*, name: str, target: str) -> dict:
     return {"type": "volume", "source": name, "target": target}
 
 
-def _claude_dir(container_home: str) -> str:
-    return f"{container_home}/.claude"
-
-
-def _projects_dir_name(ws: Workspace) -> str:
-    # Claude Code 2.1.332 names the directory after the working directory,
-    # with each character other than a letter or a digit replaced by '-'. It
-    # shortens a name that is longer than 200 characters. The container root
-    # is at most 75 characters long, because names.py limits the name of a
-    # workspace to 63 characters.
-    return re.sub(r"[^a-zA-Z0-9]", "-", ws.container_root)
-
-
-def _shared_projects_dir(ws: Workspace, host_home: Path) -> Path:
-    return host_home / ".claude" / "projects" / _projects_dir_name(ws)
-
-
-def _build_home_mounts(ws: Workspace, host_home: Path, container_home: str) -> list[dict]:
-    claude_dir = _claude_dir(container_home)
+def _build_home_mounts(host_home: Path, container_home: str) -> list[dict]:
     # The files are mounted read-only, because an AI that writes them could
-    # give instructions to the AI of every other workspace, or make the git
-    # of every other workspace run its code.
+    # make the git of every other workspace run its code.
     mounts = []
     for source, target in (
-        (host_home / ".claude" / "CLAUDE.md", f"{claude_dir}/CLAUDE.md"),
         (host_home / ".gitconfig", f"{container_home}/.gitconfig"),
         # The key files stay on the host. Only the files that ssh reads to
         # check hosts are given.
@@ -168,23 +147,47 @@ def _build_home_mounts(ws: Workspace, host_home: Path, container_home: str) -> l
     ):
         if source.is_file():
             mounts.append(_build_bind_mount(source, target, read_only=True))
-
-    # Only the directory of this workspace is shared, so that an AI cannot
-    # change the transcripts that the AI of another workspace reads. The
-    # transcripts of a working directory outside the workspace, such as the
-    # working directory of a `claude -p` run, stay in the volume of
-    # ~/.claude, and the host does not receive them.
-    mounts.append(
-        _build_bind_mount(
-            _shared_projects_dir(ws, host_home),
-            f"{claude_dir}/projects/{_projects_dir_name(ws)}",
-        )
-    )
     return mounts
 
 
-def _check_env_names(config: Config) -> None:
-    reserved = sorted(RESERVED_ENV_NAMES & config.env.keys())
+def _resolve_env(
+    feature_name: str, env: Mapping[EnvMark, str], env_ledger: Mapping[EnvMark, EnvEntry]
+) -> dict[str, str]:
+    """Returns `env` of the feature `feature_name` by the names that `env_ledger` gives.
+
+    Raises CommandError when a mark in `env` is not in `env_ledger`, or is a
+    mark of another feature, because the feature did not reserve the
+    variable then.
+    """
+    resolved = {}
+    for mark, value in env.items():
+        entry = env_ledger.get(mark)
+        if entry is None or entry.feature_name != feature_name:
+            raise CommandError(
+                f"feature {feature_name} sets an environment variable that it did not reserve"
+            )
+        resolved[entry.env_name] = value
+    return resolved
+
+
+def _check_not_already_set(
+    feature_name: str, *, contributed_names: Set[str], existing_names: Set[str]
+) -> None:
+    """Raises CommandError when the feature `feature_name` sets a name in `existing_names`."""
+    clashing = sorted(contributed_names & existing_names)
+    if clashing:
+        raise CommandError(
+            f"feature {feature_name} sets names that are already set: " + ", ".join(clashing)
+        )
+
+
+def _check_env_names(config: Config, feature_env_names: Set[str]) -> None:
+    """Raises CommandError when env of `config` sets a name that the host tools set.
+
+    The host tools set the names in RESERVED_ENV_NAMES, and the features
+    reserve `feature_env_names`.
+    """
+    reserved = sorted((RESERVED_ENV_NAMES | feature_env_names) & config.env.keys())
     if reserved:
         raise CommandError(
             f"env of {CONFIG_FILE_NAME} must not set the names that the host tools set: "
@@ -267,27 +270,38 @@ def build_plan_draft(
 
     `workspace_dependencies` holds the features and the integrations of the
     run. The editor installs the extensions of these integrations and the
-    extensions in the flavor of `ws`.
+    extensions in the flavor of `ws`. The container gets the contributions of
+    the container recipes of these features.
 
     `trust` gives `home`, the directory on the host that holds the shared
-    files of the person, such as `.claude/CLAUDE.md`, and `dind_root`, the
+    files of the person, such as `.gitconfig`, and `dind_root`, the
     directory on the host that holds 1 directory of dind for each workspace.
     The editor is published on 127.0.0.1:`port`. The call issues a new proxy
     token and reads the secrets of the requested upstreams to check them,
     but uses no network and changes no file.
 
     Raises CommandError in the following cases:
-    - env of `config` sets a name in RESERVED_ENV_NAMES.
+    - env of `config` sets a name in RESERVED_ENV_NAMES, or a name that a
+      feature of the registry reserved, even a feature that the run does not
+      use.
     - `config` requests an upstream that the grant of `ws` does not have, or
       the proxy cannot be configured for an upstream.
     - The ssh-agent of the grant is not a socket.
     - `workspace_dependencies` has dind, and `dind_root` is None or the
       directory of the dind of `ws` does not exist.
+    - The container recipe of a feature sets an environment variable that
+      the feature did not reserve.
+    - The container recipe of a feature sets a name of an environment
+      variable or of a volume that the host tools or another feature set.
     """
-    _check_env_names(config)
+    _check_env_names(
+        config, {entry.env_name for entry in workspace_dependencies.registry.env_ledger.values()}
+    )
     warnings: list[str] = []
     container_home = f"/home/{config.user}"
-    claude_dir = _claude_dir(container_home)
+    run_paths = RunPaths(
+        container_root=ws.container_root, container_home=container_home, host_home=trust.home
+    )
     host_env = {
         _WORKSPACE_VAR: ws.container_root,
         _EDITOR_PORT_VAR: str(EDITOR_PORT),
@@ -296,18 +310,44 @@ def build_plan_draft(
                 workspace_dependencies.integrations, ws.grant.flavor.configurations
             )
         ),
-        # Claude Code 2.1.332 keeps .claude.json in this directory instead of
-        # the home directory. The home directory is not a volume, so its
-        # content is lost when the container is removed.
-        _CLAUDE_CONFIG_DIR_VAR: claude_dir,
     }
     # FIXME: Remove old servers from the volume of the server. A run with a
     # new commit makes the box download a new server, and the old ones stay.
     named_volumes = {
-        f"{ws.project}-claude": claude_dir,
         f"{ws.project}-vscode-cli": f"{container_home}/.vscode/cli",
         f"{ws.project}-vscode-server": f"{container_home}/.vscode-server",
     }
+    feature_mounts = []
+    host_directories = []
+    for feature in workspace_dependencies.features:
+        recipe = feature.container_recipe()
+        if recipe is None:
+            continue
+        contribution = recipe.contribute(run_paths)
+        feature_env = _resolve_env(
+            feature.name, contribution.env, workspace_dependencies.registry.env_ledger
+        )
+        feature_volumes = {
+            f"{ws.project}-{name}": target for name, target in contribution.volumes.items()
+        }
+        _check_not_already_set(
+            feature.name,
+            contributed_names=feature_env.keys(),
+            existing_names=RESERVED_ENV_NAMES,
+        )
+        _check_not_already_set(
+            feature.name,
+            contributed_names=feature_volumes.keys(),
+            existing_names=named_volumes.keys(),
+        )
+        host_env.update(feature_env)
+        named_volumes.update(feature_volumes)
+        feature_mounts.extend(
+            _build_bind_mount(mount.source, mount.target, read_only=mount.read_only)
+            for mount in contribution.bind_mounts
+        )
+        host_directories.extend(contribution.host_directories)
+        warnings.extend(contribution.warnings)
     volumes = [
         _build_bind_mount(ws.root, ws.container_root),
         _build_bind_mount(ws.token_path, _TOKEN_TARGET, read_only=True),
@@ -315,17 +355,15 @@ def build_plan_draft(
     ]
     if Path(_TIMEZONE_FILE).is_file():
         volumes.append(_build_bind_mount(Path(_TIMEZONE_FILE), _TIMEZONE_FILE, read_only=True))
+    volumes.extend(feature_mounts)
 
-    host_directories = []
     host_home = trust.home
     if host_home is None:
         warnings.append(
-            f"{TRUST_FILE_NAME} has no home, so CLAUDE.md, projects, .gitconfig and SSH host keys"
-            " are not shared"
+            f"{TRUST_FILE_NAME} has no home, so .gitconfig and SSH host keys are not shared"
         )
     else:
-        volumes.extend(_build_home_mounts(ws, host_home, container_home))
-        host_directories.append(_shared_projects_dir(ws, host_home))
+        volumes.extend(_build_home_mounts(host_home, container_home))
 
     ssh_agent_mount = _build_ssh_agent_mount(ws)
     if ssh_agent_mount is None:

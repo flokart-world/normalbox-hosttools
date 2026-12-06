@@ -17,6 +17,11 @@ def vscode_flavor(*, features=frozenset(), integrated=frozenset()):
 
 
 class ResolveDependenciesTest(unittest.TestCase):
+    def test_holds_the_registry_with_its_whole_ledger(self):
+        # The run has no claude, but the name of claude is reserved too.
+        dependencies = resolve_dependencies(vscode_flavor(), (), BUILTIN_REGISTRY)
+        self.assertIs(dependencies.registry, BUILTIN_REGISTRY)
+
     def test_the_app_is_a_feature(self):
         workspace_dependencies = resolve_dependencies(Flavor(app="vscode"), (), BUILTIN_REGISTRY)
         self.assertEqual(workspace_dependencies.feature_names, frozenset({"vscode"}))

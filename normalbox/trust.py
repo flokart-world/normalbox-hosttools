@@ -101,7 +101,6 @@ class WorkspaceGrant:
 
     name: str
     path: Path
-    # TODO: Apply the rest of the flavor to the run.
     flavor: Flavor
     upstreams: Mapping[str, Upstream] = field(default_factory=dict)
     ssh_agent: Path | None = None

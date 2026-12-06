@@ -1,10 +1,52 @@
+import json
+import re
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import MappingProxyType
+from typing import cast
 
+from .. import HOSTTOOLS_ROOT
 from ..json_values import parse_json_object
 from ..parsing import MappingReader
-from .base import ConfigurationParser, Feature
+from .base import (
+    BindMount,
+    ConfigurationParser,
+    ContainerContribution,
+    ContainerRecipe,
+    EnvMark,
+    EnvReservation,
+    Feature,
+    ImageLayer,
+    RunPaths,
+)
+
+_NAME = "claude"
+_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "claude"
+GLOBAL_CONFIG_FILE_NAME = ".claude.json"
+_CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"
+_INSTRUCTIONS_FILE_NAME = "CLAUDE.md"
+_PROJECTS_DIR_NAME = "projects"
+_VOLUME_NAME = "claude"
+
+DEFAULT_GLOBAL_SETTINGS: Mapping[str, object] = MappingProxyType(
+    {
+        # With copyOnSelect on, Claude Code 2.1.335 copies when the mouse
+        # button is released. Chromium refuses that write when the button was
+        # pressed more than 5 seconds before (kActivationLifespan,
+        # https://chromium.googlesource.com/chromium/src/+/34405967ec5e88b04d0374c76af145717674aabc/third_party/blink/public/common/frame/user_activation_state.h#23).
+        # With copyOnSelect off, ctrl+c copies.
+        "copyOnSelect": False,
+        # The settings reference of Claude Code
+        # (https://code.claude.com/docs/en/settings-reference) did not list
+        # this setting on 2026-12-06. Without it, `claude doctor` of Claude
+        # Code 2.1.337 warns "Running native installation but config install
+        # method is 'not set'" in a new volume. The installer writes the
+        # setting, but not into this file.
+        "installMethod": "native",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -26,12 +68,117 @@ def _parse_configuration(context: str, value: object) -> ClaudeConfiguration:
         )
 
 
-# TODO: Install Claude Code in the layer of the host tools, and add the
-# volume and the mounts of Claude Code. Until then, the feature has no effect.
+def find_claude_configuration(configurations: Mapping[str, object]) -> ClaudeConfiguration:
+    """Returns the configuration of claude in `configurations`.
+
+    `configurations` maps the name of a feature to its configuration. Returns
+    the default configuration when `configurations` has none for claude.
+    """
+    # The registry holds 1 feature for each name, and the parser of claude
+    # gives each configuration under its name.
+    return cast(ClaudeConfiguration, configurations.get(_NAME, ClaudeConfiguration()))
+
+
+class ClaudeImageLayer(ImageLayer):
+    """The layer that installs Claude Code, with its initial .claude.json."""
+
+    def write_context(self, directory: Path, configurations: Mapping[str, object]) -> None:
+        """Writes the Dockerfile and the initial .claude.json into `directory`.
+
+        The file .claude.json holds DEFAULT_GLOBAL_SETTINGS with the global
+        settings of the configuration of claude over them. The file has the
+        same bytes for the same settings, in any order of their keys, so the
+        build cache of Docker stays until a setting changes.
+        """
+        shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
+        settings = find_claude_configuration(configurations).global_settings
+        content = json.dumps({**DEFAULT_GLOBAL_SETTINGS, **settings}, indent=2, sort_keys=True)
+        (directory / GLOBAL_CONFIG_FILE_NAME).write_text(content + "\n", encoding="utf-8")
+
+
+def _workspace_projects_dir_name(container_root: str) -> str:
+    # Claude Code 2.1.332 names the directory after the working directory,
+    # with each character other than a letter or a digit replaced by '-'. It
+    # shortens a name that is longer than 200 characters. The path of the
+    # workspace in the container is at most 75 characters long, because names.py
+    # limits the name of a workspace to 63 characters.
+    return re.sub(r"[^a-zA-Z0-9]", "-", container_root)
+
+
+class ClaudeContainerRecipe(ContainerRecipe):
+    """The volume of the state of Claude Code, and the files that the host shares with it."""
+
+    def __init__(self, config_dir_mark: EnvMark) -> None:
+        self._config_dir_mark = config_dir_mark
+
+    def contribute(self, paths: RunPaths) -> ContainerContribution:
+        """Returns the volume of ~/.claude and CLAUDE_CONFIG_DIR, with the files of the host.
+
+        When the host has a home, the container also gets the directory of
+        the transcripts of the workspace in ~/.claude/projects, and CLAUDE.md
+        when the home has it. Without a home, a warning takes their place.
+        """
+        config_dir = f"{paths.container_home}/.claude"
+        env = {
+            # Claude Code 2.1.332 keeps .claude.json in this directory instead
+            # of the home directory. The home directory is not a volume, so
+            # its content is lost when the container is removed.
+            self._config_dir_mark: config_dir
+        }
+        volumes = {_VOLUME_NAME: config_dir}
+        if paths.host_home is None:
+            return ContainerContribution(
+                env=env,
+                volumes=volumes,
+                warnings=(
+                    f"the host has no home, so {_INSTRUCTIONS_FILE_NAME} and"
+                    f" {_PROJECTS_DIR_NAME} of Claude Code are not shared",
+                ),
+            )
+        bind_mounts = []
+        instructions = paths.host_home / ".claude" / _INSTRUCTIONS_FILE_NAME
+        if instructions.is_file():
+            # The file is mounted read-only, because an AI that writes it
+            # could give instructions to the AI of every other workspace.
+            bind_mounts.append(
+                BindMount(instructions, f"{config_dir}/{_INSTRUCTIONS_FILE_NAME}", read_only=True)
+            )
+        # Only the directory of this workspace is shared, so that an AI cannot
+        # change the transcripts that the AI of another workspace reads. The
+        # transcripts of a working directory outside the workspace, such as
+        # the working directory of a `claude -p` run, stay in the volume of
+        # ~/.claude, and the host does not receive them.
+        workspace_projects_dir_name = _workspace_projects_dir_name(paths.container_root)
+        shared_projects_dir = (
+            paths.host_home / ".claude" / _PROJECTS_DIR_NAME / workspace_projects_dir_name
+        )
+        bind_mounts.append(
+            BindMount(
+                shared_projects_dir,
+                f"{config_dir}/{_PROJECTS_DIR_NAME}/{workspace_projects_dir_name}",
+            )
+        )
+        return ContainerContribution(
+            env=env,
+            volumes=volumes,
+            bind_mounts=tuple(bind_mounts),
+            host_directories=(shared_projects_dir,),
+        )
+
+
 class ClaudeFeature(Feature):
     """Claude Code."""
 
-    name = "claude"
+    name = _NAME
+
+    def __init__(self, reservation: EnvReservation) -> None:
+        self._config_dir_mark = reservation.reserve(_CONFIG_DIR_VAR)
 
     def configuration_parser(self) -> ConfigurationParser:
         return _parse_configuration
+
+    def image_layer(self) -> ImageLayer:
+        return ClaudeImageLayer()
+
+    def container_recipe(self) -> ContainerRecipe:
+        return ClaudeContainerRecipe(self._config_dir_mark)

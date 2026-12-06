@@ -17,20 +17,21 @@ from normalbox.feature_record import (
     read_feature_record,
     write_feature_record,
 )
+from normalbox.features.claude import ClaudeImageLayer
 from normalbox.trust import Trust
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
 from tests.workspace_case import WorkspaceTestCase
-from tests.workspace_dependencies_fixtures import VSCODE_ONLY_DEPENDENCIES
+from tests.workspace_dependencies_fixtures import CLAUDE_DEPENDENCIES, VSCODE_ONLY_DEPENDENCIES
 
 _CALLBACK_ORIGINS = frozenset({"https://claude.ai"})
 _SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
 
 
-def _layer_build_command(command):
+def _layer_build_commands(command):
     layer = mock.MagicMock()
-    layer.return_value.__enter__.return_value = command
+    layer.return_value.__enter__.return_value = [command]
     return layer
 
 
@@ -63,6 +64,8 @@ class _RunMocks(NamedTuple):
     start_interop_keeper: mock.Mock
     # The calls of prepare_launcher and start_interop_keeper in order.
     browser_steps: mock.Mock
+    layer_build_commands: mock.Mock
+    build_plan_draft: mock.Mock
 
 
 class LifecycleTest(WorkspaceTestCase):
@@ -79,12 +82,14 @@ class LifecycleTest(WorkspaceTestCase):
         server.bind(str(dind_dir / "docker.sock"))
         return Trust(dind_root=self.base / "dind")
 
-    def start_spec(self, *, port=47100, rebuild=False):
+    def start_spec(
+        self, *, port=47100, rebuild=False, workspace_dependencies=VSCODE_ONLY_DEPENDENCIES
+    ):
         return lifecycle.StartSpec(
             ws=self.ws,
             trust=Trust(),
             config=Config(),
-            workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
+            workspace_dependencies=workspace_dependencies,
             port=port,
             rebuild=rebuild,
         )
@@ -470,6 +475,7 @@ class LifecycleTest(WorkspaceTestCase):
         *,
         relays_callbacks=False,
         rebuild=False,
+        workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
         callback_registry_class=None,
         forward_registry_class=None,
         status=0,
@@ -485,8 +491,8 @@ class LifecycleTest(WorkspaceTestCase):
         given, and `forward_registry_class` replaces ForwardRegistry.
         `events` receives the steps of the supervisor in order. The setup of
         the profile raises `profile_error` when it is given. The supervisor
-        runs as on WSL when `wsl` is set. Asserts that the run returns
-        `status`.
+        runs as on WSL when `wsl` is set. The run has the dependencies
+        `workspace_dependencies`. Asserts that the run returns `status`.
         """
         events = [] if events is None else events
         context_class = _context_class(events)
@@ -521,12 +527,14 @@ class LifecycleTest(WorkspaceTestCase):
                 self.record_at_up = read_feature_record(self.ws)
             return completed()
 
-        layer = _layer_build_command(["docker", "build", "layer"])
+        layer = _layer_build_commands(["docker", "build", "layer"])
         browser_steps = mock.Mock()
         with (
-            mock.patch.object(lifecycle, "build_plan_draft", return_value=draft),
+            mock.patch.object(
+                lifecycle, "build_plan_draft", return_value=draft
+            ) as build_plan_draft,
             mock.patch.object(lifecycle, "EditorReleaseSource"),
-            mock.patch.object(lifecycle, "layer_build_command", layer),
+            mock.patch.object(lifecycle, "layer_build_commands", layer),
             mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
             mock.patch.object(lifecycle, "editor_responds", return_value=True) as responds,
             mock.patch.object(lifecycle.browser, "is_wsl", return_value=wsl),
@@ -549,7 +557,11 @@ class LifecycleTest(WorkspaceTestCase):
             browser_steps.attach_mock(start_interop_keeper, "start_interop_keeper")
             self.assertEqual(
                 lifecycle._run_supervisor(
-                    self.start_spec(port=self.ws.reserve_port(), rebuild=rebuild),
+                    self.start_spec(
+                        port=self.ws.reserve_port(),
+                        rebuild=rebuild,
+                        workspace_dependencies=workspace_dependencies,
+                    ),
                     completion=completion,
                 ),
                 status,
@@ -562,6 +574,8 @@ class LifecycleTest(WorkspaceTestCase):
             run=run,
             start_interop_keeper=start_interop_keeper,
             browser_steps=browser_steps,
+            layer_build_commands=layer,
+            build_plan_draft=build_plan_draft,
         )
 
     def test_the_supervisor_on_wsl_starts_the_keeper_of_the_interop_server_before_the_launcher(
@@ -575,6 +589,16 @@ class LifecycleTest(WorkspaceTestCase):
                 mock.call.prepare_launcher(self.ws),
             ],
         )
+
+    def test_the_plan_of_the_container_has_the_features_of_the_run(self):
+        mocks = self.run_with_plan(workspace_dependencies=CLAUDE_DEPENDENCIES)
+        arguments = mocks.build_plan_draft.call_args.kwargs
+        self.assertIs(arguments["workspace_dependencies"], CLAUDE_DEPENDENCIES)
+
+    def test_the_image_of_the_container_has_the_layers_of_the_features_of_the_run(self):
+        mocks = self.run_with_plan(workspace_dependencies=CLAUDE_DEPENDENCIES)
+        layers = mocks.layer_build_commands.call_args.kwargs["image_layers"]
+        self.assertEqual([type(layer) for layer in layers], [ClaudeImageLayer])
 
     def test_the_supervisor_on_linux_starts_no_keeper_of_the_interop_server(self):
         mocks = self.run_with_plan(wsl=False)
@@ -972,12 +996,12 @@ class LifecycleTest(WorkspaceTestCase):
             builds.append((context_dir, dockerfile, dockerfile.read_text()))
             return completed()
 
-        layer = _layer_build_command(["docker", "build", "-f", "/dev/null", "/"])
+        layer = _layer_build_commands(["docker", "build", "-f", "/dev/null", "/"])
         with (
             mock.patch("subprocess.run", side_effect=build),
-            mock.patch.object(lifecycle, "layer_build_command", layer),
+            mock.patch.object(lifecycle, "layer_build_commands", layer),
         ):
-            lifecycle._build_images(self.ws, Config(), mock.Mock(), rebuild=False)
+            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=False)
         context_dir, dockerfile, text = builds[0]
         self.assertEqual(context_dir.parent, self.ws.runtime_dir)
         self.assertEqual(dockerfile, context_dir / "Dockerfile")
@@ -990,7 +1014,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run") as run,
             self.assertRaisesRegex(CommandError, r"\.normalbox/Dockerfile does not exist"),
         ):
-            lifecycle._build_images(self.ws, Config(), mock.Mock(), rebuild=False)
+            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=False)
         run.assert_not_called()
 
     def test_build_refuses_a_linked_normalbox_dir(self):
@@ -1004,17 +1028,32 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run") as run,
             self.assertRaisesRegex(CommandError, "must be a directory and not a symbolic link"),
         ):
-            lifecycle._build_images(self.ws, Config(), mock.Mock(), rebuild=False)
+            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=False)
         run.assert_not_called()
+
+    def test_the_layers_are_built_in_order_after_the_base_image(self):
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        layer = mock.MagicMock()
+        layer.return_value.__enter__.return_value = [
+            ["docker", "build", "1"],
+            ["docker", "build", "2"],
+        ]
+        with (
+            mock.patch("subprocess.run", return_value=completed()) as run,
+            mock.patch.object(lifecycle, "layer_build_commands", layer),
+        ):
+            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=False)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[1:], [["docker", "build", "1"], ["docker", "build", "2"]])
 
     def test_rebuild_builds_both_images_without_the_cache(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
-        layer = _layer_build_command(["docker", "build", "layer"])
+        layer = _layer_build_commands(["docker", "build", "layer"])
         with (
             mock.patch("subprocess.run", return_value=completed()) as run,
-            mock.patch.object(lifecycle, "layer_build_command", layer),
+            mock.patch.object(lifecycle, "layer_build_commands", layer),
         ):
-            lifecycle._build_images(self.ws, Config(), mock.Mock(), rebuild=True)
+            lifecycle._build_images(self.ws, Config(), mock.Mock(), image_layers=(), rebuild=True)
         self.assertEqual(run.call_args_list[0].args[0][:3], ["docker", "build", "--no-cache"])
         self.assertTrue(layer.call_args.kwargs["no_cache"])
 

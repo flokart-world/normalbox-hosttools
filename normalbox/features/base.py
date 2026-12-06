@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from types import MappingProxyType
 from typing import ClassVar
 
@@ -23,6 +24,120 @@ class Integration(ABC):
 ConfigurationParser = Callable[[str, object], object]
 
 
+class ImageLayer(ABC):
+    """A layer that a feature adds to the image of the container.
+
+    The Dockerfile of the layer gets the following build args:
+    - BASE, the image that the layer builds on.
+    - USER, the user of the container, whose home is /home/$USER.
+
+    The layer builds on the image that the workspace defines, or on the layer
+    of another feature. The layer of the host tools, which holds the editor,
+    builds on the last layer.
+    """
+
+    @abstractmethod
+    def write_context(self, directory: Path, configurations: Mapping[str, object]) -> None:
+        """Writes the build context of the layer into the empty `directory`.
+
+        The context must hold the file Dockerfile. `configurations` maps the
+        name of a feature to its configuration in the flavor.
+        """
+
+
+class EnvMark:
+    """A mark of an environment variable that a feature reserved.
+
+    The mark holds no name. The ledger of the registry gives the feature and
+    the name of each mark that it issued, so a mark that the registry did not
+    issue names no variable.
+
+    A recipe names a variable by a mark and not by a string, so that a
+    feature cannot set a variable that it forgot to reserve. A recipe that
+    sets a mark that its feature did not reserve, such as an EnvMark()
+    created directly or a mark of another feature, is rejected when the plan
+    of a run with the feature is built.
+    """
+
+    __slots__ = ()
+
+
+@dataclass(frozen=True)
+class EnvEntry:
+    """What the ledger of a registry records for 1 mark of an environment variable."""
+
+    feature_name: str
+    env_name: str
+
+
+class EnvReservation:
+    """Reserves environment variables for 1 feature while a registry creates the feature."""
+
+    def __init__(self) -> None:
+        self._marks: dict[EnvMark, str] = {}
+
+    @property
+    def marks(self) -> Mapping[EnvMark, str]:
+        """Returns the name of each mark that the feature reserved."""
+        return MappingProxyType(self._marks)
+
+    def reserve(self, name: str) -> EnvMark:
+        """Returns a new mark of the variable `name`, reserved for the feature."""
+        mark = EnvMark()
+        self._marks[mark] = name
+        return mark
+
+
+@dataclass(frozen=True)
+class RunPaths:
+    """The paths of a run that the container recipes need."""
+
+    container_root: str
+    container_home: str
+    # The directory on the host that holds the shared files of the person.
+    host_home: Path | None
+
+
+@dataclass(frozen=True)
+class BindMount:
+    """A bind mount of `source` on the host to `target` in the container."""
+
+    source: Path
+    target: str
+    read_only: bool = False
+
+
+@dataclass(frozen=True)
+class ContainerContribution:
+    """What a feature adds to the container in a run."""
+
+    env: Mapping[EnvMark, str] = field(default_factory=dict)
+    # The paths in the container of named volumes, by the name of the volume within
+    # the workspace.
+    volumes: Mapping[str, str] = field(default_factory=dict)
+    bind_mounts: tuple[BindMount, ...] = ()
+    # The directories that must exist on the host before the container starts.
+    host_directories: tuple[Path, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "env", MappingProxyType(dict(self.env)))
+        object.__setattr__(self, "volumes", MappingProxyType(dict(self.volumes)))
+
+
+class ContainerRecipe(ABC):
+    """A recipe of what a feature adds to the container in each run.
+
+    A recipe adds environment variables, volumes and mounts to the
+    container. It also gives the directories on the host that the mounts
+    need, and warnings to the person.
+    """
+
+    @abstractmethod
+    def contribute(self, paths: RunPaths) -> ContainerContribution:
+        """Returns what the recipe adds to the container of the run of `paths`."""
+
+
 class Feature(ABC):
     """A unit that the host tools add to a workspace."""
 
@@ -32,8 +147,24 @@ class Feature(ABC):
     @abstractmethod
     def name(self) -> str: ...
 
+    def __init__(self, reservation: EnvReservation) -> None:
+        """Creates the feature. A registry passes `reservation` to it.
+
+        A subclass that has a container recipe reserves in `reservation` the
+        environment variables that the recipe sets.
+        """
+        return None
+
     def configuration_parser(self) -> ConfigurationParser | None:
         """Returns the parser of the configuration, or None when the feature takes none."""
+        return None
+
+    def image_layer(self) -> ImageLayer | None:
+        """Returns the layer that the feature adds to the image, or None when it adds none."""
+        return None
+
+    def container_recipe(self) -> ContainerRecipe | None:
+        """Returns the container recipe of the feature, or None when the feature has none."""
         return None
 
     def integrated_feature_names_by_key(
@@ -48,20 +179,38 @@ class Feature(ABC):
         return {}
 
 
-@dataclass(frozen=True)
-class DependencySet:
-    """The names of a set of features, and integrations between the features."""
-
-    feature_names: frozenset[str]
-    integrations: tuple[Integration, ...] = ()
+FeatureFactory = Callable[[EnvReservation], Feature]
 
 
 class FeatureRegistry(Mapping[str, Feature]):
     """The features that a host can use by name, and the integrations between them."""
 
-    def __init__(self, features: Iterable[Feature], integrations: Iterable[Integration]) -> None:
-        """Raises ValueError when an integration names a feature that is not in `features`."""
-        self._by_name = MappingProxyType({feature.name: feature for feature in features})
+    def __init__(
+        self, feature_factories: Iterable[FeatureFactory], integrations: Iterable[Integration]
+    ) -> None:
+        """Creates the features with `feature_factories`.
+
+        Raises ValueError when 2 features reserve the same environment
+        variable, or when an integration names a feature that is not in the
+        registry.
+        """
+        features_by_name: dict[str, Feature] = {}
+        env_owners: dict[str, str] = {}
+        env_ledger: dict[EnvMark, EnvEntry] = {}
+        for factory in feature_factories:
+            reservation = EnvReservation()
+            feature = factory(reservation)
+            for mark, env_name in reservation.marks.items():
+                owner = env_owners.setdefault(env_name, feature.name)
+                if owner != feature.name:
+                    raise ValueError(
+                        f"feature {feature.name} reserves {env_name}, which feature {owner}"
+                        " reserved"
+                    )
+                env_ledger[mark] = EnvEntry(feature_name=feature.name, env_name=env_name)
+            features_by_name[feature.name] = feature
+        self._by_name = MappingProxyType(features_by_name)
+        self._env_ledger = MappingProxyType(env_ledger)
         integration_list = tuple(integrations)
         for integration in integration_list:
             for name in (integration.source, integration.target):
@@ -90,9 +239,46 @@ class FeatureRegistry(Mapping[str, Feature]):
         """Returns the integration of `source` with `target`, or None when there is none."""
         return self._integrations.get((source, target))
 
+    @property
+    def env_ledger(self) -> Mapping[EnvMark, EnvEntry]:
+        """Returns the entry of each mark of an environment variable that the registry issued."""
+        return self._env_ledger
+
     def find_name_without_integration(self, names: Iterable[str], *, target: str) -> str | None:
         """Returns the first of the sorted `names` without an integration with `target`, or None."""
         for name in sorted(names):
             if self.find_integration(source=name, target=target) is None:
                 return name
         return None
+
+
+@dataclass(frozen=True)
+class DependencySet:
+    """A set of features of a registry, and integrations between the features.
+
+    The names of the features must be in `registry`.
+    """
+
+    # The ledger of the registry holds the marks of every feature of the
+    # registry, also of a feature outside the set, because the names of all of
+    # them are reserved against config.yaml in every run.
+    registry: FeatureRegistry
+    feature_names: frozenset[str]
+    integrations: tuple[Integration, ...] = ()
+
+    @property
+    def features(self) -> tuple[Feature, ...]:
+        """Returns the features named in `feature_names`, in the order of their names.
+
+        A fixed order keeps the build cache of Docker for the same features.
+        """
+        return tuple(self.registry[name] for name in sorted(self.feature_names))
+
+    @property
+    def image_layers(self) -> tuple[ImageLayer, ...]:
+        """Returns the layers of the features, in the order of the build.
+
+        A feature without a layer adds none.
+        """
+        layers = (feature.image_layer() for feature in self.features)
+        return tuple(layer for layer in layers if layer is not None)
