@@ -93,10 +93,16 @@ class ParseFlavorTest(unittest.TestCase):
             b"      claude:\n"
             b"        global:\n"
             b"          copyOnSelect: true\n"
+            b"        user:\n"
+            b"          model: opus\n"
         )
         self.assertEqual(
             flavor.configurations,
-            {"claude": ClaudeFlavorConfiguration(global_settings={"copyOnSelect": True})},
+            {
+                "claude": ClaudeFlavorConfiguration(
+                    global_settings={"copyOnSelect": True}, user_settings={"model": "opus"}
+                )
+            },
         )
 
     def test_ignores_a_configuration_of_a_feature_that_the_host_tools_do_not_have(self):
@@ -125,7 +131,7 @@ class ParseFlavorTest(unittest.TestCase):
             b"    app: vscode\n"
             b"    configurations:\n"
             b"      vscode:\n        features:\n        extensions:\n        settings:\n"
-            b"      claude:\n        global:\n"
+            b"      claude:\n        global:\n        user:\n"
         )
         self.assertEqual(
             flavor.configurations,
@@ -172,10 +178,12 @@ class ParseFlavorTest(unittest.TestCase):
             b"        settings: {a: 1}\n"
             b"      claude:\n"
             b"        global: {a: 1}\n"
+            b"        user: {a: 1}\n"
         )
         for settings in (
             flavor.configurations["vscode"].settings,
             flavor.configurations["claude"].global_settings,
+            flavor.configurations["claude"].user_settings,
         ):
             with self.subTest(settings), self.assertRaises(TypeError):
                 settings["a"] = 2
@@ -185,6 +193,7 @@ class ParseFlavorTest(unittest.TestCase):
         for settings in (
             VscodeFlavorConfiguration(settings=source).settings,
             ClaudeFlavorConfiguration(global_settings=source).global_settings,
+            ClaudeFlavorConfiguration(user_settings=source).user_settings,
             VscodeFlavorConfiguration().settings,
         ):
             with self.subTest(settings), self.assertRaises(TypeError):
@@ -304,6 +313,10 @@ class ParseFlavorTest(unittest.TestCase):
             "global not a mapping": (
                 flavor_document(b"    configurations:\n      claude:\n        global: true\n"),
                 r"flavors\.f\.configurations\.claude\.global must be a mapping",
+            ),
+            "user not a mapping": (
+                flavor_document(b"    configurations:\n      claude:\n        user: true\n"),
+                r"flavors\.f\.configurations\.claude\.user must be a mapping",
             ),
             "date": (
                 settings_document(b"          a: 2026-12-05\n"),

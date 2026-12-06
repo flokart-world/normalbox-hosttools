@@ -76,7 +76,7 @@ class ClaudeImageLayerTest(unittest.TestCase):
 
     def test_the_context_holds_the_dockerfile_of_the_layer(self):
         files = context_files({})
-        self.assertEqual(sorted(files), [".claude.json", "Dockerfile"])
+        self.assertEqual(sorted(files), [".claude.json", "Dockerfile", "settings.json"])
         self.assertEqual(files["Dockerfile"], LAYER_DOCKERFILE.read_text())
 
     def test_claude_json_has_the_global_settings_over_the_defaults(self):
@@ -94,13 +94,27 @@ class ClaudeImageLayerTest(unittest.TestCase):
             {"copyOnSelect": False, "installMethod": "native"},
         )
 
-    def test_claude_json_does_not_depend_on_the_order_of_the_settings(self):
+    def test_settings_json_has_the_user_settings(self):
+        configuration = ClaudeFlavorConfiguration(user_settings={"model": "opus"})
+        self.assertEqual(
+            json.loads(context_files({"claude": configuration})["settings.json"]),
+            {"model": "opus"},
+        )
+
+    def test_settings_json_is_empty_without_user_settings(self):
+        self.assertEqual(json.loads(context_files({})["settings.json"]), {})
+
+    def test_the_files_do_not_depend_on_the_order_of_the_settings(self):
         settings = {"a": 1, "b": 2}
         reversed_settings = dict(reversed(settings.items()))
-        self.assertEqual(
-            context_files({"claude": ClaudeFlavorConfiguration(global_settings=settings)}),
-            context_files({"claude": ClaudeFlavorConfiguration(global_settings=reversed_settings)}),
-        )
+        for name in ("global_settings", "user_settings"):
+            with self.subTest(name):
+                self.assertEqual(
+                    context_files({"claude": ClaudeFlavorConfiguration(**{name: settings})}),
+                    context_files(
+                        {"claude": ClaudeFlavorConfiguration(**{name: reversed_settings})}
+                    ),
+                )
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
@@ -174,7 +188,11 @@ class BuildClaudeLayerTest(unittest.TestCase):
     def setUpClass(cls):
         flavor = Flavor(
             app_name="vscode",
-            configurations={"claude": ClaudeFlavorConfiguration(global_settings={"a": 1})},
+            configurations={
+                "claude": ClaudeFlavorConfiguration(
+                    global_settings={"a": 1}, user_settings={"b": 2}
+                )
+            },
         )
         cls.ws = Workspace(
             make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w"), flavor=flavor)
@@ -229,9 +247,13 @@ class BuildClaudeLayerTest(unittest.TestCase):
                 "dev 755 .claude",
                 "dev 600 .claude/.claude.json",
                 "dev 755 .claude/projects",
+                "dev 644 .claude/settings.json",
             ],
         )
         self.assertEqual(
             json.loads(self.run_shell("cat /home/dev/.claude/.claude.json")),
             {"a": 1, "copyOnSelect": False, "installMethod": "native"},
+        )
+        self.assertEqual(
+            json.loads(self.run_shell("cat /home/dev/.claude/settings.json")), {"b": 2}
         )

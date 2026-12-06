@@ -28,14 +28,18 @@ The feature accepts settings only in the flavor scope.
 
 | Setting | Use |
 |---|---|
-| `global` | The settings in `.claude.json` of `~/.claude`. The image holds the file, and Docker copies it only into a new volume. Change the file in an existing volume in the container. |
+| `global` | The settings in `.claude.json` of `~/.claude`. |
+| `user` | The settings in `settings.json` of `~/.claude`, which are the user settings of Claude Code. |
 
-The names of the settings in `global` are defined by Claude Code. The
-tools check only that each value can be written as JSON, so a misspelled
-name is not reported.
+The image holds each file, and Docker copies it only into a new volume.
+Change the file in an existing volume in the container.
 
-The tools set the following defaults. A value in `global` replaces the
-default of the same name.
+The names of the settings in `global` and in `user` are defined by Claude
+Code. The tools check only that each value can be written as JSON, so a
+misspelled name is not reported.
+
+The tools set the following defaults in `global`. A value in `global`
+replaces the default of the same name. `user` has no defaults.
 
 | Default | Reason |
 |---|---|

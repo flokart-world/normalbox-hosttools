@@ -36,12 +36,15 @@ RUN work_dir=$(mktemp -d) \
     && rm -rf "/home/${USER}/.claude/downloads"
 USER root
 
-# The file comes after the install, so that a change of the file does not
-# install Claude Code again. The mode is 0600 because Claude Code 2.1.335
-# writes the file with that mode.
+# The files come after the install, so that a change of the files does not
+# install Claude Code again. The mode of .claude.json is 0600 because Claude
+# Code 2.1.335 writes the file with that mode.
 RUN --mount=type=bind,source=.claude.json,target=/tmp/normalbox/.claude.json \
+    --mount=type=bind,source=settings.json,target=/tmp/normalbox/settings.json \
     group=$(id -gn "${USER}") \
     && install -o "${USER}" -g "${group}" -m 0600 /tmp/normalbox/.claude.json \
-        "/home/${USER}/.claude/.claude.json"
+        "/home/${USER}/.claude/.claude.json" \
+    && install -o "${USER}" -g "${group}" -m 0644 /tmp/normalbox/settings.json \
+        "/home/${USER}/.claude/settings.json"
 
 USER ${USER}

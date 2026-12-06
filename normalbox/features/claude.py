@@ -27,6 +27,7 @@ from .base import (
 _NAME = "claude"
 _LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "claude"
 GLOBAL_CONFIG_FILE_NAME = ".claude.json"
+USER_SETTINGS_FILE_NAME = "settings.json"
 _CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"
 _INSTRUCTIONS_FILE_NAME = "CLAUDE.md"
 _PROJECTS_DIR_NAME = "projects"
@@ -55,9 +56,12 @@ DEFAULT_GLOBAL_SETTINGS: Mapping[str, object] = MappingProxyType(
 class ClaudeFlavorConfiguration:
     # The settings of $CLAUDE_CONFIG_DIR/.claude.json.
     global_settings: Mapping[str, object] = field(default_factory=dict)
+    # The settings of $CLAUDE_CONFIG_DIR/settings.json.
+    user_settings: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "global_settings", MappingProxyType(dict(self.global_settings)))
+        object.__setattr__(self, "user_settings", MappingProxyType(dict(self.user_settings)))
 
 
 def _parse_flavor_configuration(context: str, value: object) -> ClaudeFlavorConfiguration:
@@ -66,7 +70,10 @@ def _parse_flavor_configuration(context: str, value: object) -> ClaudeFlavorConf
         return ClaudeFlavorConfiguration(
             global_settings=reader.optional(
                 "global", parse=parse_json_object, default=defaults.global_settings
-            )
+            ),
+            user_settings=reader.optional(
+                "user", parse=parse_json_object, default=defaults.user_settings
+            ),
         )
 
 
@@ -86,21 +93,31 @@ def find_claude_flavor_configuration(
     )
 
 
+def _write_json(path: Path, settings: Mapping[str, object]) -> None:
+    content = json.dumps(dict(settings), indent=2, sort_keys=True)
+    path.write_text(content + "\n", encoding="utf-8")
+
+
 class ClaudeImageLayer(ImageLayer):
-    """The layer that installs Claude Code, with its initial .claude.json."""
+    """The layer that installs Claude Code, with its initial .claude.json and settings.json."""
 
     def write_context(self, directory: Path, inputs: LayerInputs) -> None:
-        """Writes the Dockerfile and the initial .claude.json into `directory`.
+        """Writes the Dockerfile, the initial .claude.json and settings.json into `directory`.
 
         The file .claude.json holds DEFAULT_GLOBAL_SETTINGS with the global
-        settings of the configuration of claude over them. The file has the
-        same bytes for the same settings, in any order of their keys, so the
-        build cache of Docker stays until a setting changes.
+        settings of the configuration of claude over them. The file
+        settings.json holds the user settings of the configuration, and is
+        an empty object without them. Each file has the same bytes for the
+        same settings, in any order of their keys, so the build cache of
+        Docker stays until a setting changes.
         """
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
-        settings = find_claude_flavor_configuration(inputs.flavor_configurations).global_settings
-        content = json.dumps({**DEFAULT_GLOBAL_SETTINGS, **settings}, indent=2, sort_keys=True)
-        (directory / GLOBAL_CONFIG_FILE_NAME).write_text(content + "\n", encoding="utf-8")
+        configuration = find_claude_flavor_configuration(inputs.flavor_configurations)
+        _write_json(
+            directory / GLOBAL_CONFIG_FILE_NAME,
+            {**DEFAULT_GLOBAL_SETTINGS, **configuration.global_settings},
+        )
+        _write_json(directory / USER_SETTINGS_FILE_NAME, configuration.user_settings)
 
 
 def _workspace_projects_dir_name(container_root: str) -> str:
