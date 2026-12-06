@@ -294,14 +294,51 @@ class VsixTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
 
-    def write(self, name):
+    def write(self, name, settings=None):
         directory = self.dir / name
         directory.mkdir()
-        harness.write_vsix(directory)
+        harness.write_vsix(directory, settings={} if settings is None else settings)
         return directory / harness.VSIX_FILE_NAME
+
+    def read_package(self, vsix):
+        with zipfile.ZipFile(vsix) as archive:
+            return json.loads(archive.read("extension/package.json"))
 
     def test_writes_the_same_bytes_for_the_same_sources(self):
         self.assertEqual(self.write("a").read_bytes(), self.write("b").read_bytes())
+
+    def test_writes_the_same_bytes_for_the_same_settings_in_another_order(self):
+        settings = {"editor.fontSize": 14, "files.exclude": {"b": True, "a": False}}
+        reordered = {"files.exclude": {"a": False, "b": True}, "editor.fontSize": 14}
+        self.assertEqual(
+            self.write("a", settings).read_bytes(), self.write("b", reordered).read_bytes()
+        )
+
+    def test_gives_the_settings_that_the_paste_needs_as_defaults(self):
+        package = self.read_package(self.write("a"))
+        self.assertEqual(
+            package["contributes"].pop("configurationDefaults"),
+            {
+                "terminal.integrated.enableKittyKeyboardProtocol": False,
+                "terminal.integrated.rightClickBehavior": "nothing",
+            },
+        )
+        self.assertEqual(package, json.loads((harness.SOURCE_DIR / "package.json").read_bytes()))
+
+    def test_puts_the_settings_of_the_flavor_over_the_defaults(self):
+        settings = {
+            "terminal.integrated.rightClickBehavior": "paste",
+            "claudeCode.useTerminal": True,
+        }
+        package = self.read_package(self.write("a", settings))
+        self.assertEqual(
+            package["contributes"]["configurationDefaults"],
+            {
+                "terminal.integrated.enableKittyKeyboardProtocol": False,
+                "terminal.integrated.rightClickBehavior": "paste",
+                "claudeCode.useTerminal": True,
+            },
+        )
 
     def test_manifest_names_the_extension_of_package_json(self):
         with zipfile.ZipFile(self.write("a")) as archive:

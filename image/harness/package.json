@@ -15,11 +15,6 @@
       {"key": "ctrl+v", "command": "-workbench.action.terminal.paste"},
       {"key": "ctrl+shift+v", "command": "-workbench.action.terminal.paste"},
       {"key": "shift+insert", "command": "-workbench.action.terminal.pasteSelection"}
-    ],
-    "configurationDefaults": {
-      "terminal.integrated.rightClickBehavior": "nothing",
-      "terminal.integrated.enableKittyKeyboardProtocol": false,
-      "claudeCode.useTerminal": true
-    }
+    ]
   }
 }

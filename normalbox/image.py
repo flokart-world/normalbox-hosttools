@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import HOSTTOOLS_ROOT, harness
 from .config import Config
+from .features.vscode import find_vscode_configuration
 from .releases import EditorRelease
 from .workspace import Workspace
 
@@ -57,7 +58,9 @@ def layer_build_command(
     """Gives the command that builds the image of the box from the base image of `ws`.
 
     The image contains the CLI of `release`, and requires that the user of
-    `config` has the uid of the current process. The command must run inside
+    `config` has the uid of the current process. The harness in the image
+    gives the settings of the configuration of vscode in the flavor of `ws`
+    as defaults. The command must run inside
     the `with` block, because it reads the VSIX file from a temporary
     directory that the block removes.
     """
@@ -73,7 +76,8 @@ def layer_build_command(
     command = ["docker", "build", *(["--no-cache"] if no_cache else []), "-t", image_name(ws)]
     for name, value in build_args.items():
         command += ["--build-arg", f"{name}={value}"]
+    settings = find_vscode_configuration(ws.grant.flavor.configurations).settings
     with tempfile.TemporaryDirectory() as harness_dir:
-        harness.write_vsix(Path(harness_dir))
+        harness.write_vsix(Path(harness_dir), settings=settings)
         command += ["--build-context", f"{HARNESS_CONTEXT}={harness_dir}"]
         yield [*command, str(LAYER_CONTEXT)]

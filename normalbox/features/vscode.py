@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from types import MappingProxyType
+from typing import cast
 
 from ..feature_names import parse_integrated_feature_names
 from ..json_values import parse_json_object
@@ -57,6 +58,17 @@ class VscodeFeature(Feature):
 
     def configuration_parser(self) -> ConfigurationParser:
         return _parse_configuration
+
+
+def find_vscode_configuration(configurations: Mapping[str, object]) -> VscodeConfiguration:
+    """Returns the configuration of vscode in `configurations`.
+
+    `configurations` maps the name of a feature to its configuration. Returns
+    the default configuration when `configurations` has none for vscode.
+    """
+    # The registry holds 1 feature for each name, and the parser of vscode
+    # gives each configuration under its name.
+    return cast(VscodeConfiguration, configurations.get(VscodeFeature.name, VscodeConfiguration()))
 
 
 class VscodeIntegration(Integration):

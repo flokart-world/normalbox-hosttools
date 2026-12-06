@@ -8,13 +8,16 @@ import tarfile
 import tempfile
 import unittest
 import uuid
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from normalbox import image
+from normalbox import harness, image
 from normalbox.config import Config
+from normalbox.features.vscode import VscodeConfiguration
+from normalbox.flavors import Flavor
 from normalbox.releases import EditorRelease
 from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
@@ -117,6 +120,39 @@ class BuildLayerCommandTest(unittest.TestCase):
     def test_passes_the_id_of_the_harness(self):
         with self.command() as command:
             self.assertEqual(build_args(command)["HARNESS_ID"], "normalbox.harness")
+
+    def configuration_defaults(self, ws):
+        with image.layer_build_command(ws, Config(), RELEASE, no_cache=False) as command:
+            directory = command[command.index("--build-context") + 1].split("=", 1)[1]
+            with zipfile.ZipFile(Path(directory) / harness.VSIX_FILE_NAME) as archive:
+                package = json.loads(archive.read("extension/package.json"))
+        return package["contributes"]["configurationDefaults"]
+
+    def test_the_harness_gives_the_settings_of_vscode_in_the_flavor(self):
+        flavor = Flavor(
+            app="vscode",
+            configurations={
+                "vscode": VscodeConfiguration(settings={"claudeCode.useTerminal": True})
+            },
+        )
+        ws = Workspace(WorkspaceGrant(name="ws", path=Path("/w/ws"), flavor=flavor))
+        self.assertEqual(
+            self.configuration_defaults(ws),
+            {
+                "terminal.integrated.enableKittyKeyboardProtocol": False,
+                "terminal.integrated.rightClickBehavior": "nothing",
+                "claudeCode.useTerminal": True,
+            },
+        )
+
+    def test_the_harness_gives_only_its_defaults_without_a_configuration_of_vscode(self):
+        self.assertEqual(
+            self.configuration_defaults(self.ws),
+            {
+                "terminal.integrated.enableKittyKeyboardProtocol": False,
+                "terminal.integrated.rightClickBehavior": "nothing",
+            },
+        )
 
 
 class DockerfileTest(unittest.TestCase):

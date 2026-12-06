@@ -25,8 +25,6 @@ class Flavor:
     # The features that the flavor lists directly, not in the configuration
     # of another feature.
     features: frozenset[str] = _NO_FEATURES
-    # TODO: Add a typed accessor for a configuration, when the reader of the
-    # flavor is written.
     # The configurations that the flavor gives, by the name of the feature.
     # The flavor also holds the configuration of a feature that it does not
     # add, because `config.yaml` can add the feature.

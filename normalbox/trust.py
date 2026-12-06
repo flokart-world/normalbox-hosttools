@@ -104,7 +104,7 @@ class WorkspaceGrant:
     upstreams: Mapping[str, Upstream] = field(default_factory=dict)
     ssh_agent: Path | None = None
     callback_origins: frozenset[str] = frozenset()
-    # TODO: Apply the flavor to the run. No code reads it yet.
+    # TODO: Apply the rest of the flavor to the run.
     flavor: Flavor = FALLBACK_FLAVOR
 
     def __post_init__(self) -> None:
