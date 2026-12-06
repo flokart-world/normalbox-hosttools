@@ -17,8 +17,9 @@ from normalbox.compose import (
 from normalbox.config import Config, GeneratedSource
 from normalbox.errors import CommandError
 from normalbox.seccomp import build_profile
-from normalbox.trust import Trust, Upstream, UpstreamType, WorkspaceGrant
+from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
+from tests.grant_fixtures import make_grant
 
 
 class FakeNginxImageSource:
@@ -53,7 +54,7 @@ class BuildPlanTest(unittest.TestCase):
         )
 
     def workspace(self, **grant):
-        return Workspace(WorkspaceGrant(name="ws", path=self.root, **grant))
+        return Workspace(make_grant(name="ws", path=self.root, **grant))
 
     def draft(self, config=None, *, ws=None, host_home=None):
         return build_plan_draft(
@@ -364,7 +365,7 @@ class WritePlanTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.base / "run")})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.ws = Workspace(WorkspaceGrant(name="ws", path=self.base))
+        self.ws = Workspace(make_grant(name="ws", path=self.base))
         self.run_dir = self.base / "run" / "normalbox" / "ws"
 
     def plan(self, proxy_config, *, document=None, host_directories=()):

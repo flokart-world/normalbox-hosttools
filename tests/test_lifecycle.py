@@ -13,8 +13,9 @@ from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.compose import compose_file_path
 from normalbox.config import Config
 from normalbox.errors import CommandError
-from normalbox.trust import Trust, WorkspaceGrant
+from normalbox.trust import Trust
 from normalbox.workspace import Workspace
+from tests.grant_fixtures import make_grant
 from tests.process_results import completed
 from tests.workspace_case import WorkspaceTestCase
 
@@ -503,7 +504,7 @@ class LifecycleTest(WorkspaceTestCase):
         draft.finish.return_value.warnings = ()
         if relays_callbacks:
             self.ws = Workspace(
-                WorkspaceGrant(name="my-ws", path=self.root, callback_origins=_CALLBACK_ORIGINS)
+                make_grant(name="my-ws", path=self.root, callback_origins=_CALLBACK_ORIGINS)
             )
 
         def run_command(command, **kwargs):

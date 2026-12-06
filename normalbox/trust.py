@@ -21,7 +21,7 @@ from . import APP_DIR_NAME
 from .errors import CommandError
 from .features.base import FeatureRegistry
 from .files import read_regular_file
-from .flavors import DEFAULT_FLAVOR_NAME, FALLBACK_FLAVOR, Flavor, parse_flavor
+from .flavors import DEFAULT_FLAVOR_NAME, Flavor, parse_flavor
 from .names import NAME_RE, NAME_RULE
 from .origins import extract_https_origin
 from .parsing import check_keys, parse_member
@@ -101,11 +101,11 @@ class WorkspaceGrant:
 
     name: str
     path: Path
+    # TODO: Apply the rest of the flavor to the run.
+    flavor: Flavor
     upstreams: Mapping[str, Upstream] = field(default_factory=dict)
     ssh_agent: Path | None = None
     callback_origins: frozenset[str] = frozenset()
-    # TODO: Apply the rest of the flavor to the run.
-    flavor: Flavor = FALLBACK_FLAVOR
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "upstreams", MappingProxyType(dict(self.upstreams)))
@@ -311,7 +311,11 @@ class _GrantableEntries:
     def resolve_flavor(self, context: str, workspace: dict) -> Flavor:
         name = workspace.get("flavor")
         if name is None:
-            return self.flavors.get(DEFAULT_FLAVOR_NAME, FALLBACK_FLAVOR)
+            if DEFAULT_FLAVOR_NAME not in self.flavors:
+                raise CommandError(
+                    f"{context} names no flavor, so flavors must define {DEFAULT_FLAVOR_NAME}"
+                )
+            return self.flavors[DEFAULT_FLAVOR_NAME]
         if not isinstance(name, str) or name not in self.flavors:
             raise CommandError(f"{context} has an undefined flavor: {name!r}")
         return self.flavors[name]

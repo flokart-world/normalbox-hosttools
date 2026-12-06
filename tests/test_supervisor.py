@@ -11,8 +11,8 @@ from unittest import mock
 from normalbox import control, supervisor
 from normalbox.errors import CommandError
 from normalbox.forward import Forward, ForwardChange, ForwardRegistry
-from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
+from tests.grant_fixtures import make_grant
 
 PORT = 47100
 _FORWARD = Forward(host_port=8080, box_port=3000)
@@ -50,7 +50,7 @@ class SupervisorContextTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         self.enterContext(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.base / "run")}))
-        self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.base))
+        self.ws = Workspace(make_grant(name="my-ws", path=self.base))
         self.stop_requested = threading.Event()
         self.request_stop = mock.Mock(side_effect=self.stop_requested.set)
         self.warnings = []
@@ -374,7 +374,7 @@ class SupervisorContextTest(unittest.TestCase):
         )
 
     def test_reports_a_socket_that_cannot_be_created(self):
-        other = Workspace(WorkspaceGrant(name="other", path=self.base))
+        other = Workspace(make_grant(name="other", path=self.base))
         control.control_socket_path(other).mkdir(parents=True)
         (control.control_socket_path(other) / "entry").write_text("")
         with self.assertRaisesRegex(CommandError, "cannot listen on .*control.sock"):
@@ -385,7 +385,7 @@ class SupervisorContextTest(unittest.TestCase):
 
 class EditorChromeRegistryTest(unittest.TestCase):
     def test_refuses_to_open_after_close_all(self):
-        ws = Workspace(WorkspaceGrant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
+        ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
         registry = supervisor._EditorChromeRegistry(ws, warn=mock.Mock())
         registry.accept_windows(mock.Mock(), port=PORT, before_open=mock.Mock())
         self.assertTrue(registry.close_all())
@@ -397,7 +397,7 @@ class EditorChromeRegistryTest(unittest.TestCase):
         start_window.assert_not_called()
 
     def test_closes_a_chrome_that_started_during_close_all(self):
-        ws = Workspace(WorkspaceGrant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
+        ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
         warnings = []
         registry = supervisor._EditorChromeRegistry(ws, warn=warnings.append)
         registry.accept_windows(mock.Mock(), port=PORT, before_open=mock.Mock())

@@ -6,7 +6,8 @@ from pathlib import Path
 
 from normalbox import browser, windows_relay
 from normalbox.errors import CommandError
-from normalbox.workspace import Workspace, WorkspaceGrant
+from normalbox.workspace import Workspace
+from tests.grant_fixtures import make_grant
 
 # MAX_PATH of the Windows SDK, as a long path of a test. A path of Windows can
 # be longer.
@@ -35,7 +36,7 @@ class CommandLengthTest(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as base:
             launcher = browser.ChromeLauncher(
-                ws=Workspace(WorkspaceGrant(name="ws", path=Path(base).resolve())),
+                ws=Workspace(make_grant(name="ws", path=Path(base).resolve())),
                 executable=LONG_PATH,
                 user_data_dir=LONG_PATH,
                 cwd=None,

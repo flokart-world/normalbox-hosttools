@@ -12,8 +12,8 @@ from unittest import mock
 
 from normalbox import browser, windows_relay
 from normalbox.errors import CommandError
-from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
+from tests.grant_fixtures import make_grant
 
 TOKEN = "0123456789abcdef"
 PORT = 47100
@@ -178,7 +178,7 @@ class BrowserTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.base / "ws"))
+        self.ws = Workspace(make_grant(name="my-ws", path=self.base / "ws"))
         self.page = self.base / "run" / "normalbox" / "my-ws" / "launch.html"
         self.warnings = []
         self.before_open = mock.Mock()

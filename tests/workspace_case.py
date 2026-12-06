@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox import user_scope, workspace_lock
-from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
+from tests.grant_fixtures import make_grant
 
 
 class WorkspaceTestCase(unittest.TestCase):
@@ -37,7 +37,7 @@ class WorkspaceTestCase(unittest.TestCase):
             "XDG_RUNTIME_DIR": str(self.base / "run"),
         }
         self.enterContext(mock.patch.dict(os.environ, env))
-        self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.root))
+        self.ws = Workspace(make_grant(name="my-ws", path=self.root))
         self.stdout = self.enterContext(redirect_stdout(io.StringIO()))
         self.stderr = self.enterContext(redirect_stderr(io.StringIO()))
         # A run would change the handlers of this process.

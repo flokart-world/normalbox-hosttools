@@ -8,7 +8,6 @@ from types import MappingProxyType
 from .errors import CommandError
 from .feature_names import parse_feature_names
 from .features.base import FeatureRegistry
-from .features.vscode import VscodeFeature
 from .parsing import MappingReader, check_keys, entry_context
 
 DEFAULT_FLAVOR_NAME = "default"
@@ -32,10 +31,6 @@ class Flavor:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "configurations", MappingProxyType(dict(self.configurations)))
-
-
-# The flavor of a workspace whose trust.yaml defines no flavor `default`.
-FALLBACK_FLAVOR = Flavor(app=VscodeFeature.name)
 
 
 def _parse_app(context: str, value: object, feature_registry: FeatureRegistry) -> str:

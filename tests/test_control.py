@@ -10,8 +10,8 @@ from unittest import mock
 from normalbox import control
 from normalbox.errors import CommandError
 from normalbox.forward import Forward, ForwardChange
-from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
+from tests.grant_fixtures import make_grant
 
 _TIMEOUT_IN_SEC = 5
 
@@ -22,7 +22,7 @@ class ControlTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         self.enterContext(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.base / "run")}))
-        self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.base))
+        self.ws = Workspace(make_grant(name="my-ws", path=self.base))
         self.path = control.control_socket_path(self.ws)
         self.accept_errors = []
 

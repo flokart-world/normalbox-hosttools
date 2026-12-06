@@ -19,8 +19,8 @@ from normalbox.config import Config
 from normalbox.features.vscode import VscodeConfiguration
 from normalbox.flavors import Flavor
 from normalbox.releases import EditorRelease
-from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
+from tests.grant_fixtures import make_grant
 
 RELEASE = EditorRelease(commit="a" * 40, cli_sha256="b" * 64)
 DOCKERFILE = (image.LAYER_CONTEXT / "Dockerfile").read_text()
@@ -58,7 +58,7 @@ class EntrypointRun(NamedTuple):
 
 class BaseBuildCommandTest(unittest.TestCase):
     def setUp(self):
-        self.ws = Workspace(WorkspaceGrant(name="ws", path=Path("/w/ws")))
+        self.ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
 
     def command(self, *, no_cache=False):
         return image.base_build_command(
@@ -82,7 +82,7 @@ class BaseBuildCommandTest(unittest.TestCase):
 
 class BuildLayerCommandTest(unittest.TestCase):
     def setUp(self):
-        self.ws = Workspace(WorkspaceGrant(name="ws", path=Path("/w/ws")))
+        self.ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
 
     def command(self, *, no_cache=False):
         return image.layer_build_command(self.ws, Config(user="dev"), RELEASE, no_cache=no_cache)
@@ -135,7 +135,7 @@ class BuildLayerCommandTest(unittest.TestCase):
                 "vscode": VscodeConfiguration(settings={"claudeCode.useTerminal": True})
             },
         )
-        ws = Workspace(WorkspaceGrant(name="ws", path=Path("/w/ws"), flavor=flavor))
+        ws = Workspace(make_grant(name="ws", path=Path("/w/ws"), flavor=flavor))
         self.assertEqual(
             self.configuration_defaults(ws),
             {
@@ -158,7 +158,7 @@ class BuildLayerCommandTest(unittest.TestCase):
 class DockerfileTest(unittest.TestCase):
     def test_declares_every_build_arg_of_the_command(self):
         # Docker ignores an undeclared build arg with only a warning.
-        ws = Workspace(WorkspaceGrant(name="ws", path=Path("/w/ws")))
+        ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
         declared = set(re.findall(r"^ARG (\w+)$", DOCKERFILE, re.MULTILINE))
         with image.layer_build_command(ws, Config(), RELEASE, no_cache=False) as command:
             self.assertEqual(declared, set(build_args(command)))
@@ -298,7 +298,7 @@ class BuildLayerTest(unittest.TestCase):
 
         Returns the workspace of the base image.
         """
-        ws = Workspace(WorkspaceGrant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
+        ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
         for name in (image.image_name(ws), image.base_image_name(ws)):
             self.addCleanup(subprocess.run, ["docker", "rmi", "-f", name], capture_output=True)
         subprocess.run(

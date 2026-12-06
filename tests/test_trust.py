@@ -7,11 +7,14 @@ from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.flavors import Flavor
 from normalbox.trust import Cooldown, Trust, Upstream, UpstreamType, load_trust, parse_trust
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
 
-FULL = b"""\
+DEFAULT_FLAVOR_YAML = b"flavors:\n  default:\n    app: vscode\n"
+
+FULL = (
+    DEFAULT_FLAVOR_YAML
+    + b"""\
 home: ~/devcontainer-home
 dind_root: /run/dockerbot
 cooldown:
@@ -40,6 +43,7 @@ workspaces:
   plain:
     path: /src/plain
 """
+)
 
 
 class TempDirTest(unittest.TestCase):
@@ -106,7 +110,9 @@ class ParseTrustTest(unittest.TestCase):
         self.assertEqual(trust.workspaces["plain"].callback_origins, frozenset())
 
     def test_accepts_an_origin_with_an_ipv6_address(self):
-        data = b"""\
+        data = (
+            DEFAULT_FLAVOR_YAML
+            + b"""\
 callback_sites:
   local: ['https://[::1]:8443']
 workspaces:
@@ -114,6 +120,7 @@ workspaces:
     path: /a
     callback_sites: [local]
 """
+        )
         self.assertEqual(
             parse_trust(data, BUILTIN_REGISTRY).workspaces["ws"].callback_origins,
             {"https://[::1]:8443"},
@@ -122,7 +129,7 @@ workspaces:
     def test_accepts_names_of_1_to_63_characters(self):
         for name in ("a", "a" * 63, "rx-devcontainer", "0x"):
             with self.subTest(name):
-                data = f"workspaces:\n  {name}:\n    path: /a\n".encode()
+                data = DEFAULT_FLAVOR_YAML + f"workspaces:\n  {name}:\n    path: /a\n".encode()
                 self.assertIn(name, parse_trust(data, BUILTIN_REGISTRY).workspaces)
 
     def test_selects_only_requested_upstreams(self):
@@ -153,30 +160,19 @@ workspaces:
             DEFAULT_FLAVOR,
         )
 
-    def test_a_workspace_without_a_flavor_uses_vscode_when_default_is_undefined(self):
-        data = b"""\
-flavors:
-  plain:
-    app: vscode
-workspaces:
-  ws:
-    path: /a
-    flavor:
-"""
-        self.assertEqual(
-            parse_trust(data, BUILTIN_REGISTRY).workspaces["ws"].flavor,
-            Flavor(app="vscode"),
-        )
-        self.assertEqual(
-            parse_trust(FULL, BUILTIN_REGISTRY).workspaces["plain"].flavor,
-            Flavor(app="vscode"),
-        )
-
     def test_rejects_an_undefined_flavor(self):
         cases = {
             "undefined flavor": (
                 b"workspaces:\n  ws:\n    path: /a\n    flavor: rust\n",
                 "workspace ws has an undefined flavor: 'rust'",
+            ),
+            "no flavor without the flavor named default": (
+                b"flavors:\n  plain:\n    app: vscode\nworkspaces:\n  ws:\n    path: /a\n",
+                "workspace ws names no flavor, so flavors must define default",
+            ),
+            "null flavor without the flavor named default": (
+                b"workspaces:\n  ws:\n    path: /a\n    flavor:\n",
+                "workspace ws names no flavor, so flavors must define default",
             ),
             "flavor as a list": (
                 TRUST_YAML_WITH_FLAVORS.replace(b"flavor: rust", b"flavor: [rust]"),
@@ -280,7 +276,7 @@ workspaces:
                 r"undefined ssh_agent: \['zaku'\]",
             ),
             "same path twice": (
-                b"workspaces:\n  a:\n    path: /a\n  b:\n    path: /a\n",
+                DEFAULT_FLAVOR_YAML + b"workspaces:\n  a:\n    path: /a\n  b:\n    path: /a\n",
                 "workspaces a and b have the same path",
             ),
             "unknown type": (
@@ -348,7 +344,8 @@ workspaces:
 
 class FindGrantTest(TempDirTest):
     def trust(self, path):
-        return parse_trust(f"workspaces:\n  ws:\n    path: {path}\n".encode(), BUILTIN_REGISTRY)
+        data = DEFAULT_FLAVOR_YAML + f"workspaces:\n  ws:\n    path: {path}\n".encode()
+        return parse_trust(data, BUILTIN_REGISTRY)
 
     def test_returns_the_grant_of_the_registered_path(self):
         root = self.base / "src" / "dir-name"

@@ -7,8 +7,8 @@ from unittest import mock
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.config import Config
 from normalbox.errors import CommandError
-from normalbox.trust import WorkspaceGrant
 from normalbox.workspace import Workspace
+from tests.grant_fixtures import make_grant
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -25,7 +25,7 @@ class WorkspaceTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.ws = Workspace(WorkspaceGrant(name="my-ws", path=self.root))
+        self.ws = Workspace(make_grant(name="my-ws", path=self.root))
 
     def test_runtime_dir_falls_back_to_the_state_dir(self):
         cases = {
@@ -128,7 +128,7 @@ class WorkspaceTest(unittest.TestCase):
     def test_requires_a_real_root(self):
         (self.base / "link").symlink_to(self.root)
         with self.assertRaisesRegex(ValueError, "is not a real path"):
-            Workspace(WorkspaceGrant(name="my-ws", path=self.base / "link"))
+            Workspace(make_grant(name="my-ws", path=self.base / "link"))
 
     def test_token_is_kept_in_the_runtime_dir(self):
         token = self.ws.issue_token()
