@@ -28,8 +28,8 @@ class _CommandRecorder:
 
 
 class CommandLengthTest(unittest.TestCase):
-    def test_the_command_of_the_editor_window_fits_the_limit(self):
-        """Checks the command of the editor window with long paths.
+    def test_the_command_of_the_window_of_the_app_fits_the_limit(self):
+        """Checks the command of the window of the app with long paths.
 
         build_powershell_command raises CommandError over the limit, so the
         test fails when the relay grows too large for this command.

@@ -214,7 +214,7 @@ class App(ABC):
     stops when the command exits. The command gets the following environment
     variables:
     - NORMALBOX_WORKSPACE, the path of the workspace in the container.
-    - NORMALBOX_EDITOR_PORT, the port in the container that the app must
+    - NORMALBOX_APP_PORT, the port in the container that the app must
       serve the window on.
     - NORMALBOX_STATUS_DIR, the directory of the status of the start. The
       command must append each problem of the start as 1 line to the file
@@ -223,6 +223,9 @@ class App(ABC):
 
     The file /run/normalbox/token in the container holds the token that the
     app must require from the window.
+
+    The window denies each request of the app for a permission that needs a
+    prompt, such as the reading of the clipboard and notifications.
     """
 
     @abstractmethod

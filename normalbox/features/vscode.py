@@ -6,12 +6,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
-from .. import HOSTTOOLS_ROOT, editor, harness
+from .. import HOSTTOOLS_ROOT, harness, serve_web
 from ..feature_names import parse_unchecked_feature_names
 from ..json_values import parse_json_object
 from ..parsing import MappingReader
 from ..realms import Realm
-from ..releases import select_editor_release
+from ..releases import select_vscode_release
 from ..vscode_extensions import parse_extension_ids
 from .base import (
     App,
@@ -95,7 +95,7 @@ class VscodeImageLayer(ImageLayer):
 
         Raises CommandError when no release can be selected.
         """
-        release = select_editor_release()
+        release = select_vscode_release()
         return {
             "VSCODE_COMMIT": release.commit,
             "VSCODE_CLI_URL": release.cli_url,
@@ -144,17 +144,17 @@ class VscodeApp(App):
         return (_APP_SCRIPT,)
 
     def window_url(self, port: int) -> str:
-        return editor.editor_url(port)
+        return serve_web.server_url(port)
 
     def token_url(self, port: int, token: str) -> str:
-        return editor.token_url(port, token)
+        return serve_web.token_url(port, token)
 
     def responds(self, port: int, token: str) -> bool:
-        return editor.editor_responds(port, token)
+        return serve_web.responds(port, token)
 
 
 class VscodeFeature(Feature):
-    """VS Code, which runs as serve-web and shows in the editor window."""
+    """VS Code, which runs as serve-web and which a window of Chrome shows."""
 
     name = _NAME
     # The feature is the app of a flavor, so the guest has no need to

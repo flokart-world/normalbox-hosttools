@@ -68,8 +68,8 @@ following:
 - An AI can do on a Git hosting service, such as GitLab, whatever the
   keys in the ssh-agent that its flavor names allow. Put in the agent
   only the keys of the services that the AI may use.
-- The harness (the extension that normalbox installs in VS Code of
-  each box) requires VS Code 1.93 or later, but the first release that
+- The harness (the extension that normalbox installs in the VS Code
+  of each box) requires VS Code 1.93 or later, but the first release that
   accepts the removal of a key binding with a command that starts with
   `-` is not known. On a release of 1.93 or later that does not accept
   the removal, the paste keys of the terminal stay bound, and nothing

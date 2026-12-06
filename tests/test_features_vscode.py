@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from normalbox import HOSTTOOLS_ROOT, editor, harness, image
+from normalbox import HOSTTOOLS_ROOT, harness, image, serve_web
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.config import Config
 from normalbox.features import vscode
@@ -25,7 +25,7 @@ from normalbox.features.vscode import (
     find_vscode_flavor_configuration,
 )
 from normalbox.flavors import Flavor
-from normalbox.releases import EditorRelease
+from normalbox.releases import VscodeRelease
 from normalbox.workspace import Workspace
 from tests.docker_build_fixtures import (
     RELEASE,
@@ -41,7 +41,7 @@ APP_SCRIPT_NAME = "vscode-app.sh"
 # VS Code 1.148.0, so that the build of the layer can download its CLI. The
 # hash is sha256hash of
 # https://update.code.visualstudio.com/api/versions/commit:661626d0e72f97806550790a98fb87116c9db825/cli-alpine-x64/stable
-REAL_RELEASE = EditorRelease(
+REAL_RELEASE = VscodeRelease(
     commit="661626d0e72f97806550790a98fb87116c9db825",
     cli_sha256="2b31f4889230c5a70eeba92ff94c90a448c6c20f831c6aa542c89423b25496ae",
 )
@@ -86,7 +86,7 @@ class VscodeFeatureTest(unittest.TestCase):
 @contextlib.contextmanager
 def selecting(release):
     """Makes the layer of vscode select `release`, and gives the mock of the selection."""
-    with mock.patch.object(vscode, "select_editor_release", return_value=release) as select:
+    with mock.patch.object(vscode, "select_vscode_release", return_value=release) as select:
         yield select
 
 
@@ -202,7 +202,7 @@ class VscodeAppTest(unittest.TestCase):
         self.assertEqual(app.token_url(47100, "t"), "http://localhost:47100/?tkn=t")
 
     def test_the_check_of_the_response_gives_the_port_and_the_token_to_serve_web(self):
-        with mock.patch.object(editor, "editor_responds", return_value=True) as responds:
+        with mock.patch.object(serve_web, "responds", return_value=True) as responds:
             self.assertTrue(VscodeApp().responds(47100, "t"))
         responds.assert_called_once_with(47100, "t")
 
@@ -357,7 +357,7 @@ class BuildVscodeLayerTest(unittest.TestCase):
         self.assertEqual(output, [f"dev {VOLUME_DIRS[name]} {name}" for name in VOLUME_DIRS])
 
     def test_stops_when_the_cli_has_another_hash(self):
-        result = self.build_layer(EditorRelease(commit=REAL_RELEASE.commit, cli_sha256="0" * 64))
+        result = self.build_layer(VscodeRelease(commit=REAL_RELEASE.commit, cli_sha256="0" * 64))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"the CLI of VS Code {REAL_RELEASE.commit} does not have", result.stderr)
 

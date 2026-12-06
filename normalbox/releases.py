@@ -1,4 +1,4 @@
-"""Selects the releases of the editor and of nginx for a run.
+"""Selects the releases of VS Code and of nginx for a run.
 
 A run uses the newest release. The release stays fixed for the whole run,
 so that a release made during the run does not change what the containers
@@ -43,7 +43,7 @@ def _fetch_json(url: str) -> object:
 
 
 @dataclass(frozen=True)
-class EditorRelease:
+class VscodeRelease:
     """A stable release of VS Code."""
 
     commit: str
@@ -81,8 +81,8 @@ def _fetch_newest_commit() -> str:
     return commit
 
 
-def select_editor_release() -> EditorRelease:
-    """Returns the newest stable release of the editor.
+def select_vscode_release() -> VscodeRelease:
+    """Returns the newest stable release of VS Code.
 
     The release names the CLI of the same commit, because the CLI and the
     server must use the same commit. Reads the update service and writes no
@@ -92,7 +92,7 @@ def select_editor_release() -> EditorRelease:
     an unknown form.
     """
     commit = _fetch_newest_commit()
-    return EditorRelease(commit=commit, cli_sha256=_fetch_cli_sha256(commit))
+    return VscodeRelease(commit=commit, cli_sha256=_fetch_cli_sha256(commit))
 
 
 def select_nginx_image() -> str:

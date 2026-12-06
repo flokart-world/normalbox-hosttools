@@ -206,7 +206,7 @@ class LifecycleTest(WorkspaceTestCase):
             self.start(leftover="a run left containers")
         self.assertEqual(events, ["cleanup", "enter", "fork"])
         self.assertIn("my-ws is not running, but a run left containers", output.getvalue())
-        self.assertIn("Close any window of the editor of my-ws", errors.getvalue())
+        self.assertIn("Close any window of the app of my-ws", errors.getvalue())
 
     def test_start_does_not_start_after_a_failed_cleanup_of_a_leftover(self):
         with (
@@ -719,13 +719,13 @@ class LifecycleTest(WorkspaceTestCase):
         mocks = self.run_with_plan(wsl=False)
         mocks.start_interop_keeper.assert_not_called()
 
-    def test_a_start_serves_the_editor_and_cleans_up_after_a_stop_request(self):
+    def test_a_start_serves_the_app_and_cleans_up_after_a_stop_request(self):
         events = []
         forward_registry_class = mock.Mock()
         mocks = self.run_with_plan(events=events, forward_registry_class=forward_registry_class)
         run = mocks.run
         # The cleanup removes the token file, so the token comes from the
-        # check that the editor responds.
+        # check that the app responds.
         token = mocks.responds.call_args.args[1]
         port = self.ws.reserve_port()
         mocks.set_up_profile.assert_called_once_with(

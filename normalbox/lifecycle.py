@@ -247,7 +247,7 @@ def _save_box_log(ws: Workspace) -> Path:
 
 def _wait_ready(ws: Workspace, *, app: App, port: int, token: str) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_IN_SECONDS
-    say("waiting for the editor")
+    say("waiting for the app")
     while time.monotonic() < deadline:
         if app.responds(port, token):
             return
@@ -260,7 +260,7 @@ def _wait_ready(ws: Workspace, *, app: App, port: int, token: str) -> None:
                 log_note = f"Its log cannot be saved: {save_error}"
             raise CommandError(f"the container stopped. {log_note}")
         time.sleep(_READY_POLL_INTERVAL_IN_SECONDS)
-    raise CommandError("the editor did not start in time")
+    raise CommandError("the app did not start in time")
 
 
 def _run_stop_script(ws: Workspace) -> None:
@@ -541,7 +541,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
         _wait_ready(ws, app=app, port=port, token=token)
         if browser.is_wsl():
-            # The window of the editor must stay open after the terminal of
+            # The window of the app must stay open after the terminal of
             # the start closes. The search of Chrome also starts programs of
             # Windows.
             wsl_interop.start_interop_keeper()

@@ -1,7 +1,7 @@
 {
   "name": "harness",
   "displayName": "normalbox harness",
-  "description": "The extension that normalbox installs in the editor of each box.",
+  "description": "The extension that normalbox installs in the VS Code of each box.",
   "publisher": "normalbox",
   "version": "0.0.1",
   "engines": {

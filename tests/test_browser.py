@@ -20,7 +20,7 @@ TOKEN = "0123456789abcdef"
 PORT = 47100
 APP = FakeApp()
 TOKEN_URL = APP.token_url(PORT, TOKEN)
-EDITOR_URL = APP.window_url(PORT)
+APP_URL = APP.window_url(PORT)
 PROFILE_SETUP_ARGS = [
     "--headless",
     "--accept-lang=en-US",
@@ -221,11 +221,11 @@ class BrowserTest(unittest.TestCase):
         self.assertTrue(self.page.exists())
 
     def start_window(self, launcher):
-        return browser.start_editor_window(
+        return browser.start_hooked_chrome(
             launcher, app=APP, port=PORT, before_open=self.before_open, warn=self.warnings.append
         )
 
-    def run_editor(
+    def run_hooked_chrome(
         self,
         *,
         wsl: bool,
@@ -254,15 +254,15 @@ class BrowserTest(unittest.TestCase):
         return [call.args[0] for call in popen.call_args_list]
 
     def run_wsl(self, windows, **kwargs):
-        """Runs run_editor for WSL, with `windows` in place of Windows."""
+        """Runs run_hooked_chrome for WSL, with `windows` in place of Windows."""
         with (
             mock.patch.object(browser.shutil, "which", side_effect=windows.which),
             mock.patch.object(browser.subprocess, "run", side_effect=windows.run),
         ):
-            return self.run_editor(wsl=True, **kwargs)
+            return self.run_hooked_chrome(wsl=True, **kwargs)
 
     def test_the_page_navigates_the_browser_to_the_url(self):
-        self.run_editor(wsl=False)
+        self.run_hooked_chrome(wsl=False)
         self.assertEqual(self.page.read_text(), _page(f'"{TOKEN_URL}"'))
         self.assertEqual(os.stat(self.page).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(self.page.parent).st_mode & 0o777, 0o700)
@@ -271,10 +271,10 @@ class BrowserTest(unittest.TestCase):
         page = browser._render_launch_page('http://localhost:47100/?x="</script>')
         self.assertEqual(page, _page('"http://localhost:47100/?x=\\"\\u003c/script>"'))
 
-    def test_linux_chrome_sets_up_the_profile_with_the_page_and_opens_the_editor_without_the_token(
+    def test_linux_chrome_sets_up_the_profile_with_the_page_and_opens_the_app_without_the_token(
         self,
     ):
-        popen = self.run_editor(wsl=False)
+        popen = self.run_hooked_chrome(wsl=False)
         profile = self.base / "data" / "normalbox" / "my-ws" / "chrome"
         common = [
             str(self.chrome),
@@ -287,7 +287,7 @@ class BrowserTest(unittest.TestCase):
             self.commands(popen),
             [
                 [*common, *PROFILE_SETUP_ARGS, self.page.as_uri()],
-                [*common, f"--app={EDITOR_URL}", "--remote-debugging-pipe"],
+                [*common, f"--app={APP_URL}", "--remote-debugging-pipe"],
             ],
         )
         self.assertEqual(popen.call_args_list[0].kwargs["cwd"], None)
@@ -333,7 +333,7 @@ class BrowserTest(unittest.TestCase):
             _decode_relay_data(script, name="ChromeArgumentsBase64").decode(),
             '"--user-data-dir=D:\\p q\\normalbox\\my-ws" --no-first-run'
             " --no-default-browser-check --deny-permission-prompts"
-            f" --app={EDITOR_URL}",
+            f" --app={APP_URL}",
         )
         self.assertEqual(
             gzip.decompress(_decode_relay_data(script, name="RelaySourceGzipBase64")),
@@ -424,10 +424,10 @@ class BrowserTest(unittest.TestCase):
         launcher.start_with_devtools_pipe.return_value = piped_chrome
         with (
             mock.patch.object(browser, "start_link_hook") as start_link_hook,
-            mock.patch.object(browser, "EditorChrome") as editor_chrome,
+            mock.patch.object(browser, "HookedChrome") as hooked_chrome,
         ):
             self.start_window(launcher)
-        editor_chrome.assert_called_once_with(
+        hooked_chrome.assert_called_once_with(
             piped_chrome, start_link_hook.return_value, warn=self.warnings.append
         )
 
@@ -447,7 +447,7 @@ class BrowserTest(unittest.TestCase):
 
     def test_the_hook_gets_the_pipe_of_linux_chrome(self):
         with mock.patch.object(browser, "start_link_hook") as start_link_hook:
-            self.run_editor(wsl=False)
+            self.run_hooked_chrome(wsl=False)
         reader, writer = start_link_hook.call_args.args
         self.addCleanup(reader.close)
         self.addCleanup(writer.close)
@@ -455,7 +455,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(
             start_link_hook.call_args.kwargs,
             {
-                "editor_url": EDITOR_URL,
+                "app_url": APP_URL,
                 "before_open": self.before_open,
                 "warn": self.warnings.append,
             },
@@ -472,13 +472,13 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(
             start_link_hook.call_args.kwargs,
             {
-                "editor_url": EDITOR_URL,
+                "app_url": APP_URL,
                 "before_open": self.before_open,
                 "warn": self.warnings.append,
             },
         )
 
-    def test_a_window_opens_the_editor_without_the_page(self):
+    def test_a_window_opens_the_app_without_the_page(self):
         popen = self.fake_popen()
         with (
             mock.patch.object(browser, "is_wsl", return_value=False),
@@ -487,13 +487,13 @@ class BrowserTest(unittest.TestCase):
             self.start_window(browser.prepare_launcher(self.ws)).wait()
         self.assertEqual(
             [command[-2:] for command in self.commands(popen)],
-            [[f"--app={EDITOR_URL}", "--remote-debugging-pipe"]],
+            [[f"--app={APP_URL}", "--remote-debugging-pipe"]],
         )
         self.assertEqual(self.events, ["start window", "wait window"])
         self.assertFalse(self.page.exists())
 
     def test_the_window_opens_after_headless_chrome_exits(self):
-        self.run_editor(wsl=False)
+        self.run_hooked_chrome(wsl=False)
         self.assertEqual(
             self.events, ["start headless", "wait headless", "start window", "wait window"]
         )
@@ -501,7 +501,7 @@ class BrowserTest(unittest.TestCase):
 
     def test_reports_headless_chrome_that_fails_and_removes_the_page(self):
         with self.assertRaisesRegex(CommandError, "headless .*chrome exited with status 3"):
-            self.run_editor(wsl=False, headless_waits=(3,))
+            self.run_hooked_chrome(wsl=False, headless_waits=(3,))
         self.assertEqual(self.events, ["start headless", "wait headless"])
         self.assertFalse(self.page.exists())
 
@@ -516,7 +516,7 @@ class BrowserTest(unittest.TestCase):
         }
         for label, (error, raised, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(raised, message):
-                self.run_editor(wsl=False, headless_waits=(error, KILLED_STATUS))
+                self.run_hooked_chrome(wsl=False, headless_waits=(error, KILLED_STATUS))
             self.assertEqual(
                 self.events,
                 ["start headless", "wait headless", "kill headless", "wait headless"],
@@ -524,7 +524,7 @@ class BrowserTest(unittest.TestCase):
             self.assertFalse(self.page.exists())
 
     def test_the_page_stays_for_the_browser_that_opens_it_later(self):
-        self.run_editor(wsl=False)
+        self.run_hooked_chrome(wsl=False)
         self.assertTrue(self.page.exists())
 
     def test_reports_a_browser_that_cannot_start_and_removes_the_page(self):
@@ -538,18 +538,20 @@ class BrowserTest(unittest.TestCase):
                     CommandError, "cannot start .*chrome: no file. Set NORMALBOX_CHROME"
                 ),
             ):
-                self.run_editor(wsl=wsl, popen_errors={"headless": FileNotFoundError("no file")})
+                self.run_hooked_chrome(
+                    wsl=wsl, popen_errors={"headless": FileNotFoundError("no file")}
+                )
             self.assertFalse(self.page.exists())
 
     def test_reports_a_browser_that_fails(self):
         with self.assertRaisesRegex(CommandError, "chrome exited with status 21"):
-            self.run_editor(wsl=False, window_exit_status=21)
+            self.run_hooked_chrome(wsl=False, window_exit_status=21)
 
     def test_linux_finds_chrome_on_the_path(self):
         os.environ.pop("NORMALBOX_CHROME")
         found = {"chromium": "/usr/bin/chromium"}
         with mock.patch.object(browser.shutil, "which", side_effect=found.get):
-            popen = self.run_editor(wsl=False)
+            popen = self.run_hooked_chrome(wsl=False)
         self.assertEqual({command[0] for command in self.commands(popen)}, {"/usr/bin/chromium"})
 
     def test_linux_reports_that_no_chrome_is_found(self):
@@ -558,7 +560,7 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser.shutil, "which", return_value=None),
             self.assertRaisesRegex(CommandError, "no Chrome or Chromium is found"),
         ):
-            self.run_editor(wsl=False)
+            self.run_hooked_chrome(wsl=False)
         self.assertFalse(self.page.exists())
 
     def test_wsl_puts_the_profile_in_local_app_data(self):
@@ -695,7 +697,7 @@ class BrowserTest(unittest.TestCase):
             self.assertFalse(self.page.exists())
 
     def test_remove_launch_page_deletes_the_page(self):
-        self.run_editor(wsl=False)
+        self.run_hooked_chrome(wsl=False)
         browser.remove_launch_page(self.ws)
         self.assertFalse(self.page.exists())
 
@@ -703,61 +705,61 @@ class BrowserTest(unittest.TestCase):
         browser.remove_launch_page(self.ws)
 
 
-class EditorChromeTest(unittest.TestCase):
-    def make_editor_chrome(self, *, exits_in_time=True):
+class HookedChromeTest(unittest.TestCase):
+    def make_hooked_chrome(self, *, exits_in_time=True):
         self.process = mock.Mock()
         if not exits_in_time:
             self.process.wait.side_effect = subprocess.TimeoutExpired("chrome", 10)
         self.piped_chrome = mock.MagicMock(process=self.process)
         self.send_command = mock.Mock()
         self.warnings = []
-        return browser.EditorChrome(self.piped_chrome, self.send_command, warn=self.warnings.append)
+        return browser.HookedChrome(self.piped_chrome, self.send_command, warn=self.warnings.append)
 
     def test_close_asks_running_chrome_to_close_and_waits(self):
-        editor_chrome = self.make_editor_chrome()
-        self.assertTrue(editor_chrome.close(timeout_in_seconds=10))
+        hooked_chrome = self.make_hooked_chrome()
+        self.assertTrue(hooked_chrome.close(timeout_in_seconds=10))
         self.assertEqual(self.send_command.call_args.args, ("Browser.close",))
         self.process.wait.assert_called_once_with(timeout=10)
         self.process.kill.assert_not_called()
 
     def test_close_warns_when_chrome_rejects_the_request(self):
-        self.make_editor_chrome().close(timeout_in_seconds=10)
+        self.make_hooked_chrome().close(timeout_in_seconds=10)
         report = self.send_command.call_args.kwargs["then"]
         report({"id": 1, "error": {"message": "no"}})
         self.assertEqual(self.warnings, ["Chrome rejected the command that closes it: no"])
 
     def test_close_ends_chrome_that_does_not_exit_in_time(self):
-        editor_chrome = self.make_editor_chrome(exits_in_time=False)
-        self.assertFalse(editor_chrome.close(timeout_in_seconds=10))
+        hooked_chrome = self.make_hooked_chrome(exits_in_time=False)
+        self.assertFalse(hooked_chrome.close(timeout_in_seconds=10))
         self.process.kill.assert_called_once_with()
 
     def test_close_waits_when_the_pipe_is_broken(self):
-        editor_chrome = self.make_editor_chrome()
+        hooked_chrome = self.make_hooked_chrome()
         self.send_command.side_effect = BrokenPipeError()
-        self.assertTrue(editor_chrome.close(timeout_in_seconds=10))
+        self.assertTrue(hooked_chrome.close(timeout_in_seconds=10))
         self.process.wait.assert_called_once_with(timeout=10)
         self.assertEqual(self.warnings, [])
 
     def test_close_warns_about_a_request_that_cannot_be_sent(self):
-        editor_chrome = self.make_editor_chrome(exits_in_time=False)
+        hooked_chrome = self.make_hooked_chrome(exits_in_time=False)
         self.send_command.side_effect = OSError("write failed")
-        self.assertFalse(editor_chrome.close(timeout_in_seconds=10))
+        self.assertFalse(hooked_chrome.close(timeout_in_seconds=10))
         self.assertEqual(self.warnings, ["cannot ask Chrome to close: write failed"])
         self.process.kill.assert_called_once_with()
 
     def test_close_ends_chrome_when_the_request_fails_unexpectedly(self):
-        editor_chrome = self.make_editor_chrome()
+        hooked_chrome = self.make_hooked_chrome()
         self.send_command.side_effect = ValueError("bad state")
         with self.assertRaisesRegex(ValueError, "bad state"):
-            editor_chrome.close(timeout_in_seconds=10)
+            hooked_chrome.close(timeout_in_seconds=10)
         self.process.kill.assert_called_once_with()
 
     def test_wait_reports_chrome_that_fails_and_releases_the_start(self):
-        editor_chrome = self.make_editor_chrome()
+        hooked_chrome = self.make_hooked_chrome()
         self.process.wait.return_value = 21
         self.piped_chrome.describe_exit.return_value = "chrome exited with status 21"
         with self.assertRaisesRegex(CommandError, "chrome exited with status 21"):
-            editor_chrome.wait()
+            hooked_chrome.wait()
         self.piped_chrome.__exit__.assert_called_once()
 
 

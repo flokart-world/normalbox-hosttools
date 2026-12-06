@@ -9,10 +9,10 @@ const POLL_INTERVAL_IN_MS = 2000;
 const SHOW_LOG = "Show log";
 
 // Shows each problem that the entrypoint of the box writes, because the
-// person works in the editor and does not read the log of the container.
+// person works in VS Code and does not read the log of the container.
 function watchProblems(context) {
   // The entrypoint sets the variable and creates the files before it starts
-  // the editor, so a missing variable or file is a broken box and is shown.
+  // the app, so a missing variable or file is a broken box and is shown.
   const statusDir = process.env.NORMALBOX_STATUS_DIR;
   if (!statusDir) {
     vscode.window.showErrorMessage("normalbox: NORMALBOX_STATUS_DIR is not set");

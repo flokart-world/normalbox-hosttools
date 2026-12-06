@@ -20,8 +20,8 @@ report_problem() {
 }
 
 # The box gets a new /tmp at each start, so a runtime directory that the
-# image puts there does not exist yet. A program in a terminal of the editor
-# can need the directory before the start script of the workspace runs.
+# image puts there does not exist yet. A program that the app starts can
+# need the directory before the start script of the workspace runs.
 if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
     install -d -m 0700 "$XDG_RUNTIME_DIR" \
         || report_problem "cannot create the directory $XDG_RUNTIME_DIR of XDG_RUNTIME_DIR"

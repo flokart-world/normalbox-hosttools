@@ -1,7 +1,7 @@
 """Packs the harness into a VSIX file.
 
-The harness is the extension that normalbox installs in the editor of each
-box. It is plain JavaScript and JSON in `image/harness/`, so packing
+The harness is the extension that normalbox installs in the VS Code of
+each box. It is plain JavaScript and JSON in `image/harness/`, so packing
 needs no build step and no tool of Node.js.
 """
 

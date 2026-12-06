@@ -14,8 +14,8 @@ from unittest import mock
 from normalbox import links, user_scope
 from tests.scopes import SYSTEMD_TIMEOUT_IN_SECONDS, ScopeTestCase, needs_systemd
 
-EDITOR_URL = "http://localhost:47100/"
-EDITOR_PAGE = "editor-page"
+APP_URL = "http://localhost:47100/"
+APP_PAGE = "app-page"
 NEW_PAGE = "new-page"
 _TIMEOUT_IN_SEC = 5
 READ_SIZE = 65536
@@ -45,7 +45,7 @@ class _FakeChrome:
         self._hook = links.LinkHook(
             self._reader,
             self._writer,
-            editor_url=EDITOR_URL,
+            app_url=APP_URL,
             open_url=self.opened.append,
             warn=self.warnings.append,
         )
@@ -148,7 +148,7 @@ class _WiredFakeChrome(_FakeChrome):
         links.start_link_hook(
             self._reader,
             self._writer,
-            editor_url=EDITOR_URL,
+            app_url=APP_URL,
             before_open=self._before_open,
             warn=self.warnings.append,
         )
@@ -159,7 +159,7 @@ class LinkHookTest(unittest.TestCase):
         self.chrome = _FakeChrome(self)
         self.chrome.start()
         self.chrome.finish_hook()
-        self.chrome.announce(EDITOR_PAGE, EDITOR_URL)
+        self.chrome.announce(APP_PAGE, APP_URL)
 
     def test_opens_a_new_page_of_another_origin_in_the_default_browser(self):
         self.chrome.announce(NEW_PAGE, "")
@@ -188,26 +188,23 @@ class LinkHookTest(unittest.TestCase):
         with self.assertRaises(BrokenPipeError):
             self.chrome.send_command("Browser.close", then=mock.Mock())
 
-    def test_keeps_the_editor_in_a_page_that_tries_to_leave_it(self):
-        self.chrome.send_paused_request("https://example.com/", frame=EDITOR_PAGE)
+    def test_keeps_the_app_in_a_page_that_tries_to_leave_it(self):
+        self.chrome.send_paused_request("https://example.com/", frame=APP_PAGE)
         self.chrome.expect("Fetch.failRequest", ABORT)
         # The next command of the hook is for the next request, so the hook
         # did not close the page.
-        self.chrome.send_paused_request(EDITOR_URL, frame=EDITOR_PAGE)
+        self.chrome.send_paused_request(APP_URL, frame=APP_PAGE)
         self.chrome.expect("Fetch.continueRequest", CONTINUE)
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
             self.chrome.warnings,
-            [
-                "https://example.com/ was not opened, because the page of the editor tried to"
-                " load it"
-            ],
+            ["https://example.com/ was not opened, because the page of the app tried to load it"],
         )
 
-    def test_loads_a_document_of_the_editor_in_any_frame(self):
+    def test_loads_a_document_of_the_app_in_any_frame(self):
         cases = {
-            "http://localhost:47100/?folder=/w": EDITOR_PAGE,
+            "http://localhost:47100/?folder=/w": APP_PAGE,
             "http://LOCALHOST:47100/x": NEW_PAGE,
         }
         for url, frame in cases.items():
@@ -272,10 +269,10 @@ class LinkHookTest(unittest.TestCase):
 
     def test_follows_the_url_and_the_end_of_a_page(self):
         self.chrome.announce(NEW_PAGE, "")
-        self.chrome.announce(NEW_PAGE, EDITOR_URL, event="Target.targetInfoChanged")
+        self.chrome.announce(NEW_PAGE, APP_URL, event="Target.targetInfoChanged")
         self.chrome.send_paused_request("https://example.com/")
         self.chrome.expect("Fetch.failRequest", ABORT)
-        # The page shows the editor now, so the hook does not close it, and
+        # The page shows the app now, so the hook does not close it, and
         # after the end of the page, its id is no longer a page.
         self.chrome.send({"method": "Target.targetDestroyed", "params": {"targetId": NEW_PAGE}})
         self.chrome.send_paused_request("https://example.com/")
@@ -320,7 +317,7 @@ class RejectedCommandTest(unittest.TestCase):
         self.chrome.announce(NEW_PAGE, "")
 
     def test_reports_a_rejected_load(self):
-        self.chrome.send_paused_request(EDITOR_URL)
+        self.chrome.send_paused_request(APP_URL)
         self.chrome.reply("Fetch.continueRequest", CONTINUE, REJECTED)
         self.chrome.close_pipe()
         self.assertEqual(
@@ -352,7 +349,7 @@ class LinkHookProblemTest(unittest.TestCase):
         self.assertEqual(
             chrome.warnings,
             [
-                "the links of the editor open in the profile of the workspace, because"
+                "the links of the app open in the profile of the workspace, because"
                 " Chrome rejected the interception of documents: no"
             ],
         )
@@ -369,7 +366,7 @@ class LinkHookProblemTest(unittest.TestCase):
             chrome.warnings,
             [
                 "the link hook ended: RuntimeError('Chrome rejected the discovery of pages: no')",
-                "the links of the editor now open in the profile of the workspace",
+                "the links of the app now open in the profile of the workspace",
             ],
         )
 
@@ -402,7 +399,7 @@ class LinkHookProblemTest(unittest.TestCase):
         chrome.expect_closed()
         self.assertEqual(
             chrome.warnings[1:],
-            ["the links of the editor now open in the profile of the workspace"],
+            ["the links of the app now open in the profile of the workspace"],
         )
 
     def test_reports_a_rejected_end_of_the_interception_while_it_drains(self):
@@ -430,7 +427,7 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock()
         warnings = []
         hook = links.LinkHook(
-            reader, writer, editor_url=EDITOR_URL, open_url=mock.Mock(), warn=warnings.append
+            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
         # The drain after the failure cannot read the pipe either.
@@ -451,7 +448,7 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock(**{"flush.side_effect": [None, None, BrokenPipeError()]})
         warnings = []
         hook = links.LinkHook(
-            reader, writer, editor_url=EDITOR_URL, open_url=mock.Mock(), warn=warnings.append
+            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
         self.assertEqual(len(warnings), 1)
@@ -464,7 +461,7 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
         warnings = []
         hook = links.LinkHook(
-            reader, writer, editor_url=EDITOR_URL, open_url=mock.Mock(), warn=warnings.append
+            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
         self.assertEqual(warnings, [])
@@ -478,7 +475,7 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
         warnings = []
         hook = links.LinkHook(
-            reader, writer, editor_url=EDITOR_URL, open_url=mock.Mock(), warn=warnings.append
+            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
         self.assertEqual(warnings, ["the link hook ended: KeyError(99)"])
@@ -488,7 +485,7 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
         warnings = []
         hook = links.LinkHook(
-            reader, writer, editor_url=EDITOR_URL, open_url=mock.Mock(), warn=warnings.append
+            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
         self.assertEqual(
@@ -518,7 +515,7 @@ class StartLinkHookTest(unittest.TestCase):
             send = links.start_link_hook(
                 mock.Mock(),
                 mock.Mock(),
-                editor_url=EDITOR_URL,
+                app_url=APP_URL,
                 before_open=mock.Mock(),
                 warn=mock.Mock(),
             )

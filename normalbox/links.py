@@ -1,18 +1,18 @@
-"""Opens the links of the editor in the default browser of the person.
+"""Opens the links of the app in the default browser of the person.
 
-A link that the editor opens in a new window would open in the profile of
+A link that the app opens in a new window would open in the profile of
 the workspace. That profile does not suit a site, for these reasons:
-- The box can change the code of the editor. When the person signs in to a
+- The box can change the code of the app. When the person signs in to a
   site in the profile, such as for the authentication of Claude Code, the
-  page of the editor could send requests that carry the cookies of the
+  page of the app could send requests that carry the cookies of the
   session, and act on the site as the person.
 - The profile has none of the sign-ins, the saved passwords and the
   extensions of the person, such as a password manager.
 - The profile asks sites for English pages, because normalbox sets the
-  languages of the profile so that the editor is in English.
+  languages of the profile so that the app is in English.
 
 So the hook drives Chrome through the DevTools protocol, keeps the pages of
-Chrome on the editor, and opens the sites of new pages with xdg-open.
+Chrome on the app, and opens the sites of new pages with xdg-open.
 """
 
 import subprocess
@@ -72,12 +72,12 @@ class _PausedRequest(NamedTuple):
 
 
 class LinkHook:
-    """Keeps the pages of Chrome on the editor.
+    """Keeps the pages of Chrome on the app.
 
     A page is a tab or a window of Chrome. The hook pauses each request of a
     document, and a page does not load a document of another origin. The
     hook closes a new page that tries to load one, and gives the URL to
-    `open_url`. For a page that shows the editor, the hook only warns.
+    `open_url`. For a page that shows the app, the hook only warns.
 
     `send` sends another command on the pipe of the hook, and any thread can
     call it. The hook calls the `then` of the command in its own thread.
@@ -88,13 +88,13 @@ class LinkHook:
         from_chrome: BufferedReader,
         to_chrome: BufferedWriter,
         *,
-        editor_url: str,
+        app_url: str,
         open_url: Callable[[str], None],
         warn: Callable[[str], None],
     ) -> None:
         self._connection = Connection(from_chrome, to_chrome)
         self.send: CommandSender = self._connection.send
-        self._editor_origin = _parse_origin(editor_url)
+        self._app_origin = _parse_origin(app_url)
         self._open_url = open_url
         self._warn = warn
         # The hook records the URL of each page from the events of the
@@ -114,7 +114,7 @@ class LinkHook:
         return report
 
     def _on_discovery_set(self, reply: Message) -> None:
-        # Without the discovery, the hook would close the page of the editor
+        # Without the discovery, the hook would close the page of the app
         # as a new page, so the failure ends the hook.
         if "error" in reply:
             raise RuntimeError(
@@ -124,12 +124,12 @@ class LinkHook:
     def _on_interception_started(self, reply: Message) -> None:
         if "error" in reply:
             self._warn(
-                "the links of the editor open in the profile of the workspace, because"
+                "the links of the app open in the profile of the workspace, because"
                 f" Chrome rejected the interception of documents: {reply['error'].get('message')}"
             )
 
-    def _is_on_editor(self, url: str) -> bool:
-        return _parse_origin(url) == self._editor_origin
+    def _is_on_app(self, url: str) -> bool:
+        return _parse_origin(url) == self._app_origin
 
     def _continue(self, request: _PausedRequest) -> None:
         self._connection.send(
@@ -140,8 +140,8 @@ class LinkHook:
 
     def _abort(self, request: _PausedRequest) -> None:
         # The hook uses the error reason Aborted, because with Chrome 158 on
-        # Linux, a page that showed the editor still showed it after the
-        # request failed with Aborted. BlockedByClient replaced the editor with
+        # Linux, a page that showed the app still showed it after the
+        # request failed with Aborted. BlockedByClient replaced the app with
         # an error page. The server of the aborted URL received no request.
         self._connection.send(
             "Fetch.failRequest",
@@ -167,7 +167,7 @@ class LinkHook:
         # starts, so the hook checks the scheme itself.
         if urlsplit(url).scheme in _OPENED_SCHEMES:
             # Nothing checks that the person chose the URL. Chrome opens a new
-            # page only just after an action of the person, so the editor can
+            # page only just after an action of the person, so the app can
             # open a URL of its choice after each action of the person.
             self._open_url(url)
         else:
@@ -180,13 +180,13 @@ class LinkHook:
 
     def _on_frame_identified(self, request: _PausedRequest, target_info_reply: Message) -> None:
         if "error" not in target_info_reply:
-            # A page that the hook does not know yet has not shown the editor.
+            # A page that the hook does not know yet has not shown the app.
             if target_info_reply["result"]["targetInfo"]["type"] == "page":
                 self._move_new_page_out(request)
             else:
                 self._continue(request)
         # Chrome rejects the command for a frame inside a page, such as a
-        # webview of the editor, because such a frame is not a target.
+        # frame that the app embeds, because such a frame is not a target.
         elif target_info_reply["error"]["code"] == _NOT_A_TARGET_CODE:
             self._continue(request)
         else:
@@ -200,17 +200,17 @@ class LinkHook:
         request = _PausedRequest(
             request_id=params["requestId"], url=params["request"]["url"], frame_id=params["frameId"]
         )
-        if self._is_on_editor(request.url):
+        if self._is_on_app(request.url):
             self._continue(request)
         elif request.frame_id in self._page_urls:
-            # A page that shows the editor can load another site without an
+            # A page that shows the app can load another site without an
             # action of the person, such as by setting location.href. With
             # Chrome 158 on Linux, a script did that 10 times in 3 seconds, so
             # the hook does not open such a URL.
-            if self._is_on_editor(self._page_urls[request.frame_id]):
+            if self._is_on_app(self._page_urls[request.frame_id]):
                 self._abort(request)
                 self._warn(
-                    f"{request.url} was not opened, because the page of the editor tried to load it"
+                    f"{request.url} was not opened, because the page of the app tried to load it"
                 )
             else:
                 self._move_new_page_out(request)
@@ -244,7 +244,7 @@ class LinkHook:
         else:
             # With Chrome 158 on Linux, the end of the interception also let a
             # paused request load in the profile.
-            self._warn("the links of the editor now open in the profile of the workspace")
+            self._warn("the links of the app now open in the profile of the workspace")
 
     def _warn_of_pipe_error(self, pipe_error: OSError) -> None:
         self._warn(
@@ -349,7 +349,7 @@ def start_link_hook(
     from_chrome: BufferedReader,
     to_chrome: BufferedWriter,
     *,
-    editor_url: str,
+    app_url: str,
     before_open: Callable[[str], None],
     warn: Callable[[str], None],
 ) -> CommandSender:
@@ -364,7 +364,7 @@ def start_link_hook(
         before_open(url)
         open_in_default_browser(url, warn=warn)
 
-    hook = LinkHook(from_chrome, to_chrome, editor_url=editor_url, open_url=open_url, warn=warn)
+    hook = LinkHook(from_chrome, to_chrome, app_url=app_url, open_url=open_url, warn=warn)
     # The thread is a daemon, so that normalbox can exit while the thread
     # waits for a pipe that another process keeps open.
     threading.Thread(target=hook.run, daemon=True).start()

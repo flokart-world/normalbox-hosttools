@@ -1,4 +1,4 @@
-"""Gives the URLs of the editor that serve-web runs in the box, and checks that it responds."""
+"""Gives the URLs of serve-web of VS Code in the box, and checks that it responds."""
 
 import urllib.error
 import urllib.request
@@ -6,14 +6,14 @@ import urllib.request
 _REQUEST_TIMEOUT_IN_SECONDS = 5
 
 
-def editor_url(port: int, *, host: str = "localhost") -> str:
-    """Returns the URL of the editor on `port`."""
+def server_url(port: int, *, host: str = "localhost") -> str:
+    """Returns the URL of serve-web on `port`."""
     return f"http://{host}:{port}/"
 
 
 def token_url(port: int, token: str, *, host: str = "localhost") -> str:
-    """Returns the URL that gives `token` to the editor on `port`."""
-    return f"{editor_url(port, host=host)}?tkn={token}"
+    """Returns the URL that gives `token` to serve-web on `port`."""
+    return f"{server_url(port, host=host)}?tkn={token}"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -21,8 +21,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def editor_responds(port: int, token: str) -> bool:
-    """Returns whether the editor on `port` accepts `token` and serves the workbench."""
+def responds(port: int, token: str) -> bool:
+    """Returns whether serve-web on `port` accepts `token` and serves the workbench."""
     opener = urllib.request.build_opener(_NoRedirect)
     try:
         # The check uses the address that the port is published on, because

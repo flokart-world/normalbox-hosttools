@@ -77,7 +77,7 @@ class Workspace:
 
     @property
     def token_path(self) -> Path:
-        """Returns the path of the connection token of the editor."""
+        """Returns the path of the connection token of the app."""
         return tokens.token_path(self.runtime_dir)
 
     def copy_normalbox_dir(self, target: Path) -> None:
@@ -135,5 +135,5 @@ class Workspace:
         tokens.remove_token(self.runtime_dir)
 
     def reserve_port(self) -> int:
-        """Returns the host port of the editor, and reserves it on first use."""
+        """Returns the host port of the app, and reserves it on first use."""
         return reserve_port(make_app_state_home(), self.name)

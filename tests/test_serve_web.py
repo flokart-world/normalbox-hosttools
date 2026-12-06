@@ -4,7 +4,7 @@ import unittest
 import urllib.error
 from unittest import mock
 
-from normalbox import editor
+from normalbox import serve_web
 
 
 def _response(status):
@@ -13,8 +13,8 @@ def _response(status):
     return response
 
 
-class EditorRespondsTest(unittest.TestCase):
-    def test_editor_responds_only_when_the_server_is_ready(self):
+class ServeWebRespondsTest(unittest.TestCase):
+    def test_responds_only_when_the_server_is_ready(self):
         cases = {
             "workbench": (_response(200), True),
             "redirect to the workbench": (urllib.error.HTTPError("", 302, "", {}, None), True),
@@ -27,11 +27,11 @@ class EditorRespondsTest(unittest.TestCase):
             opener.open.side_effect = [result]
             with (
                 self.subTest(label),
-                mock.patch.object(editor.urllib.request, "build_opener", return_value=opener),
+                mock.patch.object(serve_web.urllib.request, "build_opener", return_value=opener),
             ):
-                self.assertEqual(editor.editor_responds(47100, "t"), expected)
+                self.assertEqual(serve_web.responds(47100, "t"), expected)
 
-    def test_editor_responds_to_a_redirect_without_following_it(self):
+    def test_responds_to_a_redirect_without_following_it(self):
         requests = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -50,7 +50,7 @@ class EditorRespondsTest(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
-        self.assertTrue(editor.editor_responds(server.server_address[1], "t"))
+        self.assertTrue(serve_web.responds(server.server_address[1], "t"))
         self.assertEqual(requests, ["/?tkn=t"])
 
 

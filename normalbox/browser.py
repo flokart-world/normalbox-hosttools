@@ -1,20 +1,20 @@
-"""Opens the editor in a Chrome app window with a profile per workspace.
+"""Opens the app in a window of Chrome in app mode, with a profile per workspace.
 
-Each workspace gets its own profile. On VS Code 1.148.0, the editor sets
-its token cookie without HttpOnly, and cookies are not separated by port.
+Each workspace gets its own profile. VS Code 1.148.0 sets its token
+cookie without HttpOnly, and cookies are not separated by port.
 In a shared profile, the page of one workspace could read the token of
 another workspace.
 
 Other users of the host can read the arguments of a process. So Chrome
-must get the URL that gives the token to the editor only from a page that
+must get the URL that gives the token to the app only from a page that
 only the user can read. The page is beside the token file. Headless Chrome
-opens the page first, and the page navigates Chrome to that URL. The editor
+opens the page first, and the page navigates Chrome to that URL. The app
 stores the token in a cookie of the profile. Then the window opens the
-editor without the token. On WSL, the page is private only when Windows
+app without the token. On WSL, the page is private only when Windows
 reads it as the Linux user that runs normalbox.
 
 The window cannot open the page itself. On VS Code 1.148.0, the cookie has
-SameSite=Strict, and the editor redirects the URL with the token. A
+SameSite=Strict, and VS Code redirects the URL with the token. A
 navigation that starts on a file page is cross-site, so Chrome sends no
 cookie after the redirect, even when the page is reloaded. This was
 observed with Chrome 158 on Linux and with Chrome 158.0.8127.88 on
@@ -57,10 +57,10 @@ _WINDOWS_CHROME_PATH = "Google\\Chrome\\Application\\chrome.exe"
 _LINUX_CHROMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 _CAPTURE_TIMEOUT_IN_SEC = 30
 
-# On VS Code 1.148.0, the editor takes its language from the first entry of
-# Accept-Language when no language is chosen in the editor, and it shows a
+# VS Code 1.148.0 takes its language from the first entry of
+# Accept-Language when no language is chosen in VS Code, and it shows a
 # mix of languages for a language without a language pack.
-_EDITOR_LANGUAGE = "en-US"
+_ACCEPT_LANGUAGE = "en-US"
 
 _PROFILE_SETUP_VIRTUAL_TIME_IN_MS = 10_000
 _PROFILE_SETUP_TIMEOUT_IN_SEC = 60
@@ -84,18 +84,18 @@ def is_wsl() -> bool:
 
 
 def launch_page_path(ws: Workspace) -> Path:
-    """Returns the path of the page that navigates Chrome to the editor."""
+    """Returns the path of the page that navigates Chrome to the app."""
     return ws.runtime_dir / LAUNCH_PAGE_NAME
 
 
 def build_orphan_window_warning(name: str) -> str:
-    """Returns the warning about the windows of the editor of the workspace `name` that remain.
+    """Returns the warning about the windows of the app of the workspace `name` that remain.
 
     A window of the profile that outlives the Chrome process that started it
     has no link hook, so a page of the box could open a link in the profile.
     """
     return (
-        f"Close any window of the editor of {name} that remains, because no link hook handles"
+        f"Close any window of the app of {name} that remains, because no link hook handles"
         " its links."
     )
 
@@ -386,11 +386,10 @@ class ChromeLauncher:
             f"--user-data-dir={self.user_data_dir}",
             "--no-first-run",
             "--no-default-browser-check",
-            # An extension in the box can read the clipboard of the host
-            # through the editor when Chrome gives the editor the permission.
-            # A paste by the person needs no permission. The switch denies the
-            # other permissions too, such as notifications, which the editor
-            # does not need.
+            # The box can read the clipboard of the host through the app when
+            # Chrome gives the app the permission. A paste by the person needs
+            # no permission. The switch also denies the other permissions that
+            # need a prompt, such as notifications.
             "--deny-permission-prompts",
             *args,
         ]
@@ -470,7 +469,7 @@ def _prepare_linux_launcher(ws: Workspace) -> ChromeLauncher:
     )
     if not executable:
         raise CommandError(f"no Chrome or Chromium is found. Set {_CHROME_VAR}.")
-    # The profile keeps the token cookie of the editor.
+    # The profile keeps the token cookie of the app.
     profile = data_home() / APP_DIR_NAME / ws.name / "chrome"
     make_private_directory(profile)
     return ChromeLauncher(
@@ -505,13 +504,13 @@ def _run_headless_chrome(launcher: ChromeLauncher, page_url: str) -> None:
     process = launcher.start(
         "--headless",
         # The switch sets the languages of the profile when this step creates
-        # the profile, and the window then shows the editor in English. On
-        # Windows with Chrome 158.0.8127.88, the editor was in English for a
+        # the profile, and the window then asks the app for English. On
+        # Windows with Chrome 158.0.8127.88, VS Code was in English for a
         # profile that this step created.
         # NOTE: The switch does not fix an existing profile. For a profile
         # whose intl.selected_languages started with ja, the switch changed
-        # only intl.accept_languages, and the editor stayed in Japanese.
-        f"--accept-lang={_EDITOR_LANGUAGE}",
+        # only intl.accept_languages, and VS Code stayed in Japanese.
+        f"--accept-lang={_ACCEPT_LANGUAGE}",
         # Without this budget, headless Chrome 158 on Linux kept running. With
         # the budget, Chrome exited after the virtual time, and the profile
         # kept the cookie.
@@ -540,11 +539,12 @@ def _build_app_switch(url: str) -> str:
     return f"--app={url}"
 
 
-class EditorChrome:
-    """A Chrome process that start_editor_window started, and the sending side of its pipe.
+class HookedChrome:
+    """A Chrome process with a link hook on its pipe, and the sending side of the pipe.
 
-    The process can be the Chrome that shows the windows of the profile, or
-    a Chrome that gives its request to such a Chrome and exits.
+    The process opens a window of the app. The process can be the Chrome
+    that shows the windows of the profile, or a Chrome that gives its
+    request to such a Chrome and exits.
     """
 
     def __init__(
@@ -609,16 +609,16 @@ def set_up_profile(launcher: ChromeLauncher, *, app: App, port: int, token: str)
     """Gives `token` to `app` on `port` in the profile of `launcher`, through headless Chrome.
 
     `token` must be the token that `app` on `port` accepts. The function
-    returns when headless Chrome exits with 0, and start_editor_window then
-    opens the editor without the token. Headless Chrome 158 on Linux also
-    exited with 0 when the page was missing and when the editor did not
+    returns when headless Chrome exits with 0, and start_hooked_chrome then
+    opens the app without the token. Headless Chrome 158 on Linux also
+    exited with 0 when the page was missing and when the app did not
     respond, so the return does not prove that the profile stored the token.
-    In such a case, the only sign is the error of the editor in the window.
+    In such a case, the only sign is the error of the app in the window.
 
     The launch page stays, because a running Chrome of the same profile can
     get the request of headless Chrome (the ProcessSingleton of Chromium) and
     open the page later. The caller must remove the page with
-    remove_launch_page when the editor stops.
+    remove_launch_page when the app stops.
 
     Raises CommandError in the following cases:
     - The browser cannot start.
@@ -636,18 +636,18 @@ def set_up_profile(launcher: ChromeLauncher, *, app: App, port: int, token: str)
         raise
 
 
-def start_editor_window(
+def start_hooked_chrome(
     launcher: ChromeLauncher,
     *,
     app: App,
     port: int,
     before_open: Callable[[str], None],
     warn: Callable[[str], None],
-) -> EditorChrome:
-    """Starts Chrome with `launcher` and an app window of `app` on `port`, and hooks its links.
+) -> HookedChrome:
+    """Starts Chrome with `launcher` and a window that shows `app` on `port`, and hooks its links.
 
     set_up_profile must have run with `launcher`, `app` and `port`. The link hook
-    keeps the pages of Chrome on the editor, and opens the URLs of other
+    keeps the pages of Chrome on the app, and opens the URLs of other
     origins in the default browser. `before_open` receives each such URL
     before the default browser opens it, as start_link_hook describes.
     `warn` receives the problems of the link hook.
@@ -675,7 +675,7 @@ def start_editor_window(
         send_command = start_link_hook(
             piped_chrome.from_chrome,
             piped_chrome.to_chrome,
-            editor_url=window_url,
+            app_url=window_url,
             before_open=before_open,
             warn=warn,
         )
@@ -686,4 +686,4 @@ def start_editor_window(
             piped_chrome.from_chrome.close()
             piped_chrome.to_chrome.close()
         raise
-    return EditorChrome(piped_chrome, send_command, warn=warn)
+    return HookedChrome(piped_chrome, send_command, warn=warn)

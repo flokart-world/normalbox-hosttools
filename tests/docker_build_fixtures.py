@@ -2,10 +2,10 @@
 
 import re
 
-from normalbox.releases import EditorRelease
+from normalbox.releases import VscodeRelease
 
 # A release that no build downloads.
-RELEASE = EditorRelease(commit="a" * 40, cli_sha256="b" * 64)
+RELEASE = VscodeRelease(commit="a" * 40, cli_sha256="b" * 64)
 
 
 def option_values(command, option):

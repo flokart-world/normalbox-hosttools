@@ -21,7 +21,7 @@ _TIMEOUT_IN_SEC = 5
 
 
 class _FakeChrome:
-    """An EditorChrome whose process runs until close is called."""
+    """A HookedChrome whose process runs until close is called."""
 
     def __init__(self, *, exits_on_close=True, exit_error=None, close_error=None):
         self.exited = threading.Event()
@@ -59,7 +59,7 @@ class SupervisorContextTest(unittest.TestCase):
         self.chromes = []
         self.start_window = self.enterContext(
             mock.patch.object(
-                supervisor.browser, "start_editor_window", side_effect=self.new_chrome
+                supervisor.browser, "start_hooked_chrome", side_effect=self.new_chrome
             )
         )
         self.launcher = mock.Mock()
@@ -390,14 +390,14 @@ class SupervisorContextTest(unittest.TestCase):
             )
 
 
-class EditorChromeRegistryTest(unittest.TestCase):
+class HookedChromeRegistryTest(unittest.TestCase):
     def test_refuses_to_open_after_close_all(self):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
-        registry = supervisor._EditorChromeRegistry(ws, warn=mock.Mock())
+        registry = supervisor._HookedChromeRegistry(ws, warn=mock.Mock())
         registry.accept_windows(mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock())
         self.assertTrue(registry.close_all())
         with (
-            mock.patch.object(supervisor.browser, "start_editor_window") as start_window,
+            mock.patch.object(supervisor.browser, "start_hooked_chrome") as start_window,
             self.assertRaisesRegex(CommandError, "my-ws is stopping"),
         ):
             registry.open()
@@ -406,7 +406,7 @@ class EditorChromeRegistryTest(unittest.TestCase):
     def test_closes_a_chrome_that_started_during_close_all(self):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
         warnings = []
-        registry = supervisor._EditorChromeRegistry(ws, warn=warnings.append)
+        registry = supervisor._HookedChromeRegistry(ws, warn=warnings.append)
         registry.accept_windows(mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock())
         chrome = _FakeChrome()
 
@@ -416,7 +416,7 @@ class EditorChromeRegistryTest(unittest.TestCase):
             return chrome
 
         with (
-            mock.patch.object(supervisor.browser, "start_editor_window", side_effect=start_window),
+            mock.patch.object(supervisor.browser, "start_hooked_chrome", side_effect=start_window),
             self.assertRaisesRegex(CommandError, "my-ws is stopping"),
         ):
             registry.open()

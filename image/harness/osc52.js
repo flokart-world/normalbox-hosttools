@@ -39,7 +39,7 @@ function findPartialPrefixAtEnd(text) {
 
 // Returns a function that takes the chunks of the output of 1 execution in
 // order. It calls `onSequence` with the body of each OSC 52 sequence, and
-// `onDrop` when it drops a sequence at MAX_PENDING_LENGTH. The editor sends
+// `onDrop` when it drops a sequence at MAX_PENDING_LENGTH. VS Code sends
 // the output in chunks, so a sequence can start in 1 chunk and end in a
 // later one.
 function createOsc52Parser(onSequence, onDrop) {

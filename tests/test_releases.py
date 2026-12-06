@@ -13,13 +13,13 @@ LATEST_PATH = "/update/server-linux-x64-web/stable/latest"
 CLI_PATH = f"/versions/commit:{COMMIT}/cli-alpine-x64/stable"
 
 
-class EditorReleaseTest(unittest.TestCase):
+class VscodeReleaseTest(unittest.TestCase):
     def select(self, answers):
         def fetch(url):
             return answers[url.removeprefix(releases.VSCODE_API)]
 
         with mock.patch("normalbox.releases._fetch_json", side_effect=fetch):
-            return releases.select_editor_release()
+            return releases.select_vscode_release()
 
     def answers(self):
         return {
@@ -30,12 +30,12 @@ class EditorReleaseTest(unittest.TestCase):
     def test_selects_the_newest_commit_of_the_server_with_its_cli(self):
         self.assertEqual(
             self.select(self.answers()),
-            releases.EditorRelease(commit=COMMIT, cli_sha256=CLI_SHA256),
+            releases.VscodeRelease(commit=COMMIT, cli_sha256=CLI_SHA256),
         )
 
     def test_cli_url_names_the_commit_of_the_release(self):
         self.assertEqual(
-            releases.EditorRelease(commit=COMMIT, cli_sha256=CLI_SHA256).cli_url,
+            releases.VscodeRelease(commit=COMMIT, cli_sha256=CLI_SHA256).cli_url,
             f"https://update.code.visualstudio.com/commit:{COMMIT}/cli-alpine-x64/stable",
         )
 

@@ -328,7 +328,7 @@ class CliTest(WorkspaceTestCase):
     def test_start_with_open_reports_a_window_that_does_not_open(self):
         with self.assertRaisesRegex(
             CommandError,
-            "^my-ws is running, but no window of its editor opened: Chrome failed$",
+            "^my-ws is running, but no window of its app opened: Chrome failed$",
         ):
             self.start_with_open(open_reply={"error": "Chrome failed"})
 
@@ -361,7 +361,7 @@ class CliTest(WorkspaceTestCase):
             stdout.getvalue().splitlines()[:7],
             [
                 "my-ws: running",
-                "  editor: 127.0.0.1:47100 (does not respond)",
+                "  app: 127.0.0.1:47100 (does not respond)",
                 "  running since: 2026-12-01T00:00:00+00:00",
                 "  Chrome: running",
                 "  forward: 127.0.0.1:5432 -> 5432",
@@ -491,7 +491,7 @@ class CliTest(WorkspaceTestCase):
             )
             send.assert_not_called()
 
-    def test_status_checks_the_editor_only_while_running(self):
+    def test_status_checks_the_app_only_while_running(self):
         self.ws.issue_token()
         cases = {
             "responds": ("running", True, "responds"),
@@ -500,7 +500,7 @@ class CliTest(WorkspaceTestCase):
         for label, (state, responds, shown) in cases.items():
             with self.subTest(label):
                 self.assertEqual(
-                    cli._describe_editor(
+                    cli._describe_app(
                         self.ws,
                         StatusReply.from_message(_status_message(state)),
                         registry_with_app(mock_app(responds=responds)),
@@ -514,7 +514,7 @@ class CliTest(WorkspaceTestCase):
         self.ws.issue_token()
         app = mock_app(responds=True)
         status = StatusReply.from_message(_status_message("running"))
-        self.assertEqual(cli._describe_editor(self.ws, status, registry_with_app(app)), "responds")
+        self.assertEqual(cli._describe_app(self.ws, status, registry_with_app(app)), "responds")
         app.responds.assert_called_once()
 
     def test_status_does_not_check_an_app_that_the_host_tools_do_not_have(self):
@@ -522,14 +522,14 @@ class CliTest(WorkspaceTestCase):
         self.ws.issue_token()
         status = StatusReply.from_message(_status_message("running", app_name="absent"))
         self.assertEqual(
-            cli._describe_editor(self.ws, status, registry_with_app(mock_app())),
+            cli._describe_app(self.ws, status, registry_with_app(mock_app())),
             "not checked, because the host tools have no app of feature absent",
         )
 
     def test_status_reports_a_running_workspace_without_a_token(self):
         status = StatusReply.from_message(_status_message("running"))
         app = mock_app()
-        self.assertEqual(cli._describe_editor(self.ws, status, registry_with_app(app)), "no token")
+        self.assertEqual(cli._describe_app(self.ws, status, registry_with_app(app)), "no token")
         app.responds.assert_not_called()
 
     def test_status_of_a_stopped_workspace_is_3(self):
@@ -538,7 +538,7 @@ class CliTest(WorkspaceTestCase):
             "leftover": (
                 completed(stdout="box-id\n"),
                 "my-ws: stopped, but a run left containers. Run `normalbox stop`. Close any"
-                " window of the editor of my-ws that remains, because no link hook handles its"
+                " window of the app of my-ws that remains, because no link hook handles its"
                 " links.\n",
             ),
             "Docker down": (
@@ -562,7 +562,7 @@ class CliTest(WorkspaceTestCase):
             self.assertEqual(cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), 1)
         self.assertFalse(self.ws.token_path.exists())
         self.assertIn("but the containers cannot be listed", self.stdout.getvalue())
-        self.assertIn("Close any window of the editor of my-ws", self.stderr.getvalue())
+        self.assertIn("Close any window of the app of my-ws", self.stderr.getvalue())
 
     def test_start_of_a_running_workspace_succeeds(self):
         self.hold_lock()
@@ -746,7 +746,7 @@ class CliTest(WorkspaceTestCase):
         self.ws.token_path.mkdir(parents=True)
         status = StatusReply.from_message(_status_message("running"))
         self.assertRegex(
-            cli._describe_editor(self.ws, status, registry_with_app(mock_app())),
+            cli._describe_app(self.ws, status, registry_with_app(mock_app())),
             "^cannot read the token: ",
         )
 

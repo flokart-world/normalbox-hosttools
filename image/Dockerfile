@@ -1,7 +1,7 @@
 # check=skip=InvalidDefaultArgInFrom
 # Adds the parts that every normalbox container needs to the image of a
 # workspace. This layer comes from this repository and not from the
-# workspace, so a workspace cannot change how the editor starts. It builds
+# workspace, so a workspace cannot change how the app starts. It builds
 # on the layers of the features, so that a change of the host tools does not
 # build them again.
 

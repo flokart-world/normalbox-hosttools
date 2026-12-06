@@ -167,7 +167,7 @@ def _start(
         return _open(ws)
     except CommandError as open_error:
         raise CommandError(
-            f"{ws.name} is running, but no window of its editor opened: {open_error}"
+            f"{ws.name} is running, but no window of its app opened: {open_error}"
         ) from None
 
 
@@ -243,9 +243,9 @@ def _restart(
     )
 
 
-def _describe_editor(ws: Workspace, status: StatusReply, feature_registry: FeatureRegistry) -> str:
-    # The editor can fail while its box runs, and the watch of the box finds
-    # a stopped box only at its next check, so the status asks the editor.
+def _describe_app(ws: Workspace, status: StatusReply, feature_registry: FeatureRegistry) -> str:
+    # The app can fail while its box runs, and the watch of the box finds a
+    # stopped box only at its next check, so the status asks the app.
     if status.state != WorkspaceState.RUNNING:
         return "not checked"
     # The app comes from the run, because trust.yaml can give the workspace
@@ -274,7 +274,7 @@ def _describe_stopped(ws: Workspace) -> str:
 def _print_status(ws: Workspace, feature_registry: FeatureRegistry) -> int:
     status = _request_status(ws)
     print(f"{ws.name}: {status.state}")
-    print(f"  editor: 127.0.0.1:{status.port} ({_describe_editor(ws, status, feature_registry)})")
+    print(f"  app: 127.0.0.1:{status.port} ({_describe_app(ws, status, feature_registry)})")
     if status.started_at is not None:
         print(f"  running since: {status.started_at}")
     print(f"  Chrome: {'running' if status.chrome_running else 'not running'}")
@@ -366,7 +366,7 @@ def _add_start_options(parser: argparse.ArgumentParser) -> None:
         "--open",
         action="store_true",
         dest="open_window",
-        help="open a window of the editor after the start, also when the workspace already runs",
+        help="open a window of the app after the start, also when the workspace already runs",
     )
 
 
@@ -423,7 +423,7 @@ class _Subcommand:
 
 _SUBCOMMANDS = {
     "start": _Subcommand(
-        help="builds the images, starts the containers and returns when the editor is ready",
+        help="builds the images, starts the containers and returns when the app is ready",
         run=lambda invocation: _start(
             invocation.ws,
             invocation.trust,
@@ -456,7 +456,7 @@ _SUBCOMMANDS = {
         run=lambda invocation: _status(invocation.ws, feature_registry=invocation.feature_registry),
     ),
     "open": _Subcommand(
-        help="opens a window of the editor of a running workspace",
+        help="opens a window of the app of a running workspace",
         run=lambda invocation: _open(invocation.ws),
     ),
     "forward": _Subcommand(
@@ -475,7 +475,7 @@ _SUBCOMMANDS = {
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="normalbox",
-        description="Starts and stops a workspace, opens windows of its editor, and forwards"
+        description="Starts and stops a workspace, opens windows of its app, and forwards"
         " its ports to the host.",
     )
     workspace_parser = argparse.ArgumentParser(add_help=False)

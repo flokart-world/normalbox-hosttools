@@ -18,7 +18,7 @@ APP_SCRIPT_SOURCE = HOSTTOOLS_ROOT / "image" / "features" / "vscode" / "vscode-a
 IMAGE_DOCKERFILE = dev_user_dockerfile(
     "RUN install -d -o dev -g dev /home/dev/.vscode-server", "USER dev"
 )
-# The stub editor waits at most this long for each of its 2 events, the first
+# The stub of `code` waits at most this long for each of its 2 events, the first
 # request and the install of the last extension.
 STUB_WAIT_IN_SEC = 60
 RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
@@ -40,11 +40,11 @@ RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
 # - STUB_FAIL_UNINSTALL makes the CLI fail to uninstall an extension.
 # - STUB_NO_SERVER makes no CLI, and makes the stub run until the script
 #   reports a problem.
-# - STUB_EDITOR_STATUS makes the stub exit at once with that status.
-STUB_EDITOR = """\
+# - STUB_CODE_STATUS makes the stub exit at once with that status.
+STUB_CODE = """\
 #!/bin/sh
-if [ -n "${STUB_EDITOR_STATUS:-}" ]; then
-    exit "$STUB_EDITOR_STATUS"
+if [ -n "${STUB_CODE_STATUS:-}" ]; then
+    exit "$STUB_CODE_STATUS"
 fi
 if [ -n "${STUB_NO_SERVER:-}" ]; then
     for _ in $(seq @STUB_WAIT_IN_SEC@); do
@@ -109,7 +109,7 @@ APP_ENV = {
     # The entrypoint of the host tools sets the variable.
     "NORMALBOX_STATUS_DIR": "/tmp/normalbox",
     "NORMALBOX_WORKSPACE": "/home/dev/ws",
-    "NORMALBOX_EDITOR_PORT": "8000",
+    "NORMALBOX_APP_PORT": "8000",
     "NORMALBOX_EXTENSIONS": "bad.extension good.extension NormalBox.Configured@1.0.0",
 }
 
@@ -142,7 +142,7 @@ class VscodeAppScriptTest(unittest.TestCase):
         build_dev_user_image(cls.image_name, dockerfile=IMAGE_DOCKERFILE)
 
     def run_script(self, env=APP_ENV, *, record=None, server_download_timeout_in_sec=None):
-        """Runs the script of the app with the stub editor.
+        """Runs the script of the app with the stub of `code`.
 
         When `record` is a string, the record of the configured extensions
         holds it. A BrokenRecord makes a record that the script cannot use.
@@ -161,7 +161,7 @@ class VscodeAppScriptTest(unittest.TestCase):
                 flags=re.MULTILINE,
             )
         files = {
-            "/usr/local/bin": {"code": STUB_EDITOR, "curl": STUB_CURL},
+            "/usr/local/bin": {"code": STUB_CODE, "curl": STUB_CURL},
             "/usr/local/lib": {os.path.relpath(APP_SCRIPT, "/usr/local/lib"): script},
             "/run": {"normalbox/token": "token\n"},
         }
@@ -186,7 +186,7 @@ class VscodeAppScriptTest(unittest.TestCase):
         self.assertEqual(run.result.returncode, 0, run.result.stderr)
         return run
 
-    def test_keeps_the_editor_after_an_extension_that_cannot_be_installed(self):
+    def test_keeps_vscode_after_an_extension_that_cannot_be_installed(self):
         result, read = self.run_to_success()
         problem = "cannot install bad.extension"
         self.assertEqual(read(PROBLEMS_PATH).splitlines(), [problem])
@@ -293,15 +293,15 @@ class VscodeAppScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             read(PROBLEMS_PATH).splitlines(),
-            ["the server of the editor was not downloaded, so no extension was installed"],
+            ["the server of VS Code was not downloaded, so no extension was installed"],
         )
 
-    def test_exits_with_an_editor_that_exits_before_the_download(self):
-        for editor_status, expected_script_status in ((3, 3), (0, 1)):
-            with self.subTest(editor_status=editor_status):
-                result, _ = self.run_script({**APP_ENV, "STUB_EDITOR_STATUS": str(editor_status)})
+    def test_exits_when_vscode_exits_before_the_download(self):
+        for code_status, expected_script_status in ((3, 3), (0, 1)):
+            with self.subTest(code_status=code_status):
+                result, _ = self.run_script({**APP_ENV, "STUB_CODE_STATUS": str(code_status)})
                 self.assertEqual(result.returncode, expected_script_status)
-                self.assertIn("the editor exited before its server was downloaded", result.stderr)
+                self.assertIn("VS Code exited before its server was downloaded", result.stderr)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ from .trust import Trust, Upstream
 from .workspace import Workspace
 
 
-EDITOR_PORT = 8000
+APP_PORT = 8000
 COMPOSE_FILE_NAME = "compose.json"
 PROXY_CONFIG_FILE_NAME = "proxy.conf"
 SECCOMP_PROFILE_FILE_NAME = "seccomp.json"
@@ -39,14 +39,14 @@ _TOKEN_TARGET = "/run/normalbox/token"
 _TIMEZONE_FILE = "/etc/timezone"
 
 _WORKSPACE_VAR = "NORMALBOX_WORKSPACE"
-_EDITOR_PORT_VAR = "NORMALBOX_EDITOR_PORT"
+_APP_PORT_VAR = "NORMALBOX_APP_PORT"
 
 # A name is reserved even in a run that does not set it, so that the
 # validity of a config.yaml does not depend on the grants of the host.
 RESERVED_ENV_NAMES = frozenset(
     {
         _WORKSPACE_VAR,
-        _EDITOR_PORT_VAR,
+        _APP_PORT_VAR,
     }
 )
 
@@ -224,7 +224,7 @@ def build_plan_draft(
     `trust` gives `home`, the directory on the host that holds the shared
     files of the person, and the configurations in the global scope. The
     recipes also get them.
-    The editor is published on 127.0.0.1:`port`. The call issues a new proxy
+    The app is published on 127.0.0.1:`port`. The call issues a new proxy
     token and reads the secrets of the requested upstreams to check them,
     but uses no network and changes no file.
 
@@ -255,7 +255,7 @@ def build_plan_draft(
     )
     host_env = {
         _WORKSPACE_VAR: ws.container_root,
-        _EDITOR_PORT_VAR: str(EDITOR_PORT),
+        _APP_PORT_VAR: str(APP_PORT),
     }
     named_volumes: dict[str, str] = {}
     feature_mounts = []
@@ -305,7 +305,7 @@ def build_plan_draft(
         "user": config.user,
         "working_dir": ws.container_root,
         "security_opt": [f"seccomp={seccomp_profile_path(ws)}"],
-        "ports": [f"127.0.0.1:{port}:{EDITOR_PORT}"],
+        "ports": [f"127.0.0.1:{port}:{APP_PORT}"],
         "volumes": volumes,
         "tmpfs": [_BOX_TMPFS],
         # A program in the box that waits for a callback on port 0 gets a port

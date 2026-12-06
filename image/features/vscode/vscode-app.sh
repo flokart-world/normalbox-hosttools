@@ -6,7 +6,7 @@ set -euo pipefail
 token_file=/run/normalbox/token
 workspace=${NORMALBOX_WORKSPACE:?}
 commit=${NORMALBOX_COMMIT:?}
-port=${NORMALBOX_EDITOR_PORT:?}
+port=${NORMALBOX_APP_PORT:?}
 # The variable is set, and is empty when the workspace has no extension.
 extensions=${NORMALBOX_EXTENSIONS?}
 server_download_timeout_in_sec=300
@@ -96,7 +96,7 @@ remove_dropped_extensions() {
         fi
         # The image or the configuration is assumed to install every
         # extension of the publisher of the harness. The person may have
-        # installed any other extension in the editor, so the record decides.
+        # installed any other extension in VS Code, so the record decides.
         if [[ $installed_id == "$publisher".* ]] \
             || contains_line "$recorded_ids" "$installed_id"; then
             # On VS Code 1.148.0, the server CLI ignored the case of an id,
@@ -147,10 +147,10 @@ code serve-web \
     --connection-token-file="$token_file" \
     --commit-id="$commit" \
     --default-folder="$workspace" &
-editor=$!
+serve_web_pid=$!
 
-# The log holds the output of the steps below, and not the output of the
-# editor, which has already started.
+# The log holds the output of the steps below, and not the output of
+# VS Code, which has already started.
 exec > >(tee -a "$log") 2> >(tee -a "$log" >&2)
 
 # On VS Code 1.148.0, serve-web downloads the server on the first request,
@@ -159,12 +159,12 @@ server_cli=$HOME/.vscode/cli/serve-web/$commit/bin/code-server
 token=$(cat "$token_file")
 deadline=$((SECONDS + server_download_timeout_in_sec))
 while [ ! -x "$server_cli" ] && [ "$SECONDS" -lt "$deadline" ]; do
-    # The script exits at once, so that the container stops with the
-    # editor instead of after the wait. An exit before the download is a
+    # The script exits at once, so that the container stops with VS Code
+    # instead of after the wait. An exit before the download is a
     # failure even with the status 0.
-    if ! kill -0 "$editor" 2>/dev/null; then
-        echo "normalbox: the editor exited before its server was downloaded" >&2
-        wait "$editor" || exit
+    if ! kill -0 "$serve_web_pid" 2>/dev/null; then
+        echo "normalbox: VS Code exited before its server was downloaded" >&2
+        wait "$serve_web_pid" || exit
         exit 1
     fi
     # The URL goes through stdin, because the token must not appear in the
@@ -174,10 +174,10 @@ while [ ! -x "$server_cli" ] && [ "$SECONDS" -lt "$deadline" ]; do
     sleep 1
 done
 
-# The editor must keep running when an extension is missing, because the
-# person can install the extension from the editor.
+# VS Code must keep running when an extension is missing, because the
+# person can install the extension from VS Code.
 if [ ! -x "$server_cli" ]; then
-    report_problem "the server of the editor was not downloaded, so no extension was installed"
+    report_problem "the server of VS Code was not downloaded, so no extension was installed"
 else
     # The harness comes first, so that it can show the problems of
     # the other steps. On VS Code 1.148.0, a VSIX file replaces an installed
@@ -205,4 +205,4 @@ else
     done
 fi
 
-wait "$editor"
+wait "$serve_web_pid"

@@ -41,38 +41,38 @@ def _build_stopping_text(ws: Workspace) -> str:
     return f"{ws.name} is stopping"
 
 
-class _EditorChromeRegistry:
+class _HookedChromeRegistry:
     """Holds each Chrome that the supervisor started until it exits, so that a stop can close it."""
 
     def __init__(self, ws: Workspace, *, warn: Callable[[str], None]) -> None:
         self._ws = ws
         self._warn = warn
         self._chromes_lock = threading.Lock()
-        self._chromes: set[browser.EditorChrome] = set()
-        self._start_window: Callable[[], browser.EditorChrome] | None = None
+        self._chromes: set[browser.HookedChrome] = set()
+        self._start_window: Callable[[], browser.HookedChrome] | None = None
         self._closed = False
 
     def any_running(self) -> bool:
         with self._chromes_lock:
             return bool(self._chromes)
 
-    def _wait_for(self, editor_chrome: browser.EditorChrome) -> None:
+    def _wait_for(self, hooked_chrome: browser.HookedChrome) -> None:
         try:
-            editor_chrome.wait()
+            hooked_chrome.wait()
         except CommandError as exit_error:
             self._warn(str(exit_error))
         finally:
             with self._chromes_lock:
-                self._chromes.discard(editor_chrome)
+                self._chromes.discard(hooked_chrome)
 
-    def _close(self, editor_chrome: browser.EditorChrome) -> bool:
-        """Closes `editor_chrome`, and returns whether it exited in time.
+    def _close(self, hooked_chrome: browser.HookedChrome) -> bool:
+        """Closes `hooked_chrome`, and returns whether it exited in time.
 
         A failure becomes a warning.
         """
         orphan_window_warning = browser.build_orphan_window_warning(self._ws.name)
         try:
-            if editor_chrome.close(timeout_in_seconds=_CHROME_CLOSE_TIMEOUT_IN_SECONDS):
+            if hooked_chrome.close(timeout_in_seconds=_CHROME_CLOSE_TIMEOUT_IN_SECONDS):
                 return True
         except Exception as close_error:
             self._warn(
@@ -95,8 +95,8 @@ class _EditorChromeRegistry:
     ) -> None:
         """Lets open start Chrome with `launcher` and a window of `app` on `port`."""
 
-        def start_window() -> browser.EditorChrome:
-            return browser.start_editor_window(
+        def start_window() -> browser.HookedChrome:
+            return browser.start_hooked_chrome(
                 launcher, app=app, port=port, before_open=before_open, warn=self._warn
             )
 
@@ -104,7 +104,7 @@ class _EditorChromeRegistry:
             self._start_window = start_window
 
     def open(self) -> None:
-        """Starts Chrome with a window of the editor, and keeps the Chrome until it exits.
+        """Starts Chrome with a window of the app, and keeps the Chrome until it exits.
 
         Raises CommandError when Chrome cannot start, before accept_windows,
         or after close_all.
@@ -117,18 +117,18 @@ class _EditorChromeRegistry:
             raise CommandError(_build_starting_text(self._ws))
         # The start can take a long time, and the lock would delay a status
         # and a stop for that time.
-        editor_chrome = start_window()
+        hooked_chrome = start_window()
         with self._chromes_lock:
             closed_during_start = self._closed
             if not closed_during_start:
-                self._chromes.add(editor_chrome)
+                self._chromes.add(hooked_chrome)
         if closed_during_start:
             # close_all has run without this Chrome. The wait releases what
             # the start of the Chrome holds.
-            self._close(editor_chrome)
-            self._wait_for(editor_chrome)
+            self._close(hooked_chrome)
+            self._wait_for(hooked_chrome)
             raise CommandError(_build_stopping_text(self._ws))
-        threading.Thread(target=self._wait_for, args=(editor_chrome,), daemon=True).start()
+        threading.Thread(target=self._wait_for, args=(hooked_chrome,), daemon=True).start()
 
     def close_all(self) -> bool:
         """Closes each Chrome, and makes open fail from then on.
@@ -138,8 +138,8 @@ class _EditorChromeRegistry:
         """
         with self._chromes_lock:
             self._closed = True
-            editor_chromes = list(self._chromes)
-        results = [self._close(editor_chrome) for editor_chrome in editor_chromes]
+            hooked_chromes = list(self._chromes)
+        results = [self._close(hooked_chrome) for hooked_chrome in hooked_chromes]
         return all(results)
 
 
@@ -176,7 +176,7 @@ class SupervisorContext:
         self._state = WorkspaceState.STARTING
         self._started_at: datetime | None = None
         self._forward_registry: ForwardRegistry | None = None
-        self._editor_chromes = _EditorChromeRegistry(ws, warn=self.warn)
+        self._hooked_chromes = _HookedChromeRegistry(ws, warn=self.warn)
         self._stop_requested = False
         self._stopped = threading.Event()
         self._all_steps_succeeded = False
@@ -229,14 +229,14 @@ class SupervisorContext:
             app_name=self._ws.grant.flavor.app_name,
             port=self._port,
             started_at=started_at,
-            chrome_running=self._editor_chromes.any_running(),
+            chrome_running=self._hooked_chromes.any_running(),
             warnings=warnings,
             forwards=() if forward_registry is None else forward_registry.snapshot(),
         ).to_message()
 
     def _open(self) -> ControlMessage:
         try:
-            self._editor_chromes.open()
+            self._hooked_chromes.open()
         except CommandError as open_error:
             return build_error_reply(str(open_error))
         return OpenReply(warnings=self._read_warning_summary()).to_message()
@@ -306,7 +306,7 @@ class SupervisorContext:
         status request lists the forwards of `forward_registry`. The profile of
         `launcher` must hold the token that `app` accepts.
         """
-        self._editor_chromes.accept_windows(
+        self._hooked_chromes.accept_windows(
             launcher, app=app, port=self._port, before_open=before_open
         )
         with self._state_lock:
@@ -326,7 +326,7 @@ class SupervisorContext:
         with self._state_lock:
             self._state = WorkspaceState.STOPPING
         try:
-            chromes_closed = self._editor_chromes.close_all()
+            chromes_closed = self._hooked_chromes.close_all()
             self._all_steps_succeeded = clean_up() and chromes_closed
         finally:
             self._stopped.set()

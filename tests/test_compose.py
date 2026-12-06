@@ -177,7 +177,7 @@ class BuildPlanTest(unittest.TestCase):
             timezone.write_text("Asia/Tokyo\n")
             self.assertIn(mount, self.build().document["services"]["box"]["volumes"])
 
-    def test_editor_is_published_only_on_loopback(self):
+    def test_app_is_published_only_on_loopback(self):
         box = self.build().document["services"]["box"]
         self.assertEqual(box["ports"], ["127.0.0.1:47100:8000"])
 
@@ -214,7 +214,7 @@ class BuildPlanTest(unittest.TestCase):
             box["volumes"],
         )
 
-    def test_state_of_the_editor_and_of_claude_code_is_kept_in_named_volumes(self):
+    def test_state_of_vscode_and_of_claude_code_is_kept_in_named_volumes(self):
         document = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES).document
         names = ["normalbox-ws-claude", "normalbox-ws-vscode-cli", "normalbox-ws-vscode-server"]
         self.assertEqual(document["volumes"], {name: {"name": name} for name in names})
@@ -305,7 +305,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_box_listens_on_the_port_that_is_published(self):
         box = self.build().document["services"]["box"]
-        self.assertEqual(box["environment"]["NORMALBOX_EDITOR_PORT"], "8000")
+        self.assertEqual(box["environment"]["NORMALBOX_APP_PORT"], "8000")
         self.assertEqual(box["ports"], ["127.0.0.1:47100:8000"])
 
     def test_rejects_env_that_sets_a_name_of_the_host_tools_or_of_a_feature(self):
@@ -561,7 +561,7 @@ class BuildPlanTest(unittest.TestCase):
         box = self.build().document["services"]["box"]
         self.assertEqual(box["command"], ["/usr/local/bin/fake-app", "--fake"])
 
-    def test_box_takes_the_commit_of_the_editor_from_its_image(self):
+    def test_box_takes_the_commit_of_vscode_from_its_image(self):
         environment = self.build().document["services"]["box"]["environment"]
         self.assertNotIn("NORMALBOX_COMMIT", environment)
 

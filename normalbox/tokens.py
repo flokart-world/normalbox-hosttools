@@ -1,4 +1,4 @@
-"""Generates the tokens of a run, and keeps the connection token of the editor."""
+"""Generates the tokens of a run, and keeps the connection token of the app."""
 
 import secrets
 from pathlib import Path
