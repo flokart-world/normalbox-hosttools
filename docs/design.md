@@ -115,26 +115,28 @@ following:
   already.
 - Syntax of substitution in a string of `env`. A generated value is a
   mapping, such as `{from: proxy_token}`, so no value needs an escape.
-- Names of variables in `trust.yaml`. The proxy relays only to the
-  granted upstreams, so the name of the variable that holds the proxy
-  token does not change what the token reaches.
-- Checks of the form of a value in the reader of `trust.yaml`. The part
-  that writes a value into a configuration decides what the configuration
-  accepts, so the part that writes the value checks the form.
+- The names of the variables of the proxy token in `trust.yaml`.
+  `config.yaml` can give the proxy token to a variable of any name, such
+  as `GITLAB_TOKEN`. The proxy relays the token only to the upstreams that
+  `trust.yaml` grants, so the name of the variable does not change what
+  the token reaches.
+- Checks of the settings of the features in the code that reads
+  `trust.yaml`. Each feature checks its own settings, such as the types of
+  the values, because only the feature knows what the file that it writes
+  accepts. For example, the feature `git` checks the values that it writes
+  to `/etc/gitconfig`.
 
 ### Cleanup
 
-- The features to clean up from `config.yaml`. An attacker can change
-  `config.yaml` during the run, so the cleanup uses the record of the
-  features that the run writes at its start.
-- A skip of the steps of dind when the socket of the dind is missing. An
-  attacker can remove the socket from the box or through its own dind, so
-  a missing socket does not show that the dind has stopped.
+- Reading `config.yaml` in the cleanup to find the features to clean up.
+  An attacker can change `config.yaml` during the run. So the run records
+  its features in the state directory of the workspace at its start, and
+  the cleanup reads that record.
 - A record of the values of `trust.yaml` at the start of a run, for the
   cleanup of what the run left. [commands.md](commands.md) states which
-  `trust.yaml` each cleanup reads. A record of the values would need a
-  way to record the settings of every feature in the global scope, and
-  only each feature knows the form of its settings.
+  `trust.yaml` each cleanup reads. Such a record would need to replay all
+  features and their settings in the global scope, but only each feature
+  knows the form of its settings.
 
 ### Releases
 
@@ -144,20 +146,27 @@ following:
   release is withdrawn before a run uses it. It would not work for the
   following reasons:
   - The update service of VS Code gives the time of the build, not the
-    time of the release. On 2026-12-06, 1.145.3 was released 3.7 days
-    after its build, so a minimum age of 3 days would not delay it.
-  - It is not known whether a withdrawn release leaves the list of the
-    update service.
-  - Docker Hub gives only the current image of a tag, so the tools would
-    have to keep the images that the runs saw. The delay would then
-    depend on how often runs start.
-  - The extensions, Claude Code and the image of the sidecar would still
-    have no minimum age.
+    time of the release. For example, the update service gives
+    2026-11-07 for the build of 1.145.3, and the release of 1.145.3 on
+    GitHub was published on 2026-11-10, 3.7 days later. So a minimum age
+    of 3 days would not have delayed 1.145.3.
+  - A minimum age selects a release from the list of the releases that
+    the update service gives (`/api/commits/stable/<platform>`). When the
+    publisher stops the distribution of a release, for example because
+    the release is malicious, it is not known whether the release leaves
+    that list.
+  - Docker Hub gives only the current digest of a tag, and not the
+    earlier digests. So the tools would have to record each digest that
+    a run saw, with the time of its push. A run could select only a
+    digest that an earlier run had recorded, so the delay would depend on
+    how often runs start.
 - A mode that works offline. Most of the work in a box needs the
   network.
-- The commit of VS Code in the environment that Compose sets. The CLI
-  and the server must take their release from the same value, which is
-  the `ENV` of the image.
+- Giving the commit of VS Code to the container in `environment` of the
+  file of Docker Compose. The CLI of VS Code in the image and the server
+  that the CLI downloads must have the same commit. The build installs
+  the CLI of the commit and sets the same commit in `ENV` of the image, so
+  the image holds 1 value for both.
 
 ### Secrets
 

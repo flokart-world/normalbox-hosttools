@@ -17,7 +17,10 @@ The host runs a Docker daemon for each workspace. The daemon creates
 The daemon must run with `live-restore` disabled, so that the containers
 on the daemon stop when the daemon stops. When a cleanup of the workspace
 cannot reach the socket, the cleanup fails, and its error asks you to
-start or restart the daemon.
+start or restart the daemon. The box mounts the directory of the socket
+with write access, so an attacker can remove the socket when the Unix
+user of the container can write the directory. A missing socket
+therefore does not show that the dind has stopped.
 
 ## What the container gets
 
