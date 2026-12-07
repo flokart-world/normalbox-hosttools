@@ -35,14 +35,14 @@ from io import BufferedReader, BufferedWriter
 from pathlib import Path, PureWindowsPath
 from typing import IO, Self
 
-from . import APP_DIR_NAME, chrome_bridge, wsl_interop
+from . import HOSTTOOLS_DIR_NAME, chrome_bridge, wsl_interop
 from .devtools_pipe import CommandSender, Message
 from .errors import CommandError
 from .features.base import App
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
+from .hosttools_dirs import hosttools_data_dir
 from .link_hook import start_link_hook
 from .workspace import Workspace
-from .xdg import data_home
 
 LAUNCH_PAGE_NAME = "launch.html"
 
@@ -444,7 +444,7 @@ def _prepare_wsl_launcher(ws: Workspace) -> ChromeLauncher:
             raise _with_hint(read_error, _PROFILE_ROOT_VAR) from None
         if local_app_data is None:
             raise _with_hint(CommandError("%LOCALAPPDATA% is not set"), _PROFILE_ROOT_VAR)
-        root = f"{local_app_data}\\{APP_DIR_NAME}"
+        root = f"{local_app_data}\\{HOSTTOOLS_DIR_NAME}"
     # A Windows file name cannot hold a quote, so a quote is a mistake, such
     # as the quotes that "Copy as path" of Explorer adds.
     if '"' in root:
@@ -473,7 +473,7 @@ def _prepare_native_launcher(ws: Workspace) -> ChromeLauncher:
     if not executable:
         raise CommandError(f"no Chrome or Chromium is found. Set {_CHROME_VAR}.")
     # The profile keeps the token cookie of the app.
-    profile = data_home() / APP_DIR_NAME / ws.name / "chrome"
+    profile = hosttools_data_dir() / ws.name / "chrome"
     make_private_directory(profile)
     return ChromeLauncher(
         ws=ws,

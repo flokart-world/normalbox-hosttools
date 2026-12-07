@@ -15,16 +15,15 @@ from types import MappingProxyType
 
 import yaml
 
-from . import APP_DIR_NAME
 from .entry_names import check_entry_name
 from .errors import CommandError
 from .feature_configurations import ConfigurationScope, parse_feature_configurations
 from .features.base import FeatureRegistry
 from .files import read_regular_file
 from .flavor import DEFAULT_FLAVOR_NAME, Flavor, check_flavor_across_scopes, parse_flavor
+from .hosttools_dirs import hosttools_config_dir
 from .origins import extract_https_origin
 from .parsing import check_keys, parse_member, parse_path
-from .xdg import config_home
 
 TRUST_FILE_NAME = "trust.yaml"
 MAX_TRUST_BYTES = 64 * 1024
@@ -37,7 +36,7 @@ _SECRET_FORBIDDEN_MODE = stat.S_IRWXG | stat.S_IRWXO
 
 def trust_path() -> Path:
     """Returns the path of `trust.yaml` of the current user."""
-    return config_home() / APP_DIR_NAME / TRUST_FILE_NAME
+    return hosttools_config_dir() / TRUST_FILE_NAME
 
 
 def _read_owned_file(path: Path, *, forbidden_mode: int, limit: int) -> bytes:

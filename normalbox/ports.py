@@ -67,24 +67,24 @@ def _is_free(port: int) -> bool:
     return True
 
 
-def reserve_port(app_state_home: Path, name: str) -> int:
+def reserve_port(hosttools_state_dir: Path, name: str) -> int:
     """Returns the port of workspace `name`, and reserves it on first use.
 
-    `app_state_home` holds 1 state directory for each workspace, and must
+    `hosttools_state_dir` holds 1 state directory for each workspace, and must
     exist.
 
     Raises CommandError when a port file cannot be read or is invalid, when
     the probe of a port fails, or when no port is free.
     """
-    path = app_state_home / name / PORT_FILE_NAME
+    path = hosttools_state_dir / name / PORT_FILE_NAME
     # 2 workspaces can start at the same time, so the reservation holds a lock
     # that all workspaces of the user share.
-    with open(app_state_home / PORT_LOCK_FILE_NAME, "a") as lock:
+    with open(hosttools_state_dir / PORT_LOCK_FILE_NAME, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         stored_port = _read_port(path)
         if stored_port is not None:
             return stored_port
-        used = _ports_of_other_workspaces(app_state_home, name)
+        used = _ports_of_other_workspaces(hosttools_state_dir, name)
         for candidate in range(PORT_FIRST, PORT_LAST + 1):
             if candidate not in used and _is_free(candidate):
                 path.parent.mkdir(exist_ok=True)

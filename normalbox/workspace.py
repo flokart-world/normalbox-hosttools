@@ -7,7 +7,7 @@ on the host.
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import APP_DIR_NAME, tokens
+from . import tokens
 from .errors import CommandError
 from .files import (
     CopyQuota,
@@ -22,10 +22,9 @@ from .guest_config import (
     GuestConfig,
     parse_guest_config,
 )
-from .paths import app_state_home, make_app_state_home
+from .hosttools_dirs import hosttools_runtime_dir, hosttools_state_dir, make_hosttools_state_dir
 from .ports import reserve_port
 from .trust import WorkspaceGrant
-from .xdg import runtime_home
 
 NORMALBOX_DIR_NAME = ".normalbox"
 # The copy is written in the runtime directory, which is often a small
@@ -70,15 +69,15 @@ class Workspace:
     @property
     def state_dir(self) -> Path:
         """Returns the directory that keeps the state across runs."""
-        return app_state_home() / self.name
+        return hosttools_state_dir() / self.name
 
     @property
     def runtime_dir(self) -> Path:
         """Returns the directory that keeps the files of the current run."""
-        base = runtime_home()
+        base = hosttools_runtime_dir()
         if base is None:
             return self.state_dir / "run"
-        return base / APP_DIR_NAME / self.name
+        return base / self.name
 
     @property
     def token_path(self) -> Path:
@@ -141,4 +140,4 @@ class Workspace:
 
     def reserve_port(self) -> int:
         """Returns the host port of the app, and reserves it on first use."""
-        return reserve_port(make_app_state_home(), self.name)
+        return reserve_port(make_hosttools_state_dir(), self.name)
