@@ -1,19 +1,14 @@
 # check=skip=InvalidDefaultArgInFrom
-# Adds the CLI of VS Code, the harness and the script of the app to the image
-# of the container, for the feature vscode.
 
-# BASE has no default value, because the host tools always give it. The skip
-# of the check on the first line is safe, because a build without BASE fails
-# at FROM.
 ARG BASE
 FROM ${BASE}
 
 ARG USER
 USER root
 
-# Docker fills an empty named volume from the image, including the owner.
-# Without these directories, the volumes and the mount points inside them
-# would belong to root, and the user could not write there.
+# Docker fills an empty named volume from the image, including the owner, so
+# these directories allow the user to write in the volumes and in the mount
+# points inside them.
 RUN : "${USER:?}" \
     && group=$(id -gn "${USER}") \
     && install -d -o "${USER}" -g "${group}" -m 0755 \

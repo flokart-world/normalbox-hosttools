@@ -1,13 +1,8 @@
 # check=skip=InvalidDefaultArgInFrom
-# Adds the parts that every normalbox container needs to the image of a
-# workspace. This layer comes from this repository and not from the
-# workspace, so a workspace cannot change how the app starts. It builds
-# on the layers of the features, so that a change of the host tools does not
-# build them again.
 
-# BASE has no default value, because no image can replace the base image of
-# an unknown workspace. The skip of the check on the first line is safe,
-# because a build without BASE fails at FROM.
+# This layer comes from this repository and not from the workspace, so that a
+# workspace cannot change how the app starts. It builds on the layers of the
+# features, so that a change of the host tools does not build them again.
 ARG BASE
 FROM ${BASE}
 
