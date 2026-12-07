@@ -36,3 +36,8 @@ The feature accepts settings only in the global scope.
 | Setting | Use |
 |---|---|
 | `root` | Required. The parent of the per-workspace dind directories. A workspace with `dind` does not start without it. |
+
+The cleanup of what a failed run left reads `root` from `trust.yaml`
+again. So when you change `root` after a failed run, the cleanup of what
+the run left uses the new value. When you remove `root`, the cleanup of
+what the run left fails, and `status` keeps reporting what remains.

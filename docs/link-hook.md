@@ -1,11 +1,11 @@
 # Ways out of the app
 
-The link hook of `normalbox/link_hook.py` keeps the pages of the profile of the
-workspace on the app. It gives the URL of some pages to `xdg-open`, and
-so to the default browser of the person. This file lists the ways in which
-a page can reach another site, and how each one is handled. Check a new
-feature of browsers against this list. Then add the feature to the list
-with the result of the check.
+The link hook of `normalbox/link_hook.py` keeps the pages of the profile
+of the workspace on the app. It gives the URL of some pages to `xdg-open`,
+and so to the default browser of the person. This file lists the ways in
+which a page can reach another site, and how each one is handled. Check a
+new feature of browsers against this list. Then add the feature to the
+list with the result of the check.
 
 ## What the hook relies on
 
@@ -103,5 +103,5 @@ not stop the page, because the hook sees only requests. Then the person
 could sign in to the site in the profile.
 
 With Chrome 158 on Linux, the person entered a search in the address bar
-of a tab that shows the app, and Chrome had not loaded the search in advance. The search
-made a new request, and the hook stopped it.
+of a tab that shows the app, and Chrome had not loaded the search in
+advance. The search made a new request, and the hook stopped it.

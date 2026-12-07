@@ -2,17 +2,19 @@
 
 The host tools of normalbox.
 
-normalbox runs an AI agent and an app in 1 container, which is called
-the box. The app is the program that a person uses in a browser window on
-the host, such as VS Code (`code serve-web`). The app therefore reaches
-the host only through the browser, which treats the page as untrusted.
+normalbox runs the programs of a workspace, such as an AI agent, and an
+app in 1 container, which is called the box. The app is the program that a
+person uses in a browser window on the host, such as VS Code
+(`code serve-web`). The app therefore reaches the host only through the
+browser, which treats the page as untrusted.
 
-normalbox is named after the normal suit of the Universal Century. The
-normal suit protects a pilot in vacuum. In the same way, normalbox
-protects a person who works in a hostile environment, which is the
-container of an AI agent. The agent works in the container as in a
-normal development environment. The name does not mean that the
-container is not isolated.
+normalbox is named after the normal suit of the Universal Century, the
+timeline in which the TV anime *Mobile Suit Gundam* (Nippon Sunrise, 1979)
+is set. The normal suit protects its wearer in vacuum. In the same way,
+normalbox protects a person who works in a hostile environment, which is a
+container where programs that the person does not trust run, such as an AI
+agent. The programs work in the container as in a normal development
+environment. The name does not mean that the container is not isolated.
 
 [docs/design.md](docs/design.md) describes the threat model, the risks
 that normalbox accepts, and the alternatives that it did not take.
@@ -52,8 +54,7 @@ containers share the kernel of the host.
   `wsl.exe` of their own, so that the window of the app stays open after
   the terminal that ran `start` closes.
 - `xdg-open` that opens your default browser. Without it, a site that a
-  new window or a new tab of the app tries to load is not opened. In WSL, `xdg-open` must
-  open the browser of Windows.
+  new window or a new tab of the app tries to load is not opened.
 - For a workspace with the feature `dind`, a Docker daemon that runs for
   each workspace. See [docs/features/dind.md](docs/features/dind.md).
 
@@ -139,18 +140,18 @@ the bridge or its standard input ends. So the windows of Chrome of Windows
 can stay open after such a stop.
 
 `open` asks the supervisor to start Chrome with a window in app mode that
-shows the app. The pages of the profile stay on the app. When a new page, such
-as the new window of a link or a new tab, tries to load another site, the
-page closes, and an http or https URL is given to `xdg-open`. `xdg-open`
-runs in a scope of its own, so a browser that it starts does not stay in
-the scope of the workspace. When a page of the app tries to load
-another site, the page keeps the app, and normalbox warns. Chrome itself gives a link of another scheme, such as
-mailto, to the handler of the scheme on the host.
-[docs/link-hook.md](docs/link-hook.md) lists the ways in which a page can
-reach another site. Before `xdg-open` opens a sign-in page that
-`trust.yaml` grants, normalbox relays its callback to the container. See
-"Callbacks of sign-ins". Closing the last window does not stop the
-workspace.
+shows the app. The pages of the profile stay on the app. When a new page,
+such as the new window of a link or a new tab, tries to load another site,
+the page closes, and an http or https URL is given to `xdg-open`.
+`xdg-open` runs in a scope of its own, so a browser that it starts does
+not stay in the scope of the workspace. When a page of the app tries to
+load another site, the page keeps the app, and normalbox warns. Chrome
+itself gives a link of another scheme, such as mailto, to the handler of
+the scheme on the host. [docs/link-hook.md](docs/link-hook.md) lists the
+ways in which a page can reach another site. Before `xdg-open` opens a
+sign-in page that `trust.yaml` grants, normalbox relays its callback to
+the container. See "Callbacks of sign-ins". Closing the last window does
+not stop the workspace.
 
 `stop` asks the supervisor to close Chrome, to stop the relays, and to
 stop and remove the containers. Named volumes stay, so what the features
@@ -160,16 +161,13 @@ same cleanup before the start.
 
 The cleanup of the supervisor uses the `trust.yaml` that the run read at
 its start. The cleanup of what a failed run left reads `trust.yaml` again.
-So when you change `configurations.dind.root` after a failed run, the
-cleanup of what the run left uses the new value. When you remove the
-value, the cleanup of what the run left fails, and `status` keeps
-reporting what remains.
+[docs/features/dind.md](docs/features/dind.md) states what this means for
+the setting `root` of the feature `dind`.
 
 `status` exits with 0 while the workspace starts, runs or stops, and with
 3 when the workspace does not run. For a running workspace, it also shows
 whether the app responds, and 1 line for each forward of a port. The
-supervisor checks the box every 30 seconds, and warns
-when it has stopped.
+supervisor checks the box every 30 seconds, and warns when it has stopped.
 
 Options:
 
@@ -255,9 +253,9 @@ did not reuse the cache. `--rebuild` builds the image without the cache,
 and so installs the newest packages.
 
 The relay closes when no program in the container listens on the port,
-when a later link asks for the same port, or when the workspace stops. normalbox
-warns when the relay cannot start, such as when another program on the
-host uses the port.
+when a later link asks for the same port, or when the workspace stops.
+normalbox warns when the relay cannot start, such as when another program
+on the host uses the port.
 
 ## Grants of the host
 
@@ -315,8 +313,9 @@ A name in the file must be a lowercase RFC 1123 label: 1 to 63 lowercase
 letters, digits and `-`, with no `-` at the start or the end. A path must
 be absolute, and `~` is expanded.
 
-A subcommand accepts `<dir>` only when the real path of `<dir>` is the `path`
-of a workspace. The workspace takes its name from this registration.
+A subcommand accepts `<dir>` only when the real path of `<dir>` is the
+`path` of a workspace. The workspace takes its name from this
+registration.
 
 ### Features
 
