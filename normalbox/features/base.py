@@ -250,7 +250,7 @@ class App(ABC):
         """Returns whether the app on `port` of the host accepts `token` and can show the window."""
 
 
-class Feature(ABC):
+class UnscopedFeature(ABC):
     """A unit that the host tools add to a workspace."""
 
     @property
@@ -338,7 +338,7 @@ class DependencySet:
     same name.
     """
 
-    features: tuple[Feature, ...]
+    features: tuple[UnscopedFeature, ...]
     integrations: tuple[Integration, ...] = ()
 
     def __post_init__(self) -> None:
@@ -368,10 +368,10 @@ class DependencySet:
         return tuple(layer for layer in layers if layer is not None)
 
 
-FeatureFactory = Callable[[EnvReservation], Feature]
+FeatureFactory = Callable[[EnvReservation], UnscopedFeature]
 
 
-class FeatureRegistry(Mapping[str, Feature]):
+class FeatureRegistry(Mapping[str, UnscopedFeature]):
     """The features that a host can use by name, and the integrations between them."""
 
     @property
@@ -388,7 +388,7 @@ class FeatureRegistry(Mapping[str, Feature]):
         variable, or when an integration names a feature that is not in the
         registry.
         """
-        features_by_name: dict[str, Feature] = {}
+        features_by_name: dict[str, UnscopedFeature] = {}
         env_owners: dict[str, str] = {}
         env_ledger: dict[EnvHandle, EnvEntry] = {}
         for factory in feature_factories:
@@ -420,7 +420,7 @@ class FeatureRegistry(Mapping[str, Feature]):
             }
         )
 
-    def __getitem__(self, name: str) -> Feature:
+    def __getitem__(self, name: str) -> UnscopedFeature:
         return self._by_name[name]
 
     def __iter__(self) -> Iterator[str]:

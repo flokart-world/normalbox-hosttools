@@ -4,7 +4,7 @@ from enum import Enum
 from typing import assert_never
 
 from .errors import CommandError
-from .features.base import ConfigurationParser, Feature, FeatureRegistry
+from .features.base import ConfigurationParser, FeatureRegistry, UnscopedFeature
 from .parsing import check_mapping, entry_context
 
 
@@ -14,7 +14,7 @@ class ConfigurationScope(Enum):
     FLAVOR = "a flavor"
     GLOBAL = "the global scope"
 
-    def find_parser(self, feature: Feature) -> ConfigurationParser | None:
+    def find_parser(self, feature: UnscopedFeature) -> ConfigurationParser | None:
         """Returns the parser of `feature` in this scope, or None when the feature takes none."""
         match self:
             case ConfigurationScope.FLAVOR:

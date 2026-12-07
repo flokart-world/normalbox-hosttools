@@ -17,11 +17,11 @@ from ..base import (
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
-    Feature,
     ImageLayer,
     Integration,
     LayerSpec,
     RecipeSpec,
+    UnscopedFeature,
 )
 from . import LAYER_SOURCE_DIR, harness, serve_web
 from .extensions import parse_extension_ids
@@ -186,7 +186,7 @@ class VscodeContainerRecipe(ContainerRecipe):
         )
 
 
-class VscodeFeature(Feature):
+class VscodeUnscopedFeature(UnscopedFeature):
     """VS Code, which runs as serve-web and which a window of Chrome shows."""
 
     name = _NAME

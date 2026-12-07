@@ -21,13 +21,13 @@ from normalbox.features.base import (
     ContainerContribution,
     ContainerRecipe,
     EnvHandle,
-    Feature,
     FeatureRegistry,
+    UnscopedFeature,
 )
-from normalbox.features.claude import ClaudeFeature
+from normalbox.features.claude import ClaudeUnscopedFeature
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.ssh import SshFlavorConfiguration, SshGlobalConfiguration
-from normalbox.features.vscode.feature import VscodeFeature, VscodeFlavorConfiguration
+from normalbox.features.vscode.feature import VscodeFlavorConfiguration, VscodeUnscopedFeature
 from normalbox.flavor import Flavor
 from normalbox.guest_config import GeneratedSource, GuestConfig
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
@@ -69,7 +69,7 @@ class FakeContainerRecipe(ContainerRecipe):
         return self.make_contribution(spec=spec, env_handle=self.env_handle)
 
 
-class FakeFeature(Feature):
+class FakeUnscopedFeature(UnscopedFeature):
     """A feature that is not built in, and reserves the environment variable `env_name`.
 
     Its recipe returns what `make_contribution` makes of the spec and the
@@ -338,9 +338,11 @@ class BuildPlanTest(unittest.TestCase):
             RESERVED_ENV_NAMES | BUILTIN_ENV_NAMES,
         )
 
-    def draft_with_fake_feature(self, *, factory=FakeFeature, host_home=None):
+    def draft_with_fake_feature(self, *, factory=FakeUnscopedFeature, host_home=None):
         """Returns the draft of a run with vscode and the feature that `factory` creates."""
-        registry = FeatureRegistry(feature_factories=[VscodeFeature, factory], integrations=[])
+        registry = FeatureRegistry(
+            feature_factories=[VscodeUnscopedFeature, factory], integrations=[]
+        )
         return build_plan_draft(
             ws=self.workspace(),
             config=GuestConfig(user="dev"),
@@ -375,7 +377,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_rejects_a_recipe_that_sets_a_name_of_the_host_tools(self):
         def factory(reservation):
-            return FakeFeature(
+            return FakeUnscopedFeature(
                 reservation,
                 make_contribution=lambda *, spec, env_handle: ContainerContribution(
                     env={env_handle: "x"}
@@ -390,7 +392,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_rejects_a_recipe_that_sets_a_variable_without_a_handle_of_the_ledger(self):
         def factory(reservation):
-            return FakeFeature(
+            return FakeUnscopedFeature(
                 reservation,
                 make_contribution=lambda *, spec, env_handle: ContainerContribution(
                     env={EnvHandle(): "x"}
@@ -411,7 +413,7 @@ class BuildPlanTest(unittest.TestCase):
             )
 
         def factory(reservation):
-            return FakeFeature(
+            return FakeUnscopedFeature(
                 reservation,
                 make_contribution=lambda *, spec, env_handle: ContainerContribution(
                     env={claude_handle(): "x"}
@@ -419,7 +421,8 @@ class BuildPlanTest(unittest.TestCase):
             )
 
         registry = FeatureRegistry(
-            feature_factories=[VscodeFeature, ClaudeFeature, factory], integrations=[]
+            feature_factories=[VscodeUnscopedFeature, ClaudeUnscopedFeature, factory],
+            integrations=[],
         )
         with self.assertRaisesRegex(
             CommandError, "feature fake sets an environment variable that it did not reserve"
@@ -431,7 +434,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_rejects_recipes_that_set_the_same_volume(self):
         def factory(reservation):
-            return FakeFeature(
+            return FakeUnscopedFeature(
                 reservation,
                 make_contribution=lambda *, spec, env_handle: ContainerContribution(
                     volumes={"vscode-cli": "/x"}

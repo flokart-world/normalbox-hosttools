@@ -42,9 +42,9 @@ from .features.base import (
     App,
     CleanupSpec,
     DependencySet,
-    Feature,
     FeatureRegistry,
     ImageLayer,
+    UnscopedFeature,
 )
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
@@ -318,7 +318,7 @@ def _remove_sidecars(ws: Workspace) -> None:
     )
 
 
-def _cleanup(ws: Workspace, *, features: Sequence[Feature], trust: Trust) -> bool:
+def _cleanup(ws: Workspace, *, features: Sequence[UnscopedFeature], trust: Trust) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded.
 
     The run used `features`, whose cleanup parts run in the order of

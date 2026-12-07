@@ -5,11 +5,11 @@ from normalbox.errors import CommandError
 from normalbox.features.base import (
     DependencySet,
     EnvEntry,
-    Feature,
     FeatureRegistry,
+    UnscopedFeature,
 )
-from normalbox.features.claude import ClaudeFeature, ClaudeImageLayer
-from normalbox.features.vscode.feature import VscodeApp, VscodeFeature
+from normalbox.features.claude import ClaudeImageLayer, ClaudeUnscopedFeature
+from normalbox.features.vscode.feature import VscodeApp, VscodeUnscopedFeature
 from normalbox.realm import Realm
 from tests.feature_fixtures import Other, Plain, PlainOther, create_feature
 
@@ -21,7 +21,7 @@ class FeatureTest(unittest.TestCase):
         )
 
     def test_a_feature_must_define_its_allowed_initiators(self):
-        class Unrealmed(Feature):
+        class Unrealmed(UnscopedFeature):
             name = "unrealmed"
 
         with self.assertRaisesRegex(TypeError, "allowed_initiators"):
@@ -58,14 +58,18 @@ class FeatureTest(unittest.TestCase):
 
 class DependencySetTest(unittest.TestCase):
     def test_holds_the_features_in_the_order_of_their_names(self):
-        registry = FeatureRegistry(feature_factories=[Plain, ClaudeFeature, Other], integrations=[])
+        registry = FeatureRegistry(
+            feature_factories=[Plain, ClaudeUnscopedFeature, Other], integrations=[]
+        )
         dependency_set = registry.select({"plain", "claude", "other"})
         self.assertEqual(
             dependency_set.features, (registry["claude"], registry["other"], registry["plain"])
         )
 
     def test_sorts_the_features_that_it_is_created_with(self):
-        registry = FeatureRegistry(feature_factories=[Plain, ClaudeFeature], integrations=[])
+        registry = FeatureRegistry(
+            feature_factories=[Plain, ClaudeUnscopedFeature], integrations=[]
+        )
         dependency_set = DependencySet(features=(registry["plain"], registry["claude"]))
         self.assertEqual(dependency_set.features, (registry["claude"], registry["plain"]))
 
@@ -75,7 +79,9 @@ class DependencySetTest(unittest.TestCase):
             DependencySet(features=(registry["plain"], create_feature(Plain)))
 
     def test_gives_the_layers_of_only_the_features_that_have_them(self):
-        registry = FeatureRegistry(feature_factories=[Plain, ClaudeFeature], integrations=[])
+        registry = FeatureRegistry(
+            feature_factories=[Plain, ClaudeUnscopedFeature], integrations=[]
+        )
         dependency_set = registry.select({"plain", "claude"})
         self.assertEqual([type(layer) for layer in dependency_set.image_layers], [ClaudeImageLayer])
 
@@ -93,7 +99,7 @@ class FeatureRegistryTest(unittest.TestCase):
             registry.select({"plain", "other"})
 
     def test_rejects_a_variable_that_another_feature_reserved(self):
-        class Reserving(Feature):
+        class Reserving(UnscopedFeature):
             allowed_initiators = frozenset(Realm)
 
             def __init__(self, reservation, *, name):
@@ -114,7 +120,7 @@ class FeatureRegistryTest(unittest.TestCase):
             )
 
     def test_the_ledger_gives_the_feature_and_the_name_of_each_handle(self):
-        class Reserving(Feature):
+        class Reserving(UnscopedFeature):
             name = "reserving"
             allowed_initiators = frozenset(Realm)
 
@@ -165,13 +171,17 @@ class FeatureRegistryTest(unittest.TestCase):
         )
 
     def test_finds_the_app_of_a_feature_by_its_name(self):
-        registry = FeatureRegistry(feature_factories=[Plain, VscodeFeature], integrations=[])
+        registry = FeatureRegistry(
+            feature_factories=[Plain, VscodeUnscopedFeature], integrations=[]
+        )
         self.assertIsInstance(registry.find_app("vscode"), VscodeApp)
         self.assertIsNone(registry.find_app("plain"))
         self.assertIsNone(registry.find_app("absent"))
 
     def test_requires_the_app_of_a_feature_by_its_name(self):
-        registry = FeatureRegistry(feature_factories=[Plain, VscodeFeature], integrations=[])
+        registry = FeatureRegistry(
+            feature_factories=[Plain, VscodeUnscopedFeature], integrations=[]
+        )
         self.assertIsInstance(registry.require_app("vscode"), VscodeApp)
         for name in ("plain", "absent"):
             with (

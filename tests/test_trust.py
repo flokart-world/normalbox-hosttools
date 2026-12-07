@@ -6,7 +6,7 @@ from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import Feature, FeatureRegistry
+from normalbox.features.base import FeatureRegistry, UnscopedFeature
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.git import GitGlobalConfiguration, GitName
 from normalbox.features.ssh import SshGlobalConfiguration
@@ -57,7 +57,7 @@ def _parse_as_is(value, *, context):
     return value
 
 
-class _CheckedApp(Feature):
+class _CheckedApp(UnscopedFeature):
     """An app that records each check across the scopes, and rejects the value 'bad'."""
 
     name = "checked-app"

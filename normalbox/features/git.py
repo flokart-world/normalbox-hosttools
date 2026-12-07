@@ -10,7 +10,7 @@ from .. import HOSTTOOLS_ROOT
 from ..errors import CommandError
 from ..parsing import MappingReader, check_mapping, entry_context
 from ..realm import Realm
-from .base import ConfigurationParser, Feature, ImageLayer, LayerSpec
+from .base import ConfigurationParser, ImageLayer, LayerSpec, UnscopedFeature
 
 _NAME = "git"
 _LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "git"
@@ -168,7 +168,7 @@ class GitImageLayer(ImageLayer):
         )
 
 
-class GitFeature(Feature):
+class GitUnscopedFeature(UnscopedFeature):
     """The configuration of git that the host gives to the whole system of the container."""
 
     name = _NAME

@@ -18,8 +18,8 @@ from .base import (
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
-    Feature,
     RecipeSpec,
+    UnscopedFeature,
 )
 
 _NAME = "dind"
@@ -150,7 +150,7 @@ class DindCleanup(Cleanup):
         )
 
 
-class DindFeature(Feature):
+class DindUnscopedFeature(UnscopedFeature):
     """The Docker daemon that the host runs for the workspace."""
 
     name = _NAME

@@ -17,7 +17,7 @@ from normalbox.feature_record import (
     read_feature_record,
     write_feature_record,
 )
-from normalbox.features.base import Cleanup, Feature, FeatureRegistry
+from normalbox.features.base import Cleanup, FeatureRegistry, UnscopedFeature
 from normalbox.features.claude import ClaudeImageLayer
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.vscode.feature import VscodeApp, VscodeImageLayer
@@ -83,14 +83,14 @@ def _feature_with_cleanup(*, feature_name, calls, error=None):
     The part raises `error` when it is given.
     """
 
-    class _Feature(Feature):
+    class _UnscopedFeature(UnscopedFeature):
         name = feature_name
         allowed_initiators = frozenset(Realm)
 
         def cleanup(self):
             return _RecordingCleanup(name=feature_name, calls=calls, error=error)
 
-    (feature,) = FeatureRegistry(feature_factories=[_Feature], integrations=[]).values()
+    (feature,) = FeatureRegistry(feature_factories=[_UnscopedFeature], integrations=[]).values()
     return feature
 
 

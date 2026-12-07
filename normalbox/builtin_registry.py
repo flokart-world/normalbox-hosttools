@@ -1,14 +1,20 @@
 """Holds the features and the integrations that normalbox provides."""
 
 from .features.base import FeatureRegistry
-from .features.claude import ClaudeFeature
-from .features.dind import DindFeature
-from .features.git import GitFeature
-from .features.ssh import SshFeature
-from .features.vscode.feature import VscodeFeature
+from .features.claude import ClaudeUnscopedFeature
+from .features.dind import DindUnscopedFeature
+from .features.git import GitUnscopedFeature
+from .features.ssh import SshUnscopedFeature
+from .features.vscode.feature import VscodeUnscopedFeature
 from .integrations.claude_vscode import ClaudeVscodeIntegration
 
 BUILTIN_REGISTRY = FeatureRegistry(
-    feature_factories=[VscodeFeature, ClaudeFeature, DindFeature, SshFeature, GitFeature],
+    feature_factories=[
+        VscodeUnscopedFeature,
+        ClaudeUnscopedFeature,
+        DindUnscopedFeature,
+        SshUnscopedFeature,
+        GitUnscopedFeature,
+    ],
     integrations=[ClaudeVscodeIntegration()],
 )

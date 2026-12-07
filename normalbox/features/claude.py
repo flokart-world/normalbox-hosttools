@@ -18,10 +18,10 @@ from .base import (
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
-    Feature,
     ImageLayer,
     LayerSpec,
     RecipeSpec,
+    UnscopedFeature,
 )
 
 _NAME = "claude"
@@ -194,7 +194,7 @@ class ClaudeContainerRecipe(ContainerRecipe):
         )
 
 
-class ClaudeFeature(Feature):
+class ClaudeUnscopedFeature(UnscopedFeature):
     """Claude Code."""
 
     name = _NAME

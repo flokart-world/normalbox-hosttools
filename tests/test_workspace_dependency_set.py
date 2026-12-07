@@ -2,7 +2,7 @@ import unittest
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import Feature, FeatureRegistry
+from normalbox.features.base import FeatureRegistry, UnscopedFeature
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration
 from normalbox.flavor import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
@@ -12,7 +12,7 @@ from tests.app_fixtures import FakeApp
 from tests.feature_fixtures import Plain
 
 
-class _App(Feature):
+class _App(UnscopedFeature):
     name = "app"
     allowed_initiators = frozenset({Realm.HOST})
 
@@ -20,7 +20,7 @@ class _App(Feature):
         return FakeApp()
 
 
-class _HostOnly(Feature):
+class _HostOnly(UnscopedFeature):
     name = "host-only"
     allowed_initiators = frozenset({Realm.HOST})
 

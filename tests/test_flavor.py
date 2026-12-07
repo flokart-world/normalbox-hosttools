@@ -3,7 +3,7 @@ import unittest
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.feature_selection import parse_unchecked_feature_names
-from normalbox.features.base import Feature, FeatureRegistry, Integration
+from normalbox.features.base import FeatureRegistry, Integration, UnscopedFeature
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration
 from normalbox.flavor import Flavor
@@ -19,7 +19,7 @@ def _parse_integrated_names(value, *, context):
         return reader.required(key="features", parse=parse_unchecked_feature_names)
 
 
-class _HostApp(Feature):
+class _HostApp(UnscopedFeature):
     """An app that the host can enable, with the features of its integrations in `features`."""
 
     name = "host-app"
@@ -35,7 +35,7 @@ class _HostApp(Feature):
         return {"features": flavor_configurations.get(self.name, frozenset())}
 
 
-class _GuestApp(Feature):
+class _GuestApp(UnscopedFeature):
     name = "guest-app"
     allowed_initiators = frozenset({Realm.GUEST})
 
@@ -43,7 +43,7 @@ class _GuestApp(Feature):
         return FakeApp()
 
 
-class _GuestOnly(Feature):
+class _GuestOnly(UnscopedFeature):
     name = "guest-only"
     allowed_initiators = frozenset({Realm.GUEST})
 

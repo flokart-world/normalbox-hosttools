@@ -1,15 +1,15 @@
 """Holds the features and the integration that the tests of the features share."""
 
-from normalbox.features.base import Feature, FeatureFactory, FeatureRegistry, Integration
+from normalbox.features.base import FeatureFactory, FeatureRegistry, Integration, UnscopedFeature
 from normalbox.realm import Realm
 
 
-class Plain(Feature):
+class Plain(UnscopedFeature):
     name = "plain"
     allowed_initiators = frozenset(Realm)
 
 
-class Other(Feature):
+class Other(UnscopedFeature):
     name = "other"
     allowed_initiators = frozenset(Realm)
 
@@ -19,7 +19,7 @@ class PlainOther(Integration):
     target = Other.name
 
 
-def create_feature(factory: FeatureFactory) -> Feature:
+def create_feature(factory: FeatureFactory) -> UnscopedFeature:
     """Returns the feature that `factory` creates in a registry of its own."""
     (feature,) = FeatureRegistry(feature_factories=[factory], integrations=[]).values()
     return feature

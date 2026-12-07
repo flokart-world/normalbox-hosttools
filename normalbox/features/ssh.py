@@ -17,10 +17,10 @@ from .base import (
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
-    Feature,
     ImageLayer,
     LayerSpec,
     RecipeSpec,
+    UnscopedFeature,
 )
 
 _NAME = "ssh"
@@ -140,7 +140,7 @@ class SshContainerRecipe(ContainerRecipe):
         )
 
 
-class SshFeature(Feature):
+class SshUnscopedFeature(UnscopedFeature):
     """The ssh-agent of the host, which holds only the keys that an AI may use."""
 
     name = _NAME
