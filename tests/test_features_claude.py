@@ -16,6 +16,8 @@ from normalbox.features.claude import (
 )
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
+from tests import TESTS_ROOT
+from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import (
     assert_declares_every_build_arg,
     with_check_call,
@@ -128,42 +130,13 @@ class ClaudeImageLayerTest(unittest.TestCase):
             )
 
 
-# Mimics the installer of Claude Code 2.1.337. It writes the configuration
-# with a generated ID and a backup of it, leaves the directory of the
-# downloads, and puts the program in ~/.local/bin.
-FAKE_INSTALLER = """\
-#!/bin/bash
-set -eu
-mkdir -p "$HOME/.claude/downloads" "$HOME/.local/bin" "$CLAUDE_CONFIG_DIR/backups"
-echo '{"userID": "generated"}' >"$CLAUDE_CONFIG_DIR/.claude.json"
-cp "$CLAUDE_CONFIG_DIR/.claude.json" "$CLAUDE_CONFIG_DIR/backups/"
-printf '#!/bin/sh\\necho "1.0.0 (Claude Code)"\\n' >"$HOME/.local/bin/claude"
-chmod 755 "$HOME/.local/bin/claude"
-"""
-# Replaces curl. It gives the fake installer for the URL of the installer and
-# fails for any other URL, so that the build uses no network.
-FAKE_CURL = """\
-#!/bin/sh
-output=
-previous=
-for arg in "$@"; do
-    [ "$previous" != -o ] || output=$arg
-    previous=$arg
-done
-case " $* " in
-    *" https://claude.ai/install.sh "*) exec cp /usr/local/lib/fake-install.sh "$output" ;;
-esac
-echo "fake curl: unexpected request: $*" >&2
-exit 1
-"""
-BASE_DOCKERFILE = """\
-FROM debian:trixie-slim
-ARG BASE_UID
-COPY curl /usr/local/bin/curl
-COPY install.sh /usr/local/lib/fake-install.sh
-RUN chmod 755 /usr/local/bin/curl && useradd -m -u "$BASE_UID" dev
-USER dev
-"""
+BASE_IMAGE_CONTEXT = TESTS_ROOT / "features_claude" / "base-image"
+BASE_DOCKERFILE = dev_user_dockerfile(
+    "COPY curl /usr/local/bin/curl",
+    "COPY install.sh /usr/local/lib/fake-install.sh",
+    "RUN chmod 755 /usr/local/bin/curl",
+    "USER dev",
+)
 
 
 @unittest.skipUnless(
@@ -195,17 +168,9 @@ class BuildClaudeLayerTest(unittest.TestCase):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
             )
-        with tempfile.TemporaryDirectory() as context_dir_name:
-            context_dir = Path(context_dir_name)
-            (context_dir / "Dockerfile").write_text(BASE_DOCKERFILE)
-            (context_dir / "curl").write_text(FAKE_CURL)
-            (context_dir / "install.sh").write_text(FAKE_INSTALLER)
-            subprocess.run(
-                ["docker", "build", "-q", "-t", images.base_image_name(cls.ws)]
-                + ["--build-arg", f"BASE_UID={os.getuid()}", str(context_dir)],
-                capture_output=True,
-                check=True,
-            )
+        build_dev_user_image(
+            images.base_image_name(cls.ws), dockerfile=BASE_DOCKERFILE, context=BASE_IMAGE_CONTEXT
+        )
         with cls.layer_command() as command:
             cls.result = subprocess.run(command, text=True, capture_output=True)
 

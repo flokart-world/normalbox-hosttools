@@ -12,6 +12,7 @@ from normalbox import images
 from normalbox.features.base import ImageLayer
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
+from tests import TESTS_ROOT
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import (
     assert_declares_every_build_arg,
@@ -169,30 +170,11 @@ class DockerfileTest(unittest.TestCase):
 STUB_WAIT_IN_SEC = 60
 ENTRYPOINT_RUN_TIMEOUT_IN_SEC = STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
 STUB_APP_PATH = "/usr/local/bin/stub-app"
-# Replaces the command of an app. The stub records its arguments, its
-# NORMALBOX_STATUS_DIR, and the mode of XDG_RUNTIME_DIR when the variable is
-# set. It prints a line, and runs until the entrypoint has reported the
-# failure of the start script in the problems and in the log. Then it exits
-# with STUB_APP_STATUS, or with 0 when the variable is not set.
-# STUB_APP_EXIT_AT_ONCE makes it exit at once.
-STUB_APP = """\
-#!/bin/sh
-echo "$*" >/tmp/app-arguments
-echo "${NORMALBOX_STATUS_DIR:-}" >/tmp/app-status-dir
-if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
-    stat -c %a "$XDG_RUNTIME_DIR" >/tmp/app-runtime-dir-mode
-fi
-echo "the app ran"
-if [ -z "${STUB_APP_EXIT_AT_ONCE:-}" ]; then
-    for _ in $(seq @STUB_WAIT_IN_SEC@); do
-        grep -qF "start.sh failed" "$NORMALBOX_STATUS_DIR/problems" \\
-            && grep -qF "start.sh failed" "$NORMALBOX_STATUS_DIR/start.log" \\
-            && break
-        sleep 1
-    done
-fi
-exit "${STUB_APP_STATUS:-0}"
-""".replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
+STUB_APP = (
+    (TESTS_ROOT / "images" / "stub-app.sh")
+    .read_text()
+    .replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
+)
 ENTRYPOINT_ENV = {"NORMALBOX_WORKSPACE": "/home/dev/ws"}
 FAILING_START_SCRIPT = "echo 'the start script ran'\nexit 1\n"
 # The start script outlives the run, so that the run ends only by the app.

@@ -1,0 +1,32 @@
+flavors:
+  default:
+    app: vscode
+home: ~/devcontainer-home
+configurations:
+  dind:
+    root: /run/dockerbot
+  git:
+    system:
+      user.name: AI of Example
+  ssh:
+    agents:
+      gundam: /run/user/1000/gundam.sock
+upstreams:
+  gitlab:
+    type: bearer
+    url: https://gitlab.example.com
+    secret: ~/secrets/gitlab
+  rxkv:
+    type: bearer
+    url: http://rxkv.example.com:8080/api
+    secret: /secrets/rxkv
+callback_sites:
+  claude-code: [https://claude.ai, https://platform.claude.com]
+  intranet: [https://login.example.com:8443, https://claude.ai]
+workspaces:
+  rx-devcontainer:
+    path: /src/rx-devcontainer
+    upstreams: [rxkv, gitlab]
+    callback_sites: [claude-code, intranet]
+  plain:
+    path: /src/plain

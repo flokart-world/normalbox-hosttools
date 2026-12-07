@@ -13,6 +13,7 @@ from unittest import mock
 from normalbox import browser, chrome_bridge
 from normalbox.errors import CommandError
 from normalbox.workspace import Workspace
+from tests import TESTS_ROOT
 from tests.app_fixtures import FakeApp
 from tests.grant_fixtures import make_grant
 
@@ -779,18 +780,12 @@ class ChromeWithLinkHookTest(unittest.TestCase):
         self.piped_chrome.__exit__.assert_called_once()
 
 
-# Writes its last argument and what it read from fd 3 to fd 4. The last
-# argument shows that _FdPipedChrome.start appends the switch of the pipe.
-_PIPE_ECHO = """
-import os, sys
-data = os.read(3, 100)
-os.write(4, sys.argv[-1].encode() + b" " + data)
-"""
+_PIPE_ECHO = TESTS_ROOT / "browser" / "pipe-echo.py"
 
 
 class FdPipeTest(unittest.TestCase):
     def test_gives_the_pipe_to_the_fds_3_and_4(self):
-        echo = browser._FdPipedChrome.start([sys.executable, "-c", _PIPE_ECHO])
+        echo = browser._FdPipedChrome.start([sys.executable, str(_PIPE_ECHO)])
         echo.to_chrome.write(b"ping")
         echo.to_chrome.flush()
         self.assertEqual(echo.process.wait(), 0)

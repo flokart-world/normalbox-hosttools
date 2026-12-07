@@ -4,37 +4,12 @@ from collections.abc import Mapping
 
 from normalbox.features.base import FlavorScopedFeatureRegistry, GlobalScopedFeatureRegistry
 from normalbox.flavor import DEFAULT_FLAVOR_NAME, Flavor
+from tests import TESTS_ROOT
 from tests.trust_fixtures import BUILTIN_TRUST
 
 BUILTIN_GLOBAL_SCOPED_REGISTRY = BUILTIN_TRUST.global_scoped_feature_registry
 
-TRUST_YAML_WITH_FLAVORS = b"""\
-flavors:
-  default: &default
-    app: vscode
-    features: [dind]
-    configurations: &default-configurations
-      vscode: &default-vscode
-        features: [claude]
-        settings:
-          "claudeCode.useTerminal": true
-      claude:
-        global:
-          leftArrowOpensAgents: false
-  rust:
-    <<: *default
-    configurations:
-      <<: *default-configurations
-      vscode:
-        <<: *default-vscode
-        extensions: [rust-lang.rust-analyzer]
-workspaces:
-  rx-devcontainer:
-    path: /src/rx-devcontainer
-    flavor: rust
-  other:
-    path: /src/other
-"""
+TRUST_YAML_WITH_FLAVORS = (TESTS_ROOT / "trust" / "with-flavors.yaml").read_bytes()
 
 
 def scope_registry_to_flavor(

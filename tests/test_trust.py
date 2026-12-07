@@ -19,45 +19,13 @@ from normalbox.features.ssh import SshGlobalConfiguration
 from normalbox.parsing import MissingKey
 from normalbox.realm import Realm
 from normalbox.trust import Upstream, UpstreamType, load_trust, parse_trust
+from tests import TESTS_ROOT
 from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
 
 DEFAULT_FLAVOR_YAML = b"flavors:\n  default:\n    app: vscode\n"
 
-FULL = (
-    DEFAULT_FLAVOR_YAML
-    + b"""\
-home: ~/devcontainer-home
-configurations:
-  dind:
-    root: /run/dockerbot
-  git:
-    system:
-      user.name: AI of Example
-  ssh:
-    agents:
-      gundam: /run/user/1000/gundam.sock
-upstreams:
-  gitlab:
-    type: bearer
-    url: https://gitlab.example.com
-    secret: ~/secrets/gitlab
-  rxkv:
-    type: bearer
-    url: http://rxkv.example.com:8080/api
-    secret: /secrets/rxkv
-callback_sites:
-  claude-code: [https://claude.ai, https://platform.claude.com]
-  intranet: [https://login.example.com:8443, https://claude.ai]
-workspaces:
-  rx-devcontainer:
-    path: /src/rx-devcontainer
-    upstreams: [rxkv, gitlab]
-    callback_sites: [claude-code, intranet]
-  plain:
-    path: /src/plain
-"""
-)
+FULL = (TESTS_ROOT / "trust" / "full.yaml").read_bytes()
 
 
 @dataclass(frozen=True, kw_only=True)

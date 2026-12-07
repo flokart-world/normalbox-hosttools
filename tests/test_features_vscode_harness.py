@@ -10,60 +10,11 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from normalbox.features.vscode import harness
+from tests import TESTS_ROOT
 
-# Runs extension.js with a fake vscode module and a fake fs.watchFile, which
-# keeps the listener so that the runner runs the polls itself. The fake
-# answers each message with CHOICE. The runner appends LATE_PROBLEM, runs
-# POLLS polls, and prints what the extension did.
-_RUNNER = """
-const fs = require("fs");
-const Module = require("module");
-const shown = [];
-const opened = [];
-const watched = [];
-const listeners = [];
-fs.watchFile = (file, options, listener) => {
-  watched.push([file, options.interval]);
-  listeners.push(listener);
-};
-fs.unwatchFile = () => {};
-const vscode = {
-  Uri: {file: (path) => ({path})},
-  window: {
-    onDidStartTerminalShellExecution: () => ({dispose: () => {}}),
-    showErrorMessage: (message, ...items) => {
-      shown.push([message, ...items]);
-      return Promise.resolve(items.length ? process.env.CHOICE : undefined);
-    },
-    showTextDocument: async (document) => {
-      opened.push(document.uri.path);
-    },
-  },
-  workspace: {
-    openTextDocument: async (uri) => {
-      if (process.env.OPEN_FAILS) {
-        throw new Error("no document");
-      }
-      return {uri};
-    },
-  },
-};
-const load = Module._load;
-Module._load = (request, ...rest) => request === "vscode" ? vscode : load(request, ...rest);
-const context = {subscriptions: []};
-require(process.env.SCRIPT).activate(context);
-if (process.env.LATE_PROBLEM) {
-  fs.appendFileSync(process.env.NORMALBOX_STATUS_DIR + "/problems", process.env.LATE_PROBLEM);
-}
-for (let poll = 0; poll < Number(process.env.POLLS || 0); poll++) {
-  listeners.forEach((listener) => listener());
-}
-// The messages answer through promises, so the output waits for them.
-setImmediate(() => {
-  context.subscriptions.forEach((item) => item.dispose());
-  console.log(JSON.stringify({shown, opened, watched}));
-});
-"""
+_RUNNER_DIR = TESTS_ROOT / "features_vscode_harness"
+
+_RUNNER = _RUNNER_DIR / "runner.js"
 
 
 class HarnessScriptTest(unittest.TestCase):
@@ -87,7 +38,7 @@ class HarnessScriptTest(unittest.TestCase):
         else:
             process_env.pop("NORMALBOX_STATUS_DIR", None)
         output = subprocess.run(
-            ["node", "-e", _RUNNER], env=process_env, capture_output=True, text=True, check=True
+            ["node", _RUNNER], env=process_env, capture_output=True, text=True, check=True
         ).stdout
         return json.loads(output)
 
@@ -128,70 +79,7 @@ class HarnessScriptTest(unittest.TestCase):
         self.assertEqual(result["shown"], [["normalbox: NORMALBOX_STATUS_DIR is not set"]])
 
 
-# Runs extension.js with a fake vscode module that has the API of shell
-# executions. EXECUTIONS_FILE is a JSON file with 1 list of output chunks
-# for each execution. A file is used because a test sends more output than
-# an environment variable can hold. The runner starts each execution, waits
-# until the extension has read all of them, and prints the texts that the
-# extension wrote to the clipboard and the messages that it showed.
-# WRITE_FAILS makes each write fail. READ_FAILS makes each stream fail after
-# its chunks.
-_OSC52_RUNNER = """
-const Module = require("module");
-const written = [];
-const shown = [];
-let startListener;
-const vscode = {
-  Uri: {file: (path) => ({path})},
-  env: {
-    clipboard: {
-      writeText: (text) => {
-        if (process.env.WRITE_FAILS) {
-          return Promise.reject(new Error("lost"));
-        }
-        written.push(text);
-        return Promise.resolve();
-      },
-    },
-  },
-  window: {
-    onDidStartTerminalShellExecution: (listener) => {
-      startListener = listener;
-      return {dispose: () => {}};
-    },
-    showErrorMessage: (message) => {
-      shown.push(message);
-      return Promise.resolve(undefined);
-    },
-  },
-};
-const load = Module._load;
-Module._load = (request, ...rest) => request === "vscode" ? vscode : load(request, ...rest);
-const context = {subscriptions: []};
-require(process.env.SCRIPT).activate(context);
-const fs = require("fs");
-const executions = JSON.parse(fs.readFileSync(process.env.EXECUTIONS_FILE, "utf8"));
-const reads = executions.map((chunks) => new Promise((resolve) => {
-  startListener({
-    execution: {
-      read: () => (async function* () {
-        for (const chunk of chunks) {
-          yield chunk;
-        }
-        resolve();
-        if (process.env.READ_FAILS) {
-          throw new Error("closed");
-        }
-      })(),
-    },
-  });
-}));
-// The watch of the problems file keeps node running until it is disposed.
-Promise.all(reads).then(() => setImmediate(() => {
-  context.subscriptions.forEach((item) => item.dispose());
-  console.log(JSON.stringify({written, shown}));
-}));
-"""
+_OSC52_RUNNER = _RUNNER_DIR / "osc52-runner.js"
 
 
 _BEL = "\x07"
@@ -224,7 +112,7 @@ class HarnessOsc52Test(unittest.TestCase):
             **overrides,
         }
         output = subprocess.run(
-            ["node", "-e", _OSC52_RUNNER],
+            ["node", _OSC52_RUNNER],
             env=process_env,
             capture_output=True,
             text=True,

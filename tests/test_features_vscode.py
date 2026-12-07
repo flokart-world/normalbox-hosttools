@@ -23,6 +23,7 @@ from normalbox.features.vscode.feature import (
 from normalbox.features.vscode.release import VscodeRelease
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
+from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import (
     RELEASE,
     assert_declares_every_build_arg,
@@ -234,13 +235,10 @@ class CollectVscodeExtensionsTest(unittest.TestCase):
 
 
 # The base image needs the commands that the layer runs.
-BASE_DOCKERFILE = """\
-FROM debian:trixie-slim
-ARG BASE_UID
-RUN apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null \\
-    && useradd -m -u "$BASE_UID" dev
-USER dev
-"""
+BASE_DOCKERFILE = dev_user_dockerfile(
+    "RUN apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null",
+    "USER dev",
+)
 VOLUME_DIRS = {".vscode": "755", ".vscode/cli": "755", ".vscode-server": "755"}
 
 
@@ -275,14 +273,7 @@ class BuildVscodeLayerTest(unittest.TestCase):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
             )
-        subprocess.run(
-            ["docker", "build", "-q", "-t", images.base_image_name(cls.ws)]
-            + ["--build-arg", f"BASE_UID={os.getuid()}", "-"],
-            input=BASE_DOCKERFILE,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
+        build_dev_user_image(images.base_image_name(cls.ws), dockerfile=BASE_DOCKERFILE)
         cls.result = cls.build_layer(release=REAL_RELEASE)
 
     def run_shell(self, script):

@@ -1,0 +1,13 @@
+#!/bin/sh
+# This fake lets the build run without the network.
+output=
+previous=
+for arg in "$@"; do
+    [ "$previous" != -o ] || output=$arg
+    previous=$arg
+done
+case " $* " in
+    *" https://claude.ai/install.sh "*) exec cp /usr/local/lib/fake-install.sh "$output" ;;
+esac
+echo "fake curl: unexpected request: $*" >&2
+exit 1

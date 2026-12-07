@@ -23,13 +23,14 @@ from pathlib import Path
 from typing import IO
 
 from normalbox import browser, chrome_bridge
+from tests import TESTS_ROOT
 
 MODE_VAR = "NORMALBOX_WINDOWS_TEST"
 NATIVE_MODE = "native"
 COMPAT_MODE = "compat"
 SKIP_MODE = "skip"
 
-BRIDGE_TEST_DIR = Path(__file__).resolve().parent / "chrome_bridge"
+BRIDGE_TEST_DIR = TESTS_ROOT / "chrome_bridge"
 # The status of a bridge that fails itself, as $BridgeFailureStatus of
 # chrome-bridge.ps1 and BridgeFailureStatus of chrome_bridge/bridge-host.cs.
 BRIDGE_FAILURE_STATUS = 1

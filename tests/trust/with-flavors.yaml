@@ -1,0 +1,25 @@
+flavors:
+  default: &default
+    app: vscode
+    features: [dind]
+    configurations: &default-configurations
+      vscode: &default-vscode
+        features: [claude]
+        settings:
+          "claudeCode.useTerminal": true
+      claude:
+        global:
+          leftArrowOpensAgents: false
+  rust:
+    <<: *default
+    configurations:
+      <<: *default-configurations
+      vscode:
+        <<: *default-vscode
+        extensions: [rust-lang.rust-analyzer]
+workspaces:
+  rx-devcontainer:
+    path: /src/rx-devcontainer
+    flavor: rust
+  other:
+    path: /src/other

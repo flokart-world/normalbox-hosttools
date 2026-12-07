@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox import link_hook, user_scopes
+from tests import TESTS_ROOT
 from tests.scopes import SYSTEMD_TIMEOUT_IN_SECONDS, ScopeTestCase, needs_systemd
 
 APP_URL = "http://localhost:47100/"
@@ -669,12 +670,7 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
                 self.assertEqual(warnings, expected)
 
 
-# The fake opener starts a "browser" that outlives the opener, as xdg-open
-# can.
-_FAKE_OPENER = """#!/bin/sh
-sleep 300 < /dev/null > /dev/null 2>&1 &
-echo $! > "$NORMALBOX_TEST_BROWSER_PID"
-"""
+_FAKE_OPENER = (TESTS_ROOT / "link_hook" / "fake-opener.sh").read_text()
 
 
 @needs_systemd

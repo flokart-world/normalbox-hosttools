@@ -14,6 +14,7 @@ from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT, wsl_interop
 from normalbox.errors import CommandError
+from tests import TESTS_ROOT
 
 INTEROP_PATH = "/run/WSL/3233568_interop"
 NEW_INTEROP_PATH = "/run/WSL/99_interop"
@@ -24,37 +25,9 @@ EXIT_TIMEOUT_IN_SEC = 10
 # Longer than any test, so that a sleep ends only when a test ends it.
 SLEEP_IN_SEC = 60
 
-# Each fake wsl.exe checks the arguments and the working directory, writes the
-# pid of the keeper to $KEEPER_PID_FILE, and then runs its own part. The exec
-# keeps the pid, so the pid is the pid of the keeper.
-_FAKE_WSL_START = (
-    "#!/bin/sh\n"
-    '[ "$1" = -d ] && [ "$2" = "$WSL_DISTRO_NAME" ] && [ "$3" = -e ]'
-    ' || { echo "wsl.exe got: $*" >&2; exit 2; }\n'
-    '[ "$(pwd)" = "$(dirname "$0")" ] || { echo "wsl.exe started in $(pwd)" >&2; exit 2; }\n'
-    'echo $$ > "$KEEPER_PID_FILE"\n'
-    "shift 3\n"
-)
-
-
-def _fake_wsl_with_watcher(interop_path: str) -> str:
-    """Returns a fake wsl.exe that runs the watcher with `interop_path` as WSL_INTEROP."""
-    return _FAKE_WSL_START + f'WSL_INTEROP="{interop_path}" exec "$@"\n'
-
-
-def _fake_wsl_without_watcher(output: str) -> str:
-    """Returns a fake wsl.exe that prints `output`, and then sleeps without the watcher."""
-    return _FAKE_WSL_START + f"echo '{output}'\nexec sleep {SLEEP_IN_SEC}\n"
-
-
-# Checks the arguments that the keeper gives to setpriv, and runs the rest
-# without the signal when the owner exits.
-_FAKE_SETPRIV = (
-    "#!/bin/sh\n"
-    '[ "$1" = --pdeathsig ] && [ "$2" = TERM ] || { echo "setpriv got: $*" >&2; exit 2; }\n'
-    "shift 2\n"
-    'exec "$@"\n'
-)
+_FAKE_DIR = TESTS_ROOT / "wsl_interop"
+_FAKE_WSL = (_FAKE_DIR / "fake-wsl.sh").read_text()
+_FAKE_SETPRIV = (_FAKE_DIR / "fake-setpriv.sh").read_text()
 
 # Starts the keeper in a process that the test can kill, and prints the
 # WSL_INTEROP that the start sets.
@@ -100,6 +73,31 @@ class StartInteropKeeperTest(unittest.TestCase):
         program.write_text(text)
         program.chmod(0o755)
 
+    def set_up_fake_wsl(self, variables: dict[str, str]) -> None:
+        """Writes the fake wsl.exe, and adds `variables` to the environment that it reads."""
+        self.write_program(name="wsl.exe", text=_FAKE_WSL)
+        os.environ.update(variables)
+
+    def set_up_fake_wsl_with_watcher(self, interop_path: str) -> None:
+        """Sets up a fake wsl.exe that runs the watcher with `interop_path` as WSL_INTEROP."""
+        self.set_up_fake_wsl({"FAKE_WSL_PART": "watcher", "FAKE_WSL_INTEROP": interop_path})
+
+    def set_up_fake_wsl_without_watcher(self, output: str) -> None:
+        """Sets up a fake wsl.exe that prints `output`, and then sleeps without the watcher."""
+        self.set_up_fake_wsl(
+            {
+                "FAKE_WSL_PART": "output",
+                "FAKE_WSL_OUTPUT": output,
+                "FAKE_WSL_SLEEP_IN_SEC": str(SLEEP_IN_SEC),
+            }
+        )
+
+    def set_up_interrupting_fake_wsl(self) -> None:
+        """Sets up a fake wsl.exe that interrupts the start, and then sleeps."""
+        self.set_up_fake_wsl(
+            {"FAKE_WSL_PART": "interrupt", "FAKE_WSL_SLEEP_IN_SEC": str(SLEEP_IN_SEC)}
+        )
+
     def keeper_pid(self) -> int:
         return int(self.pid_file.read_text())
 
@@ -132,14 +130,14 @@ class StartInteropKeeperTest(unittest.TestCase):
     def test_sets_the_interop_path_and_the_watcher_exits_with_the_owner(self):
         # Without the signal of setpriv, only the watcher can end the keeper.
         self.write_program(name="setpriv", text=_FAKE_SETPRIV)
-        self.write_program(name="wsl.exe", text=_fake_wsl_with_watcher(NEW_INTEROP_PATH))
+        self.set_up_fake_wsl_with_watcher(NEW_INTEROP_PATH)
         owner, keeper_pidfd = self.run_keeper_owner()
         self.assertEqual(select.select([keeper_pidfd], [], [], 0)[0], [])
         owner.kill()
         self.assert_exits(keeper_pidfd)
 
     def test_the_keeper_ends_with_the_owner_also_without_the_watcher(self):
-        self.write_program(name="wsl.exe", text=_fake_wsl_without_watcher(NEW_INTEROP_PATH))
+        self.set_up_fake_wsl_without_watcher(NEW_INTEROP_PATH)
         owner, keeper_pidfd = self.run_keeper_owner()
         owner.kill()
         self.assert_exits(keeper_pidfd)
@@ -147,9 +145,7 @@ class StartInteropKeeperTest(unittest.TestCase):
     def test_an_interrupted_start_ends_the_keeper(self):
         # The keeper interrupts the start itself after it has written its pid,
         # while the start waits for its output.
-        self.write_program(
-            name="wsl.exe", text=_FAKE_WSL_START + f"kill -ALRM $PPID\nexec sleep {SLEEP_IN_SEC}\n"
-        )
+        self.set_up_interrupting_fake_wsl()
 
         def interrupt(signum, frame):
             raise _Interrupted
@@ -169,7 +165,7 @@ class StartInteropKeeperTest(unittest.TestCase):
 
     def test_rejects_and_ends_a_keeper_whose_output_is_not_the_path_of_an_interop_server(self):
         for output in ("/run/WSL/1_interop/x", "/tmp/x_interop", "", "/run/WSL/_interop"):
-            self.write_program(name="wsl.exe", text=_fake_wsl_without_watcher(output))
+            self.set_up_fake_wsl_without_watcher(output)
             with (
                 self.subTest(output),
                 self.assertRaisesRegex(CommandError, "printed .*, not a path of WSL"),
@@ -179,7 +175,7 @@ class StartInteropKeeperTest(unittest.TestCase):
             self.assertEqual(os.environ["WSL_INTEROP"], INTEROP_PATH)
 
     def test_reports_a_setpriv_that_cannot_run(self):
-        self.write_program(name="wsl.exe", text=_fake_wsl_with_watcher(NEW_INTEROP_PATH))
+        self.set_up_fake_wsl_with_watcher(NEW_INTEROP_PATH)
         setpriv = self.programs / "setpriv"
         setpriv.write_text("")
         program_paths = {"setpriv": str(setpriv), "wsl.exe": str(self.programs / "wsl.exe")}
@@ -191,7 +187,7 @@ class StartInteropKeeperTest(unittest.TestCase):
             wsl_interop.start_interop_keeper()
 
     def test_reports_a_missing_program(self):
-        self.write_program(name="wsl.exe", text=_fake_wsl_with_watcher(NEW_INTEROP_PATH))
+        self.set_up_fake_wsl_with_watcher(NEW_INTEROP_PATH)
         # Each PATH has the other program.
         paths = {"setpriv": str(self.programs), "wsl.exe": self.setpriv_dir}
         for name, path in paths.items():
@@ -203,7 +199,7 @@ class StartInteropKeeperTest(unittest.TestCase):
                 wsl_interop.start_interop_keeper()
 
     def test_reports_a_missing_distribution(self):
-        self.write_program(name="wsl.exe", text=_fake_wsl_with_watcher(NEW_INTEROP_PATH))
+        self.set_up_fake_wsl_with_watcher(NEW_INTEROP_PATH)
         del os.environ["WSL_DISTRO_NAME"]
         with self.assertRaisesRegex(CommandError, "WSL_DISTRO_NAME is not set"):
             wsl_interop.start_interop_keeper()

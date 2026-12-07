@@ -1,0 +1,46 @@
+#!/bin/sh
+if [ -n "${STUB_CODE_STATUS:-}" ]; then
+    exit "$STUB_CODE_STATUS"
+fi
+if [ -n "${STUB_NO_SERVER:-}" ]; then
+    for _ in $(seq @STUB_WAIT_IN_SEC@); do
+        [ -s "$NORMALBOX_STATUS_DIR/problems" ] && exit 0
+        sleep 1
+    done
+    exit 9
+fi
+# serve-web downloads the server on the first request.
+for _ in $(seq @STUB_WAIT_IN_SEC@); do
+    [ -e /tmp/curl-config ] && break
+    sleep 1
+done
+cli="$HOME/.vscode/cli/serve-web/$NORMALBOX_VSCODE_COMMIT/bin/code-server"
+mkdir -p "${cli%/*}"
+cat >"$cli" <<'CLI'
+#!/bin/sh
+echo "$*" >>/tmp/stub-calls
+: >>/tmp/stub-uninstalled
+case "$1" in
+    --list-extensions)
+        [ -z "${STUB_FAIL_LIST:-}" ] || exit 1
+        printf '%s\n' normalbox.harness normalbox.status normalbox.configured \
+            Other.Extension Removed.Extension \
+            | grep -vixF -f /tmp/stub-uninstalled
+        exit 0 ;;
+    --uninstall-extension)
+        [ -z "${STUB_FAIL_UNINSTALL:-}" ] || exit 1
+        echo "$2" >>/tmp/stub-uninstalled
+        exit 0 ;;
+esac
+case "$2" in
+    bad.extension) exit 1 ;;
+    *.vsix) [ -z "${STUB_FAIL_HARNESS:-}" ] ;;
+esac
+CLI
+chmod 755 "$cli"
+last_extension=${NORMALBOX_VSCODE_EXTENSIONS##* }
+for _ in $(seq @STUB_WAIT_IN_SEC@); do
+    grep -qxF -e "--install-extension $last_extension" /tmp/stub-calls 2>/dev/null && exit 0
+    sleep 1
+done
+exit 9

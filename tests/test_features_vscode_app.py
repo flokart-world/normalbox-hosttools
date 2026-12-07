@@ -7,6 +7,7 @@ import uuid
 
 from normalbox import HOSTTOOLS_ROOT
 from normalbox.builtin_registry import BUILTIN_REGISTRY
+from tests import TESTS_ROOT
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import RELEASE
 from tests.docker_run_fixtures import STARTUP_MARGIN_IN_SEC, run_container
@@ -22,79 +23,9 @@ IMAGE_DOCKERFILE = dev_user_dockerfile(
 # request and the install of the last extension.
 STUB_WAIT_IN_SEC = 60
 RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
-# Replaces `code serve-web`. The stub has the following modes:
-# - By default, it makes a server CLI after the first request. Then it runs
-#   until the CLI has installed the last extension of NORMALBOX_VSCODE_EXTENSIONS,
-#   and exits with 0. The CLI records its arguments, and fails for
-#   bad.extension. Its list of the installed extensions has the following
-#   ids, and an uninstalled id leaves the list. Like the real CLI, it ignores
-#   the case of an id.
-#   - normalbox.harness, the harness.
-#   - normalbox.status, a dropped extension of normalbox.
-#   - normalbox.configured, which the configuration names in another case.
-#   - Other.Extension, of another publisher, which the configuration does
-#     not name.
-#   - Removed.Extension, which a test can put in the record.
-# - STUB_FAIL_HARNESS makes the CLI fail for the harness.
-# - STUB_FAIL_LIST makes the CLI fail to list the installed extensions.
-# - STUB_FAIL_UNINSTALL makes the CLI fail to uninstall an extension.
-# - STUB_NO_SERVER makes no CLI, and makes the stub run until the script
-#   reports a problem.
-# - STUB_CODE_STATUS makes the stub exit at once with that status.
-STUB_CODE = """\
-#!/bin/sh
-if [ -n "${STUB_CODE_STATUS:-}" ]; then
-    exit "$STUB_CODE_STATUS"
-fi
-if [ -n "${STUB_NO_SERVER:-}" ]; then
-    for _ in $(seq @STUB_WAIT_IN_SEC@); do
-        [ -s "$NORMALBOX_STATUS_DIR/problems" ] && exit 0
-        sleep 1
-    done
-    exit 9
-fi
-# serve-web downloads the server on the first request.
-for _ in $(seq @STUB_WAIT_IN_SEC@); do
-    [ -e /tmp/curl-config ] && break
-    sleep 1
-done
-cli="$HOME/.vscode/cli/serve-web/$NORMALBOX_VSCODE_COMMIT/bin/code-server"
-mkdir -p "${cli%/*}"
-cat >"$cli" <<'CLI'
-#!/bin/sh
-echo "$*" >>/tmp/stub-calls
-: >>/tmp/stub-uninstalled
-case "$1" in
-    --list-extensions)
-        [ -z "${STUB_FAIL_LIST:-}" ] || exit 1
-        printf '%s\\n' normalbox.harness normalbox.status normalbox.configured \\
-            Other.Extension Removed.Extension \\
-            | grep -vixF -f /tmp/stub-uninstalled
-        exit 0 ;;
-    --uninstall-extension)
-        [ -z "${STUB_FAIL_UNINSTALL:-}" ] || exit 1
-        echo "$2" >>/tmp/stub-uninstalled
-        exit 0 ;;
-esac
-case "$2" in
-    bad.extension) exit 1 ;;
-    *.vsix) [ -z "${STUB_FAIL_HARNESS:-}" ] ;;
-esac
-CLI
-chmod 755 "$cli"
-last_extension=${NORMALBOX_VSCODE_EXTENSIONS##* }
-for _ in $(seq @STUB_WAIT_IN_SEC@); do
-    grep -qxF -e "--install-extension $last_extension" /tmp/stub-calls 2>/dev/null && exit 0
-    sleep 1
-done
-exit 9
-""".replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
-# Replaces curl, and records its arguments and its config from stdin.
-STUB_CURL = """\
-#!/bin/sh
-echo "$*" >>/tmp/curl-argv
-cat >>/tmp/curl-config
-"""
+STUB_DIR = TESTS_ROOT / "features_vscode_app"
+STUB_CODE = (STUB_DIR / "code").read_text().replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
+STUB_CURL = (STUB_DIR / "curl").read_text()
 RECORD_NAME = "configured-extensions"
 RECORD_PATH = f"/home/dev/.vscode-server/normalbox/{RECORD_NAME}"
 RECORD_SENTINEL = "sentinel"

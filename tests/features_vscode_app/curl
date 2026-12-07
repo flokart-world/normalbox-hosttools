@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "$*" >>/tmp/curl-argv
+cat >>/tmp/curl-config

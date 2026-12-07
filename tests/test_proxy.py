@@ -10,6 +10,7 @@ from pathlib import Path
 from normalbox.errors import CommandError
 from normalbox.proxy import SCRIPT_SOURCE, build_config
 from normalbox.trust import Upstream, UpstreamType
+from tests import TESTS_ROOT
 
 
 class ProxyConfigTest(unittest.TestCase):
@@ -154,16 +155,7 @@ def accepted_at_start(upstream):
     return True
 
 
-# bearer.js runs in njs in the proxy. node runs the same module for the tests.
-_SCRIPT_RUNNER = """
-import bearer from %s;
-const request = {variables: %s};
-try {
-    console.log(JSON.stringify({value: bearer.authorization(request)}));
-} catch (error) {
-    console.log(JSON.stringify({error: error.message, code: error.code}));
-}
-"""
+_SCRIPT_RUNNER = TESTS_ROOT / "proxy" / "bearer-runner.mjs"
 
 
 class BearerScriptTest(unittest.TestCase):
@@ -178,12 +170,13 @@ class BearerScriptTest(unittest.TestCase):
 
     def authorize(self):
         variables = {"normalbox_upstream": "gitlab", "normalbox_secret_file": str(self.secret_file)}
-        runner = _SCRIPT_RUNNER % (
-            json.dumps(SCRIPT_SOURCE.as_uri()),
-            json.dumps(variables),
-        )
         result = subprocess.run(
-            ["node", "--input-type=module", "-e", runner],
+            ["node", _SCRIPT_RUNNER],
+            env={
+                **os.environ,
+                "SCRIPT_URL": SCRIPT_SOURCE.as_uri(),
+                "VARIABLES": json.dumps(variables),
+            },
             capture_output=True,
             text=True,
             check=True,
