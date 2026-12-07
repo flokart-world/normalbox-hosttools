@@ -63,7 +63,10 @@ containers share the kernel of the host.
 bin/normalbox start|restart <dir> [--rebuild] [--open]
 bin/normalbox stop|status|open <dir>
 bin/normalbox forward <dir> [-c [<host-port>:]<box-port>]... [-d <host-port>]... [-D] [-l]
+bin/normalbox --version
 ```
+
+`--version` shows the version of the host tools.
 
 The subcommands follow `systemctl`:
 

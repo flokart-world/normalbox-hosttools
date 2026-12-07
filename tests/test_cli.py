@@ -923,6 +923,13 @@ class CliTest(WorkspaceTestCase):
         with self.assertRaises(SystemExit):
             cli.main([str(self.root)])
 
+    def test_main_shows_the_version(self):
+        output = io.StringIO()
+        with redirect_stdout(output), self.assertRaises(SystemExit) as raised:
+            cli.main(["--version"])
+        self.assertEqual(raised.exception.code, 0)
+        self.assertEqual(output.getvalue(), "normalbox 0.1.0\n")
+
     def test_main_ends_an_early_interrupt_with_status_130(self):
         with mock.patch.object(cli, "load_trust", side_effect=KeyboardInterrupt):
             self.assertEqual(cli.main(["status", str(self.root)]), 130)
