@@ -17,6 +17,7 @@ from normalbox.features.git import (
     format_gitconfig,
 )
 from normalbox.guest_config import GuestConfig
+from normalbox.parsing import MissingKey
 from normalbox.trust import parse_trust
 from normalbox.workspace import Workspace
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
@@ -66,8 +67,14 @@ class GitConfigurationTest(unittest.TestCase):
             ),
         )
 
+    def test_a_configuration_without_the_system_records_the_missing_key(self):
+        self.assertEqual(
+            _scope_globally({}).configuration,
+            GitGlobalConfiguration(system=MissingKey(context="configurations.git", key="system")),
+        )
+
     def test_the_feature_takes_no_configuration_in_a_flavor(self):
-        self.assertIsNone(_scope_globally(None).flavor_configuration_parser())
+        self.assertIsNone(_scope_globally({}).flavor_configuration_parser())
 
     def test_the_values_are_read_only(self):
         configuration = GitGlobalConfiguration(system=_SYSTEM)
@@ -87,7 +94,6 @@ class GitConfigurationTest(unittest.TestCase):
     def test_rejects_invalid_configurations(self):
         name_rule = "A name must have the form section.variable or section.subsection.variable"
         cases = {
-            "no system": ({}, "must have the keys: system"),
             "unknown key": ({"system": {}, "global": {}}, "has unknown keys: 'global'"),
             "system not a mapping": (
                 {"system": ["user.name"]},
@@ -215,7 +221,7 @@ class FormatGitconfigTest(unittest.TestCase):
 
 class GitImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(_scope_globally(None).image_layer(), GitImageLayer)
+        self.assertIsInstance(_scope_globally({}).image_layer(), GitImageLayer)
 
     def test_the_context_holds_the_dockerfile_and_the_values_of_the_global_scope(self):
         layer = _scope_globally(
@@ -230,15 +236,15 @@ class GitImageLayerTest(unittest.TestCase):
             self.assertEqual((directory / "Dockerfile").read_text(), LAYER_DOCKERFILE.read_text())
             self.assertEqual((directory / "gitconfig").read_text(), format_gitconfig(_SYSTEM))
 
-    def test_the_layer_requires_the_configuration_of_git(self):
+    def test_the_layer_requires_the_system(self):
         with (
             tempfile.TemporaryDirectory() as directory_name,
             self.assertRaisesRegex(
                 CommandError,
-                "^the feature git is enabled, but the global scope has no configuration of git$",
+                r"^configurations\.git must have the keys: system$",
             ),
         ):
-            _scope_globally(None).image_layer().write_context(
+            _scope_globally({}).image_layer().write_context(
                 directory=Path(directory_name), spec=_LAYER_SPEC
             )
 

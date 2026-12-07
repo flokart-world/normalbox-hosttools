@@ -21,7 +21,7 @@ from tests.trust_fixtures import scope_registry_globally
 
 
 def _scope_plain_globally():
-    return create_feature(Plain).scope_globally(config=None, context="configurations.plain")
+    return create_feature(Plain).scope_globally(config={}, context="configurations.plain")
 
 
 class FeatureTest(unittest.TestCase):

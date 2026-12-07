@@ -17,7 +17,7 @@ class BareUnscopedFeature(UnscopedFeature):
     A subclass gives the name and the allowed initiators.
     """
 
-    def scope_globally(self, *, config: object | None, context: str) -> GlobalScopedFeature:
+    def scope_globally(self, *, config: object, context: str) -> GlobalScopedFeature:
         check_no_configuration(
             config, context=context, feature_name=self.name, scope=ConfigurationScope.GLOBAL
         )

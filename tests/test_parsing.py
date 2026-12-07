@@ -1,7 +1,7 @@
 import unittest
 
 from normalbox.errors import CommandError
-from normalbox.parsing import MappingReader
+from normalbox.parsing import MappingReader, MissingKey, require
 
 
 def _parse_text(value, *, context):
@@ -39,6 +39,30 @@ class MappingReaderTest(unittest.TestCase):
             reader.required(key="a", parse=_parse_text)
         with self.assertRaisesRegex(CommandError, "m must be a mapping"):
             MappingReader(context="m", value=["a"])
+
+    def test_records_a_missing_entry_that_is_required_on_use(self):
+        with MappingReader(context="m", value={"a": "x"}) as reader:
+            self.assertEqual(reader.required_on_use(key="a", parse=_parse_text), "x")
+            self.assertEqual(
+                reader.required_on_use(key="b", parse=_parse_text),
+                MissingKey(context="m", key="b"),
+            )
+
+    def test_parses_an_entry_that_is_required_on_use_when_the_block_reads_it(self):
+        with (
+            self.assertRaisesRegex(CommandError, r"^m\.a must be a string$"),
+            MappingReader(context="m", value={"a": 1}) as reader,
+        ):
+            reader.required_on_use(key="a", parse=_parse_text)
+
+
+class RequireTest(unittest.TestCase):
+    def test_returns_a_value(self):
+        self.assertEqual(require("x"), "x")
+
+    def test_rejects_a_missing_key(self):
+        with self.assertRaisesRegex(CommandError, "^m must have the keys: a$"):
+            require(MissingKey(context="m", key="a"))
 
 
 if __name__ == "__main__":

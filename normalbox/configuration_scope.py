@@ -17,15 +17,15 @@ class ConfigurationScope(Enum):
 
 
 def check_no_configuration(
-    config: object | None, *, context: str, feature_name: str, scope: ConfigurationScope
+    config: object, *, context: str, feature_name: str, scope: ConfigurationScope
 ) -> None:
-    """Raises CommandError when `config` is not None.
+    """Raises CommandError when `config` is not an empty mapping.
 
     `config` is the configuration that the feature `feature_name` gets in
     `scope`, at the place `context`. The error states that the feature takes
     no configuration in `scope`.
     """
-    if config is not None:
+    if config != {}:
         raise CommandError(
             f"{context} is not allowed, because feature {feature_name} has no settings in"
             f" {scope.value}"

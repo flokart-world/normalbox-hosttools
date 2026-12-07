@@ -337,15 +337,17 @@ class UnscopedFeature(ABC):
         return None
 
     @abstractmethod
-    def scope_globally(self, *, config: object | None, context: str) -> GlobalScopedFeature:
+    def scope_globally(self, *, config: object, context: str) -> GlobalScopedFeature:
         """Returns the feature with its configuration in the global scope.
 
         `config` is the value that `trust.yaml` gives to the feature in the
-        global scope, at the place `context`, or None when it gives none. The
-        result has this feature as its unscoped feature. Raises CommandError
-        when `config` is not a valid configuration of the feature, or when
-        the feature takes no configuration in the global scope and `config`
-        is not None.
+        global scope, at the place `context`, or an empty mapping when it
+        gives none. The result has this feature as its unscoped feature. A
+        required key that `config` lacks is recorded in the result, and the
+        error is raised when the value of the key is used. Raises
+        CommandError when `config` is not a valid configuration of the
+        feature, or when the feature takes no configuration in the global
+        scope and `config` is not an empty mapping.
         """
 
 
@@ -460,6 +462,10 @@ class FeatureRegistry(Mapping[str, UnscopedFeature]):
         return None
 
 
+def _replace_null_with_empty_mapping(config: object) -> object:
+    return {} if config is None else config
+
+
 class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
     """Each feature of a FeatureRegistry with its configuration in the global scope.
 
@@ -483,7 +489,7 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
 
         `configs` maps the name of a feature to its configuration in the
         global scope, as trust.yaml gives it at the place `context`. A
-        missing key or a null value gives no configuration. A key that is
+        missing key or a null value gives an empty mapping. A key that is
         not the name of a feature in `feature_registry` is ignored. Raises
         CommandError when a feature rejects its configuration.
         """
@@ -491,14 +497,11 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
         # Only the names of the registry are read from `configs`, because a
         # person can remove a custom feature from the host and keep its
         # configurations, so that the feature can be added again later.
-        # TODO: Give each feature an empty mapping in place of None, and let the
-        # configuration record each missing required key until a run uses it.
-        # Then the features that take a configuration (dind, git and ssh) do
-        # not each check for None.
         self._by_name = MappingProxyType(
             {
                 name: feature.scope_globally(
-                    config=configs.get(name), context=entry_context(context=context, key=name)
+                    config=_replace_null_with_empty_mapping(configs.get(name)),
+                    context=entry_context(context=context, key=name),
                 )
                 for name, feature in feature_registry.items()
             }

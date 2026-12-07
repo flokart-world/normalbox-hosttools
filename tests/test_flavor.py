@@ -133,13 +133,17 @@ class ParseFlavorTest(unittest.TestCase):
     def test_a_null_entry_in_a_flavor_gives_nothing(self):
         bodies = [
             b"    features:\n    configurations:\n",
-            b"    configurations:\n      vscode:\n      claude:\n",
+            b"    configurations:\n      vscode:\n      claude:\n      dind:\n",
         ]
         for body in bodies:
             with self.subTest(body):
                 self.assertEqual(
                     _default_flavor_of(b"    app: vscode\n" + body), Flavor(app_name="vscode")
                 )
+
+    def test_a_feature_without_settings_in_a_flavor_accepts_an_empty_mapping(self):
+        flavor = _default_flavor_of(b"    app: vscode\n    configurations:\n      dind: {}\n")
+        self.assertEqual(flavor, Flavor(app_name="vscode"))
 
     def test_a_null_entry_in_a_configuration_takes_the_default(self):
         flavor = _default_flavor_of(
@@ -287,7 +291,7 @@ class ParseFlavorTest(unittest.TestCase):
                 r"flavors\.f\.configurations must be a mapping",
             ),
             "configuration of a feature without one": (
-                flavor_document(b"    configurations:\n      dind: {}\n"),
+                flavor_document(b"    configurations:\n      dind:\n        root: /run\n"),
                 r"flavors\.f\.configurations\.dind is not allowed, because feature dind has no"
                 " settings in a flavor",
             ),

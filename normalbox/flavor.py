@@ -91,7 +91,7 @@ def _parse_configurations(
     mapping = check_mapping(value, context=context)
     configurations = {}
     for name, item in mapping.items():
-        if name not in global_scoped_feature_registry:
+        if name not in global_scoped_feature_registry or item is None:
             continue
         configuration_context = entry_context(context=context, key=name)
         parse_configuration = global_scoped_feature_registry[name].flavor_configuration_parser()
@@ -102,7 +102,7 @@ def _parse_configurations(
                 feature_name=name,
                 scope=ConfigurationScope.FLAVOR,
             )
-        elif item is not None:
+        else:
             configurations[name] = parse_configuration(item, context=configuration_context)
     # The check runs after all the configurations are parsed, so that
     # integrated_feature_names_by_key receives all the configurations,

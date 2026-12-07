@@ -7,6 +7,7 @@ returns, so they do not depend on the format of the file.
 import os
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Protocol, TypeVar
@@ -44,6 +45,28 @@ def _check_no_other_keys(value: dict, *, context: str, allowed: set[str]) -> Non
 
 def _missing_keys_error(*, context: str, missing: Iterable[str]) -> CommandError:
     return CommandError(f"{context} must have the keys: {', '.join(sorted(missing))}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class MissingKey:
+    """The record that the mapping at the place `context` lacks the required key `key`.
+
+    A parse can give it in place of the value of the key. require raises the
+    error for it.
+    """
+
+    context: str
+    key: str
+
+
+def require(value: _ValueT | MissingKey) -> _ValueT:
+    """Returns `value`, or raises CommandError when `value` is a MissingKey.
+
+    The error states that the mapping must have the key.
+    """
+    if isinstance(value, MissingKey):
+        raise _missing_keys_error(context=value.context, missing=[value.key])
+    return value
 
 
 def check_keys(value: object, *, context: str, required: set[str], optional: set[str]) -> dict:
@@ -149,15 +172,22 @@ class MappingReader:
             return
         _check_no_other_keys(self._value, context=self._context, allowed=self._read_keys)
 
+    def required_on_use(self, *, key: str, parse: Parser[_ValueT]) -> _ValueT | MissingKey:
+        """Returns the value of `key` that `parse` returns.
+
+        Returns a MissingKey for `key` when the key is missing.
+        """
+        self._read_keys.add(key)
+        if key not in self._value:
+            return MissingKey(context=self._context, key=key)
+        return parse(self._value[key], context=entry_context(context=self._context, key=key))
+
     def required(self, *, key: str, parse: Parser[_ValueT]) -> _ValueT:
         """Returns the value of `key` that `parse` returns.
 
         Raises CommandError when the key is missing.
         """
-        self._read_keys.add(key)
-        if key not in self._value:
-            raise _missing_keys_error(context=self._context, missing=[key])
-        return parse(self._value[key], context=entry_context(context=self._context, key=key))
+        return require(self.required_on_use(key=key, parse=parse))
 
     def optional(self, *, key: str, parse: Parser[_ValueT], default: _ValueT) -> _ValueT:
         """Returns the value of `key` that `parse` returns.

@@ -11,6 +11,7 @@ from normalbox.features.base import FeatureRegistry, GlobalScopedFeature, Unscop
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.git import GitGlobalConfiguration, GitName
 from normalbox.features.ssh import SshGlobalConfiguration
+from normalbox.parsing import MissingKey
 from normalbox.realm import Realm
 from normalbox.trust import Upstream, UpstreamType, load_trust, parse_trust
 from tests.app_fixtures import FakeApp
@@ -123,6 +124,15 @@ class TempDirTest(unittest.TestCase):
         return path
 
 
+# The configurations in the global scope that the built-in features get
+# when trust.yaml gives them none.
+_EMPTY_GLOBAL_CONFIGURATIONS = {
+    "dind": DindGlobalConfiguration(root=MissingKey(context="configurations.dind", key="root")),
+    "git": GitGlobalConfiguration(system=MissingKey(context="configurations.git", key="system")),
+    "ssh": SshGlobalConfiguration(agents=MissingKey(context="configurations.ssh", key="agents")),
+}
+
+
 class ParseTrustTest(unittest.TestCase):
     def setUp(self):
         patcher = mock.patch.dict(os.environ, {"HOME": "/home/person"})
@@ -132,7 +142,7 @@ class ParseTrustTest(unittest.TestCase):
     def test_empty_file_grants_nothing(self):
         trust = parse_trust(b"", feature_registry=BUILTIN_REGISTRY)
         self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_REGISTRY))
-        self.assertEqual(_global_configurations(trust), {"dind": None, "git": None, "ssh": None})
+        self.assertEqual(_global_configurations(trust), _EMPTY_GLOBAL_CONFIGURATIONS)
         self.assertIsNone(trust.home)
         self.assertEqual(trust.workspaces, {})
 
@@ -141,11 +151,19 @@ class ParseTrustTest(unittest.TestCase):
             b"configurations:\n  gpu:\n    count: 1\n", feature_registry=BUILTIN_REGISTRY
         )
         self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_REGISTRY))
-        self.assertEqual(_global_configurations(trust), {"dind": None, "git": None, "ssh": None})
+        self.assertEqual(_global_configurations(trust), _EMPTY_GLOBAL_CONFIGURATIONS)
 
-    def test_a_null_configuration_in_the_global_scope_gives_none(self):
-        trust = parse_trust(b"configurations:\n  dind:\n", feature_registry=BUILTIN_REGISTRY)
-        self.assertIsNone(trust.global_scoped_feature_registry["dind"].configuration)
+    def test_a_null_configuration_in_the_global_scope_gives_an_empty_mapping(self):
+        trust = parse_trust(
+            b"configurations:\n  claude:\n  dind:\n", feature_registry=BUILTIN_REGISTRY
+        )
+        self.assertEqual(
+            trust.global_scoped_feature_registry["dind"].configuration,
+            _EMPTY_GLOBAL_CONFIGURATIONS["dind"],
+        )
+
+    def test_a_feature_without_settings_accepts_an_empty_mapping(self):
+        parse_trust(b"configurations:\n  claude: {}\n", feature_registry=BUILTIN_REGISTRY)
 
     def test_parses_every_section(self):
         trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
@@ -294,14 +312,14 @@ workspaces:
                 b"configurations: [dind]\n",
                 "configurations must be a mapping",
             ),
+            "empty list as the configuration of a feature": (
+                b"configurations:\n  dind: []\n",
+                r"^configurations\.dind must be a mapping$",
+            ),
             "configuration of a feature without one in the global scope": (
-                b"configurations:\n  claude: {}\n",
+                b"configurations:\n  claude:\n    model: opus\n",
                 r"configurations\.claude is not allowed, because feature claude has no settings"
                 " in the global scope",
-            ),
-            "dind without root": (
-                b"configurations:\n  dind: {}\n",
-                r"configurations\.dind must have the keys: root",
             ),
             "relative root of dind": (
                 b"configurations:\n  dind:\n    root: run\n",
@@ -544,14 +562,14 @@ workspaces:
             ],
         )
 
-    def test_gives_none_without_a_global_configuration(self):
+    def test_gives_an_empty_mapping_without_a_global_configuration(self):
         parse_trust(
             b"flavors:\n  f:\n    app: checked-app\n    configurations:\n      checked-app: a\n",
             feature_registry=self.registry,
         )
         self.assertEqual(
             self.registry["checked-app"].checks,
-            [("flavors.f.configurations.checked-app", "a", None)],
+            [("flavors.f.configurations.checked-app", "a", {})],
         )
 
     def test_a_failed_check_names_the_configuration_in_the_flavor(self):

@@ -225,11 +225,11 @@ class VscodeUnscopedFeature(UnscopedFeature):
     def app(self) -> App:
         return VscodeApp()
 
-    def scope_globally(self, *, config: object | None, context: str) -> VscodeGlobalScopedFeature:
+    def scope_globally(self, *, config: object, context: str) -> VscodeGlobalScopedFeature:
         """Returns the feature in the global scope.
 
-        Raises CommandError when `config` is not None, because the feature
-        takes no configuration in the global scope.
+        Raises CommandError when `config` is not an empty mapping, because
+        the feature takes no configuration in the global scope.
         """
         check_no_configuration(
             config, context=context, feature_name=_NAME, scope=ConfigurationScope.GLOBAL

@@ -223,11 +223,11 @@ class ClaudeUnscopedFeature(UnscopedFeature):
     def __init__(self, reservation: EnvReservation) -> None:
         self._config_dir_handle = reservation.reserve(_CONFIG_DIR_VAR)
 
-    def scope_globally(self, *, config: object | None, context: str) -> ClaudeGlobalScopedFeature:
+    def scope_globally(self, *, config: object, context: str) -> ClaudeGlobalScopedFeature:
         """Returns the feature in the global scope.
 
-        Raises CommandError when `config` is not None, because the feature
-        takes no configuration in the global scope.
+        Raises CommandError when `config` is not an empty mapping, because
+        the feature takes no configuration in the global scope.
         """
         check_no_configuration(
             config, context=context, feature_name=_NAME, scope=ConfigurationScope.GLOBAL

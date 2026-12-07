@@ -17,6 +17,7 @@ from normalbox.features.ssh import (
     SshImageLayer,
 )
 from normalbox.guest_config import GuestConfig
+from normalbox.parsing import MissingKey
 from normalbox.trust import parse_trust
 from normalbox.workspace import Workspace
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
@@ -53,10 +54,16 @@ class SshConfigurationTest(unittest.TestCase):
         )
 
     def test_the_flavor_configuration_gives_the_name_of_the_agent(self):
-        parse = _scope_globally(None).flavor_configuration_parser()
+        parse = _scope_globally({}).flavor_configuration_parser()
         self.assertEqual(
             parse({"agent": "ai"}, context="flavors.f.configurations.ssh"),
             SshFlavorConfiguration(agent="ai"),
+        )
+
+    def test_a_configuration_without_the_agents_records_the_missing_key(self):
+        self.assertEqual(
+            _scope_globally({}).configuration,
+            SshGlobalConfiguration(agents=MissingKey(context="configurations.ssh", key="agents")),
         )
 
     def test_the_agents_are_read_only(self):
@@ -66,7 +73,6 @@ class SshConfigurationTest(unittest.TestCase):
 
     def test_rejects_invalid_configurations(self):
         global_cases = {
-            "global without agents": ({}, "must have the keys: agents"),
             "agents not a mapping": (
                 {"agents": ["/run/ai.sock"]},
                 r"^configurations\.ssh\.agents must be a mapping",
@@ -87,7 +93,7 @@ class SshConfigurationTest(unittest.TestCase):
         for label, (value, message) in global_cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
                 _scope_globally(value)
-        parse_flavor = _scope_globally(None).flavor_configuration_parser()
+        parse_flavor = _scope_globally({}).flavor_configuration_parser()
         flavor_cases = {
             "agent not a string": (
                 {"agent": ["ai"]},
@@ -116,20 +122,21 @@ class SshCheckAcrossScopesTest(unittest.TestCase):
         )
 
     def test_rejects_an_agent_that_the_global_scope_does_not_define(self):
-        cases = {
-            "other agent": b"configurations:\n  ssh:\n    agents:\n      ci: /run/ci.sock\n",
-            "no configuration of ssh": b"",
-        }
-        for label, configurations in cases.items():
-            with (
-                self.subTest(label),
-                self.assertRaisesRegex(
-                    CommandError,
-                    r"^flavors\.f\.configurations\.ssh\.agent has the name 'ai', which the agents"
-                    " in the global scope do not define$",
-                ),
-            ):
-                parse_trust(_trust_with_ssh(configurations), feature_registry=BUILTIN_REGISTRY)
+        with self.assertRaisesRegex(
+            CommandError,
+            r"^flavors\.f\.configurations\.ssh\.agent has the name 'ai', which the agents in"
+            " the global scope do not define$",
+        ):
+            parse_trust(
+                _trust_with_ssh(b"configurations:\n  ssh:\n    agents:\n      ci: /run/ci.sock\n"),
+                feature_registry=BUILTIN_REGISTRY,
+            )
+
+    def test_a_flavor_that_names_an_agent_requires_the_agents_of_the_global_scope(self):
+        with self.assertRaisesRegex(
+            CommandError, r"^configurations\.ssh must have the keys: agents$"
+        ):
+            parse_trust(_trust_with_ssh(b""), feature_registry=BUILTIN_REGISTRY)
 
     def test_rejects_a_flavor_that_names_no_agent(self):
         with self.assertRaisesRegex(
@@ -207,7 +214,7 @@ class SshContainerRecipeTest(unittest.TestCase):
 
 class SshImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(_scope_globally(None).image_layer(), SshImageLayer)
+        self.assertIsInstance(_scope_globally({}).image_layer(), SshImageLayer)
 
     def test_the_context_holds_only_the_dockerfile_of_the_layer(self):
         with tempfile.TemporaryDirectory() as directory_name:

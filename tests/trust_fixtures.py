@@ -25,7 +25,7 @@ def scope_registry_globally(
     )
 
 
-def scope_builtin_feature_globally(name: str, *, config: object | None) -> GlobalScopedFeature:
+def scope_builtin_feature_globally(name: str, *, config: object) -> GlobalScopedFeature:
     """Returns the built-in feature `name` with `config`, its configuration in the global scope.
 
     `config` is the value that trust.yaml gives at configurations.`name`.

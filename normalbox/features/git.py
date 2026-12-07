@@ -7,7 +7,7 @@ from types import MappingProxyType
 
 from .. import HOSTTOOLS_ROOT
 from ..errors import CommandError
-from ..parsing import MappingReader, check_mapping, entry_context
+from ..parsing import MappingReader, MissingKey, check_mapping, entry_context, require
 from ..realm import Realm
 from .base import GlobalScopedFeature, ImageLayer, LayerSpec, UnscopedFeature
 
@@ -44,10 +44,11 @@ class GitName:
 @dataclass(frozen=True)
 class GitGlobalConfiguration:
     # The values of /etc/gitconfig, by the names of the settings.
-    system: Mapping[GitName, GitValue]
+    system: Mapping[GitName, GitValue] | MissingKey
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "system", MappingProxyType(dict(self.system)))
+        if not isinstance(self.system, MissingKey):
+            object.__setattr__(self, "system", MappingProxyType(dict(self.system)))
 
 
 def _split_name(name: str) -> GitName | None:
@@ -105,7 +106,9 @@ def _parse_system(value: object, *, context: str) -> dict[GitName, GitValue]:
 
 def _parse_global_configuration(value: object, *, context: str) -> GitGlobalConfiguration:
     with MappingReader(context=context, value=value) as reader:
-        return GitGlobalConfiguration(system=reader.required(key="system", parse=_parse_system))
+        return GitGlobalConfiguration(
+            system=reader.required_on_use(key="system", parse=_parse_system)
+        )
 
 
 def _quote_subsection(subsection: str) -> str:
@@ -147,31 +150,25 @@ def format_gitconfig(system: Mapping[GitName, GitValue]) -> str:
 class GitImageLayer(ImageLayer):
     """The layer that puts the values of the global configuration of git in /etc/gitconfig."""
 
-    def __init__(self, configuration: GitGlobalConfiguration | None) -> None:
+    def __init__(self, configuration: GitGlobalConfiguration) -> None:
         self._configuration = configuration
 
     def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
         """Writes the Dockerfile and the file gitconfig into `directory`.
 
-        Raises CommandError when the global scope has no configuration of
-        git.
+        Raises CommandError when the configuration of git in the global scope
+        has no system.
         """
-        if self._configuration is None:
-            raise CommandError(
-                f"the feature {_NAME} is enabled, but the global scope has no configuration of"
-                f" {_NAME}"
-            )
+        system = require(self._configuration.system)
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
-        (directory / _GITCONFIG_FILE_NAME).write_text(
-            format_gitconfig(self._configuration.system), encoding="utf-8"
-        )
+        (directory / _GITCONFIG_FILE_NAME).write_text(format_gitconfig(system), encoding="utf-8")
 
 
 @dataclass(frozen=True, kw_only=True)
 class GitGlobalScopedFeature(GlobalScopedFeature):
     """The feature git with its configuration in the global scope."""
 
-    configuration: GitGlobalConfiguration | None
+    configuration: GitGlobalConfiguration
 
     def image_layer(self) -> ImageLayer:
         return GitImageLayer(self.configuration)
@@ -186,8 +183,8 @@ class GitUnscopedFeature(UnscopedFeature):
     # which workspaces get them.
     allowed_initiators = frozenset({Realm.HOST})
 
-    def scope_globally(self, *, config: object | None, context: str) -> GitGlobalScopedFeature:
-        configuration = (
-            None if config is None else _parse_global_configuration(config, context=context)
+    def scope_globally(self, *, config: object, context: str) -> GitGlobalScopedFeature:
+        return GitGlobalScopedFeature(
+            unscoped_feature=self,
+            configuration=_parse_global_configuration(config, context=context),
         )
-        return GitGlobalScopedFeature(unscoped_feature=self, configuration=configuration)

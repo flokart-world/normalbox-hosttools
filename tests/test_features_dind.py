@@ -8,12 +8,9 @@ from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import CleanupSpec, RecipeSpec
 from normalbox.features.dind import DindGlobalConfiguration, stop_dind_containers
+from normalbox.parsing import MissingKey
 from tests.process_results import completed
 from tests.trust_fixtures import scope_builtin_feature_globally
-
-# The default of an argument that the caller does not give. None cannot be
-# the default, because None means that the global scope has no configuration.
-_DEFAULT = object()
 
 
 def _scope_globally(config):
@@ -45,8 +42,14 @@ class DindGlobalConfigurationTest(unittest.TestCase):
             DindGlobalConfiguration(root=Path("/run/dockerbot")),
         )
 
+    def test_a_configuration_without_the_root_records_the_missing_key(self):
+        self.assertEqual(
+            _scope_globally({}).configuration,
+            DindGlobalConfiguration(root=MissingKey(context="configurations.dind", key="root")),
+        )
+
     def test_the_feature_takes_no_configuration_in_a_flavor(self):
-        self.assertIsNone(_scope_globally(None).flavor_configuration_parser())
+        self.assertIsNone(_scope_globally({}).flavor_configuration_parser())
 
     def test_rejects_an_unknown_key(self):
         with self.assertRaisesRegex(CommandError, r"configurations\.dind has unknown keys: 'sock'"):
@@ -54,9 +57,9 @@ class DindGlobalConfigurationTest(unittest.TestCase):
 
 
 class DindContainerRecipeTest(DindTestCase):
-    def contribute(self, *, workspace_name="my-ws", config=_DEFAULT):
+    def contribute(self, *, workspace_name="my-ws", config=None):
         """Returns the contribution of dind with `config`, or with self.configuration by default."""
-        feature = _scope_globally(self.config_value() if config is _DEFAULT else config)
+        feature = _scope_globally(self.config_value() if config is None else config)
         return feature.container_recipe().contribute(
             RecipeSpec(
                 workspace_name=workspace_name,
@@ -82,13 +85,11 @@ class DindContainerRecipeTest(DindTestCase):
             {"DOCKER_HOST": "unix:///run/dind/docker.sock"},
         )
 
-    def test_the_recipe_requires_the_configuration_of_dind(self):
+    def test_the_recipe_requires_the_root(self):
         with self.assertRaisesRegex(
-            CommandError,
-            "workspace my-ws has the feature dind, but the global scope has no configuration of"
-            " dind",
+            CommandError, r"^configurations\.dind must have the keys: root$"
         ):
-            self.contribute(config=None)
+            self.contribute(config={})
 
     def test_the_recipe_requires_the_directory_of_the_dind_of_the_workspace(self):
         with self.assertRaisesRegex(
@@ -99,9 +100,9 @@ class DindContainerRecipeTest(DindTestCase):
 
 
 class DindCleanupTest(DindTestCase):
-    def run_cleanup(self, *, config=_DEFAULT):
+    def run_cleanup(self, *, config=None):
         """Runs the cleanup of dind with `config`, or with self.configuration by default."""
-        feature = _scope_globally(self.config_value() if config is _DEFAULT else config)
+        feature = _scope_globally(self.config_value() if config is None else config)
         feature.cleanup().run(CleanupSpec(workspace_name="my-ws", timeout_in_seconds=5))
 
     def test_the_cleanup_stops_the_containers_on_the_dind_of_the_workspace(self):
@@ -113,12 +114,14 @@ class DindCleanupTest(DindTestCase):
         self.assertEqual(run.call_args_list[1].args[0][3:], ["stop", "--", "a"])
         self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
 
-    def test_the_cleanup_requires_the_configuration_of_dind(self):
+    def test_the_cleanup_requires_the_root(self):
         with (
             mock.patch("subprocess.run") as run,
-            self.assertRaisesRegex(CommandError, "the global scope has no configuration of dind"),
+            self.assertRaisesRegex(
+                CommandError, r"^configurations\.dind must have the keys: root$"
+            ),
         ):
-            self.run_cleanup(config=None)
+            self.run_cleanup(config={})
         run.assert_not_called()
 
 
