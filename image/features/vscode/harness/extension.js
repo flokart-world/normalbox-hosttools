@@ -9,7 +9,7 @@ const POLL_INTERVAL_IN_MS = 2000;
 const SHOW_LOG = "Show log";
 
 // Shows each problem that the entrypoint of the box writes, because the
-// person works in VS Code and does not read the log of the container.
+// user works in VS Code and does not read the log of the container.
 function watchProblems(context) {
   // The entrypoint sets the variable and creates the files before it starts
   // the app, so a missing variable or file is a broken box and is shown.

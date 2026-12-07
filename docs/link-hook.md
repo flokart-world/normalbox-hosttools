@@ -17,7 +17,7 @@ Chrome:
    document of the app, and stops the other documents of a page. So a
    new way to load a page is stopped when Chrome makes such a request for
    it. A way that loads a site without such a request is outside the hook.
-2. **A new page opens only just after an action of the user.** The hook
+2. **A new page opens only right after an action of the user.** The hook
    gives the http or https URL of a new page to `xdg-open`, and does not
    check that the user chose the URL. The popup blocker of Chrome limits
    these URLs to 1 for each click or key press of the user ("user

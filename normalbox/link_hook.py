@@ -167,7 +167,7 @@ class LinkHook:
         # starts, so the hook checks the scheme itself.
         if urlsplit(url).scheme in _OPENED_SCHEMES:
             # Nothing checks that the user chose the URL. Chrome opens a new
-            # page only just after an action of the user, so the app can
+            # page only right after an action of the user, so the app can
             # open a URL of its choice after each action of the user.
             self._open_url(url)
         else:

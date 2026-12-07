@@ -52,7 +52,7 @@ following:
 ## Accepted risks
 
 - A program in the terminal of the box can write any text to the
-  clipboard of the host with OSC 52, just after the user presses a key
+  clipboard of the host with OSC 52, right after the user presses a key
   or a button of the mouse. If the user pastes that text into a
   terminal of the host, the text can run there. The box still cannot read
   the clipboard.
@@ -69,20 +69,17 @@ following:
 - An attacker can do on a Git hosting service, such as GitLab, whatever
   the keys in the ssh-agent that the flavor names allow. Put in the agent
   only the keys of the services that the programs in the box may use.
-- The harness (the extension that normalbox installs in the VS Code
-  of each box) requires VS Code 1.93 or later, but the first release that
-  accepts the removal of a key binding with a command that starts with
-  `-` is not known. On a release of 1.93 or later that does not accept
-  the removal, the paste keys of the terminal stay bound, and nothing
-  reports it.
-- The harness can miss the output that arrives at the same time as the
-  start of a command. Claude Code copies text after an action of the
-  user, and that action comes after the start of Claude Code.
-- When Chrome is a child process of the supervisor, nothing ends Chrome
-  when the supervisor is killed.
-- The cleanup after a stop of the host without `stop` is best effort. A
-  logout stops the workspace, because normalbox does not enable
-  lingering.
+- An attacker can write the files of the workspace, because the box
+  mounts the directory of the workspace from the host. git on the host
+  runs the command of `core.fsmonitor` in `.git/config` of the workspace,
+  and the hooks in `.git/hooks` or in the directory of `core.hooksPath`.
+  So git that runs on the host in the directory of the workspace can run
+  a program of the attacker on the host.
+- On Linux, Chrome keeps running when the supervisor is killed, for
+  example with SIGKILL, and the windows of the app stay open (Chrome 158).
+  No link hook handles the pages of these windows, so a page of the app
+  in such a window can load any site in the profile of the workspace. On
+  WSL, the bridge ends Chrome when the supervisor ends.
 
 ## Images and volumes
 

@@ -498,7 +498,7 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
         """
         self._feature_registry = feature_registry
         # Only the names of the registry are read from `configs`, because a
-        # person can remove a custom feature from the host and keep its
+        # user can remove a custom feature from the host and keep its
         # configurations, so that the feature can be added again later.
         self._by_name = MappingProxyType(
             {

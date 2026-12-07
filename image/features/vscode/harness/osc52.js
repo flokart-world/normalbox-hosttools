@@ -117,7 +117,7 @@ function watchOsc52Copies(context) {
       // read() (TerminalShellExecution,
       // https://github.com/microsoft/vscode/blob/fd90a6deb021003d28f232fd2199a70348aa3d28/src/vscode-dts/vscode.d.ts#L7947),
       // so this module cannot avoid the loss. A copy in Claude Code is an
-      // action of the person after the start, so the loss does not affect
+      // action of the user after the start, so the loss does not affect
       // it.
       const stream = event.execution.read();
       copyOsc52FromStream(stream).catch((error) => {
