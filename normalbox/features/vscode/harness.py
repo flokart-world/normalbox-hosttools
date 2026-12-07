@@ -28,7 +28,7 @@ DEFAULT_SETTINGS: Mapping[str, object] = MappingProxyType(
     {
         # When the TUI of Claude Code turns on the kitty keyboard protocol,
         # xterm.js sends Ctrl+Shift+V and Shift+Insert to the TUI as keys, and
-        # no paste event occurs (VS Code 1.148.0, Claude Code 2.1.332). With
+        # no paste event occurs (VS Code 1.149.0, Claude Code 2.1.337). With
         # the protocol off, Shift+Enter does not insert a newline, so Alt+Enter
         # takes its place.
         "terminal.integrated.enableKittyKeyboardProtocol": False,

@@ -58,5 +58,5 @@ default of the same name.
 
 | Default | Reason |
 |---|---|
-| `terminal.integrated.enableKittyKeyboardProtocol: false` | When Claude Code turns on the kitty keyboard protocol, the terminal sends `Ctrl+Shift+V` and `Shift+Insert` to Claude Code as keys, and does not paste (VS Code 1.148.0, Claude Code 2.1.332). Without the protocol, `Shift+Enter` does not insert a new line, so use `Alt+Enter`. |
+| `terminal.integrated.enableKittyKeyboardProtocol: false` | When Claude Code turns on the kitty keyboard protocol, the terminal sends `Ctrl+Shift+V` and `Shift+Insert` to Claude Code as keys, and does not paste (VS Code 1.149.0, Claude Code 2.1.337). Without the protocol, `Shift+Enter` does not insert a new line, so use `Alt+Enter`. |
 | `terminal.integrated.rightClickBehavior: nothing` | A paste with the right button reads the clipboard with `navigator.clipboard.readText` (VS Code 1.148.0). normalbox starts Chrome with `--deny-permission-prompts`, so Chrome denies that permission. |
