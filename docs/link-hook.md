@@ -9,6 +9,12 @@ list with the result of the check.
 
 ## What the hook relies on
 
+A page can navigate to another site without an action of the user, for
+example by setting `location.href` many times. So the hook must see each
+request of a document before Chrome loads it. The hook drives Chrome
+through the DevTools Protocol, which pauses such a request until the hook
+answers (`Fetch.enable` with the resource type `Document`).
+
 The hook does not detect each way by itself. It relies on 2 rules of
 Chrome:
 

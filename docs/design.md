@@ -187,55 +187,46 @@ following:
 
 ### The app
 
-- A language other than English for the UI. A language pack can fail to
-  match the release of the server.
 - Changes to the files of the Chrome profile, such as `Preferences`.
   Chrome manages these files, and their form can change between releases.
-- 2 extensions in place of the harness. They would need 2 of each of the
-  following: the VSIX, the install step, the report of a failure, the
-  tests and the reason of `engines.vscode`.
-- An image that builds the VSIX. The host tools pack the VSIX with the
-  standard library of Python, so the build needs no other tool or release.
-- A VSIX in the repository. A VSIX cannot be reviewed.
 - The settings of the workspace (`.vscode/settings.json`) for the
   defaults of the harness. They override the user settings, and the
   user could not change them back.
-- A step in the container that writes `"copyOnSelect": false` at each
-  start of the container. It would overwrite the choice of the user,
-  or would need a tool that edits JSON in the image of the workspace.
 
 ### Links
 
 - An extension of Chrome for the link hook. Branded Chrome 137 and later
-  has no `--load-extension`.
+  has no `--load-extension` ("PSA: Removing `--load-extension` flag in
+  Chrome branded builds",
+  https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY).
 - The port of remote debugging for the link hook. The box can reach the
   port.
-- The opener of VS Code for its links. The box can change
-  it.
-- Giving the URL to `xdg-open` when a page of the app navigates to
-  another site. A page can change `location.href` many times without an
-  action of the user.
-- `docker exec` for the relay of a callback. It enters every namespace
-  of the box.
-- A published port of Docker for the relay of a callback. It reaches only
-  `eth0` of the box, and a callback listens on `127.0.0.1`.
+- Handling the links of VS Code inside VS Code, for example in the
+  harness. VS Code runs in the box, so an attacker can change how VS Code
+  opens a link.
+- `docker exec` for the relay of a callback. `docker exec` runs a program
+  from the files of the box, in every namespace of the box, so an attacker
+  in the box can replace the program. A sidecar runs a program of its own
+  image, and joins only the network namespace of the box.
+- A published port of Docker for the relay of a callback. Docker sends
+  the connections of a published port to the address of `eth0` of the
+  box. The program in the box that receives a callback listens on
+  `127.0.0.1`, so it does not receive these connections.
 
 ### Forwards of ports
 
 - A forward that runs in the foreground. The benefit of such a forward is
-  that it closes when the user stops the command. A forward stays open
-  while the workspace is in use, so this benefit does not apply. Such a
-  forward also gives no way to delete or to list the forwards.
+  that it closes when the user stops the command. However, a forward
+  stays open while the workspace is in use, so this benefit does not
+  apply. Such a forward also gives no way to delete or to list the
+  forwards.
 - A column of the state of the relay in the list. While the workspace
   runs, a relay stops only on a failure, and the warning of each
   connection reports the failure.
 - Monitoring of the sidecars. When the box stops, the workspace stops.
   When only a sidecar ends, the warning of each connection tells the
-  user, and the user deletes the forward with `-d` and then creates it
+  user, and the user can delete the forward with `-d` and create it
   again with `-c`.
-- Exit status 3 of `forward` for a workspace that does not run. Exit
-  status 3 of `status` reports the result of a query, and not the failure
-  of an operation.
 - A summary of the warnings in the reply of `forward`. `status` and the
   log show them.
 - A sidecar that waits with a finite `sleep` or with `tail -f /dev/null`.
@@ -250,13 +241,15 @@ following:
   the journal. A parent that follows the log and shows it can show the
   progress of Docker only in the plain mode, and not in the mode for a
   terminal.
-- `systemd-run` with `--pipe` or `--pty`. `systemd-run` waits until the
-  service ends, so `start` cannot return when the workspace is ready.
-- An exec into `systemd-run --scope`. After the exec, the process is
-  `systemd-run`, so normalbox cannot receive the error when the scope is
-  not created, and the user sees only the error text of systemd. The
-  lock of the workspace is a lock on an open file description, so the
-  exec would also have to pass its file descriptor to the command.
+- `systemd-run` with `--pipe` or `--pty`. `systemd-run` with such an
+  option waits until the service ends, so `start` cannot return when the
+  workspace is ready.
+- Replacing the process of normalbox with `systemd-run --scope` by
+  `execve(2)`. After the `execve(2)`, the process is `systemd-run`, so
+  normalbox cannot receive the error when the scope is not created, and
+  the user sees only the error text of systemd. The lock of the workspace
+  is a lock on an open file description, so the `execve(2)` would also
+  have to pass its file descriptor to the command.
   systemd-run(1) of systemd v257.13 does not state that the command
   inherits the file descriptors.
 - The supervisor as a child of `systemd-run --scope`. It receives the

@@ -32,7 +32,9 @@ The feature accepts settings only in the flavor scope.
 | `user` | The settings in `settings.json` of `~/.claude`, which are the user settings of Claude Code. |
 
 The image holds each file, and Docker copies it only into a new volume.
-Change the file in an existing volume in the container.
+Change the file in an existing volume in the container. The tools do not
+write the files at each start of the container, because such a write
+would overwrite a value that you changed in the volume.
 
 The names of the settings in `global` and in `user` are defined by Claude
 Code. The tools check only that each value can be written as JSON, so a

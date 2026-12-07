@@ -13,6 +13,9 @@ of a flavor.
   `extensions` of the flavor. The server installs them when it starts.
 - The volumes `~/.vscode/cli` and `~/.vscode-server`.
 
+The UI of VS Code is in English. The tools install no language pack,
+because a language pack can fail to match the release of the server.
+
 ## The harness
 
 The harness is the extension that normalbox installs in the server of
