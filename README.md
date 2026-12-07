@@ -22,12 +22,13 @@ that normalbox accepts, and the alternatives that it did not take.
 ## Where to run the tools
 
 The tools decide the settings of the container, such as mounts,
-capabilities, the seccomp profile and published ports. An AI that can
-change the tools can therefore escape the container. Follow these rules:
+capabilities, the seccomp profile and published ports. An attacker in the
+box who can change the tools can therefore escape the container. Follow
+these rules:
 
-- Run the tools only from a clone that no AI can write. Do not run them
-  from a clone inside a workspace, such as a submodule. A clone inside a
-  workspace is for development only.
+- Run the tools only from a clone that no program in a box can write. Do
+  not run them from a clone inside a workspace, such as a submodule. A
+  clone inside a workspace is for development only.
 - Update the clone on the host only after a person reviews the diff.
 - Do not run a file of a workspace on the host. The tools read
   `.normalbox/config.yaml` of a workspace only as data, and they
@@ -66,9 +67,9 @@ and the environment variables.
 ## Grants of the host
 
 The host decides what a workspace gets in `~/.config/normalbox/trust.yaml`
-(`$XDG_CONFIG_HOME/normalbox/trust.yaml`). No AI may write this file. The
-tools read it only when the current user owns it and no other user can
-write it.
+(`$XDG_CONFIG_HOME/normalbox/trust.yaml`). No program in a box may write
+this file. The tools read it only when the current user owns it and no
+other user can write it.
 
 ```yaml
 home: /home/me/normalbox-home   # shared files of the user
@@ -241,9 +242,9 @@ upstreams: [gitlab]     # upstreams of the credential proxy
 ```
 
 A request in `config.yaml` grants nothing. A run stops when the workspace
-requests an upstream that `trust.yaml` does not grant to it. `features` may
-name only the features whose documents state that `config.yaml` can enable
-them, because an AI can write `config.yaml`. A run
+requests an upstream that `trust.yaml` does not grant to it. `features`
+may name only the features whose documents state that `config.yaml` can
+enable them, because an attacker in the box can write `config.yaml`. A run
 stops when `features` names another feature, even when `trust.yaml`
 enables it for the workspace. `config.yaml` holds no settings of the
 features. A feature in `features` gets its settings from `trust.yaml`, in

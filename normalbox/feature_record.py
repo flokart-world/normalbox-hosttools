@@ -1,10 +1,10 @@
 """Records the features that a run of a workspace uses, for the cleanup after the run.
 
 A cleanup must remove what the run started. config.yaml cannot give the
-cleanup the features that the run used, because an AI in the box can change
-the file while the box runs. The record
-is in the state directory of the workspace. The box cannot reach the
-directory, and the directory remains after a stop of the host.
+cleanup the features that the run used, because an attacker in the box can
+change the file while the box runs. The record is in the state directory
+of the workspace. The box cannot reach the directory, and the directory
+remains after a stop of the host.
 """
 
 import json

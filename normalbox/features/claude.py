@@ -148,8 +148,9 @@ class ClaudeContainerRecipe(ContainerRecipe):
         bind_mounts = []
         instructions = spec.host_home / ".claude" / _INSTRUCTIONS_FILE_NAME
         if instructions.is_file():
-            # The file is mounted read-only, because an AI that writes it
-            # could give instructions to the AI of every other workspace.
+            # The file is mounted read-only, because an attacker in the box who
+            # writes it could give instructions to the AI of every other
+            # workspace.
             bind_mounts.append(
                 BindMount(
                     source=instructions,
@@ -157,11 +158,11 @@ class ClaudeContainerRecipe(ContainerRecipe):
                     read_only=True,
                 )
             )
-        # Only the directory of this workspace is shared, so that an AI cannot
-        # change the transcripts that the AI of another workspace reads. The
-        # transcripts of a working directory outside the workspace, such as
-        # the working directory of a `claude -p` run, stay in the volume of
-        # ~/.claude, and the host does not receive them.
+        # Only the directory of this workspace is shared, so that an attacker
+        # in the box cannot change the transcripts that the AI of another
+        # workspace reads. The transcripts of a working directory outside the
+        # workspace, such as the working directory of a `claude -p` run, stay
+        # in the volume of ~/.claude, and the host does not receive them.
         workspace_projects_dir_name = _workspace_projects_dir_name(spec.container_root)
         shared_projects_dir = (
             spec.host_home / ".claude" / _PROJECTS_DIR_NAME / workspace_projects_dir_name

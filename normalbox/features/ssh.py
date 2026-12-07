@@ -135,9 +135,9 @@ class SshContainerRecipe(ContainerRecipe):
             raise CommandError(f"the agent {agent_socket} of {_NAME} is not a socket")
         return ContainerContribution(
             env={self._auth_sock_handle: _AGENT_TARGET},
-            # The volume lets the AI write known_hosts and config. Each
-            # workspace has its own volume, so what the AI writes does not
-            # reach another workspace.
+            # The volume lets the programs in the box write known_hosts and
+            # config. Each workspace has its own volume, so what they write
+            # does not reach another workspace.
             volumes={_VOLUME_NAME: f"{spec.container_home}/.ssh"},
             bind_mounts=(BindMount(source=agent_socket, target=_AGENT_TARGET),),
         )
@@ -186,7 +186,7 @@ class SshGlobalScopedFeature(GlobalScopedFeature):
 
 
 class SshUnscopedFeature(UnscopedFeature):
-    """The ssh-agent of the host, which holds only the keys that an AI may use."""
+    """The ssh-agent of the host, which holds only the keys that the programs in the box may use."""
 
     name = _NAME
     # The agent gives the keys of the host to the guest, so only the host

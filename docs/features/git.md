@@ -12,9 +12,10 @@ of an author. This feature cannot be the `app` of a flavor.
 replaces the `/etc/gitconfig` of the image of the workspace, so a git
 that reads its system configuration from another path does not read it.
 
-git reads `~/.gitconfig` after `/etc/gitconfig`, so a value that an AI
-sets with `git config --global` takes precedence. `~/.gitconfig` is not a
-volume, so the value is lost when the container is created again.
+git reads `~/.gitconfig` after `/etc/gitconfig`, so a value that a program
+in the box sets with `git config --global` takes precedence.
+`~/.gitconfig` is not a volume, so the value is lost when the container is
+created again.
 
 ## Settings
 

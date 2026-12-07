@@ -1,6 +1,6 @@
 """Reads and validates `.normalbox/config.yaml` of a workspace.
 
-An AI in the workspace can write this file, so it is untrusted input. The
+An attacker in the box can write this file, so it is untrusted input. The
 reader accepts only the keys and value forms that this module defines. The
 file states what the workspace requests. It grants nothing, because only
 the host decides what a workspace gets.

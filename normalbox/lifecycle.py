@@ -152,9 +152,9 @@ def _build_images(
     rebuild: bool,
 ) -> None:
     # The Docker client follows a symbolic link in the path of the build
-    # context and of the Dockerfile (Docker Buildx v0.39.1), and an AI can
-    # make such a link at any time. The build therefore reads a copy that
-    # only the Unix user of the host can write.
+    # context and of the Dockerfile (Docker Buildx v0.39.1), and an attacker in
+    # the box can make such a link at any time. The build therefore reads a
+    # copy that only the Unix user of the host can write.
     make_private_directory(ws.runtime_dir)
     with tempfile.TemporaryDirectory(dir=ws.runtime_dir, prefix=_BUILD_CONTEXT_PREFIX) as name:
         context_dir = Path(name)
@@ -276,10 +276,10 @@ def _run_stop_script(ws: Workspace) -> None:
         stop_script,
         ws.container_root,
     ]
-    # The services that the workspace starts, such as the services on dind,
-    # are defined by files that the AI can write. Those files are used only
-    # inside the container, because the Compose client reads build contexts
-    # on the machine that runs it.
+    # The services that the workspace starts, such as the services on dind, are
+    # defined by files that an attacker in the box can write. Those files are
+    # used only inside the container, because the Compose client reads build
+    # contexts on the machine that runs it.
     run_compose(project=ws.project, args=args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS)
 
 

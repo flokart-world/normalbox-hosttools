@@ -9,13 +9,14 @@ of a flavor.
 ## Requirements on the host
 
 Run each agent as a service on the host. Put in an agent only the keys
-that an AI may use.
+that the programs in the box may use.
 
 ## What the container gets
 
 - The socket of the agent at `/run/normalbox/ssh-agent.sock`.
 - `SSH_AUTH_SOCK`, which names the socket.
-- The volume `~/.ssh`, so an AI can write `known_hosts` and `config` there.
+- The volume `~/.ssh`, so the programs in the box can write `known_hosts`
+  and `config` there.
 
 ## Settings
 

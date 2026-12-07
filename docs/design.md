@@ -14,8 +14,9 @@ This document uses the terms that the README defines, such as the box.
 
 ### What normalbox protects
 
-An AI in the box can be compromised, for example by a prompt injection or
-by a malicious dependency. Such an AI must not be able to do the
+An attacker is anyone who controls a program in the box, for example
+through a prompt injection into an AI agent, or through a malicious
+dependency of the workspace. An attacker must not be able to do the
 following:
 
 - Run code on the host.
@@ -42,7 +43,7 @@ following:
   boundary.
 - Data that leaves through a granted upstream or a granted site.
 - What the user handles in the app, such as an open file or a secret
-  that the user types in the terminal. The AI can see it.
+  that the user types in the terminal. An attacker can see it.
 - What the user takes out of the browser, such as a downloaded file or
   the clipboard.
 - A link of an external scheme that the user allows in the dialog of
@@ -65,9 +66,9 @@ following:
 - A page of a forwarded port can read the cookies of the other ports of
   `127.0.0.1` in the default browser. The user opens such a port
   explicitly.
-- An AI can do on a Git hosting service, such as GitLab, whatever the
-  keys in the ssh-agent that its flavor names allow. Put in the agent
-  only the keys of the services that the AI may use.
+- An attacker can do on a Git hosting service, such as GitLab, whatever
+  the keys in the ssh-agent that the flavor names allow. Put in the agent
+  only the keys of the services that the programs in the box may use.
 - The harness (the extension that normalbox installs in the VS Code
   of each box) requires VS Code 1.93 or later, but the first release that
   accepts the removal of a key binding with a command that starts with
@@ -97,8 +98,8 @@ following:
     the volume is empty. So what the Dockerfile puts in the home
     directory, such as rustup, would stay as it was when the volume was
     created.
-  - A change that an AI makes in the home directory would stay after the
-    container is created again.
+  - A change that a program in the box makes in the home directory would
+    stay after the container is created again.
 - normalbox does not stop the updates of Claude Code, because the
   user decides whether to stop them.
 
@@ -108,7 +109,7 @@ following:
 
 - A compose file of the workspace. A rootful daemon mounts any path of
   the host that a compose file names.
-- A name of a workspace from the name of its directory. An AI could
+- A name of a workspace from the name of its directory. An attacker could
   create a directory with the name of another workspace elsewhere and
   receive its grants, such as its upstreams, its dind and its directory in
   `projects/`.
@@ -126,12 +127,12 @@ following:
 
 ### Cleanup
 
-- The features to clean up from `config.yaml`. An AI can change
+- The features to clean up from `config.yaml`. An attacker can change
   `config.yaml` during the run, so the cleanup uses the record of the
   features that the run writes at its start.
 - A skip of the steps of dind when the socket of the dind is missing. An
-  AI can remove the socket from the box or through its own dind, so a
-  missing socket does not show that the dind has stopped.
+  attacker can remove the socket from the box or through its own dind, so
+  a missing socket does not show that the dind has stopped.
 - A record of the values of `trust.yaml` at the start of a run, for the
   cleanup of what the run left. [commands.md](commands.md) states which
   `trust.yaml` each cleanup reads. A record of the values would need a
@@ -176,7 +177,7 @@ following:
   run code in git of another workspace with `core.hooksPath` or
   `core.fsmonitor`.
 - `ssh-add -h`. The keys in the agent are already limited to the hosts
-  that the AI may use.
+  that the programs in the box may use.
 
 ### The app
 

@@ -4,9 +4,9 @@ import subprocess
 
 from .errors import CommandError
 
-# Compose looks for a Compose file in its working directory and in the
-# parents. Compose runs in /, which no AI can write, so that a run started
-# in a workspace does not make Compose read a file of the workspace.
+# Compose looks for a Compose file in its working directory and in the parents.
+# Compose runs in /, which no attacker in the box can write, so that a run
+# started in a workspace does not make Compose read a file of the workspace.
 COMPOSE_CWD = "/"
 
 

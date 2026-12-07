@@ -97,13 +97,13 @@ def stop_dind_containers(
     dind_socket = (
         _find_dind_dir(configuration=configuration, workspace_name=workspace_name) / _SOCKET_NAME
     )
-    # The AI can remove the socket from the box, where the directory is
-    # mounted, or through its own dind. A missing socket therefore does not
-    # show that dind has stopped, so the hint also names a restart, which
-    # creates the socket again.
+    # An attacker in the box can remove the socket from the box, where the
+    # directory is mounted, or through its own dind. A missing socket therefore
+    # does not show that dind has stopped, so the hint also names a restart,
+    # which creates the socket again.
     hint = f"Start the dind of workspace {workspace_name}, or restart it if it runs."
-    # The AI can also replace the socket with a link to another daemon, such
-    # as the daemon of the host, so the open does not follow a link.
+    # An attacker can also replace the socket with a link to another daemon,
+    # such as the daemon of the host, so the open does not follow a link.
     try:
         socket_fd = os.open(dind_socket, os.O_PATH | os.O_NOFOLLOW)
     except OSError as open_error:
@@ -122,8 +122,8 @@ def stop_dind_containers(
             pass_fds=(socket_fd,),
         ).split()
         if ids:
-            # The ids come from a daemon that the AI controls, so each id
-            # must come after `--`, where Docker does not read options.
+            # The ids come from a daemon that an attacker can control, so each
+            # id must come after `--`, where Docker does not read options.
             run_checked(
                 [*dind, "stop", "--", *ids],
                 timeout_in_seconds=timeout_in_seconds,
