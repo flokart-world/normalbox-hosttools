@@ -1,8 +1,9 @@
 """Packs the harness into a VSIX file.
 
 The harness is the extension that normalbox installs in the VS Code of
-each box. It is plain JavaScript and JSON in `image/harness/`, so packing
-needs no build step and no tool of Node.js.
+each box. It is plain JavaScript and JSON in
+`image/features/vscode/harness/`, so packing needs no build step and no
+tool of Node.js.
 """
 
 import json
@@ -12,9 +13,9 @@ from pathlib import Path
 from types import MappingProxyType
 from xml.etree import ElementTree
 
-from . import HOSTTOOLS_ROOT
+from . import LAYER_SOURCE_DIR
 
-SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "harness"
+SOURCE_DIR = LAYER_SOURCE_DIR / "harness"
 VSIX_FILE_NAME = "harness.vsix"
 _PACKAGE_FILE_NAME = "package.json"
 # A fixed time gives the same bytes for the same inputs, so the build cache

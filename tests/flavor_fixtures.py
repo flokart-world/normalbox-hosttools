@@ -1,7 +1,7 @@
 """Holds the trust.yaml with flavors that the tests of flavors and of trust share."""
 
 from normalbox.features.claude import ClaudeFlavorConfiguration
-from normalbox.features.vscode import VscodeFlavorConfiguration
+from normalbox.features.vscode.feature import VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 
 TRUST_YAML_WITH_FLAVORS = b"""\

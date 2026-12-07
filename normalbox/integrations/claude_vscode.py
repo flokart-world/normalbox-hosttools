@@ -1,5 +1,5 @@
 from ..features.claude import ClaudeFeature
-from ..features.vscode import VscodeIntegration
+from ..features.vscode.feature import VscodeIntegration
 
 
 class ClaudeVscodeIntegration(VscodeIntegration):

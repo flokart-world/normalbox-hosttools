@@ -29,7 +29,7 @@ from normalbox.features.base import (
 from normalbox.features.claude import ClaudeFeature
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.ssh import SshFlavorConfiguration, SshGlobalConfiguration
-from normalbox.features.vscode import VscodeFeature, VscodeFlavorConfiguration
+from normalbox.features.vscode.feature import VscodeFeature, VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realms import Realm
@@ -295,13 +295,13 @@ class BuildPlanTest(unittest.TestCase):
             workspace_dependencies=workspace_dependencies, ws=self.workspace(flavor=flavor)
         ).document["services"]["box"]
         self.assertEqual(
-            box["environment"]["NORMALBOX_EXTENSIONS"],
+            box["environment"]["NORMALBOX_VSCODE_EXTENSIONS"],
             "Anthropic.claude-code rust-lang.rust-analyzer",
         )
 
     def test_box_installs_no_extension_without_one_in_the_features_or_the_flavor(self):
         box = self.build().document["services"]["box"]
-        self.assertEqual(box["environment"]["NORMALBOX_EXTENSIONS"], "")
+        self.assertEqual(box["environment"]["NORMALBOX_VSCODE_EXTENSIONS"], "")
 
     def test_box_listens_on_the_port_that_is_published(self):
         box = self.build().document["services"]["box"]
@@ -335,7 +335,7 @@ class BuildPlanTest(unittest.TestCase):
         # The layer of vscode sets the other names in the image.
         self.assertEqual(
             set(plan.document["services"]["box"]["environment"])
-            | {"NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID"},
+            | {"NORMALBOX_VSCODE_COMMIT", "NORMALBOX_VSCODE_HARNESS_ID"},
             RESERVED_ENV_NAMES | BUILTIN_ENV_NAMES,
         )
 
@@ -563,7 +563,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_box_takes_the_commit_of_vscode_from_its_image(self):
         environment = self.build().document["services"]["box"]["environment"]
-        self.assertNotIn("NORMALBOX_COMMIT", environment)
+        self.assertNotIn("NORMALBOX_VSCODE_COMMIT", environment)
 
     def test_proxy_runs_as_the_host_user(self):
         config = Config(upstreams=("rxkv",))

@@ -51,7 +51,7 @@ from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, 
 from .forward import ForwardRegistry
 from .image import base_build_command, layer_build_commands
 from .messages import say, warn
-from .releases import select_nginx_image
+from .nginx_release import select_nginx_image
 from .supervisor import SupervisorContext
 from .trust import Trust
 from .workspace import NORMALBOX_DIR_NAME, Workspace

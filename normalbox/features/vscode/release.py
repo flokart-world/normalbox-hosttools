@@ -1,17 +1,15 @@
-"""Selects the releases of VS Code and of nginx for a run.
+"""Selects the release of VS Code for a run.
 
 A run uses the newest release. The release stays fixed for the whole run,
 so that a release made during the run does not change what the containers
 use.
 """
 
-import json
 import re
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 
-from .errors import CommandError
+from ...errors import CommandError
+from ...http_json import fetch_json
 
 VSCODE_UPDATE_SERVICE = "https://update.code.visualstudio.com"
 VSCODE_API = f"{VSCODE_UPDATE_SERVICE}/api"
@@ -21,25 +19,8 @@ VSCODE_SERVER_PLATFORM = "server-linux-x64-web"
 # so it does not depend on the libc of the workspace image.
 VSCODE_CLI_PLATFORM = "cli-alpine-x64"
 
-NGINX_REPOSITORY = "nginx"
-NGINX_TAG = "alpine"
-NGINX_IMAGE = f"{NGINX_REPOSITORY}:{NGINX_TAG}"
-DOCKER_HUB_NGINX_TAG_URL = (
-    f"https://hub.docker.com/v2/repositories/library/{NGINX_REPOSITORY}/tags/{NGINX_TAG}"
-)
-
-_REQUEST_TIMEOUT_IN_SECONDS = 30
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
-_DIGEST_RE = re.compile(rf"sha256:{_SHA256_RE.pattern}")
-
-
-def _fetch_json(url: str) -> object:
-    try:
-        with urllib.request.urlopen(url, timeout=_REQUEST_TIMEOUT_IN_SECONDS) as response:
-            return json.load(response)
-    except (urllib.error.URLError, OSError, ValueError) as fetch_error:
-        raise CommandError(f"cannot read {url}: {fetch_error}") from None
 
 
 @dataclass(frozen=True)
@@ -58,7 +39,7 @@ class VscodeRelease:
 def _fetch_cli_sha256(commit: str) -> str:
     # The download URL redirects to a CDN, so the hash from the update
     # service is what binds the downloaded file to the release.
-    version = _fetch_json(f"{VSCODE_API}/versions/commit:{commit}/{VSCODE_CLI_PLATFORM}/stable")
+    version = fetch_json(f"{VSCODE_API}/versions/commit:{commit}/{VSCODE_CLI_PLATFORM}/stable")
     if not isinstance(version, dict) or version.get("version") != commit:
         raise CommandError(f"the update service of VS Code gave no CLI for commit {commit}")
     sha256 = version.get("sha256hash")
@@ -72,7 +53,7 @@ def _fetch_cli_sha256(commit: str) -> str:
 def _fetch_newest_commit() -> str:
     # The commit comes from the platform of the server, because serve-web
     # must find the server of the commit.
-    release = _fetch_json(f"{VSCODE_API}/update/{VSCODE_SERVER_PLATFORM}/stable/latest")
+    release = fetch_json(f"{VSCODE_API}/update/{VSCODE_SERVER_PLATFORM}/stable/latest")
     commit = release.get("version") if isinstance(release, dict) else None
     if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit):
         raise CommandError(
@@ -93,16 +74,3 @@ def select_vscode_release() -> VscodeRelease:
     """
     commit = _fetch_newest_commit()
     return VscodeRelease(commit=commit, cli_sha256=_fetch_cli_sha256(commit))
-
-
-def select_nginx_image() -> str:
-    """Returns the current image of the tag of nginx, with its digest.
-
-    Raises CommandError when Docker Hub cannot be read or answers in an
-    unknown form.
-    """
-    tag = _fetch_json(DOCKER_HUB_NGINX_TAG_URL)
-    digest = tag.get("digest") if isinstance(tag, dict) else None
-    if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
-        raise CommandError(f"Docker Hub gave no valid digest for {NGINX_IMAGE}")
-    return f"{NGINX_IMAGE}@{digest}"

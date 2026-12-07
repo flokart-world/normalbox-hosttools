@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-from normalbox import harness
+from normalbox.features.vscode import harness
 
 # Runs extension.js with a fake vscode module and a fake fs.watchFile, which
 # keeps the listener so that the runner runs the polls itself. The fake

@@ -5,7 +5,7 @@ from normalbox.errors import CommandError
 from normalbox.feature_names import parse_unchecked_feature_names
 from normalbox.features.base import Feature, FeatureRegistry, Integration
 from normalbox.features.claude import ClaudeFlavorConfiguration
-from normalbox.features.vscode import VscodeFlavorConfiguration
+from normalbox.features.vscode.feature import VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 from normalbox.parsing import MappingReader
 from normalbox.realms import Realm

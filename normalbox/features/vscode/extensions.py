@@ -1,6 +1,6 @@
 import re
 
-from .parsing import parse_matching_strings
+from ...parsing import parse_matching_strings
 
 _EXTENSION_ID_RE = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9][A-Za-z0-9-]*(@[0-9][0-9A-Za-z.+-]*)?"

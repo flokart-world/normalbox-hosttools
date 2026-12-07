@@ -4,7 +4,7 @@ import unittest
 import urllib.error
 from unittest import mock
 
-from normalbox import serve_web
+from normalbox.features.vscode import serve_web
 
 
 def _response(status):

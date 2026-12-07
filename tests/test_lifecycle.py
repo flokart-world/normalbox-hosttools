@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from normalbox import browser, lifecycle, releases, user_scope, workspace_lock
+from normalbox import browser, lifecycle, nginx_release, user_scope, workspace_lock
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.compose import compose_file_path
 from normalbox.config import Config
@@ -21,7 +21,7 @@ from normalbox.feature_record import (
 from normalbox.features.base import Cleanup, Feature, FeatureRegistry
 from normalbox.features.claude import ClaudeImageLayer
 from normalbox.features.dind import DindGlobalConfiguration
-from normalbox.features.vscode import VscodeApp, VscodeImageLayer
+from normalbox.features.vscode.feature import VscodeApp, VscodeImageLayer
 from normalbox.realms import Realm
 from normalbox.trust import Trust
 from normalbox.workspace import Workspace
@@ -712,7 +712,7 @@ class LifecycleTest(WorkspaceTestCase):
         mocks = self.run_with_plan()
         draft = mocks.build_plan_draft.return_value
         self.assertIs(
-            draft.finish.call_args.kwargs["select_nginx_image"], releases.select_nginx_image
+            draft.finish.call_args.kwargs["select_nginx_image"], nginx_release.select_nginx_image
         )
 
     def test_the_supervisor_on_linux_starts_no_keeper_of_the_interop_server(self):

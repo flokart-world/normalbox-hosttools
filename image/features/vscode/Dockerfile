@@ -35,14 +35,14 @@ RUN : "${VSCODE_COMMIT:?}" "${VSCODE_CLI_URL:?}" "${VSCODE_CLI_SHA256:?}" \
     && tar -xzf /tmp/vscode-cli.tgz -C /usr/local/bin code \
     && rm /tmp/vscode-cli.tgz
 # The CLI and the server must use the same commit.
-ENV NORMALBOX_COMMIT=${VSCODE_COMMIT}
+ENV NORMALBOX_VSCODE_COMMIT=${VSCODE_COMMIT}
 
 # The harness comes after the CLI, so that a change of the settings in the
 # flavor does not download the CLI again.
-COPY harness.vsix /usr/local/lib/normalbox/harness.vsix
+COPY harness.vsix /usr/local/lib/normalbox/vscode/harness.vsix
 ARG HARNESS_ID
-ENV NORMALBOX_HARNESS_ID=${HARNESS_ID}
+ENV NORMALBOX_VSCODE_HARNESS_ID=${HARNESS_ID}
 
-COPY --chmod=0755 vscode-app.sh /usr/local/lib/normalbox/vscode-app.sh
+COPY --chmod=0755 app.sh /usr/local/lib/normalbox/vscode/app.sh
 
 USER ${USER}

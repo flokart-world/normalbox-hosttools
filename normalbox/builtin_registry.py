@@ -5,7 +5,7 @@ from .features.claude import ClaudeFeature
 from .features.dind import DindFeature
 from .features.git import GitFeature
 from .features.ssh import SshFeature
-from .features.vscode import VscodeFeature
+from .features.vscode.feature import VscodeFeature
 from .integrations.claude_vscode import ClaudeVscodeIntegration
 
 BUILTIN_REGISTRY = FeatureRegistry(

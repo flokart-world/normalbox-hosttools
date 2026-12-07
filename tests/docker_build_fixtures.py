@@ -2,7 +2,7 @@
 
 import re
 
-from normalbox.releases import VscodeRelease
+from normalbox.features.vscode.release import VscodeRelease
 
 # A release that no build downloads.
 RELEASE = VscodeRelease(commit="a" * 40, cli_sha256="b" * 64)

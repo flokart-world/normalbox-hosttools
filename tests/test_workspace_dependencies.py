@@ -3,7 +3,7 @@ import unittest
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import Feature, FeatureRegistry
-from normalbox.features.vscode import VscodeFlavorConfiguration
+from normalbox.features.vscode.feature import VscodeFlavorConfiguration
 from normalbox.flavors import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realms import Realm

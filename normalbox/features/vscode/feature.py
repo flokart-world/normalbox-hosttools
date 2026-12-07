@@ -6,14 +6,11 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
-from .. import HOSTTOOLS_ROOT, harness, serve_web
-from ..feature_names import parse_unchecked_feature_names
-from ..json_values import parse_json_object
-from ..parsing import MappingReader
-from ..realms import Realm
-from ..releases import select_vscode_release
-from ..vscode_extensions import parse_extension_ids
-from .base import (
+from ...feature_names import parse_unchecked_feature_names
+from ...json_values import parse_json_object
+from ...parsing import MappingReader
+from ...realms import Realm
+from ..base import (
     App,
     ConfigurationParser,
     ContainerContribution,
@@ -26,16 +23,18 @@ from .base import (
     LayerInputs,
     RecipeInputs,
 )
+from . import LAYER_SOURCE_DIR, harness, serve_web
+from .extensions import parse_extension_ids
+from .release import select_vscode_release
 
 _NAME = "vscode"
 _FEATURES_KEY = "features"
-_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "vscode"
-_EXTENSIONS_VAR = "NORMALBOX_EXTENSIONS"
-_APP_SCRIPT_NAME = "vscode-app.sh"
-_APP_SCRIPT = f"/usr/local/lib/normalbox/{_APP_SCRIPT_NAME}"
+_EXTENSIONS_VAR = "NORMALBOX_VSCODE_EXTENSIONS"
+_APP_SCRIPT_NAME = "app.sh"
+_APP_SCRIPT = f"/usr/local/lib/normalbox/vscode/{_APP_SCRIPT_NAME}"
 # The layer sets these variables in the image. They are reserved, because the
 # environment of the container would replace the values of the image.
-_IMAGE_ENV_NAMES = ("NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID")
+_IMAGE_ENV_NAMES = ("NORMALBOX_VSCODE_COMMIT", "NORMALBOX_VSCODE_HARNESS_ID")
 
 
 @dataclass(frozen=True)
@@ -110,7 +109,7 @@ class VscodeImageLayer(ImageLayer):
         defaults.
         """
         for name in ("Dockerfile", _APP_SCRIPT_NAME):
-            shutil.copyfile(_LAYER_SOURCE_DIR / name, directory / name)
+            shutil.copyfile(LAYER_SOURCE_DIR / name, directory / name)
         harness.write_vsix(
             directory,
             settings=find_vscode_flavor_configuration(inputs.flavor_configurations).settings,
@@ -124,7 +123,10 @@ class VscodeContainerRecipe(ContainerRecipe):
         self._extensions_mark = extensions_mark
 
     def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
-        """Returns the volumes of ~/.vscode/cli and ~/.vscode-server, and NORMALBOX_EXTENSIONS."""
+        """Returns the volumes of the CLI and the server, and NORMALBOX_VSCODE_EXTENSIONS.
+
+        The volumes are ~/.vscode/cli and ~/.vscode-server.
+        """
         extensions = collect_vscode_extensions(inputs.integrations, inputs.flavor_configurations)
         # FIXME: Remove old servers from the volume of the server. A run with a
         # new commit makes the box download a new server, and the old ones stay.

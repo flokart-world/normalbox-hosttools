@@ -11,7 +11,7 @@ from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerf
 from tests.docker_build_fixtures import RELEASE
 from tests.docker_run_fixtures import STARTUP_MARGIN_IN_SEC, run_container
 
-APP_SCRIPT_SOURCE = HOSTTOOLS_ROOT / "image" / "features" / "vscode" / "vscode-app.sh"
+APP_SCRIPT_SOURCE = HOSTTOOLS_ROOT / "image" / "features" / "vscode" / "app.sh"
 (APP_SCRIPT,) = BUILTIN_REGISTRY.find_app("vscode").command()
 # The layer of vscode creates the directory of the server in the image of a
 # box. The script needs the directory for the record of the extensions.
@@ -24,7 +24,7 @@ STUB_WAIT_IN_SEC = 60
 RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
 # Replaces `code serve-web`. The stub has the following modes:
 # - By default, it makes a server CLI after the first request. Then it runs
-#   until the CLI has installed the last extension of NORMALBOX_EXTENSIONS,
+#   until the CLI has installed the last extension of NORMALBOX_VSCODE_EXTENSIONS,
 #   and exits with 0. The CLI records its arguments, and fails for
 #   bad.extension. Its list of the installed extensions has the following
 #   ids, and an uninstalled id leaves the list. Like the real CLI, it ignores
@@ -58,7 +58,7 @@ for _ in $(seq @STUB_WAIT_IN_SEC@); do
     [ -e /tmp/curl-config ] && break
     sleep 1
 done
-cli="$HOME/.vscode/cli/serve-web/$NORMALBOX_COMMIT/bin/code-server"
+cli="$HOME/.vscode/cli/serve-web/$NORMALBOX_VSCODE_COMMIT/bin/code-server"
 mkdir -p "${cli%/*}"
 cat >"$cli" <<'CLI'
 #!/bin/sh
@@ -82,7 +82,7 @@ case "$2" in
 esac
 CLI
 chmod 755 "$cli"
-last_extension=${NORMALBOX_EXTENSIONS##* }
+last_extension=${NORMALBOX_VSCODE_EXTENSIONS##* }
 for _ in $(seq @STUB_WAIT_IN_SEC@); do
     grep -qxF -e "--install-extension $last_extension" /tmp/stub-calls 2>/dev/null && exit 0
     sleep 1
@@ -104,13 +104,13 @@ CONFIGURED_RECORD = "bad.extension\ngood.extension\nnormalbox.configured\n"
 PROBLEMS_PATH = "/tmp/normalbox/problems"
 APP_ENV = {
     # The layer of vscode sets these variables in the image of a box.
-    "NORMALBOX_COMMIT": RELEASE.commit,
-    "NORMALBOX_HARNESS_ID": "normalbox.harness",
+    "NORMALBOX_VSCODE_COMMIT": RELEASE.commit,
+    "NORMALBOX_VSCODE_HARNESS_ID": "normalbox.harness",
     # The entrypoint of the host tools sets the variable.
     "NORMALBOX_STATUS_DIR": "/tmp/normalbox",
     "NORMALBOX_WORKSPACE": "/home/dev/ws",
     "NORMALBOX_APP_PORT": "8000",
-    "NORMALBOX_EXTENSIONS": "bad.extension good.extension NormalBox.Configured@1.0.0",
+    "NORMALBOX_VSCODE_EXTENSIONS": "bad.extension good.extension NormalBox.Configured@1.0.0",
 }
 
 
@@ -198,7 +198,7 @@ class VscodeAppScriptTest(unittest.TestCase):
         self.assertEqual(
             read("/tmp/stub-calls").splitlines(),
             [
-                "--install-extension /usr/local/lib/normalbox/harness.vsix",
+                "--install-extension /usr/local/lib/normalbox/vscode/harness.vsix",
                 "--list-extensions",
                 "--uninstall-extension normalbox.status",
                 "--list-extensions",
@@ -226,7 +226,9 @@ class VscodeAppScriptTest(unittest.TestCase):
         self.assertEqual(read(RECORD_PATH), CONFIGURED_RECORD)
 
     def test_keeps_a_harness_whose_id_has_another_case(self):
-        _, read = self.run_to_success({**APP_ENV, "NORMALBOX_HARNESS_ID": "NormalBox.Harness"})
+        _, read = self.run_to_success(
+            {**APP_ENV, "NORMALBOX_VSCODE_HARNESS_ID": "NormalBox.Harness"}
+        )
         self.assertEqual(uninstall_calls(read), ["--uninstall-extension normalbox.status"])
 
     def test_keeps_a_record_that_cannot_be_read(self):

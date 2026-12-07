@@ -10,13 +10,13 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from normalbox import HOSTTOOLS_ROOT, harness, image, serve_web
+from normalbox import HOSTTOOLS_ROOT, image
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.config import Config
-from normalbox.features import vscode
 from normalbox.features.base import LayerInputs, RecipeInputs
 from normalbox.features.claude import ClaudeFlavorConfiguration
-from normalbox.features.vscode import (
+from normalbox.features.vscode import feature, harness, serve_web
+from normalbox.features.vscode.feature import (
     VscodeApp,
     VscodeFlavorConfiguration,
     VscodeImageLayer,
@@ -24,8 +24,8 @@ from normalbox.features.vscode import (
     collect_vscode_extensions,
     find_vscode_flavor_configuration,
 )
+from normalbox.features.vscode.release import VscodeRelease
 from normalbox.flavors import Flavor
-from normalbox.releases import VscodeRelease
 from normalbox.workspace import Workspace
 from tests.docker_build_fixtures import (
     RELEASE,
@@ -37,7 +37,7 @@ from tests.grant_fixtures import make_grant
 
 LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "vscode"
 LAYER_DOCKERFILE = LAYER_SOURCE_DIR / "Dockerfile"
-APP_SCRIPT_NAME = "vscode-app.sh"
+APP_SCRIPT_NAME = "app.sh"
 # VS Code 1.148.0, so that the build of the layer can download its CLI. The
 # hash is sha256hash of
 # https://update.code.visualstudio.com/api/versions/commit:661626d0e72f97806550790a98fb87116c9db825/cli-alpine-x64/stable
@@ -86,7 +86,7 @@ class VscodeFeatureTest(unittest.TestCase):
 @contextlib.contextmanager
 def selecting(release):
     """Makes the layer of vscode select `release`, and gives the mock of the selection."""
-    with mock.patch.object(vscode, "select_vscode_release", return_value=release) as select:
+    with mock.patch.object(feature, "select_vscode_release", return_value=release) as select:
         yield select
 
 
@@ -117,7 +117,7 @@ class VscodeImageLayerTest(unittest.TestCase):
 
     def test_the_context_holds_the_dockerfile_the_script_of_the_app_and_the_harness(self):
         files = context_files(LayerInputs(flavor_configurations={}, global_configurations={}))
-        self.assertEqual(sorted(files), ["Dockerfile", harness.VSIX_FILE_NAME, APP_SCRIPT_NAME])
+        self.assertEqual(set(files), {"Dockerfile", harness.VSIX_FILE_NAME, APP_SCRIPT_NAME})
         self.assertEqual(files["Dockerfile"], LAYER_DOCKERFILE.read_bytes())
         self.assertEqual(files[APP_SCRIPT_NAME], (LAYER_SOURCE_DIR / APP_SCRIPT_NAME).read_bytes())
 
@@ -180,7 +180,7 @@ class VscodeImageLayerTest(unittest.TestCase):
             for entry in BUILTIN_REGISTRY.env_ledger.values()
             if entry.feature_name == "vscode"
         }
-        self.assertEqual(names, {"NORMALBOX_COMMIT", "NORMALBOX_HARNESS_ID"})
+        self.assertEqual(names, {"NORMALBOX_VSCODE_COMMIT", "NORMALBOX_VSCODE_HARNESS_ID"})
         self.assertLessEqual(names, reserved)
 
 
@@ -241,7 +241,7 @@ class VscodeContainerRecipeTest(unittest.TestCase):
                 BUILTIN_REGISTRY.env_ledger[mark].env_name: value
                 for mark, value in contribution.env.items()
             },
-            {"NORMALBOX_EXTENSIONS": "first.one shared.one configured.one"},
+            {"NORMALBOX_VSCODE_EXTENSIONS": "first.one shared.one configured.one"},
         )
 
 
@@ -339,14 +339,15 @@ class BuildVscodeLayerTest(unittest.TestCase):
 
     def test_installs_the_cli_of_the_release(self):
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
-        output = self.run_shell('echo "$NORMALBOX_COMMIT"; code --version').splitlines()
+        output = self.run_shell('echo "$NORMALBOX_VSCODE_COMMIT"; code --version').splitlines()
         self.assertEqual(output[0], REAL_RELEASE.commit)
         self.assertIn(f"(commit {REAL_RELEASE.commit})", output[1])
 
     def test_installs_the_harness_with_its_id(self):
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
         output = self.run_shell(
-            'echo "$NORMALBOX_HARNESS_ID"; test -f /usr/local/lib/normalbox/harness.vsix && echo ok'
+            'echo "$NORMALBOX_VSCODE_HARNESS_ID";'
+            " test -f /usr/local/lib/normalbox/vscode/harness.vsix && echo ok"
         )
         self.assertEqual(output, "normalbox.harness\nok\n")
 

@@ -9,7 +9,7 @@ from normalbox.features.base import (
     FeatureRegistry,
 )
 from normalbox.features.claude import ClaudeFeature, ClaudeImageLayer
-from normalbox.features.vscode import VscodeApp, VscodeFeature
+from normalbox.features.vscode.feature import VscodeApp, VscodeFeature
 from normalbox.realms import Realm
 from tests.feature_fixtures import Other, Plain, PlainOther, create_feature
 
@@ -123,9 +123,9 @@ class FeatureRegistryTest(unittest.TestCase):
         self.assertEqual(
             [entry.env_name for entry in BUILTIN_REGISTRY.env_ledger.values()],
             [
-                "NORMALBOX_EXTENSIONS",
-                "NORMALBOX_COMMIT",
-                "NORMALBOX_HARNESS_ID",
+                "NORMALBOX_VSCODE_EXTENSIONS",
+                "NORMALBOX_VSCODE_COMMIT",
+                "NORMALBOX_VSCODE_HARNESS_ID",
                 "CLAUDE_CONFIG_DIR",
                 "DOCKER_HOST",
                 "SSH_AUTH_SOCK",

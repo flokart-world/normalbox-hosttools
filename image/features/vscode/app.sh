@@ -5,14 +5,14 @@ set -euo pipefail
 
 token_file=/run/normalbox/token
 workspace=${NORMALBOX_WORKSPACE:?}
-commit=${NORMALBOX_COMMIT:?}
+commit=${NORMALBOX_VSCODE_COMMIT:?}
 port=${NORMALBOX_APP_PORT:?}
 # The variable is set, and is empty when the workspace has no extension.
-extensions=${NORMALBOX_EXTENSIONS?}
+extensions=${NORMALBOX_VSCODE_EXTENSIONS?}
 server_download_timeout_in_sec=300
 request_timeout_in_sec=10
-harness=/usr/local/lib/normalbox/harness.vsix
-harness_id=${NORMALBOX_HARNESS_ID:?}
+harness=/usr/local/lib/normalbox/vscode/harness.vsix
+harness_id=${NORMALBOX_VSCODE_HARNESS_ID:?}
 
 # The harness reads NORMALBOX_STATUS_DIR in the extension host of the server.
 # On VS Code 1.148.0, /proc showed that the server process inherits it from
