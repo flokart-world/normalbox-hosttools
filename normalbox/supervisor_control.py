@@ -238,7 +238,7 @@ def _receive_message(sock: socket.socket) -> ControlMessage:
     return message
 
 
-def send_request(
+def send_request_to_supervisor(
     ws: Workspace, request: ControlMessage, *, timeout_in_seconds: float
 ) -> ControlMessage:
     """Sends `request` to the supervisor of `ws`, and returns the reply.

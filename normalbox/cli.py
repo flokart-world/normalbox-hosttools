@@ -1,8 +1,8 @@
 """The `normalbox` command.
 
 The command parses its arguments, and sends a request to the supervisor of
-the workspace through control.py. lifecycle.py runs a start, and a stop of a
-workspace that has no supervisor.
+the workspace through supervisor_control.py. lifecycle.py runs a start, and
+a stop of a workspace that has no supervisor.
 """
 
 import argparse
@@ -13,7 +13,11 @@ from dataclasses import dataclass
 
 from . import browser, exit_statuses, lifecycle, workspace_lock
 from .builtin_registry import BUILTIN_REGISTRY
-from .control import (
+from .errors import CommandError
+from .features.base import FeatureRegistry
+from .forward import Forward, ForwardChange
+from .log import say
+from .supervisor_control import (
     ControlCommand,
     ControlMessage,
     ForwardReply,
@@ -27,12 +31,8 @@ from .control import (
     build_forward_request,
     build_request,
     find_error,
-    send_request,
+    send_request_to_supervisor,
 )
-from .errors import CommandError
-from .features.base import FeatureRegistry
-from .forward import Forward, ForwardChange
-from .log import say
 from .trust import Trust, load_trust
 from .workspace import Workspace
 from .workspace_dependencies import resolve_dependencies
@@ -67,7 +67,7 @@ def _request(
     answers. Raises CommandError when the reply is an error.
     """
     try:
-        reply = send_request(ws, request, timeout_in_seconds=timeout_in_seconds)
+        reply = send_request_to_supervisor(ws, request, timeout_in_seconds=timeout_in_seconds)
     except SupervisorUnreachable:
         if workspace_lock.lock_is_free(ws):
             raise _NotRunningError(f"{ws.name} is not running") from None

@@ -5,7 +5,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from . import browser
-from .control import (
+from .errors import CommandError
+from .features.base import App
+from .forward import ForwardRegistry
+from .supervisor_control import (
     ControlCommand,
     ControlConnection,
     ControlMessage,
@@ -22,9 +25,6 @@ from .control import (
     parse_command,
     parse_forward_change,
 )
-from .errors import CommandError
-from .features.base import App
-from .forward import ForwardRegistry
 from .workspace import Workspace
 
 _CHROME_CLOSE_TIMEOUT_IN_SECONDS = 10

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from normalbox import control
+from normalbox import supervisor_control
 from normalbox.errors import CommandError
 from normalbox.forward import Forward, ForwardChange
 from normalbox.workspace import Workspace
@@ -23,12 +23,12 @@ class ControlTest(unittest.TestCase):
         self.base = Path(tmp.name).resolve()
         self.enterContext(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.base / "run")}))
         self.ws = Workspace(make_grant(name="my-ws", path=self.base))
-        self.path = control.control_socket_path(self.ws)
+        self.path = supervisor_control.control_socket_path(self.ws)
         self.accept_errors = []
 
     def start_server(self, handle):
         """Starts a server that answers each connection with `handle`."""
-        server = control.ControlServer(
+        server = supervisor_control.ControlServer(
             self.ws, handle=handle, report_accept_error=self.accept_errors.append
         )
         self.addCleanup(server.server_close)
@@ -51,7 +51,7 @@ class ControlTest(unittest.TestCase):
             connection.reply({"state": "running"})
 
         self.start_server(answer)
-        reply = control.send_request(
+        reply = supervisor_control.send_request_to_supervisor(
             self.ws, {"command": "status"}, timeout_in_seconds=_TIMEOUT_IN_SEC
         )
         self.assertEqual(reply, {"state": "running"})
@@ -63,54 +63,67 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(os.stat(self.path.parent).st_mode & 0o777, 0o700)
 
     def test_reports_a_missing_supervisor(self):
-        with self.assertRaises(control.SupervisorUnreachable):
-            control.send_request(self.ws, {"command": "status"}, timeout_in_seconds=_TIMEOUT_IN_SEC)
+        with self.assertRaises(supervisor_control.SupervisorUnreachable):
+            supervisor_control.send_request_to_supervisor(
+                self.ws, {"command": "status"}, timeout_in_seconds=_TIMEOUT_IN_SEC
+            )
 
     def test_reports_the_socket_of_a_killed_supervisor(self):
         self.path.parent.mkdir(parents=True)
         with socket.socket(socket.AF_UNIX) as left:
             left.bind(str(self.path))
-        with self.assertRaises(control.SupervisorUnreachable):
-            control.send_request(self.ws, {"command": "status"}, timeout_in_seconds=_TIMEOUT_IN_SEC)
+        with self.assertRaises(supervisor_control.SupervisorUnreachable):
+            supervisor_control.send_request_to_supervisor(
+                self.ws, {"command": "status"}, timeout_in_seconds=_TIMEOUT_IN_SEC
+            )
 
     def test_a_server_replaces_the_socket_of_a_killed_supervisor(self):
         self.path.parent.mkdir(parents=True)
         with socket.socket(socket.AF_UNIX) as left:
             left.bind(str(self.path))
         self.start_server(self.reply_empty)
-        self.assertEqual(control.send_request(self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC), {})
+        self.assertEqual(
+            supervisor_control.send_request_to_supervisor(
+                self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC
+            ),
+            {},
+        )
 
     def test_reports_a_socket_that_cannot_be_reached(self):
         with (
             mock.patch.object(
-                control.socket.socket, "connect", side_effect=PermissionError("denied")
+                supervisor_control.socket.socket, "connect", side_effect=PermissionError("denied")
             ),
             self.assertRaisesRegex(CommandError, "cannot connect to .*control.sock: denied"),
         ):
-            control.send_request(self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC)
+            supervisor_control.send_request_to_supervisor(
+                self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC
+            )
 
     def test_a_server_that_cannot_bind_closes_its_socket(self):
         sockets = []
-        real_socket = control.socket.socket
+        real_socket = supervisor_control.socket.socket
 
         def recording_socket(*args, **kwargs):
             sockets.append(real_socket(*args, **kwargs))
             return sockets[-1]
 
         with (
-            mock.patch.object(control.socket, "socket", side_effect=recording_socket),
+            mock.patch.object(supervisor_control.socket, "socket", side_effect=recording_socket),
             mock.patch.object(real_socket, "bind", side_effect=OSError("in use")),
             self.assertRaisesRegex(OSError, "in use"),
         ):
-            control.ControlServer(self.ws, handle=mock.Mock(), report_accept_error=mock.Mock())
+            supervisor_control.ControlServer(
+                self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
+            )
         self.assertEqual(sockets[-1].fileno(), -1)
         # The failed server has released its lock.
-        control.ControlServer(
+        supervisor_control.ControlServer(
             self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
         ).server_close()
 
     def test_reports_the_first_error_of_each_series_of_failed_accepts(self):
-        server = control.ControlServer(
+        server = supervisor_control.ControlServer(
             self.ws, handle=mock.Mock(), report_accept_error=self.accept_errors.append
         )
         self.addCleanup(server.server_close)
@@ -120,9 +133,11 @@ class ControlTest(unittest.TestCase):
         accepted = (mock.Mock(), "")
         with (
             mock.patch.object(
-                control.socket.socket, "accept", side_effect=[first, second, accepted, third]
+                supervisor_control.socket.socket,
+                "accept",
+                side_effect=[first, second, accepted, third],
             ),
-            mock.patch.object(control.time, "sleep") as sleep,
+            mock.patch.object(supervisor_control.time, "sleep") as sleep,
         ):
             with self.assertRaises(OSError):
                 server.get_request()
@@ -135,7 +150,9 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(sleep.call_args_list, [mock.call(1)] * 3)
 
     def test_close_removes_the_socket(self):
-        server = control.ControlServer(self.ws, handle=mock.Mock(), report_accept_error=mock.Mock())
+        server = supervisor_control.ControlServer(
+            self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
+        )
         self.assertTrue(self.path.is_socket())
         server.server_close()
         self.assertFalse(self.path.exists())
@@ -143,21 +160,32 @@ class ControlTest(unittest.TestCase):
     def test_reports_a_lock_that_cannot_be_taken(self):
         self.path.parent.mkdir(parents=True)
         with (
-            mock.patch.object(control.fcntl, "flock", side_effect=PermissionError("denied")),
-            mock.patch.object(control.os, "close", wraps=os.close) as close,
+            mock.patch.object(
+                supervisor_control.fcntl, "flock", side_effect=PermissionError("denied")
+            ),
+            mock.patch.object(supervisor_control.os, "close", wraps=os.close) as close,
             self.assertRaisesRegex(PermissionError, "denied"),
         ):
-            control.ControlServer(self.ws, handle=mock.Mock(), report_accept_error=mock.Mock())
+            supervisor_control.ControlServer(
+                self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
+            )
         close.assert_called_once()
         self.assertFalse(self.path.exists())
 
     def test_refuses_to_take_the_socket_of_a_running_server(self):
         self.start_server(self.reply_empty)
         with self.assertRaisesRegex(
-            control.ControlServerExists, "another server holds .*control.lock"
+            supervisor_control.ControlServerExists, "another server holds .*control.lock"
         ):
-            control.ControlServer(self.ws, handle=mock.Mock(), report_accept_error=mock.Mock())
-        self.assertEqual(control.send_request(self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC), {})
+            supervisor_control.ControlServer(
+                self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
+            )
+        self.assertEqual(
+            supervisor_control.send_request_to_supervisor(
+                self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC
+            ),
+            {},
+        )
 
     def test_reports_a_reply_that_is_truncated_or_not_valid(self):
         cases = {
@@ -182,7 +210,9 @@ class ControlTest(unittest.TestCase):
             thread = threading.Thread(target=answer, args=(case_bytes,))
             thread.start()
             with self.subTest(label), self.assertRaisesRegex(error_class, message):
-                control.send_request(self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC)
+                supervisor_control.send_request_to_supervisor(
+                    self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC
+                )
             thread.join(_TIMEOUT_IN_SEC)
 
     def test_reports_a_supervisor_that_does_not_reply_in_time(self):
@@ -191,8 +221,8 @@ class ControlTest(unittest.TestCase):
         # The cleanups run in reverse order, so the server ends its wait
         # before server_close waits for its thread.
         self.addCleanup(replied.set)
-        with self.assertRaisesRegex(control.SupervisorTimeout, "did not reply in time"):
-            control.send_request(self.ws, {}, timeout_in_seconds=0.1)
+        with self.assertRaisesRegex(supervisor_control.SupervisorTimeout, "did not reply in time"):
+            supervisor_control.send_request_to_supervisor(self.ws, {}, timeout_in_seconds=0.1)
 
     def test_refuses_a_message_that_is_too_long(self):
         left, right = socket.socketpair()
@@ -200,7 +230,7 @@ class ControlTest(unittest.TestCase):
         self.addCleanup(right.close)
         right.sendall(b"x" * 70000)
         with self.assertRaisesRegex(ValueError, "longer than 65536 bytes"):
-            control._receive_message(left)
+            supervisor_control._receive_message(left)
 
     def test_a_status_reply_has_a_fixed_form(self):
         message = {
@@ -212,30 +242,32 @@ class ControlTest(unittest.TestCase):
             "warnings": {"count": 1, "last": "the relay cannot start"},
             "forwards": [{"host_port": 8080, "box_port": 3000}],
         }
-        reply = control.StatusReply(
-            state=control.WorkspaceState.RUNNING,
+        reply = supervisor_control.StatusReply(
+            state=supervisor_control.WorkspaceState.RUNNING,
             app_name="vscode",
             port=47100,
             started_at=None,
             chrome_running=True,
-            warnings=control.WarningSummary(count=1, last="the relay cannot start"),
+            warnings=supervisor_control.WarningSummary(count=1, last="the relay cannot start"),
             forwards=(Forward(host_port=8080, box_port=3000),),
         )
         self.assertEqual(json.loads(json.dumps(reply.to_message())), message)
-        self.assertEqual(control.StatusReply.from_message(message), reply)
+        self.assertEqual(supervisor_control.StatusReply.from_message(message), reply)
 
     def test_an_open_reply_has_a_fixed_form(self):
-        reply = control.OpenReply(
-            warnings=control.WarningSummary(count=1, last="the link hook ended")
+        reply = supervisor_control.OpenReply(
+            warnings=supervisor_control.WarningSummary(count=1, last="the link hook ended")
         )
         message = {"warnings": {"count": 1, "last": "the link hook ended"}}
         self.assertEqual(reply.to_message(), message)
-        self.assertEqual(control.OpenReply.from_message(message), reply)
+        self.assertEqual(supervisor_control.OpenReply.from_message(message), reply)
 
     def test_a_stop_reply_has_a_fixed_form(self):
-        reply = control.StopReply(all_steps_succeeded=False)
+        reply = supervisor_control.StopReply(all_steps_succeeded=False)
         self.assertEqual(reply.to_message(), {"all_steps_succeeded": False})
-        self.assertEqual(control.StopReply.from_message({"all_steps_succeeded": False}), reply)
+        self.assertEqual(
+            supervisor_control.StopReply.from_message({"all_steps_succeeded": False}), reply
+        )
 
     def test_a_forward_reply_has_a_fixed_form(self):
         message = {
@@ -244,14 +276,14 @@ class ControlTest(unittest.TestCase):
                 {"host_port": 9000, "box_port": 9000},
             ]
         }
-        reply = control.ForwardReply(
+        reply = supervisor_control.ForwardReply(
             forwards=(
                 Forward(host_port=8080, box_port=3000),
                 Forward(host_port=9000, box_port=9000),
             )
         )
         self.assertEqual(json.loads(json.dumps(reply.to_message())), message)
-        self.assertEqual(control.ForwardReply.from_message(message), reply)
+        self.assertEqual(supervisor_control.ForwardReply.from_message(message), reply)
 
     def test_a_forward_request_carries_its_change(self):
         change = ForwardChange(
@@ -259,7 +291,7 @@ class ControlTest(unittest.TestCase):
             host_ports_to_delete=(8080, 9000),
             forwards_to_create=(Forward(host_port=8080, box_port=3000),),
         )
-        request = json.loads(json.dumps(control.build_forward_request(change)))
+        request = json.loads(json.dumps(supervisor_control.build_forward_request(change)))
         self.assertEqual(
             request,
             {
@@ -271,13 +303,17 @@ class ControlTest(unittest.TestCase):
                 },
             },
         )
-        self.assertEqual(control.parse_command(request), control.ControlCommand.FORWARD)
-        self.assertEqual(control.parse_forward_change(request), change)
+        self.assertEqual(
+            supervisor_control.parse_command(request), supervisor_control.ControlCommand.FORWARD
+        )
+        self.assertEqual(supervisor_control.parse_forward_change(request), change)
 
     def test_a_request_carries_its_command(self):
-        request = control.build_request(control.ControlCommand.STOP)
+        request = supervisor_control.build_request(supervisor_control.ControlCommand.STOP)
         self.assertEqual(json.loads(json.dumps(request)), {"command": "stop"})
-        self.assertEqual(control.parse_command(request), control.ControlCommand.STOP)
+        self.assertEqual(
+            supervisor_control.parse_command(request), supervisor_control.ControlCommand.STOP
+        )
 
     def test_refuses_a_request_without_a_known_command(self):
         cases = {
@@ -286,14 +322,16 @@ class ControlTest(unittest.TestCase):
         }
         for label, (request, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(ValueError, f"^{message}$"):
-                control.parse_command(request)
+                supervisor_control.parse_command(request)
 
     def test_an_error_reply_has_a_fixed_form(self):
-        self.assertEqual(control.build_error_reply("bad"), {"error": "bad"})
+        self.assertEqual(supervisor_control.build_error_reply("bad"), {"error": "bad"})
 
     def test_finds_the_error_of_a_reply(self):
-        self.assertEqual(control.find_error(control.build_error_reply("bad")), "bad")
-        self.assertIsNone(control.find_error({}))
+        self.assertEqual(
+            supervisor_control.find_error(supervisor_control.build_error_reply("bad")), "bad"
+        )
+        self.assertIsNone(supervisor_control.find_error({}))
 
 
 if __name__ == "__main__":

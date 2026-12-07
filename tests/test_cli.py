@@ -7,11 +7,11 @@ from unittest import mock
 
 from normalbox import cli, lifecycle, workspace_lock
 from normalbox.builtin_registry import BUILTIN_REGISTRY
-from normalbox.control import StatusReply
 from normalbox.errors import CommandError
 from normalbox.feature_record import feature_record_path, write_feature_record
 from normalbox.flavor import Flavor
 from normalbox.forward import Forward, ForwardChange
+from normalbox.supervisor_control import StatusReply
 from normalbox.trust import Trust
 from normalbox.workspace import Workspace
 from tests.app_fixtures import mock_app, registry_with_app
@@ -60,7 +60,7 @@ class CliTest(WorkspaceTestCase):
         self.wait_until_scope_is_gone.side_effect = lambda name, **kwargs: events.append(name)
         with (
             mock.patch.object(
-                cli, "send_request", return_value={"all_steps_succeeded": True}
+                cli, "send_request_to_supervisor", return_value={"all_steps_succeeded": True}
             ) as send,
             mock.patch.object(
                 cli, "_wait_for_lock_release", side_effect=lambda ws: events.append("lock")
@@ -76,7 +76,7 @@ class CliTest(WorkspaceTestCase):
         self.hold_lock()
         timeout = cli.SupervisorTimeout("the supervisor of my-ws did not reply in time")
         with (
-            mock.patch.object(cli, "send_request", side_effect=timeout),
+            mock.patch.object(cli, "send_request_to_supervisor", side_effect=timeout),
             self.assertRaisesRegex(
                 CommandError,
                 "did not reply in time. The cleanup can still run. Run `normalbox status`",
@@ -87,7 +87,9 @@ class CliTest(WorkspaceTestCase):
     def test_stop_reports_a_supervisor_that_stopped_with_problems(self):
         self.hold_lock()
         with (
-            mock.patch.object(cli, "send_request", return_value={"all_steps_succeeded": False}),
+            mock.patch.object(
+                cli, "send_request_to_supervisor", return_value={"all_steps_succeeded": False}
+            ),
             mock.patch.object(cli, "_wait_for_lock_release"),
             self.assertRaisesRegex(
                 CommandError, "my-ws stopped with problems. See .*supervisor.log"
@@ -182,7 +184,9 @@ class CliTest(WorkspaceTestCase):
     def test_start_takes_the_lock_again_after_a_probe_held_it(self):
         with (
             mock.patch.object(workspace_lock, "hold_lock", _fake_lock_attempts([False, True])),
-            mock.patch.object(cli, "send_request", side_effect=cli.SupervisorUnreachable),
+            mock.patch.object(
+                cli, "send_request_to_supervisor", side_effect=cli.SupervisorUnreachable
+            ),
             mock.patch.object(workspace_lock, "lock_is_free", return_value=True),
             mock.patch.object(lifecycle, "start_daemon", return_value=None) as start_daemon,
         ):
@@ -201,7 +205,9 @@ class CliTest(WorkspaceTestCase):
     def test_stop_takes_the_lock_again_after_a_probe_held_it(self):
         with (
             mock.patch.object(workspace_lock, "hold_lock", _fake_lock_attempts([False, True])),
-            mock.patch.object(cli, "send_request", side_effect=cli.SupervisorUnreachable),
+            mock.patch.object(
+                cli, "send_request_to_supervisor", side_effect=cli.SupervisorUnreachable
+            ),
             mock.patch.object(workspace_lock, "lock_is_free", return_value=True),
             mock.patch.object(lifecycle, "find_leftover", return_value=None),
         ):
@@ -224,7 +230,9 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(
                 workspace_lock, "hold_lock", side_effect=lambda ws: contextlib.nullcontext(False)
             ),
-            mock.patch.object(cli, "send_request", side_effect=cli.SupervisorUnreachable),
+            mock.patch.object(
+                cli, "send_request_to_supervisor", side_effect=cli.SupervisorUnreachable
+            ),
             mock.patch.object(workspace_lock, "lock_is_free", return_value=True),
             self.assertRaisesRegex(CommandError, "cannot take the lock of my-ws"),
         ):
@@ -237,14 +245,14 @@ class CliTest(WorkspaceTestCase):
             )
 
     def test_open_asks_the_supervisor(self):
-        with mock.patch.object(cli, "send_request", return_value=_OPEN_REPLY) as send:
+        with mock.patch.object(cli, "send_request_to_supervisor", return_value=_OPEN_REPLY) as send:
             self.assertEqual(cli._open(self.ws), 0)
         send.assert_called_once_with(self.ws, {"command": "open"}, timeout_in_seconds=60)
         self.assertEqual(self.stderr.getvalue(), "")
 
     def test_open_tells_the_warnings_since_the_start(self):
         reply = {"warnings": {"count": 2, "last": "the link hook ended"}}
-        with mock.patch.object(cli, "send_request", return_value=reply):
+        with mock.patch.object(cli, "send_request_to_supervisor", return_value=reply):
             self.assertEqual(cli._open(self.ws), 0)
         self.assertIn(
             "normalbox: the supervisor of my-ws has given warnings since the start. The count"
@@ -259,7 +267,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(
                 workspace_lock, "hold_lock", side_effect=lambda ws: contextlib.nullcontext(False)
             ),
-            mock.patch.object(cli, "send_request", return_value=reply),
+            mock.patch.object(cli, "send_request_to_supervisor", return_value=reply),
         ):
             self.assertEqual(
                 cli._start(
@@ -277,14 +285,14 @@ class CliTest(WorkspaceTestCase):
         )
 
     def start_with_open(self, *, start_status=0, open_reply=_OPEN_REPLY):
-        """Returns the exit status of a start with --open, and the fake of send_request.
+        """Returns the exit status of a start with --open, and the fake sender of requests.
 
         lifecycle.start returns `start_status`, and the supervisor replies
         `open_reply` to the request to open a window.
         """
         with (
             mock.patch.object(lifecycle, "start", return_value=start_status),
-            mock.patch.object(cli, "send_request", return_value=open_reply) as send,
+            mock.patch.object(cli, "send_request_to_supervisor", return_value=open_reply) as send,
         ):
             return cli._start(
                 self.ws, Trust(), feature_registry=BUILTIN_REGISTRY, rebuild=False, open_window=True
@@ -301,7 +309,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(
                 workspace_lock, "hold_lock", side_effect=lambda ws: contextlib.nullcontext(False)
             ),
-            mock.patch.object(cli, "send_request", side_effect=replies) as send,
+            mock.patch.object(cli, "send_request_to_supervisor", side_effect=replies) as send,
         ):
             self.assertEqual(
                 cli._start(
@@ -333,7 +341,9 @@ class CliTest(WorkspaceTestCase):
 
     def test_open_reports_the_error_of_the_supervisor(self):
         with (
-            mock.patch.object(cli, "send_request", return_value={"error": "my-ws is stopping"}),
+            mock.patch.object(
+                cli, "send_request_to_supervisor", return_value={"error": "my-ws is stopping"}
+            ),
             self.assertRaisesRegex(CommandError, "^my-ws is stopping$"),
         ):
             cli._open(self.ws)
@@ -351,7 +361,7 @@ class CliTest(WorkspaceTestCase):
         self.ws.issue_token()
         app = mock_app(responds=False)
         with (
-            mock.patch.object(cli, "send_request", return_value=reply),
+            mock.patch.object(cli, "send_request_to_supervisor", return_value=reply),
             redirect_stdout(stdout),
         ):
             self.assertEqual(cli._status(self.ws, feature_registry=registry_with_app(app)), 0)
@@ -373,21 +383,25 @@ class CliTest(WorkspaceTestCase):
         self.hold_lock()
         stdout = io.StringIO()
         with (
-            mock.patch.object(cli, "send_request", return_value=_status_message("starting")),
+            mock.patch.object(
+                cli, "send_request_to_supervisor", return_value=_status_message("starting")
+            ),
             redirect_stdout(stdout),
         ):
             self.assertEqual(cli._status(self.ws, feature_registry=BUILTIN_REGISTRY), 0)
         self.assertNotIn("forward", stdout.getvalue())
 
     def run_forward(self, *arguments, reply=None):
-        """Runs `normalbox forward` with `arguments`, and returns its exit status and send_request.
+        """Returns the exit status of `normalbox forward` with `arguments`, and the fake sender.
 
         The supervisor answers with `reply`, which lists no forward by default.
         """
         trust = Trust(workspaces={"my-ws": self.ws.grant})
         with (
             mock.patch.object(cli, "load_trust", return_value=trust),
-            mock.patch.object(cli, "send_request", return_value=reply or {"forwards": []}) as send,
+            mock.patch.object(
+                cli, "send_request_to_supervisor", return_value=reply or {"forwards": []}
+            ) as send,
         ):
             status = cli.main(["forward", str(self.root), *arguments])
         return status, send
@@ -448,7 +462,7 @@ class CliTest(WorkspaceTestCase):
     def test_forward_reports_a_supervisor_that_does_not_reply_in_time(self):
         timeout = cli.SupervisorTimeout("the supervisor of my-ws did not reply in time")
         with (
-            mock.patch.object(cli, "send_request", side_effect=timeout),
+            mock.patch.object(cli, "send_request_to_supervisor", side_effect=timeout),
             self.assertRaisesRegex(
                 CommandError,
                 "did not reply in time. The change can still be applied. Run `normalbox status`",
@@ -479,7 +493,7 @@ class CliTest(WorkspaceTestCase):
             stderr = io.StringIO()
             with (
                 self.subTest(argument),
-                mock.patch.object(cli, "send_request") as send,
+                mock.patch.object(cli, "send_request_to_supervisor") as send,
                 contextlib.redirect_stderr(stderr),
                 self.assertRaises(SystemExit) as raised,
             ):
@@ -568,7 +582,7 @@ class CliTest(WorkspaceTestCase):
         with (
             mock.patch.object(
                 cli,
-                "send_request",
+                "send_request_to_supervisor",
                 return_value=_status_message("running"),
             ),
             mock.patch.object(lifecycle, "start_daemon") as start_daemon,
@@ -590,7 +604,7 @@ class CliTest(WorkspaceTestCase):
         with (
             mock.patch.object(
                 cli,
-                "send_request",
+                "send_request_to_supervisor",
                 return_value=_status_message("stopping"),
             ),
             self.assertRaisesRegex(CommandError, "my-ws is stopping. Try again later."),

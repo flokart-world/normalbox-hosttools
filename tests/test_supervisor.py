@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from normalbox import control, supervisor
+from normalbox import supervisor, supervisor_control
 from normalbox.errors import CommandError
 from normalbox.forward import Forward, ForwardChange, ForwardRegistry
 from normalbox.workspace import Workspace
@@ -88,20 +88,22 @@ class SupervisorContextTest(unittest.TestCase):
             self.context.stop(lambda: all_steps_succeeded)
 
     def request(self, command):
-        return control.send_request(
+        return supervisor_control.send_request_to_supervisor(
             self.ws, {"command": command}, timeout_in_seconds=_TIMEOUT_IN_SEC
         )
 
     def request_forward(self, change=_CHANGE):
-        return control.send_request(
-            self.ws, control.build_forward_request(change), timeout_in_seconds=_TIMEOUT_IN_SEC
+        return supervisor_control.send_request_to_supervisor(
+            self.ws,
+            supervisor_control.build_forward_request(change),
+            timeout_in_seconds=_TIMEOUT_IN_SEC,
         )
 
     def send_raw_request(self, command):
         """Sends a request on a socket of the test, and returns the socket for the reply."""
         client = self.enterContext(socket.socket(socket.AF_UNIX))
         client.settimeout(_TIMEOUT_IN_SEC)
-        client.connect(str(control.control_socket_path(self.ws)))
+        client.connect(str(supervisor_control.control_socket_path(self.ws)))
         client.sendall(json.dumps({"command": command}).encode() + b"\n")
         return client
 
@@ -130,8 +132,8 @@ class SupervisorContextTest(unittest.TestCase):
         answers = []
 
         def clean_up():
-            answers.append(control.find_error(self.request("open")))
-            answers.append(control.find_error(self.request_forward()))
+            answers.append(supervisor_control.find_error(self.request("open")))
+            answers.append(supervisor_control.find_error(self.request_forward()))
             answers.append(self.request("status")["state"])
             return True
 
@@ -154,8 +156,8 @@ class SupervisorContextTest(unittest.TestCase):
         )
         self.enter_running()
         self.forward_registry.snapshot.return_value = (_FORWARD,)
-        status = control.StatusReply.from_message(self.request("status"))
-        self.assertEqual(status.state, control.WorkspaceState.RUNNING)
+        status = supervisor_control.StatusReply.from_message(self.request("status"))
+        self.assertEqual(status.state, supervisor_control.WorkspaceState.RUNNING)
         self.assertIsNotNone(status.started_at)
         self.assertEqual(status.forwards, (_FORWARD,))
 
@@ -184,8 +186,8 @@ class SupervisorContextTest(unittest.TestCase):
         self.enter_running()
         self.forward_registry.apply.return_value = (_FORWARD,)
         self.assertEqual(
-            control.ForwardReply.from_message(self.request_forward()),
-            control.ForwardReply(forwards=(_FORWARD,)),
+            supervisor_control.ForwardReply.from_message(self.request_forward()),
+            supervisor_control.ForwardReply(forwards=(_FORWARD,)),
         )
         self.forward_registry.apply.assert_called_once_with(_CHANGE)
 
@@ -317,21 +319,32 @@ class SupervisorContextTest(unittest.TestCase):
         self.enter_running()
         self.forward_registry.apply.return_value = ()
         requests = {
-            control.ControlCommand.STATUS: control.build_request(control.ControlCommand.STATUS),
-            control.ControlCommand.OPEN: control.build_request(control.ControlCommand.OPEN),
-            control.ControlCommand.FORWARD: control.build_forward_request(ForwardChange()),
+            supervisor_control.ControlCommand.STATUS: supervisor_control.build_request(
+                supervisor_control.ControlCommand.STATUS
+            ),
+            supervisor_control.ControlCommand.OPEN: supervisor_control.build_request(
+                supervisor_control.ControlCommand.OPEN
+            ),
+            supervisor_control.ControlCommand.FORWARD: supervisor_control.build_forward_request(
+                ForwardChange()
+            ),
         }
-        self.assertEqual(set(requests), set(control.ControlCommand) - {control.ControlCommand.STOP})
+        self.assertEqual(
+            set(requests),
+            set(supervisor_control.ControlCommand) - {supervisor_control.ControlCommand.STOP},
+        )
         for command, request in requests.items():
             with self.subTest(command):
-                reply = control.send_request(self.ws, request, timeout_in_seconds=_TIMEOUT_IN_SEC)
-                self.assertIsNone(control.find_error(reply))
+                reply = supervisor_control.send_request_to_supervisor(
+                    self.ws, request, timeout_in_seconds=_TIMEOUT_IN_SEC
+                )
+                self.assertIsNone(supervisor_control.find_error(reply))
 
     def test_warns_about_a_stop_request_that_cannot_get_its_reply(self):
         client = self.send_raw_request("stop")
         self.assertTrue(self.stop_requested.wait(_TIMEOUT_IN_SEC))
         with mock.patch.object(
-            control.ControlConnection, "reply", side_effect=BrokenPipeError("gone")
+            supervisor_control.ControlConnection, "reply", side_effect=BrokenPipeError("gone")
         ):
             self.stop_once()
         self.assertEqual(self.warnings, ["cannot answer a request: BrokenPipeError('gone')"])
@@ -342,7 +355,7 @@ class SupervisorContextTest(unittest.TestCase):
 
     def test_keeps_answering_after_a_request_that_is_not_valid(self):
         with socket.socket(socket.AF_UNIX) as client:
-            client.connect(str(control.control_socket_path(self.ws)))
+            client.connect(str(supervisor_control.control_socket_path(self.ws)))
             client.sendall(b"[]\n")
             client.settimeout(_TIMEOUT_IN_SEC)
             self.assertEqual(client.recv(1), b"")
@@ -352,13 +365,13 @@ class SupervisorContextTest(unittest.TestCase):
 
     def test_stop_removes_the_socket(self):
         self.stop_once()
-        self.assertFalse(control.control_socket_path(self.ws).exists())
-        with self.assertRaises(control.SupervisorUnreachable):
+        self.assertFalse(supervisor_control.control_socket_path(self.ws).exists())
+        with self.assertRaises(supervisor_control.SupervisorUnreachable):
             self.request("status")
 
     def test_warns_about_an_error_of_an_accept(self):
         with mock.patch.object(
-            control.socket.socket, "accept", side_effect=OSError("too many open files")
+            supervisor_control.socket.socket, "accept", side_effect=OSError("too many open files")
         ):
             # The connection makes the server try an accept.
             self.send_raw_request("status")
@@ -372,7 +385,9 @@ class SupervisorContextTest(unittest.TestCase):
         # the real loop.
         self.enterContext(
             mock.patch.object(
-                control.ControlServer, "service_actions", side_effect=ValueError("a bad hook")
+                supervisor_control.ControlServer,
+                "service_actions",
+                side_effect=ValueError("a bad hook"),
             )
         )
         self.assertTrue(self.stop_requested.wait(_TIMEOUT_IN_SEC))
@@ -382,8 +397,8 @@ class SupervisorContextTest(unittest.TestCase):
 
     def test_reports_a_socket_that_cannot_be_created(self):
         other = Workspace(make_grant(name="other", path=self.base))
-        control.control_socket_path(other).mkdir(parents=True)
-        (control.control_socket_path(other) / "entry").write_text("")
+        supervisor_control.control_socket_path(other).mkdir(parents=True)
+        (supervisor_control.control_socket_path(other) / "entry").write_text("")
         with self.assertRaisesRegex(CommandError, "cannot listen on .*control.sock"):
             supervisor.SupervisorContext(
                 other, port=PORT, request_stop=mock.Mock(), print_warning=mock.Mock()
