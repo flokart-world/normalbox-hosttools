@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox import sidecar_relay
-
 from tests.connections import (
     RECEIVE_SIZE,
     WAIT_IN_SECONDS,

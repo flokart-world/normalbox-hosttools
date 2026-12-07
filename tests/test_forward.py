@@ -10,7 +10,6 @@ from unittest import mock
 from normalbox import forward, sidecar_image
 from normalbox.errors import CommandError
 from normalbox.forward import Forward, ForwardChange, ForwardRegistry
-
 from tests.connections import (
     RECEIVE_SIZE,
     WAIT_IN_SECONDS,

@@ -19,7 +19,6 @@ from tests.grant_fixtures import make_grant
 from tests.process_results import completed
 from tests.workspace_case import WorkspaceTestCase
 
-
 _TIMEOUT_IN_SEC = 5
 
 

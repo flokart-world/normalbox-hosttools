@@ -28,8 +28,8 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from io import BufferedReader, BufferedWriter
 from pathlib import Path, PureWindowsPath

@@ -22,7 +22,6 @@ from .images import image_name
 from .trust import Trust, Upstream
 from .workspace import Workspace
 
-
 APP_PORT = 8000
 COMPOSE_FILE_NAME = "compose.json"
 PROXY_CONFIG_FILE_NAME = "proxy.conf"

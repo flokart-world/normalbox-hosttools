@@ -3,4 +3,4 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B", "UP", "SIM"]
+select = ["E", "F", "W", "B", "UP", "SIM", "I"]

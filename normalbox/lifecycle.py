@@ -56,7 +56,6 @@ from .supervisor import SupervisorContext
 from .trust import Trust
 from .workspace import NORMALBOX_DIR_NAME, Workspace
 
-
 _READY_TIMEOUT_IN_SECONDS = 600
 _READY_POLL_INTERVAL_IN_SECONDS = 2
 _STOP_SCRIPT_TIMEOUT_IN_SECONDS = 120
