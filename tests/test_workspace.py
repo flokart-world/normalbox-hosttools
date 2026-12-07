@@ -8,6 +8,7 @@ from normalbox.errors import CommandError
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
+from tests.yaml_fixtures import yaml_document
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -45,7 +46,9 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.ws.runtime_dir, self.base / "run" / "normalbox" / "my-ws")
 
     def test_loads_the_guest_config_of_the_workspace(self):
-        (self.root / ".normalbox" / "config.yaml").write_text("features: [dind]\n")
+        (self.root / ".normalbox" / "config.yaml").write_bytes(
+            yaml_document({"features": ["dind"]})
+        )
         self.assertEqual(self.ws.load_guest_config().features, frozenset({"dind"}))
 
     def test_size_limit_of_the_guest_config_is_64_kib(self):
@@ -72,7 +75,7 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_rejects_linked_guest_config(self):
         secret = self.base / "secret.yaml"
-        secret.write_text("env:\n  A: 'secret'\n")
+        secret.write_bytes(yaml_document({"env": {"A": "secret"}}))
         (self.root / ".normalbox" / "config.yaml").symlink_to(secret)
         with self.assertRaisesRegex(CommandError, "config.yaml must not be a symbolic link"):
             self.ws.load_guest_config()
@@ -82,7 +85,7 @@ class WorkspaceTest(unittest.TestCase):
         outside = self.base / "outside"
         outside.mkdir()
         (outside / "Dockerfile").write_text("FROM scratch\n")
-        (outside / "config.yaml").write_text("env:\n  A: 'secret'\n")
+        (outside / "config.yaml").write_bytes(yaml_document({"env": {"A": "secret"}}))
         (self.root / ".normalbox").symlink_to(outside)
 
     def test_guest_config_in_a_linked_normalbox_dir_is_not_read(self):

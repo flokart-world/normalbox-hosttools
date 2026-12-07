@@ -1,0 +1,13 @@
+[branch ""]
+	merge = "x"
+[commit]
+	gpgSign = "true"
+[core]
+	abbrev = "12"
+[pull]
+	rebase = "false"
+[url "https://g.example/"]
+	insteadOf = "git@g.example:"
+[user]
+	email = "ai@example.com"
+	name = "AI"

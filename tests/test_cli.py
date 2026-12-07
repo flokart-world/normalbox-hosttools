@@ -17,6 +17,7 @@ from tests.grant_fixtures import make_grant
 from tests.process_results import completed
 from tests.trust_fixtures import BUILTIN_TRUST, make_trust
 from tests.workspace_case import WorkspaceTestCase
+from tests.yaml_fixtures import yaml_document
 
 _TIMEOUT_IN_SEC = 5
 
@@ -133,7 +134,9 @@ class CliTest(WorkspaceTestCase):
         return status, cleanup
 
     def test_stop_cleans_up_the_recorded_features_and_not_those_of_the_guest_config(self):
-        (self.root / ".normalbox" / "config.yaml").write_text("features: [claude]\n")
+        (self.root / ".normalbox" / "config.yaml").write_bytes(
+            yaml_document({"features": ["claude"]})
+        )
         write_feature_record(ws=self.ws, names=["vscode", "dind"])
         status, cleanup = self.stop_with_leftover()
         self.assertEqual(status, 0)
@@ -698,7 +701,9 @@ class CliTest(WorkspaceTestCase):
         return start
 
     def test_start_runs_with_the_features_of_the_flavor_and_of_the_guest_config(self):
-        (self.root / ".normalbox" / "config.yaml").write_text("features: [dind]\n")
+        (self.root / ".normalbox" / "config.yaml").write_bytes(
+            yaml_document({"features": ["dind"]})
+        )
         flavor = make_flavor(app_name="vscode", features=frozenset({"claude"}))
         ws = Workspace(make_grant(name="my-ws", path=self.root, flavor=flavor))
         spec = self.start_with_mocked_lifecycle(ws).call_args.kwargs["spec"]
@@ -709,7 +714,7 @@ class CliTest(WorkspaceTestCase):
         self.assertIs(spec.trust, BUILTIN_TRUST)
 
     def test_start_rejects_a_guest_config_with_an_unknown_feature(self):
-        (self.root / ".normalbox" / "config.yaml").write_text("features: [gpu]\n")
+        (self.root / ".normalbox" / "config.yaml").write_bytes(yaml_document({"features": ["gpu"]}))
         with self.assertRaisesRegex(CommandError, "feature 'gpu' in features of config.yaml"):
             self.start_with_mocked_lifecycle(self.ws)
 

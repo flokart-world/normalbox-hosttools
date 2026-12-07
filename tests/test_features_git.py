@@ -19,10 +19,12 @@ from normalbox.guest_config import GuestConfig
 from normalbox.parsing import MissingKey
 from normalbox.trust import parse_trust
 from normalbox.workspace import Workspace
+from tests import TESTS_ROOT
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import assert_declares_every_build_arg, with_check_call
 from tests.grant_fixtures import make_grant
 from tests.trust_fixtures import scope_builtin_feature_globally
+from tests.yaml_fixtures import yaml_document
 
 LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "git" / "Dockerfile"
 _USER_NAME = GitName(section="user", subsection=None, variable="name")
@@ -91,7 +93,7 @@ class GitConfigurationTest(unittest.TestCase):
 
     def test_trust_yaml_gives_the_configuration(self):
         trust = parse_trust(
-            b"configurations:\n  git:\n    system:\n      user.name: AI of Example\n",
+            yaml_document({"configurations": {"git": {"system": {"user.name": "AI of Example"}}}}),
             feature_registry=BUILTIN_REGISTRY,
         )
         self.assertEqual(
@@ -162,19 +164,7 @@ class FormatGitconfigTest(unittest.TestCase):
         )
         self.assertEqual(
             content,
-            '[branch ""]\n'
-            '\tmerge = "x"\n'
-            "[commit]\n"
-            '\tgpgSign = "true"\n'
-            "[core]\n"
-            '\tabbrev = "12"\n'
-            "[pull]\n"
-            '\trebase = "false"\n'
-            '[url "https://g.example/"]\n'
-            '\tinsteadOf = "git@g.example:"\n'
-            "[user]\n"
-            '\temail = "ai@example.com"\n'
-            '\tname = "AI"\n',
+            (TESTS_ROOT / "features_git" / "grouped.gitconfig").read_text(),
         )
 
     def test_the_content_does_not_depend_on_the_order_of_the_names(self):
@@ -192,14 +182,21 @@ class FormatGitconfigTest(unittest.TestCase):
     def test_git_reads_the_values_back(self):
         system = (
             parse_trust(
-                b"configurations:\n"
-                b"  git:\n"
-                b"    system:\n"
-                b'      user.name: "a\\\\b\\"c\\nd\\te #; f"\n'
-                b'      "url.g\\\\h\\"i. j.insteadOf": " k "\n'
-                b"      Core.Abbrev: 12\n"
-                b"      commit.gpgSign: true\n"
-                b'      branch..merge: ""\n',
+                yaml_document(
+                    {
+                        "configurations": {
+                            "git": {
+                                "system": {
+                                    "user.name": 'a\\b"c\nd\te #; f',
+                                    'url.g\\h"i. j.insteadOf': " k ",
+                                    "Core.Abbrev": 12,
+                                    "commit.gpgSign": True,
+                                    "branch..merge": "",
+                                }
+                            }
+                        }
+                    }
+                ),
                 feature_registry=BUILTIN_REGISTRY,
             )
             .global_scoped_feature_registry["git"]

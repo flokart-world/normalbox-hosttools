@@ -36,6 +36,7 @@ from tests.workspace_dependency_set_fixtures import (
     VSCODE_ONLY_DEPENDENCY_SET,
     dind_dependency_set,
 )
+from tests.yaml_fixtures import yaml_document
 
 _CALLBACK_ORIGINS = frozenset({"https://claude.ai"})
 _SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
@@ -1091,7 +1092,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_a_stop_cleans_up_with_the_configurations_of_trust_yaml(self):
         write_feature_record(ws=self.ws, names=["dind", "vscode"])
         trust = parse_trust(
-            b"configurations:\n  dind:\n    root: /run/dockerbot\n",
+            yaml_document({"configurations": {"dind": {"root": "/run/dockerbot"}}}),
             feature_registry=BUILTIN_REGISTRY,
         )
         with (

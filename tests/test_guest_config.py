@@ -4,6 +4,7 @@ from dataclasses import fields
 
 from normalbox.errors import CommandError
 from normalbox.guest_config import GeneratedSource, GuestConfig, parse_guest_config
+from tests.yaml_fixtures import yaml_document
 
 
 class ParseGuestConfigTest(unittest.TestCase):
@@ -11,24 +12,29 @@ class ParseGuestConfigTest(unittest.TestCase):
         self.assertEqual(parse_guest_config(b""), GuestConfig())
 
     def test_null_values_give_defaults(self):
-        document = "".join(f"{config_field.name}:\n" for config_field in fields(GuestConfig))
-        self.assertEqual(parse_guest_config(document.encode()), GuestConfig())
+        null_values = {config_field.name: None for config_field in fields(GuestConfig)}
+        self.assertEqual(parse_guest_config(yaml_document(null_values)), GuestConfig())
 
     def test_missing_keys_give_defaults(self):
         self.assertEqual(
-            parse_guest_config(b"features: [dind]\n"),
+            parse_guest_config(yaml_document({"features": ["dind"]})),
             GuestConfig(features=frozenset({"dind"})),
         )
 
     def test_parses_every_key(self):
         config = parse_guest_config(
-            b"user: dev\n"
-            b"env:\n"
-            b"  DATABASE_URL: 'postgres://localhost/db'\n"
-            b"  NGINX_TOKEN: {from: proxy_token}\n"
-            b"  TEMPLATE_LOOKALIKE: '{from: proxy_token}'\n"
-            b"features: [claude, dind]\n"
-            b"upstreams: [gitlab, rxkv]\n",
+            yaml_document(
+                {
+                    "user": "dev",
+                    "env": {
+                        "DATABASE_URL": "postgres://localhost/db",
+                        "NGINX_TOKEN": {"from": "proxy_token"},
+                        "TEMPLATE_LOOKALIKE": "{from: proxy_token}",
+                    },
+                    "features": ["claude", "dind"],
+                    "upstreams": ["gitlab", "rxkv"],
+                }
+            ),
         )
         self.assertEqual(config.user, "dev")
         self.assertEqual(
@@ -43,7 +49,10 @@ class ParseGuestConfigTest(unittest.TestCase):
         self.assertEqual(config.upstreams, ("gitlab", "rxkv"))
 
     def test_env_is_read_only(self):
-        for config in (parse_guest_config(b"env:\n  A: 'x'\n"), GuestConfig(env={"A": "x"})):
+        for config in (
+            parse_guest_config(yaml_document({"env": {"A": "x"}})),
+            GuestConfig(env={"A": "x"}),
+        ):
             with self.subTest(config), self.assertRaises(TypeError):
                 config.env["A"] = "y"
 
@@ -75,47 +84,65 @@ class ParseGuestConfigTest(unittest.TestCase):
         # Each case names text that this project writes for the rule of that
         # case, so a case cannot pass by failing elsewhere.
         cases = {
-            "unknown key": (b"mounts: [/]\n", "unknown keys: 'mounts'"),
-            "old dind key": (b"dind: true\n", "unknown keys: 'dind'"),
-            "control character in unknown key": (b'"\\e[2Kx": 1\n', r"unknown keys: '\\x1b\[2Kx'"),
-            "not a mapping": (b"- a\n", "must be a mapping"),
+            "unknown key": (yaml_document({"mounts": ["/"]}), "unknown keys: 'mounts'"),
+            "old dind key": (yaml_document({"dind": True}), "unknown keys: 'dind'"),
+            "control character in unknown key": (
+                yaml_document({"\x1b[2Kx": 1}),
+                r"unknown keys: '\\x1b\[2Kx'",
+            ),
+            "not a mapping": (yaml_document(["a"]), "must be a mapping"),
             "not utf-8": (b"user: \xff\n", "not UTF-8"),
-            "user with slash": (b"user: ../root\n", "user must be"),
-            "user with trailing newline": (b'user: "dev\\n"\n', "user must be"),
-            "env not a mapping": (b"env: [A]\n", "env must be a mapping"),
-            "env name null": (b"env:\n  ~: 'x'\n", "name of type NoneType"),
-            "env name starting with a digit": (b"env:\n  1A: 'x'\n", "invalid name: '1A'"),
-            "env name with space": (b"env:\n  'A B': 'x'\n", "invalid name"),
-            "env name with trailing newline": (b'env:\n  "A\\n": "x"\n', "invalid name"),
-            "env value null": (b"env:\n  A:\n", "env A must be a quoted string"),
-            "env value list": (b"env:\n  A: [x]\n", "env A must be a quoted string"),
+            "user with slash": (yaml_document({"user": "../root"}), "user must be"),
+            "user with trailing newline": (yaml_document({"user": "dev\n"}), "user must be"),
+            "env not a mapping": (yaml_document({"env": ["A"]}), "env must be a mapping"),
+            "env name null": (b"env: {~: x}\n", "name of type NoneType"),
+            "env name starting with a digit": (
+                yaml_document({"env": {"1A": "x"}}),
+                "invalid name: '1A'",
+            ),
+            "env name with space": (yaml_document({"env": {"A B": "x"}}), "invalid name"),
+            "env name with trailing newline": (
+                yaml_document({"env": {"A\n": "x"}}),
+                "invalid name",
+            ),
+            "env value null": (
+                yaml_document({"env": {"A": None}}),
+                "env A must be a quoted string",
+            ),
+            "env value list": (
+                yaml_document({"env": {"A": ["x"]}}),
+                "env A must be a quoted string",
+            ),
             "unquoted number": (b"env:\n  PORT: 5432\n", "env PORT must be a quoted string"),
             "unquoted boolean": (b"env:\n  FLAG: yes\n", "env FLAG must be a quoted string"),
             "set tag": (b"env:\n  A: !!set {a}\n", "env A must be a quoted string"),
-            "newline in value": (b'env:\n  A: "x\\ny"\n', "NUL or a newline"),
-            "NUL in value": (b'env:\n  A: "x\\0y"\n', "NUL or a newline"),
+            "newline in value": (yaml_document({"env": {"A": "x\ny"}}), "NUL or a newline"),
+            "NUL in value": (yaml_document({"env": {"A": "x\x00y"}}), "NUL or a newline"),
             "unknown source": (
-                b"env:\n  A: {from: host_env}\nupstreams: [gitlab]\n",
+                yaml_document({"env": {"A": {"from": "host_env"}}, "upstreams": ["gitlab"]}),
                 "'from' of env A must be one of: proxy_token",
             ),
-            "source not a string": (b"env:\n  A: {from: [x]}\n", "'from' of env A must be one of"),
+            "source not a string": (
+                yaml_document({"env": {"A": {"from": ["x"]}}}),
+                "'from' of env A must be one of",
+            ),
             "extra key in source": (
-                b"env:\n  A: {from: proxy_token, name: HOME}\n",
+                yaml_document({"env": {"A": {"from": "proxy_token", "name": "HOME"}}}),
                 "only 'from'",
             ),
             "proxy token without upstreams": (
-                b"env:\n  A: {from: proxy_token}\n",
+                yaml_document({"env": {"A": {"from": "proxy_token"}}}),
                 "upstreams is empty",
             ),
-            "extensions": (b"extensions: [a.b]\n", "unknown keys: 'extensions'"),
-            "features not a list": (b"features: dind\n", "features must be a list"),
-            "feature twice": (b"features: [dind, dind]\n", "twice"),
-            "upstream with dot": (b"upstreams: [gitlab.com]\n", "invalid item"),
+            "extensions": (yaml_document({"extensions": ["a.b"]}), "unknown keys: 'extensions'"),
+            "features not a list": (yaml_document({"features": "dind"}), "features must be a list"),
+            "feature twice": (yaml_document({"features": ["dind", "dind"]}), "twice"),
+            "upstream with dot": (yaml_document({"upstreams": ["gitlab.com"]}), "invalid item"),
             "upstream ending with a hyphen": (
-                b"upstreams: [gitlab-]\n",
+                yaml_document({"upstreams": ["gitlab-"]}),
                 "invalid item: 'gitlab-'. An item must have 1 to 63 .* must not start or end",
             ),
-            "upstream twice": (b"upstreams: [gitlab, gitlab]\n", "twice"),
+            "upstream twice": (yaml_document({"upstreams": ["gitlab", "gitlab"]}), "twice"),
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):

@@ -14,6 +14,7 @@ from tests.app_fixtures import FakeApp
 from tests.feature_fixtures import BareUnscopedFeature, Plain
 from tests.flavor_fixtures import VSCODE_ONLY_FLAVOR, make_flavor
 from tests.trust_fixtures import scope_registry_globally
+from tests.yaml_fixtures import yaml_document
 
 
 class _App(BareUnscopedFeature):
@@ -97,7 +98,7 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
 
     def test_the_features_have_their_configurations_in_trust_yaml(self):
         trust = parse_trust(
-            b"configurations:\n  git:\n    system:\n      user.name: AI of Example\n",
+            yaml_document({"configurations": {"git": {"system": {"user.name": "AI of Example"}}}}),
             feature_registry=BUILTIN_REGISTRY,
         )
         workspace_dependency_set = resolve_workspace_dependency_set(

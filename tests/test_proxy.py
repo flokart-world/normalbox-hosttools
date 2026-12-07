@@ -62,28 +62,7 @@ class ProxyConfigTest(unittest.TestCase):
         )
         self.assertEqual(
             server,
-            "server {\n"
-            "    listen 80;\n"
-            "    server_name gitlab;\n"
-            "\n"
-            '    if ($http_authorization != "Bearer ab12") {\n'
-            '        return 401 "Unauthorized\\n";\n'
-            "    }\n"
-            "\n"
-            "    location / {\n"
-            "        set $normalbox_upstream gitlab;\n"
-            "        set $normalbox_secret_file /run/secrets/gitlab;\n"
-            '        if ($normalbox_authorization = "") {\n'
-            '            return 502 "the proxy cannot read the secret of gitlab\\n";\n'
-            "        }\n"
-            "        proxy_pass https://gitlab.example.com;\n"
-            "        proxy_set_header Authorization $normalbox_authorization;\n"
-            "        proxy_ssl_server_name on;\n"
-            "        proxy_ssl_verify on;\n"
-            "        proxy_ssl_verify_depth 3;\n"
-            "        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;\n"
-            "    }\n"
-            "}\n",
+            (TESTS_ROOT / "proxy" / "gitlab-server-block.conf").read_text(),
         )
 
     def test_requires_the_proxy_token(self):

@@ -22,8 +22,13 @@ from normalbox.trust import Upstream, UpstreamType, load_trust, parse_trust
 from tests import TESTS_ROOT
 from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
+from tests.yaml_fixtures import yaml_document
 
-DEFAULT_FLAVOR_YAML = b"flavors:\n  default:\n    app: vscode\n"
+
+def _default_flavors_mapping():
+    """Returns a new value of `flavors` in trust.yaml that defines the flavor `default`."""
+    return {"default": {"app": "vscode"}}
+
 
 FULL = (TESTS_ROOT / "trust" / "full.yaml").read_bytes()
 
@@ -115,14 +120,16 @@ class ParseTrustTest(unittest.TestCase):
 
     def test_a_configuration_of_a_feature_that_the_host_tools_do_not_have_is_ignored(self):
         trust = parse_trust(
-            b"configurations:\n  gpu:\n    count: 1\n", feature_registry=BUILTIN_REGISTRY
+            yaml_document({"configurations": {"gpu": {"count": 1}}}),
+            feature_registry=BUILTIN_REGISTRY,
         )
         self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_REGISTRY))
         self.assertEqual(_global_configurations(trust), _EMPTY_GLOBAL_CONFIGURATIONS)
 
     def test_a_null_configuration_in_the_global_scope_gives_an_empty_mapping(self):
         trust = parse_trust(
-            b"configurations:\n  claude:\n  dind:\n", feature_registry=BUILTIN_REGISTRY
+            yaml_document({"configurations": {"claude": None, "dind": None}}),
+            feature_registry=BUILTIN_REGISTRY,
         )
         self.assertEqual(
             trust.global_scoped_feature_registry["dind"].configuration,
@@ -130,7 +137,9 @@ class ParseTrustTest(unittest.TestCase):
         )
 
     def test_a_feature_without_settings_accepts_an_empty_mapping(self):
-        parse_trust(b"configurations:\n  claude: {}\n", feature_registry=BUILTIN_REGISTRY)
+        parse_trust(
+            yaml_document({"configurations": {"claude": {}}}), feature_registry=BUILTIN_REGISTRY
+        )
 
     def test_parses_every_section(self):
         trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
@@ -174,16 +183,12 @@ class ParseTrustTest(unittest.TestCase):
         self.assertEqual(trust.workspaces["plain"].callback_origins, frozenset())
 
     def test_accepts_an_origin_with_an_ipv6_address(self):
-        data = (
-            DEFAULT_FLAVOR_YAML
-            + b"""\
-callback_sites:
-  local: ['https://[::1]:8443']
-workspaces:
-  ws:
-    path: /a
-    callback_sites: [local]
-"""
+        data = yaml_document(
+            {
+                "flavors": _default_flavors_mapping(),
+                "callback_sites": {"local": ["https://[::1]:8443"]},
+                "workspaces": {"ws": {"path": "/a", "callback_sites": ["local"]}},
+            }
         )
         self.assertEqual(
             parse_trust(data, feature_registry=BUILTIN_REGISTRY).workspaces["ws"].callback_origins,
@@ -193,7 +198,9 @@ workspaces:
     def test_accepts_names_of_1_to_63_characters(self):
         for name in ("a", "a" * 63, "rx-devcontainer", "0x"):
             with self.subTest(name):
-                data = DEFAULT_FLAVOR_YAML + f"workspaces:\n  {name}:\n    path: /a\n".encode()
+                data = yaml_document(
+                    {"flavors": _default_flavors_mapping(), "workspaces": {name: {"path": "/a"}}}
+                )
                 self.assertIn(name, parse_trust(data, feature_registry=BUILTIN_REGISTRY).workspaces)
 
     def test_selects_only_requested_upstreams(self):
@@ -229,15 +236,17 @@ workspaces:
     def test_rejects_an_undefined_flavor(self):
         cases = {
             "undefined flavor": (
-                b"workspaces:\n  ws:\n    path: /a\n    flavor: rust\n",
+                yaml_document({"workspaces": {"ws": {"path": "/a", "flavor": "rust"}}}),
                 "workspace ws has an undefined flavor: 'rust'",
             ),
             "no flavor without the flavor named default": (
-                b"flavors:\n  plain:\n    app: vscode\nworkspaces:\n  ws:\n    path: /a\n",
+                yaml_document(
+                    {"flavors": {"plain": {"app": "vscode"}}, "workspaces": {"ws": {"path": "/a"}}}
+                ),
                 "workspace ws names no flavor, so flavors must define default",
             ),
             "null flavor without the flavor named default": (
-                b"workspaces:\n  ws:\n    path: /a\n    flavor:\n",
+                yaml_document({"workspaces": {"ws": {"path": "/a", "flavor": None}}}),
                 "workspace ws names no flavor, so flavors must define default",
             ),
             "flavor as a list": (
@@ -252,84 +261,103 @@ workspaces:
     def test_rejects_invalid_files(self):
         # Each case names text that this project writes for the rule of that
         # case, so a case cannot pass by failing elsewhere.
-        def workspace(body):
-            return b"workspaces:\n  ws:\n" + body
+        def workspace(grant):
+            return yaml_document({"workspaces": {"ws": grant}})
 
-        upstream_head = b"upstreams:\n  gitlab:\n"
+        def upstream(definition):
+            return yaml_document({"upstreams": {"gitlab": definition}})
 
-        def callback_site_document(text):
-            return b"callback_sites:\n  site: [" + text + b"]\n"
+        def callback_site_document(origin):
+            return yaml_document({"callback_sites": {"site": [origin]}})
 
         origin_error = "origin of callback_site site must be an https origin"
         cases = {
             "not valid YAML": (b"home: [\n", "not valid YAML"),
             "not UTF-8": (b"home: \xff\n", "trust.yaml is not UTF-8"),
-            "not a mapping": (b"- a\n", "trust.yaml must be a mapping"),
-            "unknown key": (b"mounts: [/]\n", "trust.yaml has unknown keys: 'mounts'"),
-            "relative home": (b"home: home\n", "home must be an absolute path"),
-            "home with dot dot": (b"home: /a/../b\n", "home must be an absolute path"),
-            "home with trailing slash": (b"home: /a/\n", "home must be an absolute path"),
+            "not a mapping": (yaml_document(["a"]), "trust.yaml must be a mapping"),
+            "unknown key": (
+                yaml_document({"mounts": ["/"]}),
+                "trust.yaml has unknown keys: 'mounts'",
+            ),
+            "relative home": (yaml_document({"home": "home"}), "home must be an absolute path"),
+            "home with dot dot": (
+                yaml_document({"home": "/a/../b"}),
+                "home must be an absolute path",
+            ),
+            "home with trailing slash": (
+                yaml_document({"home": "/a/"}),
+                "home must be an absolute path",
+            ),
             "home with a leading double slash": (
-                b"home: //a\n",
+                yaml_document({"home": "//a"}),
                 "home must be an absolute path without '.', '..', '//' or a '/' at the end",
             ),
-            "home not a string": (b"home: [/a]\n", "home must be a path"),
-            "dind_root": (b"dind_root: /run\n", "trust.yaml has unknown keys: 'dind_root'"),
+            "home not a string": (yaml_document({"home": ["/a"]}), "home must be a path"),
+            "dind_root": (
+                yaml_document({"dind_root": "/run"}),
+                "trust.yaml has unknown keys: 'dind_root'",
+            ),
             "configurations not a mapping": (
-                b"configurations: [dind]\n",
+                yaml_document({"configurations": ["dind"]}),
                 "configurations must be a mapping",
             ),
             "empty list as the configuration of a feature": (
-                b"configurations:\n  dind: []\n",
+                yaml_document({"configurations": {"dind": []}}),
                 r"^configurations\.dind must be a mapping$",
             ),
             "configuration of a feature without one in the global scope": (
-                b"configurations:\n  claude:\n    model: opus\n",
+                yaml_document({"configurations": {"claude": {"model": "opus"}}}),
                 r"configurations\.claude is not allowed, because feature claude has no settings"
                 " in the global scope",
             ),
             "relative root of dind": (
-                b"configurations:\n  dind:\n    root: run\n",
+                yaml_document({"configurations": {"dind": {"root": "run"}}}),
                 r"configurations\.dind\.root must be an absolute path",
             ),
-            "cooldown": (b"cooldown:\n  vscode: 3d\n", "trust.yaml has unknown keys: 'cooldown'"),
+            "cooldown": (
+                yaml_document({"cooldown": {"vscode": "3d"}}),
+                "trust.yaml has unknown keys: 'cooldown'",
+            ),
             "ssh_agents": (
-                b"ssh_agents:\n  a: /a.sock\n",
+                yaml_document({"ssh_agents": {"a": "/a.sock"}}),
                 "trust.yaml has unknown keys: 'ssh_agents'",
             ),
             "workspace name with slash": (
-                b"workspaces:\n  a/b:\n    path: /a\n",
+                yaml_document({"workspaces": {"a/b": {"path": "/a"}}}),
                 "the name 'a/b'",
             ),
             "workspace name ending with a hyphen": (
-                b"workspaces:\n  ws-:\n    path: /a\n",
+                yaml_document({"workspaces": {"ws-": {"path": "/a"}}}),
                 "the name 'ws-'. A name must have 1 to 63 .* must not start or end with '-'",
             ),
             "workspace name of 64 characters": (
-                b"workspaces:\n  " + b"a" * 64 + b":\n    path: /a\n",
+                yaml_document({"workspaces": {"a" * 64: {"path": "/a"}}}),
                 "the name 'a{64}'. A name must have 1 to 63",
             ),
-            "workspace name not a string": (b"workspaces:\n  1:\n    path: /a\n", "the name 1"),
-            "workspace not a mapping": (workspace(b"    /a\n"), "workspace ws must be a mapping"),
-            "workspace without path": (workspace(b"    upstreams:\n"), "must have the keys: path"),
+            "workspace name not a string": (
+                b"workspaces: {1: {path: /a}}\n",
+                "the name 1",
+            ),
+            "workspace not a mapping": (workspace("/a"), "workspace ws must be a mapping"),
+            "workspace without path": (workspace({"upstreams": None}), "must have the keys: path"),
             "unknown key in workspace": (
-                workspace(b"    path: /a\n    dind: true\n"),
+                workspace({"path": "/a", "dind": True}),
                 "workspace ws has unknown keys: 'dind'",
             ),
             "relative workspace path": (
-                workspace(b"    path: src/ws\n"),
+                workspace({"path": "src/ws"}),
                 "path of workspace ws must be an absolute path",
             ),
             "undefined upstream": (
-                workspace(b"    path: /a\n    upstreams: [gitlab]\n"),
+                workspace({"path": "/a", "upstreams": ["gitlab"]}),
                 "upstreams of workspace ws has an undefined name: 'gitlab'",
             ),
             "upstream list item": (
-                workspace(b"    path: /a\n    upstreams: [[gitlab]]\n"),
+                workspace({"path": "/a", "upstreams": [["gitlab"]]}),
                 r"upstreams of workspace ws has an undefined name: \['gitlab'\]",
             ),
             "grant upstreams not a list": (
-                workspace(b"    path: /a\n    upstreams: gitlab\n"),
+                workspace({"path": "/a", "upstreams": "gitlab"}),
                 "upstreams of workspace ws must be a list",
             ),
             "upstream twice": (
@@ -337,64 +365,69 @@ workspaces:
                 "upstreams of workspace rx-devcontainer has the name 'rxkv' twice",
             ),
             "grant upstreams false": (
-                workspace(b"    path: /a\n    upstreams: false\n"),
+                workspace({"path": "/a", "upstreams": False}),
                 "upstreams of workspace ws must be a list",
             ),
             "grant upstreams empty mapping": (
-                workspace(b"    path: /a\n    upstreams: {}\n"),
+                workspace({"path": "/a", "upstreams": {}}),
                 "upstreams of workspace ws must be a list",
             ),
             "ssh_agent": (
-                workspace(b"    path: /a\n    ssh_agent: zaku\n"),
+                workspace({"path": "/a", "ssh_agent": "zaku"}),
                 "workspace ws has unknown keys: 'ssh_agent'",
             ),
             "same path twice": (
-                DEFAULT_FLAVOR_YAML + b"workspaces:\n  a:\n    path: /a\n  b:\n    path: /a\n",
+                yaml_document(
+                    {
+                        "flavors": _default_flavors_mapping(),
+                        "workspaces": {"a": {"path": "/a"}, "b": {"path": "/a"}},
+                    }
+                ),
                 "workspaces a and b have the same path",
             ),
             "unknown type": (
-                upstream_head + b"    type: basic\n    url: https://a\n    secret: /s\n",
+                upstream({"type": "basic", "url": "https://a", "secret": "/s"}),
                 "type of upstream gitlab must be one of: bearer",
             ),
             "type as a list": (
-                upstream_head + b"    type: [bearer]\n    url: https://a\n    secret: /s\n",
+                upstream({"type": ["bearer"], "url": "https://a", "secret": "/s"}),
                 "type of upstream gitlab must be one of: bearer",
             ),
             "URL not a string": (
-                upstream_head + b"    type: bearer\n    url: [https://a]\n    secret: /s\n",
+                upstream({"type": "bearer", "url": ["https://a"], "secret": "/s"}),
                 "url of upstream gitlab must be a string",
             ),
             "callback site not a list": (
-                b"callback_sites:\n  site: https://a.example\n",
+                yaml_document({"callback_sites": {"site": "https://a.example"}}),
                 "callback_site site must be a list of origins",
             ),
-            "origin over http": (callback_site_document(b"http://a.example"), origin_error),
+            "origin over http": (callback_site_document("http://a.example"), origin_error),
             "origin with a path": (
-                callback_site_document(b"https://a.example/login"),
+                callback_site_document("https://a.example/login"),
                 origin_error,
             ),
             "origin with a slash at the end": (
-                callback_site_document(b"https://a.example/"),
+                callback_site_document("https://a.example/"),
                 origin_error,
             ),
             "origin with a query": (
-                callback_site_document(b"'https://a.example?a=1'"),
+                callback_site_document("https://a.example?a=1"),
                 origin_error,
             ),
-            "origin with a user": (callback_site_document(b"https://me@a.example"), origin_error),
+            "origin with a user": (callback_site_document("https://me@a.example"), origin_error),
             "origin with the port 443": (
-                callback_site_document(b"https://a.example:443"),
+                callback_site_document("https://a.example:443"),
                 origin_error,
             ),
             "origin with an invalid port": (
-                callback_site_document(b"https://a.example:x"),
+                callback_site_document("https://a.example:x"),
                 origin_error,
             ),
-            "origin in capitals": (callback_site_document(b"https://A.example"), origin_error),
-            "origin without a host": (callback_site_document(b"https://"), origin_error),
-            "origin not a string": (callback_site_document(b"[https://a.example]"), origin_error),
+            "origin in capitals": (callback_site_document("https://A.example"), origin_error),
+            "origin without a host": (callback_site_document("https://"), origin_error),
+            "origin not a string": (callback_site_document(["https://a.example"]), origin_error),
             "undefined callback site": (
-                workspace(b"    path: /a\n    callback_sites: [claude-code]\n"),
+                workspace({"path": "/a", "callback_sites": ["claude-code"]}),
                 "callback_sites of workspace ws has an undefined name: 'claude-code'",
             ),
             "callback site twice": (
@@ -402,11 +435,11 @@ workspaces:
                 "callback_sites of workspace rx-devcontainer has the name 'intranet' twice",
             ),
             "grant callback sites not a list": (
-                workspace(b"    path: /a\n    callback_sites: claude-code\n"),
+                workspace({"path": "/a", "callback_sites": "claude-code"}),
                 "callback_sites of workspace ws must be a list",
             ),
             "upstream without secret": (
-                upstream_head + b"    type: bearer\n    url: https://a\n",
+                upstream({"type": "bearer", "url": "https://a"}),
                 "must have the keys: secret",
             ),
         }
@@ -417,7 +450,9 @@ workspaces:
 
 class FindGrantTest(TempDirTest):
     def trust(self, path):
-        data = DEFAULT_FLAVOR_YAML + f"workspaces:\n  ws:\n    path: {path}\n".encode()
+        data = yaml_document(
+            {"flavors": _default_flavors_mapping(), "workspaces": {"ws": {"path": str(path)}}}
+        )
         return parse_trust(data, feature_registry=BUILTIN_REGISTRY)
 
     def test_returns_the_grant_of_the_registered_path(self):
@@ -500,25 +535,20 @@ class ScopeToFlavorTest(unittest.TestCase):
 
     def test_scopes_the_feature_to_each_flavor_with_the_global_configuration(self):
         parse_trust(
-            b"""\
-configurations:
-  checked-app: global
-flavors:
-  used:
-    app: checked-app
-    configurations:
-      checked-app: used
-  unused:
-    app: checked-app
-    configurations:
-      checked-app: unused
-  unconfigured:
-    app: checked-app
-workspaces:
-  ws:
-    path: /a
-    flavor: used
-""",
+            yaml_document(
+                {
+                    "configurations": {"checked-app": "global"},
+                    "flavors": {
+                        "used": {"app": "checked-app", "configurations": {"checked-app": "used"}},
+                        "unused": {
+                            "app": "checked-app",
+                            "configurations": {"checked-app": "unused"},
+                        },
+                        "unconfigured": {"app": "checked-app"},
+                    },
+                    "workspaces": {"ws": {"path": "/a", "flavor": "used"}},
+                }
+            ),
             feature_registry=self.registry,
         )
         self.assertEqual(
@@ -532,7 +562,9 @@ workspaces:
 
     def test_gives_an_empty_mapping_without_a_global_configuration(self):
         parse_trust(
-            b"flavors:\n  f:\n    app: checked-app\n    configurations:\n      checked-app: a\n",
+            yaml_document(
+                {"flavors": {"f": {"app": "checked-app", "configurations": {"checked-app": "a"}}}}
+            ),
             feature_registry=self.registry,
         )
         self.assertEqual(
@@ -545,8 +577,13 @@ workspaces:
             CommandError, r"^flavors\.f\.configurations\.checked-app is bad$"
         ):
             parse_trust(
-                b"flavors:\n  f:\n    app: checked-app\n    configurations:\n"
-                b"      checked-app: bad\n",
+                yaml_document(
+                    {
+                        "flavors": {
+                            "f": {"app": "checked-app", "configurations": {"checked-app": "bad"}}
+                        }
+                    }
+                ),
                 feature_registry=self.registry,
             )
 
@@ -559,11 +596,11 @@ class LoadTrustTest(TempDirTest):
         self.addCleanup(patcher.stop)
 
     def test_loads_the_file_of_the_user(self):
-        self.write(b"home: /h\n", name="config/normalbox/trust.yaml", mode=0o644)
+        self.write(yaml_document({"home": "/h"}), name="config/normalbox/trust.yaml", mode=0o644)
         self.assertEqual(load_trust(BUILTIN_REGISTRY).home, Path("/h"))
 
     def test_rejects_a_file_of_another_user(self):
-        self.write(b"home: /h\n", name="config/normalbox/trust.yaml", mode=0o644)
+        self.write(yaml_document({"home": "/h"}), name="config/normalbox/trust.yaml", mode=0o644)
         # A test cannot create a file of another user without privileges, so
         # the current user takes another uid instead.
         with (
@@ -574,7 +611,7 @@ class LoadTrustTest(TempDirTest):
 
     def test_rejects_a_file_that_others_can_write(self):
         for mode in (0o664, 0o646):
-            self.write(b"home: /h\n", name="config/normalbox/trust.yaml", mode=mode)
+            self.write(yaml_document({"home": "/h"}), name="config/normalbox/trust.yaml", mode=mode)
             with self.subTest(oct(mode)), self.assertRaisesRegex(CommandError, "mode bits 0022"):
                 load_trust(BUILTIN_REGISTRY)
 

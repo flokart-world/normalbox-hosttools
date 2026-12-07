@@ -23,6 +23,7 @@ from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerf
 from tests.docker_build_fixtures import assert_declares_every_build_arg, with_check_call
 from tests.grant_fixtures import make_grant
 from tests.trust_fixtures import scope_builtin_feature_globally
+from tests.yaml_fixtures import yaml_document
 
 LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "ssh" / "Dockerfile"
 
@@ -43,15 +44,17 @@ def _scope_to_flavor(config, *, agents=None):
 
 def _trust_with_ssh(configurations):
     """Returns trust.yaml with the global `configurations` and a flavor with the agent ai."""
-    return (
-        configurations
-        + b"flavors:\n"
-        + b"  f:\n"
-        + b"    app: vscode\n"
-        + b"    features: [ssh]\n"
-        + b"    configurations:\n"
-        + b"      ssh:\n"
-        + b"        agent: ai\n"
+    return yaml_document(
+        {
+            "configurations": configurations,
+            "flavors": {
+                "f": {
+                    "app": "vscode",
+                    "features": ["ssh"],
+                    "configurations": {"ssh": {"agent": "ai"}},
+                }
+            },
+        }
     )
 
 
@@ -127,7 +130,7 @@ class SshConfigurationTest(unittest.TestCase):
 class SshScopeToFlavorTest(unittest.TestCase):
     def test_accepts_an_agent_that_the_global_scope_defines(self):
         trust = parse_trust(
-            _trust_with_ssh(b"configurations:\n  ssh:\n    agents:\n      ai: /run/ai.sock\n"),
+            _trust_with_ssh({"ssh": {"agents": {"ai": "/run/ai.sock"}}}),
             feature_registry=BUILTIN_REGISTRY,
         )
         self.assertEqual(
@@ -142,7 +145,7 @@ class SshScopeToFlavorTest(unittest.TestCase):
             " the global scope do not define$",
         ):
             parse_trust(
-                _trust_with_ssh(b"configurations:\n  ssh:\n    agents:\n      ci: /run/ci.sock\n"),
+                _trust_with_ssh({"ssh": {"agents": {"ci": "/run/ci.sock"}}}),
                 feature_registry=BUILTIN_REGISTRY,
             )
 
@@ -150,12 +153,16 @@ class SshScopeToFlavorTest(unittest.TestCase):
         with self.assertRaisesRegex(
             CommandError, r"^configurations\.ssh must have the keys: agents$"
         ):
-            parse_trust(_trust_with_ssh(b""), feature_registry=BUILTIN_REGISTRY)
+            parse_trust(_trust_with_ssh({}), feature_registry=BUILTIN_REGISTRY)
 
     def test_accepts_a_flavor_that_names_no_agent(self):
         trust = parse_trust(
-            b"flavors:\n  f:\n    app: vscode\n    configurations:\n      ssh: {}\n"
-            b"workspaces:\n  ws:\n    path: /a\n    flavor: f\n",
+            yaml_document(
+                {
+                    "flavors": {"f": {"app": "vscode", "configurations": {"ssh": {}}}},
+                    "workspaces": {"ws": {"path": "/a", "flavor": "f"}},
+                }
+            ),
             feature_registry=BUILTIN_REGISTRY,
         )
         self.assertEqual(

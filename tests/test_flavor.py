@@ -19,6 +19,7 @@ from normalbox.trust import parse_trust
 from tests.app_fixtures import FakeApp
 from tests.feature_fixtures import BareUnscopedFeature
 from tests.flavor_fixtures import TRUST_YAML_WITH_FLAVORS, VSCODE_ONLY_FLAVOR
+from tests.yaml_fixtures import yaml_document
 
 
 def _parse_integrated_names(value, *, context):
@@ -81,13 +82,30 @@ _REGISTRY_WITH_REALMS = FeatureRegistry(
 )
 
 
-def _default_flavor_of(body):
-    """Returns the flavor of a workspace without a `flavor` key.
+def _parse_workspace_flavor(document):
+    """Returns the parsed flavor of the workspace ws in the trust.yaml `document`."""
+    return parse_trust(document, feature_registry=BUILTIN_REGISTRY).workspaces["ws"].flavor
 
-    `body` gives the flavor `default`, which such a workspace uses.
+
+def _parse_default_flavor(flavor_mapping):
+    """Returns the parsed flavor `default` whose value in trust.yaml is `flavor_mapping`.
+
+    The workspace ws of the document has no `flavor` key, so it uses the flavor `default`.
     """
-    data = b"flavors:\n  default:\n" + body + b"workspaces:\n  ws:\n    path: /a\n"
-    return parse_trust(data, feature_registry=BUILTIN_REGISTRY).workspaces["ws"].flavor
+    return _parse_workspace_flavor(
+        yaml_document(
+            {"flavors": {"default": flavor_mapping}, "workspaces": {"ws": {"path": "/a"}}}
+        )
+    )
+
+
+def _settings_text_document(settings_text):
+    """Returns trust.yaml whose workspace ws has the flavor f with `settings_text` for vscode."""
+    return (
+        b"flavors: {f: {app: vscode, configurations: {vscode: {settings: "
+        + settings_text
+        + b"}}}}\nworkspaces: {ws: {path: /a, flavor: f}}\n"
+    )
 
 
 def _configuration_of(flavor, name):
@@ -117,14 +135,13 @@ class ParseFlavorTest(unittest.TestCase):
         )
 
     def test_keeps_a_configuration_that_the_flavor_does_not_use(self):
-        flavor = _default_flavor_of(
-            b"    app: vscode\n"
-            b"    configurations:\n"
-            b"      claude:\n"
-            b"        global:\n"
-            b"          copyOnSelect: true\n"
-            b"        user:\n"
-            b"          model: opus\n"
+        flavor = _parse_default_flavor(
+            {
+                "app": "vscode",
+                "configurations": {
+                    "claude": {"global": {"copyOnSelect": True}, "user": {"model": "opus"}}
+                },
+            }
         )
         self.assertEqual(
             _configuration_of(flavor, "claude"),
@@ -134,62 +151,59 @@ class ParseFlavorTest(unittest.TestCase):
         )
 
     def test_ignores_a_configuration_of_a_feature_that_the_host_tools_do_not_have(self):
-        flavor = _default_flavor_of(
-            b"    app: vscode\n    configurations:\n      gpu:\n        count: 1\n"
-        )
+        flavor = _parse_default_flavor({"app": "vscode", "configurations": {"gpu": {"count": 1}}})
         self.assertEqual(flavor, VSCODE_ONLY_FLAVOR)
 
     def test_gives_an_empty_mapping_to_a_feature_that_it_does_not_configure(self):
-        flavor = _default_flavor_of(b"    app: vscode\n")
+        flavor = _parse_default_flavor({"app": "vscode"})
         self.assertEqual(flavor, VSCODE_ONLY_FLAVOR)
 
     def test_a_null_entry_in_a_flavor_gives_nothing(self):
-        bodies = [
-            b"    features:\n    configurations:\n",
-            b"    configurations:\n      vscode:\n      claude:\n      dind:\n",
+        entries = [
+            {"features": None, "configurations": None},
+            {"configurations": {"vscode": None, "claude": None, "dind": None}},
         ]
-        for body in bodies:
-            with self.subTest(body):
+        for entry in entries:
+            with self.subTest(entry):
                 self.assertEqual(
-                    _default_flavor_of(b"    app: vscode\n" + body), VSCODE_ONLY_FLAVOR
+                    _parse_default_flavor({"app": "vscode", **entry}), VSCODE_ONLY_FLAVOR
                 )
 
     def test_a_feature_without_settings_in_a_flavor_accepts_an_empty_mapping(self):
-        flavor = _default_flavor_of(b"    app: vscode\n    configurations:\n      dind: {}\n")
+        flavor = _parse_default_flavor({"app": "vscode", "configurations": {"dind": {}}})
         self.assertEqual(flavor, VSCODE_ONLY_FLAVOR)
 
     def test_a_null_entry_in_a_configuration_takes_the_default(self):
-        flavor = _default_flavor_of(
-            b"    app: vscode\n"
-            b"    configurations:\n"
-            b"      vscode:\n        features:\n        extensions:\n        settings:\n"
-            b"      claude:\n        global:\n        user:\n"
+        flavor = _parse_default_flavor(
+            {
+                "app": "vscode",
+                "configurations": {
+                    "vscode": {"features": None, "extensions": None, "settings": None},
+                    "claude": {"global": None, "user": None},
+                },
+            }
         )
         self.assertEqual(_configuration_of(flavor, "vscode"), VscodeFlavorConfiguration())
         self.assertEqual(_configuration_of(flavor, "claude"), ClaudeFlavorConfiguration())
 
     def test_parses_the_features_of_the_flavor_and_of_the_app(self):
-        flavor = _default_flavor_of(
-            b"    app: vscode\n"
-            b"    features: [claude, dind]\n"
-            b"    configurations:\n"
-            b"      vscode:\n"
-            b"        features: [claude]\n"
+        flavor = _parse_default_flavor(
+            {
+                "app": "vscode",
+                "features": ["claude", "dind"],
+                "configurations": {"vscode": {"features": ["claude"]}},
+            }
         )
         self.assertEqual(flavor.features, {"claude", "dind"})
         self.assertEqual(_configuration_of(flavor, "vscode").features, {"claude"})
 
     def test_accepts_every_json_value_in_the_settings(self):
-        flavor = _default_flavor_of(b"""\
-    app: vscode
-    configurations:
-      vscode:
-        settings:
-          "a.null": null
-          "a.number": [1, -2.5]
-          "a.text": "2026-12-05"
-          "a.object": {"nested": [{"b": true}]}
-""")
+        flavor = _parse_workspace_flavor(
+            _settings_text_document(
+                b'{"a.null": null, "a.number": [1, -2.5], "a.text": "2026-12-05",'
+                b' "a.object": {"nested": [{"b": true}]}}'
+            )
+        )
         self.assertEqual(
             _configuration_of(flavor, "vscode").settings,
             {
@@ -201,14 +215,14 @@ class ParseFlavorTest(unittest.TestCase):
         )
 
     def test_settings_are_read_only_at_the_top_level(self):
-        flavor = _default_flavor_of(
-            b"    app: vscode\n"
-            b"    configurations:\n"
-            b"      vscode:\n"
-            b"        settings: {a: 1}\n"
-            b"      claude:\n"
-            b"        global: {a: 1}\n"
-            b"        user: {a: 1}\n"
+        flavor = _parse_default_flavor(
+            {
+                "app": "vscode",
+                "configurations": {
+                    "vscode": {"settings": {"a": 1}},
+                    "claude": {"global": {"a": 1}, "user": {"a": 1}},
+                },
+            }
         )
         for settings in (
             _configuration_of(flavor, "vscode").settings,
@@ -230,149 +244,145 @@ class ParseFlavorTest(unittest.TestCase):
                 settings["a"] = 2
 
     def test_settings_keep_a_value_that_2_keys_share(self):
-        flavor = _default_flavor_of(b"""\
-    app: vscode
-    configurations:
-      vscode:
-        settings:
-          a: &shared [1]
-          b: *shared
-""")
+        flavor = _parse_workspace_flavor(_settings_text_document(b"{a: &shared [1], b: *shared}"))
         self.assertEqual(_configuration_of(flavor, "vscode").settings, {"a": [1], "b": [1]})
 
     def test_rejects_invalid_flavors(self):
-        def flavor_document(body):
-            return b"flavors:\n  f:\n    app: vscode\n" + body
+        def flavor_document(entries):
+            return yaml_document({"flavors": {"f": {"app": "vscode", **entries}}})
 
-        def vscode_document(body):
-            return flavor_document(b"    configurations:\n      vscode:\n" + body)
-
-        def settings_document(body):
-            return vscode_document(b"        settings:\n" + body)
+        def vscode_document(configuration):
+            return flavor_document({"configurations": {"vscode": configuration}})
 
         settings_context = r"flavors\.f\.configurations\.vscode\.settings"
         cases = {
-            "flavors not a mapping": (b"flavors: [f]\n", "flavors must be a mapping"),
+            "flavors not a mapping": (
+                yaml_document({"flavors": ["f"]}),
+                "flavors must be a mapping",
+            ),
             "flavor name in capitals": (
-                b"flavors:\n  F:\n    app: vscode\n",
+                yaml_document({"flavors": {"F": {"app": "vscode"}}}),
                 "flavors has the name 'F'",
             ),
-            "flavor not a mapping": (b"flavors:\n  f: vscode\n", "flavors.f must be a mapping"),
+            "flavor not a mapping": (
+                yaml_document({"flavors": {"f": "vscode"}}),
+                "flavors.f must be a mapping",
+            ),
             "flavor without app": (
-                b"flavors:\n  f:\n    configurations:\n",
+                yaml_document({"flavors": {"f": {"configurations": None}}}),
                 "flavors.f must have the keys: app",
             ),
             "unknown app": (
-                b"flavors:\n  f:\n    app: ttyd\n",
+                yaml_document({"flavors": {"f": {"app": "ttyd"}}}),
                 r"flavors\.f\.app must be one of: vscode",
             ),
             "app as a list": (
-                b"flavors:\n  f:\n    app: [vscode]\n",
+                yaml_document({"flavors": {"f": {"app": ["vscode"]}}}),
                 r"flavors\.f\.app must be one of: vscode",
             ),
             "unknown key in flavor": (
-                flavor_document(b"    extensions: [a.b]\n"),
+                flavor_document({"extensions": ["a.b"]}),
                 "flavors.f has unknown keys: 'extensions'",
             ),
             "unknown feature of the flavor": (
-                flavor_document(b"    features: [gpu]\n"),
+                flavor_document({"features": ["gpu"]}),
                 r"feature 'gpu' in flavors\.f\.features must be one of: claude, dind, git, ssh,"
                 " vscode",
             ),
             "app that is not an app": (
-                b"flavors:\n  f:\n    app: claude\n",
+                yaml_document({"flavors": {"f": {"app": "claude"}}}),
                 r"flavors\.f\.app must be one of: vscode",
             ),
             "feature that adds nothing to vscode": (
-                vscode_document(b"        features: [dind]\n"),
+                vscode_document({"features": ["dind"]}),
                 r"feature 'dind' in flavors\.f\.configurations\.vscode\.features has no"
                 r" integration with feature vscode",
             ),
             "app in the features of itself": (
-                vscode_document(b"        features: [vscode]\n"),
+                vscode_document({"features": ["vscode"]}),
                 "feature 'vscode' .* has no integration with feature vscode",
             ),
             "configurations not a mapping": (
-                flavor_document(b"    configurations: [vscode]\n"),
+                flavor_document({"configurations": ["vscode"]}),
                 r"flavors\.f\.configurations must be a mapping",
             ),
             "configuration of a feature without one": (
-                flavor_document(b"    configurations:\n      dind:\n        root: /run\n"),
+                flavor_document({"configurations": {"dind": {"root": "/run"}}}),
                 r"flavors\.f\.configurations\.dind is not allowed, because feature dind has no"
                 " settings in a flavor",
             ),
             "unknown key in vscode": (
-                vscode_document(b"        keybindings: []\n"),
+                vscode_document({"keybindings": []}),
                 r"flavors\.f\.configurations\.vscode has unknown keys: 'keybindings'",
             ),
             "unknown key in claude": (
-                flavor_document(b"    configurations:\n      claude:\n        settings: {}\n"),
+                flavor_document({"configurations": {"claude": {"settings": {}}}}),
                 r"flavors\.f\.configurations\.claude has unknown keys: 'settings'",
             ),
             "features not a list": (
-                vscode_document(b"        features: claude\n"),
+                vscode_document({"features": "claude"}),
                 r"flavors\.f\.configurations\.vscode\.features must be a list",
             ),
             "unknown feature": (
-                vscode_document(b"        features: [gpu]\n"),
+                vscode_document({"features": ["gpu"]}),
                 r"feature 'gpu' in flavors\.f\.configurations\.vscode\.features must be one of:"
                 " claude, dind, git, ssh, vscode",
             ),
             "feature twice": (
-                vscode_document(b"        features: [claude, claude]\n"),
+                vscode_document({"features": ["claude", "claude"]}),
                 r"flavors\.f\.configurations\.vscode\.features has 'claude' twice",
             ),
             "feature not a string": (
-                vscode_document(b"        features: [1]\n"),
+                vscode_document({"features": [1]}),
                 r"flavors\.f\.configurations\.vscode\.features has an item of type int",
             ),
             "invalid extension": (
-                vscode_document(b"        extensions: [rust-analyzer]\n"),
+                vscode_document({"extensions": ["rust-analyzer"]}),
                 r"has an invalid item: 'rust-analyzer'\. An item must have the form"
                 r" publisher\.name\[@version\]",
             ),
             "settings not a mapping": (
-                vscode_document(b"        settings: [a]\n"),
+                vscode_document({"settings": ["a"]}),
                 f"{settings_context} must be a mapping",
             ),
             "global not a mapping": (
-                flavor_document(b"    configurations:\n      claude:\n        global: true\n"),
+                flavor_document({"configurations": {"claude": {"global": True}}}),
                 r"flavors\.f\.configurations\.claude\.global must be a mapping",
             ),
             "user not a mapping": (
-                flavor_document(b"    configurations:\n      claude:\n        user: true\n"),
+                flavor_document({"configurations": {"claude": {"user": True}}}),
                 r"flavors\.f\.configurations\.claude\.user must be a mapping",
             ),
             "date": (
-                settings_document(b"          a: 2026-12-05\n"),
+                _settings_text_document(b"{a: 2026-12-05}"),
                 f"{settings_context}\\['a'\\] has a value of type date, which JSON cannot hold",
             ),
             "binary": (
-                settings_document(b"          a: !!binary AA==\n"),
+                _settings_text_document(b"{a: !!binary AA==}"),
                 "has a value of type bytes, which JSON cannot hold",
             ),
             "set": (
-                settings_document(b"          a: !!set {b: null}\n"),
+                _settings_text_document(b"{a: !!set {b: null}}"),
                 "has a value of type set, which JSON cannot hold",
             ),
             "not a number": (
-                settings_document(b"          a: .nan\n"),
+                _settings_text_document(b"{a: .nan}"),
                 "has the number nan, which JSON cannot hold",
             ),
             "infinity in a list": (
-                settings_document(b"          a: [0, -.inf]\n"),
+                _settings_text_document(b"{a: [0, -.inf]}"),
                 f"{settings_context}\\['a'\\]\\[1\\] has the number -inf",
             ),
             "key not a string": (
-                settings_document(b"          1: a\n"),
+                _settings_text_document(b"{1: a}"),
                 f"{settings_context} has a key of type int",
             ),
             "nested key not a string": (
-                settings_document(b"          a: {true: b}\n"),
+                _settings_text_document(b"{a: {true: b}}"),
                 f"{settings_context}\\['a'\\] has a key of type bool",
             ),
             "list that contains itself": (
-                settings_document(b"          a: &a [*a]\n"),
+                _settings_text_document(b"{a: &a [*a]}"),
                 f"{settings_context}\\['a'\\]\\[0\\] contains itself",
             ),
         }
@@ -384,35 +394,35 @@ class ParseFlavorTest(unittest.TestCase):
 class FlavorRealmTest(unittest.TestCase):
     def test_rejects_each_place_that_enables_a_feature_that_the_host_cannot_enable(self):
         cases = {
-            "app": (b"    app: guest-app\n", r"flavors\.f\.app"),
+            "app": ({"app": "guest-app"}, r"flavors\.f\.app"),
             "features": (
-                b"    app: host-app\n    features: [guest-only]\n",
+                {"app": "host-app", "features": ["guest-only"]},
                 r"flavors\.f\.features",
             ),
             "features of the configuration of the app": (
-                b"    app: host-app\n"
-                b"    configurations:\n"
-                b"      host-app:\n"
-                b"        features: [guest-only]\n",
+                {"app": "host-app", "configurations": {"host-app": {"features": ["guest-only"]}}},
                 r"flavors\.f\.configurations\.host-app\.features",
             ),
         }
-        for label, (body, context) in cases.items():
+        for label, (flavor_mapping, context) in cases.items():
             with (
                 self.subTest(label),
                 self.assertRaisesRegex(
                     CommandError, f"feature '[a-z-]+' in {context} cannot be enabled by the host"
                 ),
             ):
-                parse_trust(b"flavors:\n  f:\n" + body, feature_registry=_REGISTRY_WITH_REALMS)
+                parse_trust(
+                    yaml_document({"flavors": {"f": flavor_mapping}}),
+                    feature_registry=_REGISTRY_WITH_REALMS,
+                )
 
     def test_accepts_a_feature_that_the_host_can_enable_in_each_place(self):
-        flavor = _default_flavor_of(
-            b"    app: vscode\n"
-            b"    features: [dind]\n"
-            b"    configurations:\n"
-            b"      vscode:\n"
-            b"        features: [claude]\n"
+        flavor = _parse_default_flavor(
+            {
+                "app": "vscode",
+                "features": ["dind"],
+                "configurations": {"vscode": {"features": ["claude"]}},
+            }
         )
         self.assertEqual(flavor.features, {"dind"})
 
