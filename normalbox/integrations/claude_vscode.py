@@ -6,4 +6,4 @@ class ClaudeVscodeIntegration(VscodeIntegration):
     """The extension of Claude Code in VS Code."""
 
     source = ClaudeFeature.name
-    extensions = ("Anthropic.claude-code",)
+    extensions = ("anthropic.claude-code",)

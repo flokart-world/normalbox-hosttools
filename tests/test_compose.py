@@ -296,7 +296,7 @@ class BuildPlanTest(unittest.TestCase):
         ).document["services"]["box"]
         self.assertEqual(
             box["environment"]["NORMALBOX_VSCODE_EXTENSIONS"],
-            "Anthropic.claude-code rust-lang.rust-analyzer",
+            "anthropic.claude-code rust-lang.rust-analyzer",
         )
 
     def test_box_installs_no_extension_without_one_in_the_features_or_the_flavor(self):
