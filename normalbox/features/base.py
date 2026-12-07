@@ -336,6 +336,11 @@ FeatureFactory = Callable[[EnvReservation], Feature]
 class FeatureRegistry(Mapping[str, Feature]):
     """The features that a host can use by name, and the integrations between them."""
 
+    @property
+    def env_ledger(self) -> Mapping[EnvHandle, EnvEntry]:
+        """Returns the entry of each handle of an environment variable that the registry issued."""
+        return self._env_ledger
+
     def __init__(
         self, *, feature_factories: Iterable[FeatureFactory], integrations: Iterable[Integration]
     ) -> None:
@@ -389,11 +394,6 @@ class FeatureRegistry(Mapping[str, Feature]):
     def find_integration(self, *, source: str, target: str) -> Integration | None:
         """Returns the integration of `source` with `target`, or None when there is none."""
         return self._integrations.get((source, target))
-
-    @property
-    def env_ledger(self) -> Mapping[EnvHandle, EnvEntry]:
-        """Returns the entry of each handle of an environment variable that the registry issued."""
-        return self._env_ledger
 
     def find_app(self, name: str) -> App | None:
         """Returns the app of the feature `name`, or None when there is no such app."""

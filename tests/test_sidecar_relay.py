@@ -127,6 +127,11 @@ class SidecarRelayTest(unittest.TestCase):
         self.warnings = []
         self.port = free_port()
 
+    def release_and_close(self, relay):
+        # The test may have released the host port.
+        with contextlib.suppress(ValueError):
+            relay.release().close()
+
     def start_relay(self, *, sidecar_command, host_port=None):
         relay = sidecar_relay.SidecarRelay(
             host_port=sidecar_relay.ListeningPort(self.port) if host_port is None else host_port,
@@ -136,11 +141,6 @@ class SidecarRelayTest(unittest.TestCase):
         )
         self.addCleanup(self.release_and_close, relay)
         return relay
-
-    def release_and_close(self, relay):
-        # The test may have released the host port.
-        with contextlib.suppress(ValueError):
-            relay.release().close()
 
     def connect(self):
         return open_connection(test=self, port=self.port)

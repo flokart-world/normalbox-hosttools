@@ -101,6 +101,14 @@ class FakeNginxImageSelection:
 
 
 class BuildPlanTest(unittest.TestCase):
+    def upstream(self, name):
+        path = self.base / f"{name}-secret"
+        path.write_text(f"{name}-value\n")
+        os.chmod(path, 0o600)
+        return Upstream(
+            name=name, type=UpstreamType.BEARER, url=f"https://{name}.example.com", secret_path=path
+        )
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -112,14 +120,6 @@ class BuildPlanTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.upstreams = {name: self.upstream(name) for name in ("gitlab", "rxkv")}
         self.select_nginx_image = FakeNginxImageSelection("nginx:alpine@sha256:" + "d" * 64)
-
-    def upstream(self, name):
-        path = self.base / f"{name}-secret"
-        path.write_text(f"{name}-value\n")
-        os.chmod(path, 0o600)
-        return Upstream(
-            name=name, type=UpstreamType.BEARER, url=f"https://{name}.example.com", secret_path=path
-        )
 
     def workspace(self, **grant):
         return Workspace(make_grant(name="ws", path=self.root, **grant))
@@ -153,11 +153,11 @@ class BuildPlanTest(unittest.TestCase):
             port=47100,
         )
 
-    def build(self, config=None, **draft_options):
-        return self.finish(self.draft(config=config, **draft_options))
-
     def finish(self, draft, *, select_nginx_image=None):
         return draft.finish(select_nginx_image=select_nginx_image or self.select_nginx_image)
+
+    def build(self, config=None, **draft_options):
+        return self.finish(self.draft(config=config, **draft_options))
 
     def test_box_runs_the_image_of_the_workspace_as_the_user(self):
         box = self.build(GuestConfig(user="dev")).document["services"]["box"]

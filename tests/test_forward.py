@@ -115,6 +115,37 @@ class ComputeBoxPortsAfterTest(unittest.TestCase):
 class ForwardRegistryTest(unittest.TestCase):
     """Runs the registry with a local command in place of each Docker command."""
 
+    def find_box_id(self):
+        self.box_request_count += 1
+        return _BOX_ID
+
+    def provide_image(self):
+        self.image_request_count += 1
+        return _IMAGE
+
+    def remove_sidecars(self, sidecar_ids, *, timeout_in_seconds):
+        if self.remove_error is not None and sidecar_ids:
+            raise self.remove_error
+        self.removed_sidecars.extend(sidecar_ids)
+
+    def start_sidecar(self, *, box_id, project, image):
+        self.assertEqual((box_id, project, image), (_BOX_ID, _PROJECT, _IMAGE))
+        sidecar_id = f"sidecar-{len(self.started_sidecars) + 1}"
+        if sidecar_id in self.start_errors:
+            raise self.start_errors[sidecar_id]
+        self.started_sidecars.append(sidecar_id)
+        return sidecar_id
+
+    def use_registry(self, *, find_box_id, provide_image):
+        """Replaces the registry of the test with a registry that uses the callables."""
+        self.registry = ForwardRegistry(
+            project=_PROJECT,
+            find_box_id=find_box_id,
+            provide_image=provide_image,
+            warn=self.warnings.append,
+        )
+        self.addCleanup(self.registry.close)
+
     def setUp(self):
         self.warnings = []
         self.started_sidecars = []
@@ -141,37 +172,6 @@ class ForwardRegistryTest(unittest.TestCase):
             )
         )
         self.use_registry(find_box_id=self.find_box_id, provide_image=self.provide_image)
-
-    def use_registry(self, *, find_box_id, provide_image):
-        """Replaces the registry of the test with a registry that uses the callables."""
-        self.registry = ForwardRegistry(
-            project=_PROJECT,
-            find_box_id=find_box_id,
-            provide_image=provide_image,
-            warn=self.warnings.append,
-        )
-        self.addCleanup(self.registry.close)
-
-    def find_box_id(self):
-        self.box_request_count += 1
-        return _BOX_ID
-
-    def provide_image(self):
-        self.image_request_count += 1
-        return _IMAGE
-
-    def start_sidecar(self, *, box_id, project, image):
-        self.assertEqual((box_id, project, image), (_BOX_ID, _PROJECT, _IMAGE))
-        sidecar_id = f"sidecar-{len(self.started_sidecars) + 1}"
-        if sidecar_id in self.start_errors:
-            raise self.start_errors[sidecar_id]
-        self.started_sidecars.append(sidecar_id)
-        return sidecar_id
-
-    def remove_sidecars(self, sidecar_ids, *, timeout_in_seconds):
-        if self.remove_error is not None and sidecar_ids:
-            raise self.remove_error
-        self.removed_sidecars.extend(sidecar_ids)
 
     def create(self, *forwards):
         self.registry.apply(ForwardChange(forwards_to_create=forwards))

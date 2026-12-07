@@ -45,6 +45,26 @@ class _FakeChrome:
 
 
 class SupervisorContextTest(unittest.TestCase):
+    def stop_once(self, *, all_steps_succeeded=True):
+        if not self.stopped:
+            self.stopped = True
+            self.context.stop(lambda: all_steps_succeeded)
+
+    def make_context(self):
+        made = supervisor.SupervisorContext(
+            ws=self.ws,
+            port=PORT,
+            request_stop=self.request_stop,
+            print_warning=self.warnings.append,
+        )
+        self.addCleanup(self.stop_once)
+        return made
+
+    def new_chrome(self, *args, **kwargs):
+        chrome = self.chromes.pop(0) if self.chromes else _FakeChrome()
+        self.addCleanup(chrome.exited.set)
+        return chrome
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -69,26 +89,6 @@ class SupervisorContextTest(unittest.TestCase):
         self.forward_registry.snapshot.return_value = ()
         self.stopped = False
         self.context = self.make_context()
-
-    def make_context(self):
-        made = supervisor.SupervisorContext(
-            ws=self.ws,
-            port=PORT,
-            request_stop=self.request_stop,
-            print_warning=self.warnings.append,
-        )
-        self.addCleanup(self.stop_once)
-        return made
-
-    def new_chrome(self, *args, **kwargs):
-        chrome = self.chromes.pop(0) if self.chromes else _FakeChrome()
-        self.addCleanup(chrome.exited.set)
-        return chrome
-
-    def stop_once(self, *, all_steps_succeeded=True):
-        if not self.stopped:
-            self.stopped = True
-            self.context.stop(lambda: all_steps_succeeded)
 
     def request(self, command):
         return supervisor_control.send_request_to_supervisor(

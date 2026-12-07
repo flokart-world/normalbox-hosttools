@@ -78,12 +78,6 @@ class ChildInScope:
 class ScopeTestCase(unittest.TestCase):
     """A test that starts children in the scope self.name, and stops the scope at the end."""
 
-    def setUp(self):
-        # A name of its own keeps each test apart from the runs of normalbox
-        # and from the other tests.
-        self.name = f"normalbox-test-{uuid.uuid4().hex}.scope"
-        self.addCleanup(self.stop_scope)
-
     def stop_scope(self):
         with contextlib.suppress(subprocess.CalledProcessError):
             subprocess.run(
@@ -92,6 +86,12 @@ class ScopeTestCase(unittest.TestCase):
                 capture_output=True,
                 timeout=SYSTEMD_TIMEOUT_IN_SECONDS,
             )
+
+    def setUp(self):
+        # A name of its own keeps each test apart from the runs of normalbox
+        # and from the other tests.
+        self.name = f"normalbox-test-{uuid.uuid4().hex}.scope"
+        self.addCleanup(self.stop_scope)
 
     def enter_child(self, *, then: Callable[[], None] | None = None) -> ChildInScope:
         child = ChildInScope(name=self.name, then=then)

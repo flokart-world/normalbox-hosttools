@@ -230,48 +230,6 @@ class CallbackRelay:
     box listens on the port.
     """
 
-    def __init__(
-        self,
-        *,
-        box: BoxProcess,
-        image: str,
-        project: str,
-        port: int,
-        warn: Callable[[str], None],
-        on_closed: Callable[["CallbackRelay"], None],
-    ) -> None:
-        """Starts relaying.
-
-        `image` must be an image that has ncat in its path. `project` is the
-        Compose project of the box. The relay owns `box` after this returns.
-        The relay calls `on_closed` with itself once, when the first close()
-        ends, in the thread that closes the relay.
-
-        Raises OSError when the port cannot be bound on the host, or when the
-        thread that watches the box cannot start.
-        """
-        self._box = box
-        self._port = port
-        self._on_closed = on_closed
-        self._close_lock = threading.Lock()
-        self._closed = False
-        self._sidecar_relay = sidecar_relay.SidecarRelay(
-            host_port=sidecar_relay.ListeningPort(port),
-            sidecar_command=_build_sidecar_command(
-                box_id=box.container_id, project=project, image=image, port=port
-            ),
-            name=f"the relay of port {port}",
-            warn=warn,
-        )
-        # The thread is a daemon, so that normalbox can exit while it waits.
-        try:
-            threading.Thread(target=self._close_when_unused, daemon=True).start()
-        except RuntimeError as start_error:
-            self._sidecar_relay.release().close()
-            raise OSError(
-                f"cannot start the thread of the relay of port {port}: {start_error}"
-            ) from start_error
-
     def close(self) -> None:
         """Stops accepting connections, and ends the sidecars.
 
@@ -316,6 +274,48 @@ class CallbackRelay:
                 # Only this thread reads the tables of the box, so it closes
                 # the box after the last read.
                 self._box.close()
+
+    def __init__(
+        self,
+        *,
+        box: BoxProcess,
+        image: str,
+        project: str,
+        port: int,
+        warn: Callable[[str], None],
+        on_closed: Callable[["CallbackRelay"], None],
+    ) -> None:
+        """Starts relaying.
+
+        `image` must be an image that has ncat in its path. `project` is the
+        Compose project of the box. The relay owns `box` after this returns.
+        The relay calls `on_closed` with itself once, when the first close()
+        ends, in the thread that closes the relay.
+
+        Raises OSError when the port cannot be bound on the host, or when the
+        thread that watches the box cannot start.
+        """
+        self._box = box
+        self._port = port
+        self._on_closed = on_closed
+        self._close_lock = threading.Lock()
+        self._closed = False
+        self._sidecar_relay = sidecar_relay.SidecarRelay(
+            host_port=sidecar_relay.ListeningPort(port),
+            sidecar_command=_build_sidecar_command(
+                box_id=box.container_id, project=project, image=image, port=port
+            ),
+            name=f"the relay of port {port}",
+            warn=warn,
+        )
+        # The thread is a daemon, so that normalbox can exit while it waits.
+        try:
+            threading.Thread(target=self._close_when_unused, daemon=True).start()
+        except RuntimeError as start_error:
+            self._sidecar_relay.release().close()
+            raise OSError(
+                f"cannot start the thread of the relay of port {port}: {start_error}"
+            ) from start_error
 
 
 class CallbackRelayRegistry:

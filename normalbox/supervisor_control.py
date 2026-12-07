@@ -331,6 +331,13 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
 
     request_queue_size = _LISTEN_BACKLOG
 
+    def _release_lock(self) -> None:
+        # A failed bind runs both server_close and the cleanup of the
+        # constructor, so this method can run 2 times.
+        if self._lock_fd is not None:
+            os.close(self._lock_fd)
+            self._lock_fd = None
+
     def __init__(
         self,
         *,
@@ -355,13 +362,6 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
         except BaseException:
             self._release_lock()
             raise
-
-    def _release_lock(self) -> None:
-        # A failed bind runs both server_close and the cleanup of the
-        # constructor, so this method can run 2 times.
-        if self._lock_fd is not None:
-            os.close(self._lock_fd)
-            self._lock_fd = None
 
     # BaseServer._handle_request_noblock of socketserver returns without a
     # report when get_request raises OSError (Python 3.13).

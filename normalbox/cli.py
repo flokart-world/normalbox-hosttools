@@ -133,6 +133,18 @@ def _report_already_running(ws: Workspace) -> int:
     return exit_statuses.SUCCESS
 
 
+def _open(ws: Workspace) -> int:
+    reply = OpenReply.from_message(
+        _request(
+            build_request(ControlCommand.OPEN),
+            ws=ws,
+            timeout_in_seconds=_SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS,
+        )
+    )
+    _say_warnings(reply.warnings, ws=ws)
+    return exit_statuses.SUCCESS
+
+
 def _start(
     ws: Workspace,
     *,
@@ -304,18 +316,6 @@ def _status(*, ws: Workspace, feature_registry: FeatureRegistry) -> int:
     except _SilentSupervisorError:
         print(f"{ws.name}: starting or stopping")
         return exit_statuses.SUCCESS
-
-
-def _open(ws: Workspace) -> int:
-    reply = OpenReply.from_message(
-        _request(
-            build_request(ControlCommand.OPEN),
-            ws=ws,
-            timeout_in_seconds=_SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS,
-        )
-    )
-    _say_warnings(reply.warnings, ws=ws)
-    return exit_statuses.SUCCESS
 
 
 def _forward(*, ws: Workspace, change: ForwardChange, list_forwards: bool) -> int:

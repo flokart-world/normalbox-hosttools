@@ -536,6 +536,20 @@ class _FakeRelay:
 
 
 class CallbackRelayRegistryTest(unittest.TestCase):
+    def open_box(self):
+        box = _FakeBox()
+        self.boxes.append(box)
+        return box
+
+    def make_registry(self, open_box):
+        return callback_relay.CallbackRelayRegistry(
+            origins=_ORIGINS,
+            image=_IMAGE,
+            project=_PROJECT,
+            open_box=open_box,
+            warn=self.warnings.append,
+        )
+
     def setUp(self):
         self.boxes = []
         self.started = []
@@ -556,20 +570,6 @@ class CallbackRelayRegistryTest(unittest.TestCase):
             mock.patch.object(callback_relay, "CallbackRelay", side_effect=start_relay)
         )
         self.registry = self.make_registry(self.open_box)
-
-    def make_registry(self, open_box):
-        return callback_relay.CallbackRelayRegistry(
-            origins=_ORIGINS,
-            image=_IMAGE,
-            project=_PROJECT,
-            open_box=open_box,
-            warn=self.warnings.append,
-        )
-
-    def open_box(self):
-        box = _FakeBox()
-        self.boxes.append(box)
-        return box
 
     def open_box_without_listener(self):
         box = self.open_box()
@@ -766,34 +766,8 @@ class SidecarOnDockerTest(unittest.TestCase):
     def setUpClass(cls):
         cls.sidecar_image_id = sidecar_image.build(no_cache=False)
 
-    def setUp(self):
-        self.port, self.eof_port = free_ports(2)
-        # nginx listens as the program in the box, on 127.0.0.1 and on the
-        # port that the relay binds on the host. The pattern matches the
-        # default.conf of nginx:alpine 1.31.10. On the other port, nc reads
-        # each connection to its end, and then answers and closes it.
-        listen = f"s/listen  *80;/listen 127.0.0.1:{self.port};/"
-        answer_after_the_end = (
-            f"while true; do nc -l -s 127.0.0.1 -p {self.eof_port}"
-            " -e sh -c 'cat >/dev/null; echo got-eof'; done"
-        )
-        self.container_id = _run_docker(
-            "run",
-            "-d",
-            "--rm",
-            _BOX_TEST_IMAGE,
-            "sh",
-            "-c",
-            f"sed -i '{listen}' /etc/nginx/conf.d/default.conf"
-            f" && {{ {answer_after_the_end} & }}"
-            " && exec nginx -g 'daemon off;'",
-        ).strip()
-        self.addCleanup(_run_docker, "rm", "-f", self.container_id)
-        self.wait_until_nginx_answers()
-        # Other containers of the image can run on the daemon.
-        self.other_ids = set(self.running_ids())
-        self.warnings = []
-        self.relay = self.start_relay(self.port)
+    def running_ids(self):
+        return _run_docker("ps", "-q", "--filter", f"ancestor={self.sidecar_image_id}").split()
 
     def start_relay(self, port):
         box = _FakeBox()
@@ -822,8 +796,34 @@ class SidecarOnDockerTest(unittest.TestCase):
                     raise
             time.sleep(0.1)
 
-    def running_ids(self):
-        return _run_docker("ps", "-q", "--filter", f"ancestor={self.sidecar_image_id}").split()
+    def setUp(self):
+        self.port, self.eof_port = free_ports(2)
+        # nginx listens as the program in the box, on 127.0.0.1 and on the
+        # port that the relay binds on the host. The pattern matches the
+        # default.conf of nginx:alpine 1.31.10. On the other port, nc reads
+        # each connection to its end, and then answers and closes it.
+        listen = f"s/listen  *80;/listen 127.0.0.1:{self.port};/"
+        answer_after_the_end = (
+            f"while true; do nc -l -s 127.0.0.1 -p {self.eof_port}"
+            " -e sh -c 'cat >/dev/null; echo got-eof'; done"
+        )
+        self.container_id = _run_docker(
+            "run",
+            "-d",
+            "--rm",
+            _BOX_TEST_IMAGE,
+            "sh",
+            "-c",
+            f"sed -i '{listen}' /etc/nginx/conf.d/default.conf"
+            f" && {{ {answer_after_the_end} & }}"
+            " && exec nginx -g 'daemon off;'",
+        ).strip()
+        self.addCleanup(_run_docker, "rm", "-f", self.container_id)
+        self.wait_until_nginx_answers()
+        # Other containers of the image can run on the daemon.
+        self.other_ids = set(self.running_ids())
+        self.warnings = []
+        self.relay = self.start_relay(self.port)
 
     def sidecar_ids(self):
         return [

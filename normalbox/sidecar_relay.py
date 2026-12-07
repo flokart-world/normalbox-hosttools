@@ -184,98 +184,23 @@ class SidecarRelay:
     release().
     """
 
-    def __init__(
-        self,
-        *,
-        host_port: ListeningPort,
-        sidecar_command: Sequence[str],
-        name: str,
-        warn: Callable[[str], None],
-    ) -> None:
-        """Takes the ownership of `host_port`, and starts to relay the connections to it.
+    def _accept(self, listener: socket.socket) -> socket.socket | None:
+        """Returns a connection, or None when no connection waits or the relay has stopped.
 
-        `name` names the relay in the warnings, such as "the relay of port
-        20000". When the relay cannot start, it warns, and stops.
-
-        Raises ValueError when `host_port` has moved to another owner.
-        """
-        self._host_port = host_port._move()
-        self._sidecar_command = list(sidecar_command)
-        self._name = name
-        self._warn = warn
-        self._lock = threading.Lock()
-        self._stopped = threading.Event()
-        self._sidecars: set[subprocess.Popen] = set()
-        self._sidecars_ended_by_release: set[subprocess.Popen] = set()
-        self._forwarders: set[threading.Thread] = set()
-        # None when the relay cannot start.
-        self._acceptor: _Acceptor | None = None
-        try:
-            wake_reader, wake_writer = socket.socketpair()
-        except OSError as start_error:
-            self._stop_at_start(start_error)
-            return
-        # The thread is a daemon, so that normalbox can exit while a thread
-        # waits for a client.
-        thread = threading.Thread(
-            target=self._accept_until_stopped,
-            kwargs={"listener": self._host_port._socket, "wake_reader": wake_reader},
-            daemon=True,
-        )
-        try:
-            thread.start()
-        except RuntimeError as start_error:
-            wake_reader.close()
-            wake_writer.close()
-            self._stop_at_start(start_error)
-            return
-        self._acceptor = _Acceptor(thread=thread, wake_reader=wake_reader, wake_writer=wake_writer)
-
-    def _stop_at_start(self, start_error: Exception) -> None:
-        self._stopped.set()
-        self.warn_stopped(f"cannot start: {start_error}")
-
-    def is_stopped(self) -> bool:
-        """Returns whether the relay has stopped accepting connections."""
-        return self._stopped.is_set()
-
-    def wait_until_stopped(self, timeout_in_seconds: float) -> bool:
-        """Waits until the relay stops accepting connections, and returns whether it has stopped.
-
-        Waits for at most `timeout_in_seconds`.
-        """
-        return self._stopped.wait(timeout_in_seconds)
-
-    def release(self) -> ListeningPort:
-        """Stops relaying, and returns the host port without closing it.
-
-        Returns after the relay has stopped accepting. Ends each command of a
-        connection with SIGTERM, and waits until each connection has ended,
-        for at most _RELEASE_WAIT_IN_SECONDS. A sidecar that this ends gives
-        no warning. A connection that arrives after the call waits in the
-        queue of the host port.
-
-        Raises ValueError when the relay has released the host port before.
+        Raises OSError when the accept fails.
         """
         with self._lock:
-            host_port = self._host_port._move()
-            self._stopped.set()
-            # A sidecar that has ended by itself still warns of its status.
-            sidecars = [sidecar for sidecar in self._sidecars if sidecar.poll() is None]
-            self._sidecars_ended_by_release.update(sidecars)
-            forwarders = list(self._forwarders)
-        if self._acceptor is not None:
-            self._acceptor.stop()
-        for sidecar in sidecars:
-            sidecar.terminate()
-        deadline = time.monotonic() + _RELEASE_WAIT_IN_SECONDS
-        for forwarder in forwarders:
-            forwarder.join(max(0, deadline - time.monotonic()))
-        return host_port
-
-    def warn_stopped(self, reason: object) -> None:
-        """Warns that the relay stopped because of `reason`."""
-        self._warn(f"{self._name} stopped: {reason}")
+            # A connection that arrives after the release stays in the queue
+            # of the host port.
+            if self._stopped.is_set():
+                return None
+            try:
+                connection, _ = listener.accept()
+            except OSError as accept_error:
+                if accept_error.errno in _IMMEDIATELY_RETRIED_ACCEPT_ERRORS:
+                    return None
+                raise
+        return connection
 
     def _start_sidecar(self) -> subprocess.Popen | None:
         """Returns a sidecar that runs, or None when the relay has stopped.
@@ -348,23 +273,9 @@ class SidecarRelay:
             with self._lock:
                 self._forwarders.discard(threading.current_thread())
 
-    def _accept(self, listener: socket.socket) -> socket.socket | None:
-        """Returns a connection, or None when no connection waits or the relay has stopped.
-
-        Raises OSError when the accept fails.
-        """
-        with self._lock:
-            # A connection that arrives after the release stays in the queue
-            # of the host port.
-            if self._stopped.is_set():
-                return None
-            try:
-                connection, _ = listener.accept()
-            except OSError as accept_error:
-                if accept_error.errno in _IMMEDIATELY_RETRIED_ACCEPT_ERRORS:
-                    return None
-                raise
-        return connection
+    def warn_stopped(self, reason: object) -> None:
+        """Warns that the relay stopped because of `reason`."""
+        self._warn(f"{self._name} stopped: {reason}")
 
     def _accept_until_stopped(self, *, listener: socket.socket, wake_reader: socket.socket) -> None:
         poller = select.poll()
@@ -424,3 +335,92 @@ class SidecarRelay:
                 # set after it enters.
                 forwarder.start()
                 self._forwarders.add(forwarder)
+
+    def _stop_at_start(self, start_error: Exception) -> None:
+        self._stopped.set()
+        self.warn_stopped(f"cannot start: {start_error}")
+
+    def __init__(
+        self,
+        *,
+        host_port: ListeningPort,
+        sidecar_command: Sequence[str],
+        name: str,
+        warn: Callable[[str], None],
+    ) -> None:
+        """Takes the ownership of `host_port`, and starts to relay the connections to it.
+
+        `name` names the relay in the warnings, such as "the relay of port
+        20000". When the relay cannot start, it warns, and stops.
+
+        Raises ValueError when `host_port` has moved to another owner.
+        """
+        self._host_port = host_port._move()
+        self._sidecar_command = list(sidecar_command)
+        self._name = name
+        self._warn = warn
+        self._lock = threading.Lock()
+        self._stopped = threading.Event()
+        self._sidecars: set[subprocess.Popen] = set()
+        self._sidecars_ended_by_release: set[subprocess.Popen] = set()
+        self._forwarders: set[threading.Thread] = set()
+        # None when the relay cannot start.
+        self._acceptor: _Acceptor | None = None
+        try:
+            wake_reader, wake_writer = socket.socketpair()
+        except OSError as start_error:
+            self._stop_at_start(start_error)
+            return
+        # The thread is a daemon, so that normalbox can exit while a thread
+        # waits for a client.
+        thread = threading.Thread(
+            target=self._accept_until_stopped,
+            kwargs={"listener": self._host_port._socket, "wake_reader": wake_reader},
+            daemon=True,
+        )
+        try:
+            thread.start()
+        except RuntimeError as start_error:
+            wake_reader.close()
+            wake_writer.close()
+            self._stop_at_start(start_error)
+            return
+        self._acceptor = _Acceptor(thread=thread, wake_reader=wake_reader, wake_writer=wake_writer)
+
+    def is_stopped(self) -> bool:
+        """Returns whether the relay has stopped accepting connections."""
+        return self._stopped.is_set()
+
+    def wait_until_stopped(self, timeout_in_seconds: float) -> bool:
+        """Waits until the relay stops accepting connections, and returns whether it has stopped.
+
+        Waits for at most `timeout_in_seconds`.
+        """
+        return self._stopped.wait(timeout_in_seconds)
+
+    def release(self) -> ListeningPort:
+        """Stops relaying, and returns the host port without closing it.
+
+        Returns after the relay has stopped accepting. Ends each command of a
+        connection with SIGTERM, and waits until each connection has ended,
+        for at most _RELEASE_WAIT_IN_SECONDS. A sidecar that this ends gives
+        no warning. A connection that arrives after the call waits in the
+        queue of the host port.
+
+        Raises ValueError when the relay has released the host port before.
+        """
+        with self._lock:
+            host_port = self._host_port._move()
+            self._stopped.set()
+            # A sidecar that has ended by itself still warns of its status.
+            sidecars = [sidecar for sidecar in self._sidecars if sidecar.poll() is None]
+            self._sidecars_ended_by_release.update(sidecars)
+            forwarders = list(self._forwarders)
+        if self._acceptor is not None:
+            self._acceptor.stop()
+        for sidecar in sidecars:
+            sidecar.terminate()
+        deadline = time.monotonic() + _RELEASE_WAIT_IN_SECONDS
+        for forwarder in forwarders:
+            forwarder.join(max(0, deadline - time.monotonic()))
+        return host_port

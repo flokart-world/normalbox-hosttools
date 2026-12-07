@@ -146,6 +146,99 @@ class _ChromeRegistry:
 class SupervisorContext:
     """Holds the state of the run of a supervisor, and answers the requests on its socket."""
 
+    def _read_warning_summary(self) -> WarningSummary:
+        with self._warning_lock:
+            return self._warnings
+
+    def _describe(self) -> ControlMessage:
+        warnings = self._read_warning_summary()
+        with self._state_lock:
+            state = self._state
+            started_at = self._started_at.isoformat() if self._started_at else None
+            forward_registry = self._forward_registry
+        return StatusReply(
+            state=state,
+            app_name=self._ws.grant.flavor.app_name,
+            port=self._port,
+            started_at=started_at,
+            chrome_running=self._chrome_registry.any_running(),
+            warnings=warnings,
+            forwards=() if forward_registry is None else forward_registry.snapshot(),
+        ).to_message()
+
+    def _forward(self, request: ControlMessage) -> ControlMessage:
+        change = parse_forward_change(request)
+        with self._state_lock:
+            state = self._state
+            forward_registry = self._forward_registry
+        if state == WorkspaceState.STOPPING:
+            return build_error_reply(_build_stopping_text(self._ws))
+        if forward_registry is None:
+            return build_error_reply(_build_starting_text(self._ws))
+        try:
+            forwards = forward_registry.apply(change)
+        except CommandError as change_error:
+            return build_error_reply(str(change_error))
+        return ForwardReply(forwards=forwards).to_message()
+
+    def _request_stop_once(self) -> None:
+        with self._state_lock:
+            first = not self._stop_requested
+            self._stop_requested = True
+        if first:
+            self._request_stop()
+
+    def _dispatch(self, connection: ControlConnection) -> None:
+        """Replies to the request of `connection`."""
+        request = connection.read_request()
+        try:
+            command = parse_command(request)
+        except ValueError as command_error:
+            connection.reply(build_error_reply(str(command_error)))
+            return
+        if command == ControlCommand.STOP:
+            self._request_stop_once()
+            self._stopped.wait()
+            connection.reply(StopReply(all_steps_succeeded=self._all_steps_succeeded).to_message())
+            return
+        if command == ControlCommand.FORWARD:
+            connection.reply(self._forward(request))
+            return
+        build_reply = self._reply_builders[command]
+        connection.reply(build_reply())
+
+    def warn(self, message: str) -> None:
+        """Counts the warning `message` for the status, and gives it to `print_warning`.
+
+        Any thread can call this method.
+        """
+        with self._warning_lock:
+            self._warnings = WarningSummary(count=self._warnings.count + 1, last=message)
+        self._print_warning(message)
+
+    def _handle_and_report_failure(self, connection: ControlConnection) -> None:
+        """Answers the request of `connection`, and warns of a failure in place of raising it."""
+        try:
+            self._dispatch(connection)
+        except Exception as request_error:
+            self.warn(f"cannot answer a request: {request_error!r}")
+
+    def _open(self) -> ControlMessage:
+        try:
+            self._chrome_registry.open()
+        except CommandError as open_error:
+            return build_error_reply(str(open_error))
+        return OpenReply(warnings=self._read_warning_summary()).to_message()
+
+    def _serve(self) -> None:
+        try:
+            self._server.serve_forever(poll_interval=_SHUTDOWN_POLL_INTERVAL_IN_SECONDS)
+        # Without the server, no command can reach the supervisor, so the
+        # workspace stops.
+        except Exception as serve_error:
+            self.warn(f"stopping {self._ws.name}, because its server ended: {serve_error!r}")
+            self._request_stop_once()
+
     def __init__(
         self,
         *,
@@ -197,99 +290,6 @@ class SupervisorContext:
             ControlCommand.OPEN: self._open,
         }
         threading.Thread(target=self._serve, daemon=True).start()
-
-    def warn(self, message: str) -> None:
-        """Counts the warning `message` for the status, and gives it to `print_warning`.
-
-        Any thread can call this method.
-        """
-        with self._warning_lock:
-            self._warnings = WarningSummary(count=self._warnings.count + 1, last=message)
-        self._print_warning(message)
-
-    def _request_stop_once(self) -> None:
-        with self._state_lock:
-            first = not self._stop_requested
-            self._stop_requested = True
-        if first:
-            self._request_stop()
-
-    def _read_warning_summary(self) -> WarningSummary:
-        with self._warning_lock:
-            return self._warnings
-
-    def _describe(self) -> ControlMessage:
-        warnings = self._read_warning_summary()
-        with self._state_lock:
-            state = self._state
-            started_at = self._started_at.isoformat() if self._started_at else None
-            forward_registry = self._forward_registry
-        return StatusReply(
-            state=state,
-            app_name=self._ws.grant.flavor.app_name,
-            port=self._port,
-            started_at=started_at,
-            chrome_running=self._chrome_registry.any_running(),
-            warnings=warnings,
-            forwards=() if forward_registry is None else forward_registry.snapshot(),
-        ).to_message()
-
-    def _open(self) -> ControlMessage:
-        try:
-            self._chrome_registry.open()
-        except CommandError as open_error:
-            return build_error_reply(str(open_error))
-        return OpenReply(warnings=self._read_warning_summary()).to_message()
-
-    def _forward(self, request: ControlMessage) -> ControlMessage:
-        change = parse_forward_change(request)
-        with self._state_lock:
-            state = self._state
-            forward_registry = self._forward_registry
-        if state == WorkspaceState.STOPPING:
-            return build_error_reply(_build_stopping_text(self._ws))
-        if forward_registry is None:
-            return build_error_reply(_build_starting_text(self._ws))
-        try:
-            forwards = forward_registry.apply(change)
-        except CommandError as change_error:
-            return build_error_reply(str(change_error))
-        return ForwardReply(forwards=forwards).to_message()
-
-    def _serve(self) -> None:
-        try:
-            self._server.serve_forever(poll_interval=_SHUTDOWN_POLL_INTERVAL_IN_SECONDS)
-        # Without the server, no command can reach the supervisor, so the
-        # workspace stops.
-        except Exception as serve_error:
-            self.warn(f"stopping {self._ws.name}, because its server ended: {serve_error!r}")
-            self._request_stop_once()
-
-    def _dispatch(self, connection: ControlConnection) -> None:
-        """Replies to the request of `connection`."""
-        request = connection.read_request()
-        try:
-            command = parse_command(request)
-        except ValueError as command_error:
-            connection.reply(build_error_reply(str(command_error)))
-            return
-        if command == ControlCommand.STOP:
-            self._request_stop_once()
-            self._stopped.wait()
-            connection.reply(StopReply(all_steps_succeeded=self._all_steps_succeeded).to_message())
-            return
-        if command == ControlCommand.FORWARD:
-            connection.reply(self._forward(request))
-            return
-        build_reply = self._reply_builders[command]
-        connection.reply(build_reply())
-
-    def _handle_and_report_failure(self, connection: ControlConnection) -> None:
-        """Answers the request of `connection`, and warns of a failure in place of raising it."""
-        try:
-            self._dispatch(connection)
-        except Exception as request_error:
-            self.warn(f"cannot answer a request: {request_error!r}")
 
     def enter_running(
         self,

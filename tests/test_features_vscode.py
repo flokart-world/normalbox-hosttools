@@ -281,6 +281,25 @@ VOLUME_DIRS = {".vscode": "755", ".vscode/cli": "755", ".vscode-server": "755"}
 )
 class BuildVscodeLayerTest(unittest.TestCase):
     @classmethod
+    def build_layer(cls, *, release, check_only=False):
+        """Builds the layer of vscode with `release`, and returns the result.
+
+        With `check_only`, the build only checks the Dockerfile.
+        """
+        with (
+            selecting(release),
+            images.layer_build_commands(
+                ws=cls.ws,
+                config=GuestConfig(user="dev"),
+                global_configurations={},
+                image_layers=(VscodeImageLayer(),),
+                no_cache=False,
+            ) as commands,
+        ):
+            command = with_check_call(commands[0]) if check_only else commands[0]
+            return subprocess.run(command, text=True, capture_output=True)
+
+    @classmethod
     def setUpClass(cls):
         flavor = Flavor(
             app_name="vscode",
@@ -303,25 +322,6 @@ class BuildVscodeLayerTest(unittest.TestCase):
             check=True,
         )
         cls.result = cls.build_layer(release=REAL_RELEASE)
-
-    @classmethod
-    def build_layer(cls, *, release, check_only=False):
-        """Builds the layer of vscode with `release`, and returns the result.
-
-        With `check_only`, the build only checks the Dockerfile.
-        """
-        with (
-            selecting(release),
-            images.layer_build_commands(
-                ws=cls.ws,
-                config=GuestConfig(user="dev"),
-                global_configurations={},
-                image_layers=(VscodeImageLayer(),),
-                no_cache=False,
-            ) as commands,
-        ):
-            command = with_check_call(commands[0]) if check_only else commands[0]
-            return subprocess.run(command, text=True, capture_output=True)
 
     def run_shell(self, script):
         """Returns the output of `script`, which runs in the image of the layer."""

@@ -35,6 +35,15 @@ class _FakeChrome:
     The hook adds the URLs that it opens to self.opened.
     """
 
+    def _close(self) -> None:
+        if self._to_hook is not None:
+            os.close(self._to_hook)
+        os.close(self._from_hook)
+        self._thread.join(_TIMEOUT_IN_SEC)
+
+    def _run_hook(self) -> None:
+        self._hook.run()
+
     def __init__(self, test: unittest.TestCase) -> None:
         to_hook_read, self._to_hook = os.pipe()
         self._from_hook, from_hook_write = os.pipe()
@@ -54,9 +63,6 @@ class _FakeChrome:
         self._pending = b""
         self._test = test
         test.addCleanup(self._close)
-
-    def _run_hook(self) -> None:
-        self._hook.run()
 
     def start(self) -> None:
         self._thread.start()
@@ -127,12 +133,6 @@ class _FakeChrome:
                 "params": {"requestId": REQUEST_ID, "frameId": frame, "request": {"url": url}},
             }
         )
-
-    def _close(self) -> None:
-        if self._to_hook is not None:
-            os.close(self._to_hook)
-        os.close(self._from_hook)
-        self._thread.join(_TIMEOUT_IN_SEC)
 
 
 class _WiredFakeChrome(_FakeChrome):

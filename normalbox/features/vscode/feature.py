@@ -116,6 +116,51 @@ class VscodeImageLayer(ImageLayer):
         )
 
 
+class VscodeApp(App):
+    """VS Code as serve-web, which installs the harness and the extensions in its server."""
+
+    def command(self) -> tuple[str, ...]:
+        return (_APP_SCRIPT,)
+
+    def window_url(self, port: int) -> str:
+        return serve_web.server_url(port=port)
+
+    def token_url(self, *, port: int, token: str) -> str:
+        return serve_web.token_url(port=port, token=token)
+
+    def responds(self, *, port: int, token: str) -> bool:
+        return serve_web.responds(port=port, token=token)
+
+
+class VscodeIntegration(Integration):
+    """An integration that adds extensions to vscode."""
+
+    target = _NAME
+
+    @property
+    @abstractmethod
+    def extensions(self) -> tuple[str, ...]: ...
+
+
+def collect_vscode_extensions(
+    *, integrations: Iterable[Integration], flavor_configurations: Mapping[str, object]
+) -> tuple[str, ...]:
+    """Returns the IDs of the extensions that vscode installs.
+
+    The extensions come from the integrations with vscode in `integrations`,
+    in their order, and then from the configuration of vscode in
+    `flavor_configurations`, the configurations in a flavor.
+    """
+    integrated = (
+        extension
+        for integration in integrations
+        if isinstance(integration, VscodeIntegration)
+        for extension in integration.extensions
+    )
+    configured = find_vscode_flavor_configuration(flavor_configurations).extensions
+    return (*integrated, *configured)
+
+
 class VscodeContainerRecipe(ContainerRecipe):
     """The volumes of the CLI and the server of VS Code, and the extensions that it installs."""
 
@@ -139,22 +184,6 @@ class VscodeContainerRecipe(ContainerRecipe):
                 "vscode-server": f"{spec.container_home}/.vscode-server",
             },
         )
-
-
-class VscodeApp(App):
-    """VS Code as serve-web, which installs the harness and the extensions in its server."""
-
-    def command(self) -> tuple[str, ...]:
-        return (_APP_SCRIPT,)
-
-    def window_url(self, port: int) -> str:
-        return serve_web.server_url(port=port)
-
-    def token_url(self, *, port: int, token: str) -> str:
-        return serve_web.token_url(port=port, token=token)
-
-    def responds(self, *, port: int, token: str) -> bool:
-        return serve_web.responds(port=port, token=token)
 
 
 class VscodeFeature(Feature):
@@ -186,32 +215,3 @@ class VscodeFeature(Feature):
         self, flavor_configurations: Mapping[str, object]
     ) -> Mapping[str, frozenset[str]]:
         return {_FEATURES_KEY: find_vscode_flavor_configuration(flavor_configurations).features}
-
-
-class VscodeIntegration(Integration):
-    """An integration that adds extensions to vscode."""
-
-    target = VscodeFeature.name
-
-    @property
-    @abstractmethod
-    def extensions(self) -> tuple[str, ...]: ...
-
-
-def collect_vscode_extensions(
-    *, integrations: Iterable[Integration], flavor_configurations: Mapping[str, object]
-) -> tuple[str, ...]:
-    """Returns the IDs of the extensions that vscode installs.
-
-    The extensions come from the integrations with vscode in `integrations`,
-    in their order, and then from the configuration of vscode in
-    `flavor_configurations`, the configurations in a flavor.
-    """
-    integrated = (
-        extension
-        for integration in integrations
-        if isinstance(integration, VscodeIntegration)
-        for extension in integration.extensions
-    )
-    configured = find_vscode_flavor_configuration(flavor_configurations).extensions
-    return (*integrated, *configured)

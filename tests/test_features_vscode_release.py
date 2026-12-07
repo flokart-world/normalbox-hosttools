@@ -11,18 +11,18 @@ CLI_PATH = f"/versions/commit:{COMMIT}/cli-alpine-x64/stable"
 
 
 class VscodeReleaseTest(unittest.TestCase):
+    def answers(self):
+        return {
+            LATEST_PATH: {"version": COMMIT},
+            CLI_PATH: {"version": COMMIT, "sha256hash": CLI_SHA256},
+        }
+
     def select(self, answers):
         def fetch(url):
             return answers[url.removeprefix(release.VSCODE_API)]
 
         with mock.patch("normalbox.features.vscode.release.fetch_json", side_effect=fetch):
             return release.select_vscode_release()
-
-    def answers(self):
-        return {
-            LATEST_PATH: {"version": COMMIT},
-            CLI_PATH: {"version": COMMIT, "sha256hash": CLI_SHA256},
-        }
 
     def test_selects_the_newest_commit_of_the_server_with_its_cli(self):
         self.assertEqual(
