@@ -9,8 +9,15 @@ from normalbox.errors import CommandError
 from normalbox.features.base import CleanupSpec, RecipeSpec
 from normalbox.features.dind import DindGlobalConfiguration, stop_dind_containers
 from tests.process_results import completed
+from tests.trust_fixtures import scope_builtin_feature_globally
 
-_DIND = BUILTIN_REGISTRY["dind"]
+# The default of an argument that the caller does not give. None cannot be
+# the default, because None means that the global scope has no configuration.
+_DEFAULT = object()
+
+
+def _scope_globally(config):
+    return scope_builtin_feature_globally("dind", config=config)
 
 
 class DindTestCase(unittest.TestCase):
@@ -20,7 +27,11 @@ class DindTestCase(unittest.TestCase):
         self.base = Path(self.tmp.name).resolve()
         self.dind_dir = self.base / "dind" / "my-ws"
         self.dind_dir.mkdir(parents=True)
-        self.global_configurations = {"dind": DindGlobalConfiguration(root=self.base / "dind")}
+        self.configuration = DindGlobalConfiguration(root=self.base / "dind")
+
+    def config_value(self):
+        """Returns the value in trust.yaml that gives self.configuration."""
+        return {"root": str(self.configuration.root)}
 
     def bind_socket(self, path):
         server = self.enterContext(socket.socket(socket.AF_UNIX))
@@ -29,35 +40,30 @@ class DindTestCase(unittest.TestCase):
 
 class DindGlobalConfigurationTest(unittest.TestCase):
     def test_the_configuration_gives_the_root(self):
-        parse = _DIND.global_configuration_parser()
         self.assertEqual(
-            parse({"root": "/run/dockerbot"}, context="configurations.dind"),
+            _scope_globally({"root": "/run/dockerbot"}).configuration,
             DindGlobalConfiguration(root=Path("/run/dockerbot")),
         )
 
     def test_the_feature_takes_no_configuration_in_a_flavor(self):
-        self.assertIsNone(_DIND.flavor_configuration_parser())
+        self.assertIsNone(_scope_globally(None).flavor_configuration_parser())
 
     def test_rejects_an_unknown_key(self):
-        parse = _DIND.global_configuration_parser()
         with self.assertRaisesRegex(CommandError, r"configurations\.dind has unknown keys: 'sock'"):
-            parse({"root": "/run/dockerbot", "sock": "/a"}, context="configurations.dind")
+            _scope_globally({"root": "/run/dockerbot", "sock": "/a"})
 
 
 class DindContainerRecipeTest(DindTestCase):
-    def contribute(self, *, workspace_name="my-ws", global_configurations=None):
-        return _DIND.container_recipe().contribute(
+    def contribute(self, *, workspace_name="my-ws", config=_DEFAULT):
+        """Returns the contribution of dind with `config`, or with self.configuration by default."""
+        feature = _scope_globally(self.config_value() if config is _DEFAULT else config)
+        return feature.container_recipe().contribute(
             RecipeSpec(
                 workspace_name=workspace_name,
                 container_root=f"/workspaces/{workspace_name}",
                 container_home="/home/dev",
                 host_home=None,
                 flavor_configurations={},
-                global_configurations=(
-                    self.global_configurations
-                    if global_configurations is None
-                    else global_configurations
-                ),
                 integrations=(),
             )
         )
@@ -82,7 +88,7 @@ class DindContainerRecipeTest(DindTestCase):
             "workspace my-ws has the feature dind, but the global scope has no configuration of"
             " dind",
         ):
-            self.contribute(global_configurations={})
+            self.contribute(config=None)
 
     def test_the_recipe_requires_the_directory_of_the_dind_of_the_workspace(self):
         with self.assertRaisesRegex(
@@ -93,18 +99,10 @@ class DindContainerRecipeTest(DindTestCase):
 
 
 class DindCleanupTest(DindTestCase):
-    def run_cleanup(self, *, global_configurations=None):
-        _DIND.cleanup().run(
-            CleanupSpec(
-                workspace_name="my-ws",
-                global_configurations=(
-                    self.global_configurations
-                    if global_configurations is None
-                    else global_configurations
-                ),
-                timeout_in_seconds=5,
-            )
-        )
+    def run_cleanup(self, *, config=_DEFAULT):
+        """Runs the cleanup of dind with `config`, or with self.configuration by default."""
+        feature = _scope_globally(self.config_value() if config is _DEFAULT else config)
+        feature.cleanup().run(CleanupSpec(workspace_name="my-ws", timeout_in_seconds=5))
 
     def test_the_cleanup_stops_the_containers_on_the_dind_of_the_workspace(self):
         self.bind_socket(self.dind_dir / "docker.sock")
@@ -120,7 +118,7 @@ class DindCleanupTest(DindTestCase):
             mock.patch("subprocess.run") as run,
             self.assertRaisesRegex(CommandError, "the global scope has no configuration of dind"),
         ):
-            self.run_cleanup(global_configurations={})
+            self.run_cleanup(config=None)
         run.assert_not_called()
 
 
@@ -131,7 +129,7 @@ class StopDindContainersTest(DindTestCase):
             "subprocess.run", side_effect=[completed(stdout="a\nb\n"), completed()]
         ) as run:
             stop_dind_containers(
-                global_configurations=self.global_configurations,
+                configuration=self.configuration,
                 workspace_name="my-ws",
                 timeout_in_seconds=5,
             )
@@ -148,7 +146,7 @@ class StopDindContainersTest(DindTestCase):
         self.bind_socket(self.dind_dir / "docker.sock")
         with mock.patch("subprocess.run", return_value=completed(stdout="")) as run:
             stop_dind_containers(
-                global_configurations=self.global_configurations,
+                configuration=self.configuration,
                 workspace_name="my-ws",
                 timeout_in_seconds=5,
             )
@@ -162,7 +160,7 @@ class StopDindContainersTest(DindTestCase):
             self.assertRaisesRegex(CommandError, "docker.sock is not a socket"),
         ):
             stop_dind_containers(
-                global_configurations=self.global_configurations,
+                configuration=self.configuration,
                 workspace_name="my-ws",
                 timeout_in_seconds=5,
             )
@@ -177,7 +175,7 @@ class StopDindContainersTest(DindTestCase):
             ),
         ):
             stop_dind_containers(
-                global_configurations=self.global_configurations,
+                configuration=self.configuration,
                 workspace_name="my-ws",
                 timeout_in_seconds=5,
             )

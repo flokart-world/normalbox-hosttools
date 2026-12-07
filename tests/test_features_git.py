@@ -22,23 +22,25 @@ from normalbox.workspace import Workspace
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import assert_declares_every_build_arg, with_check_call
 from tests.grant_fixtures import make_grant
+from tests.trust_fixtures import scope_builtin_feature_globally
 
-_GIT = BUILTIN_REGISTRY["git"]
 LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "git" / "Dockerfile"
 _USER_NAME = GitName(section="user", subsection=None, variable="name")
 _USER_EMAIL = GitName(section="user", subsection=None, variable="email")
 _SYSTEM = {_USER_NAME: "AI of Example", _USER_EMAIL: "ai@example.com"}
 
 
-def _layer_spec(global_configurations):
-    return LayerSpec(flavor_configurations={}, global_configurations=global_configurations)
+_LAYER_SPEC = LayerSpec(flavor_configurations={})
+
+
+def _scope_globally(config):
+    return scope_builtin_feature_globally("git", config=config)
 
 
 class GitConfigurationTest(unittest.TestCase):
     def test_the_global_configuration_gives_the_values_by_the_parts_of_their_names(self):
-        parse = _GIT.global_configuration_parser()
         self.assertEqual(
-            parse(
+            _scope_globally(
                 {
                     "system": {
                         "user.name": "AI of Example",
@@ -48,8 +50,7 @@ class GitConfigurationTest(unittest.TestCase):
                         "branch..merge": "x",
                     }
                 },
-                context="configurations.git",
-            ),
+            ).configuration,
             GitGlobalConfiguration(
                 system={
                     _USER_NAME: "AI of Example",
@@ -66,7 +67,7 @@ class GitConfigurationTest(unittest.TestCase):
         )
 
     def test_the_feature_takes_no_configuration_in_a_flavor(self):
-        self.assertIsNone(_GIT.flavor_configuration_parser())
+        self.assertIsNone(_scope_globally(None).flavor_configuration_parser())
 
     def test_the_values_are_read_only(self):
         configuration = GitGlobalConfiguration(system=_SYSTEM)
@@ -79,7 +80,7 @@ class GitConfigurationTest(unittest.TestCase):
             feature_registry=BUILTIN_REGISTRY,
         )
         self.assertEqual(
-            trust.global_configurations["git"],
+            trust.global_scoped_feature_registry["git"].configuration,
             GitGlobalConfiguration(system={_USER_NAME: "AI of Example"}),
         )
 
@@ -119,17 +120,14 @@ class GitConfigurationTest(unittest.TestCase):
                 r"^configurations\.git\.system\.user\.name must not have NUL$",
             ),
         }
-        parse = _GIT.global_configuration_parser()
         for label, (value, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse(value, context="configurations.git")
+                _scope_globally(value)
 
     def test_accepts_names_that_differ_in_the_case_of_the_subsection(self):
-        parse = _GIT.global_configuration_parser()
-        system = parse(
-            {"system": {"url.A.insteadOf": "a", "url.a.insteadOf": "b"}},
-            context="configurations.git",
-        ).system
+        system = _scope_globally(
+            {"system": {"url.A.insteadOf": "a", "url.a.insteadOf": "b"}}
+        ).configuration.system
         self.assertEqual(sorted(name.subsection for name in system), ["A", "a"])
 
 
@@ -190,8 +188,8 @@ class FormatGitconfigTest(unittest.TestCase):
                 b'      branch..merge: ""\n',
                 feature_registry=BUILTIN_REGISTRY,
             )
-            .global_configurations["git"]
-            .system
+            .global_scoped_feature_registry["git"]
+            .configuration.system
         )
         with tempfile.TemporaryDirectory() as directory_name:
             path = Path(directory_name) / "gitconfig"
@@ -217,15 +215,15 @@ class FormatGitconfigTest(unittest.TestCase):
 
 class GitImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(_GIT.image_layer(), GitImageLayer)
+        self.assertIsInstance(_scope_globally(None).image_layer(), GitImageLayer)
 
-    def test_the_context_holds_the_dockerfile_and_the_file_of_the_values(self):
+    def test_the_context_holds_the_dockerfile_and_the_values_of_the_global_scope(self):
+        layer = _scope_globally(
+            {"system": {"user.name": "AI of Example", "user.email": "ai@example.com"}}
+        ).image_layer()
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
-            GitImageLayer().write_context(
-                directory=directory,
-                spec=_layer_spec({"git": GitGlobalConfiguration(system=_SYSTEM)}),
-            )
+            layer.write_context(directory=directory, spec=_LAYER_SPEC)
             self.assertEqual(
                 sorted(path.name for path in directory.iterdir()), ["Dockerfile", "gitconfig"]
             )
@@ -240,15 +238,16 @@ class GitImageLayerTest(unittest.TestCase):
                 "^the feature git is enabled, but the global scope has no configuration of git$",
             ),
         ):
-            GitImageLayer().write_context(directory=Path(directory_name), spec=_layer_spec({}))
+            _scope_globally(None).image_layer().write_context(
+                directory=Path(directory_name), spec=_LAYER_SPEC
+            )
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
         with images.layer_build_commands(
             ws=ws,
             config=GuestConfig(),
-            global_configurations={"git": GitGlobalConfiguration(system=_SYSTEM)},
-            image_layers=(GitImageLayer(),),
+            image_layers=(GitImageLayer(GitGlobalConfiguration(system=_SYSTEM)),),
             no_cache=False,
         ) as commands:
             assert_declares_every_build_arg(
@@ -268,8 +267,7 @@ class BuildGitLayerTest(unittest.TestCase):
         with images.layer_build_commands(
             ws=cls.ws,
             config=GuestConfig(user="dev"),
-            global_configurations={"git": GitGlobalConfiguration(system=_SYSTEM)},
-            image_layers=(GitImageLayer(),),
+            image_layers=(GitImageLayer(GitGlobalConfiguration(system=_SYSTEM)),),
             no_cache=False,
         ) as commands:
             yield commands[0]

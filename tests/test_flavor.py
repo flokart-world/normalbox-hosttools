@@ -1,9 +1,15 @@
 import unittest
+from dataclasses import dataclass
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.feature_selection import parse_unchecked_feature_names
-from normalbox.features.base import FeatureRegistry, Integration, UnscopedFeature
+from normalbox.features.base import (
+    FeatureRegistry,
+    GlobalScopedFeature,
+    Integration,
+    UnscopedFeature,
+)
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration
 from normalbox.flavor import Flavor
@@ -11,6 +17,7 @@ from normalbox.parsing import MappingReader
 from normalbox.realm import Realm
 from normalbox.trust import parse_trust
 from tests.app_fixtures import FakeApp
+from tests.feature_fixtures import BareUnscopedFeature
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
 
 
@@ -19,23 +26,29 @@ def _parse_integrated_names(value, *, context):
         return reader.required(key="features", parse=parse_unchecked_feature_names)
 
 
+@dataclass(frozen=True, kw_only=True)
+class _HostAppGlobalScoped(GlobalScopedFeature):
+    def flavor_configuration_parser(self):
+        return _parse_integrated_names
+
+    def integrated_feature_names_by_key(self, flavor_configurations):
+        return {"features": flavor_configurations.get(self.name, frozenset())}
+
+
 class _HostApp(UnscopedFeature):
     """An app that the host can enable, with the features of its integrations in `features`."""
 
     name = "host-app"
     allowed_initiators = frozenset({Realm.HOST})
 
-    def flavor_configuration_parser(self):
-        return _parse_integrated_names
-
     def app(self):
         return FakeApp()
 
-    def integrated_feature_names_by_key(self, flavor_configurations):
-        return {"features": flavor_configurations.get(self.name, frozenset())}
+    def scope_globally(self, *, config, context):
+        return _HostAppGlobalScoped(unscoped_feature=self)
 
 
-class _GuestApp(UnscopedFeature):
+class _GuestApp(BareUnscopedFeature):
     name = "guest-app"
     allowed_initiators = frozenset({Realm.GUEST})
 
@@ -43,7 +56,7 @@ class _GuestApp(UnscopedFeature):
         return FakeApp()
 
 
-class _GuestOnly(UnscopedFeature):
+class _GuestOnly(BareUnscopedFeature):
     name = "guest-only"
     allowed_initiators = frozenset({Realm.GUEST})
 

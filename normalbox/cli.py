@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from . import browser, exit_statuses, lifecycle, workspace_lock
 from .builtin_registry import BUILTIN_REGISTRY
 from .errors import CommandError
-from .features.base import FeatureRegistry
+from .features.base import GlobalScopedFeatureRegistry
 from .forward import Forward, ForwardChange
 from .log import say
 from .supervisor_control import (
@@ -149,7 +149,6 @@ def _start(
     ws: Workspace,
     *,
     trust: Trust,
-    feature_registry: FeatureRegistry,
     rebuild: bool,
     open_window: bool,
 ) -> int:
@@ -166,9 +165,8 @@ def _start(
         workspace_dependency_set=resolve_workspace_dependency_set(
             flavor=ws.grant.flavor,
             requested_names=config.features,
-            feature_registry=feature_registry,
+            global_scoped_feature_registry=trust.global_scoped_feature_registry,
         ),
-        feature_registry=feature_registry,
         port=ws.reserve_port(),
         rebuild=rebuild,
     )
@@ -232,13 +230,10 @@ def _stop_supervisor(ws: Workspace) -> int:
     return exit_statuses.SUCCESS
 
 
-def _stop(ws: Workspace, *, trust: Trust, feature_registry: FeatureRegistry) -> int:
+def _stop(ws: Workspace, *, trust: Trust) -> int:
     return _retry_after_lock_release(
         lambda: lifecycle.clean_up_leftover(
-            ws=ws,
-            trust=trust,
-            feature_registry=feature_registry,
-            if_lock_taken_by_other=lambda: _stop_supervisor(ws),
+            ws=ws, trust=trust, if_lock_taken_by_other=lambda: _stop_supervisor(ws)
         ),
         ws=ws,
     )
@@ -248,19 +243,21 @@ def _restart(
     ws: Workspace,
     *,
     trust: Trust,
-    feature_registry: FeatureRegistry,
     rebuild: bool,
     open_window: bool,
 ) -> int:
-    status = _stop(ws, trust=trust, feature_registry=feature_registry)
+    status = _stop(ws, trust=trust)
     if status != exit_statuses.SUCCESS:
         return status
-    return _start(
-        ws, trust=trust, feature_registry=feature_registry, rebuild=rebuild, open_window=open_window
-    )
+    return _start(ws, trust=trust, rebuild=rebuild, open_window=open_window)
 
 
-def _describe_app(*, ws: Workspace, status: StatusReply, feature_registry: FeatureRegistry) -> str:
+def _describe_app(
+    *,
+    ws: Workspace,
+    status: StatusReply,
+    global_scoped_feature_registry: GlobalScopedFeatureRegistry,
+) -> str:
     # The app can fail while its box runs, and the watch of the box finds a
     # stopped box only at its next check, so the status asks the app.
     if status.state != WorkspaceState.RUNNING:
@@ -268,7 +265,7 @@ def _describe_app(*, ws: Workspace, status: StatusReply, feature_registry: Featu
     # The app comes from the run, because trust.yaml can give the workspace
     # another flavor while it runs.
     try:
-        app = feature_registry.require_app(status.app_name)
+        app = global_scoped_feature_registry.require_app(status.app_name)
     except CommandError as app_error:
         return f"not checked, because {app_error}"
     try:
@@ -288,10 +285,14 @@ def _describe_stopped(ws: Workspace) -> str:
     return f"{ws.name}: stopped, but {leftover}. Run `normalbox stop`. {orphan_window_warning}"
 
 
-def _print_status(*, ws: Workspace, feature_registry: FeatureRegistry) -> int:
+def _print_status(
+    *, ws: Workspace, global_scoped_feature_registry: GlobalScopedFeatureRegistry
+) -> int:
     status = _request_status(ws)
     print(f"{ws.name}: {status.state}")
-    app_description = _describe_app(ws=ws, status=status, feature_registry=feature_registry)
+    app_description = _describe_app(
+        ws=ws, status=status, global_scoped_feature_registry=global_scoped_feature_registry
+    )
     print(f"  app: 127.0.0.1:{status.port} ({app_description})")
     if status.started_at is not None:
         print(f"  running since: {status.started_at}")
@@ -306,11 +307,11 @@ def _print_status(*, ws: Workspace, feature_registry: FeatureRegistry) -> int:
     return exit_statuses.SUCCESS
 
 
-def _status(*, ws: Workspace, feature_registry: FeatureRegistry) -> int:
+def _status(*, ws: Workspace, global_scoped_feature_registry: GlobalScopedFeatureRegistry) -> int:
     # The status does not take the lock, so that it cannot make a start or
     # a stop fail.
     try:
-        return _print_status(ws=ws, feature_registry=feature_registry)
+        return _print_status(ws=ws, global_scoped_feature_registry=global_scoped_feature_registry)
     except _NotRunningError:
         print(_describe_stopped(ws))
         return exit_statuses.NOT_RUNNING
@@ -418,7 +419,6 @@ class _Invocation:
 
     ws: Workspace
     trust: Trust
-    feature_registry: FeatureRegistry
     args: argparse.Namespace
 
 
@@ -435,7 +435,6 @@ _SUBCOMMANDS = {
         run=lambda invocation: _start(
             invocation.ws,
             trust=invocation.trust,
-            feature_registry=invocation.feature_registry,
             rebuild=invocation.args.rebuild,
             open_window=invocation.args.open_window,
         ),
@@ -446,7 +445,6 @@ _SUBCOMMANDS = {
         run=lambda invocation: _restart(
             invocation.ws,
             trust=invocation.trust,
-            feature_registry=invocation.feature_registry,
             rebuild=invocation.args.rebuild,
             open_window=invocation.args.open_window,
         ),
@@ -454,15 +452,14 @@ _SUBCOMMANDS = {
     ),
     "stop": _Subcommand(
         help="closes the windows and cleans up, also after a failed run",
-        run=lambda invocation: _stop(
-            invocation.ws, trust=invocation.trust, feature_registry=invocation.feature_registry
-        ),
+        run=lambda invocation: _stop(invocation.ws, trust=invocation.trust),
     ),
     "status": _Subcommand(
         help="shows whether the workspace runs. The status is"
         f" {exit_statuses.NOT_RUNNING} when it does not run",
         run=lambda invocation: _status(
-            ws=invocation.ws, feature_registry=invocation.feature_registry
+            ws=invocation.ws,
+            global_scoped_feature_registry=invocation.trust.global_scoped_feature_registry,
         ),
     ),
     "open": _Subcommand(
@@ -506,12 +503,9 @@ def main(argv: list[str] | None = None) -> int:
         # TODO: Add the custom features that the host defines in
         # ~/.config/normalbox/features/, and check that each of them has a
         # valid name that no other feature has.
-        feature_registry = BUILTIN_REGISTRY
-        trust = load_trust(feature_registry)
+        trust = load_trust(BUILTIN_REGISTRY)
         ws = Workspace(trust.find_grant(args.dir))
-        return args.run(
-            _Invocation(ws=ws, trust=trust, feature_registry=feature_registry, args=args)
-        )
+        return args.run(_Invocation(ws=ws, trust=trust, args=args))
     except CommandError as error:
         say(str(error), file=sys.stderr)
         return exit_statuses.FAILURE

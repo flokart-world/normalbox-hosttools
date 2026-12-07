@@ -6,6 +6,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
+from ...configuration_scope import ConfigurationScope, check_no_configuration
 from ...feature_selection import parse_unchecked_feature_names
 from ...json_values import parse_json_object
 from ...parsing import MappingReader
@@ -17,6 +18,7 @@ from ..base import (
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
+    GlobalScopedFeature,
     ImageLayer,
     Integration,
     LayerSpec,
@@ -186,6 +188,27 @@ class VscodeContainerRecipe(ContainerRecipe):
         )
 
 
+@dataclass(frozen=True, kw_only=True)
+class VscodeGlobalScopedFeature(GlobalScopedFeature):
+    """The feature vscode in the global scope, where it takes no configuration."""
+
+    extensions_handle: EnvHandle
+
+    def flavor_configuration_parser(self) -> ConfigurationParser:
+        return _parse_flavor_configuration
+
+    def image_layer(self) -> ImageLayer:
+        return VscodeImageLayer()
+
+    def container_recipe(self) -> ContainerRecipe:
+        return VscodeContainerRecipe(self.extensions_handle)
+
+    def integrated_feature_names_by_key(
+        self, flavor_configurations: Mapping[str, object]
+    ) -> Mapping[str, frozenset[str]]:
+        return {_FEATURES_KEY: find_vscode_flavor_configuration(flavor_configurations).features}
+
+
 class VscodeUnscopedFeature(UnscopedFeature):
     """VS Code, which runs as serve-web and which a window of Chrome shows."""
 
@@ -199,19 +222,18 @@ class VscodeUnscopedFeature(UnscopedFeature):
         for env_name in _IMAGE_ENV_NAMES:
             reservation.reserve(env_name)
 
-    def flavor_configuration_parser(self) -> ConfigurationParser:
-        return _parse_flavor_configuration
-
-    def image_layer(self) -> ImageLayer:
-        return VscodeImageLayer()
-
-    def container_recipe(self) -> ContainerRecipe:
-        return VscodeContainerRecipe(self._extensions_handle)
-
     def app(self) -> App:
         return VscodeApp()
 
-    def integrated_feature_names_by_key(
-        self, flavor_configurations: Mapping[str, object]
-    ) -> Mapping[str, frozenset[str]]:
-        return {_FEATURES_KEY: find_vscode_flavor_configuration(flavor_configurations).features}
+    def scope_globally(self, *, config: object | None, context: str) -> VscodeGlobalScopedFeature:
+        """Returns the feature in the global scope.
+
+        Raises CommandError when `config` is not None, because the feature
+        takes no configuration in the global scope.
+        """
+        check_no_configuration(
+            config, context=context, feature_name=_NAME, scope=ConfigurationScope.GLOBAL
+        )
+        return VscodeGlobalScopedFeature(
+            unscoped_feature=self, extensions_handle=self._extensions_handle
+        )

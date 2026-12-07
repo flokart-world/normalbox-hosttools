@@ -34,6 +34,9 @@ from tests.docker_build_fixtures import (
 )
 from tests.feature_fixtures import PlainOther
 from tests.grant_fixtures import make_grant
+from tests.trust_fixtures import BUILTIN_TRUST
+
+_VSCODE = BUILTIN_TRUST.global_scoped_feature_registry["vscode"]
 
 LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "vscode"
 LAYER_DOCKERFILE = LAYER_SOURCE_DIR / "Dockerfile"
@@ -74,11 +77,11 @@ class VscodeFeatureTest(unittest.TestCase):
     def test_integrated_features_come_from_the_configuration_of_vscode(self):
         configurations = {"vscode": VscodeFlavorConfiguration(features=frozenset({"claude"}))}
         self.assertEqual(
-            BUILTIN_REGISTRY["vscode"].integrated_feature_names_by_key(configurations),
+            _VSCODE.integrated_feature_names_by_key(configurations),
             {"features": frozenset({"claude"})},
         )
         self.assertEqual(
-            BUILTIN_REGISTRY["vscode"].integrated_feature_names_by_key({}),
+            _VSCODE.integrated_feature_names_by_key({}),
             {"features": frozenset()},
         )
 
@@ -100,7 +103,7 @@ def context_files(spec):
 
 def configuration_defaults(configurations):
     """Returns the defaults of the settings in the harness of the context for `configurations`."""
-    files = context_files(LayerSpec(flavor_configurations=configurations, global_configurations={}))
+    files = context_files(LayerSpec(flavor_configurations=configurations))
     with tempfile.TemporaryDirectory() as directory_name:
         vsix = Path(directory_name) / harness.VSIX_FILE_NAME
         vsix.write_bytes(files[harness.VSIX_FILE_NAME])
@@ -111,19 +114,17 @@ def configuration_defaults(configurations):
 
 class VscodeImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(BUILTIN_REGISTRY["vscode"].image_layer(), VscodeImageLayer)
+        self.assertIsInstance(_VSCODE.image_layer(), VscodeImageLayer)
 
     def test_the_context_holds_the_dockerfile_the_script_of_the_app_and_the_harness(self):
-        files = context_files(LayerSpec(flavor_configurations={}, global_configurations={}))
+        files = context_files(LayerSpec(flavor_configurations={}))
         self.assertEqual(set(files), {"Dockerfile", harness.VSIX_FILE_NAME, APP_SCRIPT_NAME})
         self.assertEqual(files["Dockerfile"], LAYER_DOCKERFILE.read_bytes())
         self.assertEqual(files[APP_SCRIPT_NAME], (LAYER_SOURCE_DIR / APP_SCRIPT_NAME).read_bytes())
 
     def test_the_build_args_give_the_selected_release(self):
         with selecting(RELEASE) as select:
-            args = VscodeImageLayer().build_args(
-                LayerSpec(flavor_configurations={}, global_configurations={})
-            )
+            args = VscodeImageLayer().build_args(LayerSpec(flavor_configurations={}))
         select.assert_called_once_with()
         self.assertEqual(
             args,
@@ -164,7 +165,6 @@ class VscodeImageLayerTest(unittest.TestCase):
             images.layer_build_commands(
                 ws=ws,
                 config=GuestConfig(),
-                global_configurations={},
                 image_layers=(VscodeImageLayer(),),
                 no_cache=False,
             ) as commands,
@@ -209,19 +209,14 @@ class VscodeAppTest(unittest.TestCase):
 
 class VscodeContainerRecipeTest(unittest.TestCase):
     def contribute(self, *, configurations=None, integrations=()):
-        return (
-            BUILTIN_REGISTRY["vscode"]
-            .container_recipe()
-            .contribute(
-                RecipeSpec(
-                    workspace_name="ws",
-                    container_root="/workspaces/ws",
-                    container_home="/home/dev",
-                    host_home=None,
-                    flavor_configurations=configurations or {},
-                    global_configurations={},
-                    integrations=integrations,
-                )
+        return _VSCODE.container_recipe().contribute(
+            RecipeSpec(
+                workspace_name="ws",
+                container_root="/workspaces/ws",
+                container_home="/home/dev",
+                host_home=None,
+                flavor_configurations=configurations or {},
+                integrations=integrations,
             )
         )
 
@@ -291,7 +286,6 @@ class BuildVscodeLayerTest(unittest.TestCase):
             images.layer_build_commands(
                 ws=cls.ws,
                 config=GuestConfig(user="dev"),
-                global_configurations={},
                 image_layers=(VscodeImageLayer(),),
                 no_cache=False,
             ) as commands,

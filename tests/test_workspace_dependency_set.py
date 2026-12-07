@@ -1,18 +1,23 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import FeatureRegistry, UnscopedFeature
+from normalbox.features.base import FeatureRegistry, LayerSpec
+from normalbox.features.git import GitImageLayer
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration
 from normalbox.flavor import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
+from normalbox.trust import parse_trust
 from normalbox.workspace_dependency_set import resolve_workspace_dependency_set
 from tests.app_fixtures import FakeApp
-from tests.feature_fixtures import Plain
+from tests.feature_fixtures import BareUnscopedFeature, Plain
+from tests.trust_fixtures import BUILTIN_TRUST, scope_registry_globally
 
 
-class _App(UnscopedFeature):
+class _App(BareUnscopedFeature):
     name = "app"
     allowed_initiators = frozenset({Realm.HOST})
 
@@ -20,7 +25,7 @@ class _App(UnscopedFeature):
         return FakeApp()
 
 
-class _HostOnly(UnscopedFeature):
+class _HostOnly(BareUnscopedFeature):
     name = "host-only"
     allowed_initiators = frozenset({Realm.HOST})
 
@@ -40,7 +45,9 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
     def test_the_app_is_a_feature(self):
         flavor = Flavor(app_name="vscode")
         workspace_dependency_set = resolve_workspace_dependency_set(
-            flavor=flavor, requested_names=(), feature_registry=BUILTIN_REGISTRY
+            flavor=flavor,
+            requested_names=(),
+            global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
         )
         self.assertEqual(workspace_dependency_set.feature_names, frozenset({"vscode"}))
         self.assertEqual(workspace_dependency_set.integrations, ())
@@ -64,7 +71,7 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 workspace_dependency_set = resolve_workspace_dependency_set(
                     flavor=flavor,
                     requested_names=requested_names,
-                    feature_registry=BUILTIN_REGISTRY,
+                    global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
                 )
                 self.assertEqual(workspace_dependency_set.feature_names, frozenset(expected))
 
@@ -78,18 +85,38 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 workspace_dependency_set = resolve_workspace_dependency_set(
                     flavor=flavor,
                     requested_names=requested_names,
-                    feature_registry=BUILTIN_REGISTRY,
+                    global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
                 )
                 self.assertEqual(workspace_dependency_set.integrations, ())
         workspace_dependency_set = resolve_workspace_dependency_set(
             flavor=vscode_flavor(integrated=frozenset({"claude"})),
             requested_names=(),
-            feature_registry=BUILTIN_REGISTRY,
+            global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
         )
         self.assertEqual(
             [type(integration) for integration in workspace_dependency_set.integrations],
             [ClaudeVscodeIntegration],
         )
+
+    def test_the_features_have_their_configurations_in_trust_yaml(self):
+        trust = parse_trust(
+            b"configurations:\n  git:\n    system:\n      user.name: AI of Example\n",
+            feature_registry=BUILTIN_REGISTRY,
+        )
+        workspace_dependency_set = resolve_workspace_dependency_set(
+            flavor=Flavor(app_name="vscode", features=frozenset({"git"})),
+            requested_names=(),
+            global_scoped_feature_registry=trust.global_scoped_feature_registry,
+        )
+        (git_layer,) = [
+            candidate
+            for candidate in workspace_dependency_set.image_layers
+            if isinstance(candidate, GitImageLayer)
+        ]
+        with tempfile.TemporaryDirectory() as directory_name:
+            directory = Path(directory_name)
+            git_layer.write_context(directory=directory, spec=LayerSpec(flavor_configurations={}))
+            self.assertIn('name = "AI of Example"', (directory / "gitconfig").read_text())
 
     def test_rejects_a_requested_feature_that_the_guest_cannot_enable(self):
         cases = {
@@ -109,7 +136,7 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 resolve_workspace_dependency_set(
                     flavor=flavor,
                     requested_names=("plain", "host-only"),
-                    feature_registry=_REGISTRY_WITH_REALMS,
+                    global_scoped_feature_registry=scope_registry_globally(_REGISTRY_WITH_REALMS),
                 )
 
     def test_rejects_a_requested_feature_that_is_not_in_the_registry(self):
@@ -122,7 +149,7 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 resolve_workspace_dependency_set(
                     flavor=Flavor(app_name="vscode"),
                     requested_names=(name,),
-                    feature_registry=BUILTIN_REGISTRY,
+                    global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
                 )
 
 

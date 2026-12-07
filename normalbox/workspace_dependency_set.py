@@ -3,19 +3,23 @@
 from collections.abc import Iterable
 
 from .feature_selection import check_feature_names, check_initiator
-from .features.base import DependencySet, FeatureRegistry
+from .features.base import DependencySet, GlobalScopedFeatureRegistry
 from .flavor import Flavor
 from .guest_config import GUEST_CONFIG_FILE_NAME
 from .realm import Realm
 
 
 def resolve_workspace_dependency_set(
-    *, flavor: Flavor, requested_names: Iterable[str], feature_registry: FeatureRegistry
+    *,
+    flavor: Flavor,
+    requested_names: Iterable[str],
+    global_scoped_feature_registry: GlobalScopedFeatureRegistry,
 ) -> DependencySet:
     """Returns the dependency set of a workspace with `flavor`.
 
     `requested_names` are the names of the features that config.yaml of the
-    workspace requests.
+    workspace requests. The returned set holds features of
+    `global_scoped_feature_registry`.
 
     The workspace depends on the following features:
     - The app of `flavor`.
@@ -28,30 +32,35 @@ def resolve_workspace_dependency_set(
     of integrations, and on no other integration.
 
     Raises CommandError when a name in `requested_names` is not in
-    `feature_registry`, or names a feature that does not allow the realm
+    `global_scoped_feature_registry`, or names a feature that does not allow the realm
     GUEST to enable it. The error is raised also when `flavor` enables that
     feature, so that the validity of config.yaml does not depend on the
     flavor.
     """
     requested = frozenset(requested_names)
     requested_context = f"features of {GUEST_CONFIG_FILE_NAME}"
-    check_feature_names(requested, context=requested_context, feature_registry=feature_registry)
+    check_feature_names(
+        requested,
+        context=requested_context,
+        global_scoped_feature_registry=global_scoped_feature_registry,
+    )
     check_initiator(
         Realm.GUEST,
         context=requested_context,
         names=requested,
-        feature_registry=feature_registry,
+        global_scoped_feature_registry=global_scoped_feature_registry,
     )
-    names_by_key = feature_registry[flavor.app_name].integrated_feature_names_by_key(
-        flavor.configurations
-    )
+    app_feature = global_scoped_feature_registry[flavor.app_name]
+    names_by_key = app_feature.integrated_feature_names_by_key(flavor.configurations)
     integrated_names = frozenset[str]().union(*names_by_key.values())
     integrations = []
     for name in sorted(integrated_names):
-        integration = feature_registry.find_integration(source=name, target=flavor.app_name)
+        integration = global_scoped_feature_registry.find_integration(
+            source=name, target=flavor.app_name
+        )
         # The parser of the flavor accepts only a name with an integration
         # with the feature of the configuration.
         assert integration is not None
         integrations.append(integration)
     feature_names = frozenset({flavor.app_name}) | flavor.features | integrated_names | requested
-    return feature_registry.select(feature_names, integrations=integrations)
+    return global_scoped_feature_registry.select(feature_names, integrations=integrations)

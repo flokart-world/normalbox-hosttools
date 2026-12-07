@@ -3,7 +3,7 @@
 from collections.abc import Collection, Iterable
 
 from .errors import CommandError
-from .features.base import FeatureRegistry
+from .features.base import GlobalScopedFeatureRegistry
 from .parsing import parse_unique_strings
 from .realm import Realm
 
@@ -17,57 +17,76 @@ def parse_unchecked_feature_names(value: object, *, context: str) -> frozenset[s
 
 
 def check_feature_names(
-    names: Iterable[str], *, context: str, feature_registry: FeatureRegistry
+    names: Iterable[str],
+    *,
+    context: str,
+    global_scoped_feature_registry: GlobalScopedFeatureRegistry,
 ) -> None:
-    """Raises CommandError unless each of `names` is the name of a feature in `feature_registry`.
+    """Raises CommandError unless each of `names` is the name of a feature.
+
+    The features are those of `global_scoped_feature_registry`.
 
     The error names the first of the sorted `names` that is not in the
     registry.
     """
     for name in sorted(names):
-        if name not in feature_registry:
-            values_text = ", ".join(sorted(feature_registry))
+        if name not in global_scoped_feature_registry:
+            values_text = ", ".join(sorted(global_scoped_feature_registry))
             raise CommandError(f"feature {name!r} in {context} must be one of: {values_text}")
 
 
 def check_initiator(
-    initiator: Realm, *, context: str, names: Iterable[str], feature_registry: FeatureRegistry
+    initiator: Realm,
+    *,
+    context: str,
+    names: Iterable[str],
+    global_scoped_feature_registry: GlobalScopedFeatureRegistry,
 ) -> None:
     """Raises CommandError unless each feature of `names` allows `initiator` to enable it.
 
-    Each of `names` must be the name of a feature in `feature_registry`. The
+    Each of `names` must be the name of a feature in `global_scoped_feature_registry`. The
     error names the first of the sorted `names` that does not allow
     `initiator`.
     """
     for name in sorted(names):
-        if initiator not in feature_registry[name].allowed_initiators:
+        if initiator not in global_scoped_feature_registry[name].allowed_initiators:
             raise CommandError(
                 f"feature {name!r} in {context} cannot be enabled by {initiator.value}"
             )
 
 
 def parse_feature_names(
-    value: object, *, context: str, feature_registry: FeatureRegistry
+    value: object, *, context: str, global_scoped_feature_registry: GlobalScopedFeatureRegistry
 ) -> frozenset[str]:
     """Returns the names of features in the list `value`.
 
     Raises CommandError unless `value` is a list of names of features in
-    `feature_registry`, without a duplicate.
+    `global_scoped_feature_registry`, without a duplicate.
     """
     names = parse_unchecked_feature_names(value, context=context)
-    check_feature_names(names, context=context, feature_registry=feature_registry)
+    check_feature_names(
+        names, context=context, global_scoped_feature_registry=global_scoped_feature_registry
+    )
     return names
 
 
 def check_integrated_feature_names(
-    names: Collection[str], *, context: str, target: str, feature_registry: FeatureRegistry
+    names: Collection[str],
+    *,
+    context: str,
+    target: str,
+    global_scoped_feature_registry: GlobalScopedFeatureRegistry,
 ) -> None:
     """Raises CommandError unless each of `names` integrates with the feature `target`.
 
-    A name that is not in `feature_registry` also raises CommandError.
+    A name that is not in `global_scoped_feature_registry` also raises CommandError.
     """
-    check_feature_names(names, context=context, feature_registry=feature_registry)
-    unintegrated = feature_registry.find_name_without_integration(names=names, target=target)
+    check_feature_names(
+        names, context=context, global_scoped_feature_registry=global_scoped_feature_registry
+    )
+    unintegrated = global_scoped_feature_registry.find_name_without_integration(
+        names=names, target=target
+    )
     if unintegrated is not None:
         raise CommandError(
             f"feature {unintegrated!r} in {context} has no integration with feature {target}"

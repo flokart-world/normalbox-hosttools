@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import cast
 
 from .. import HOSTTOOLS_ROOT
+from ..configuration_scope import ConfigurationScope, check_no_configuration
 from ..json_values import parse_json_object
 from ..parsing import MappingReader
 from ..realm import Realm
@@ -18,6 +19,7 @@ from .base import (
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
+    GlobalScopedFeature,
     ImageLayer,
     LayerSpec,
     RecipeSpec,
@@ -194,6 +196,22 @@ class ClaudeContainerRecipe(ContainerRecipe):
         )
 
 
+@dataclass(frozen=True, kw_only=True)
+class ClaudeGlobalScopedFeature(GlobalScopedFeature):
+    """The feature claude in the global scope, where it takes no configuration."""
+
+    config_dir_handle: EnvHandle
+
+    def flavor_configuration_parser(self) -> ConfigurationParser:
+        return _parse_flavor_configuration
+
+    def image_layer(self) -> ImageLayer:
+        return ClaudeImageLayer()
+
+    def container_recipe(self) -> ContainerRecipe:
+        return ClaudeContainerRecipe(self.config_dir_handle)
+
+
 class ClaudeUnscopedFeature(UnscopedFeature):
     """Claude Code."""
 
@@ -205,11 +223,15 @@ class ClaudeUnscopedFeature(UnscopedFeature):
     def __init__(self, reservation: EnvReservation) -> None:
         self._config_dir_handle = reservation.reserve(_CONFIG_DIR_VAR)
 
-    def flavor_configuration_parser(self) -> ConfigurationParser:
-        return _parse_flavor_configuration
+    def scope_globally(self, *, config: object | None, context: str) -> ClaudeGlobalScopedFeature:
+        """Returns the feature in the global scope.
 
-    def image_layer(self) -> ImageLayer:
-        return ClaudeImageLayer()
-
-    def container_recipe(self) -> ContainerRecipe:
-        return ClaudeContainerRecipe(self._config_dir_handle)
+        Raises CommandError when `config` is not None, because the feature
+        takes no configuration in the global scope.
+        """
+        check_no_configuration(
+            config, context=context, feature_name=_NAME, scope=ConfigurationScope.GLOBAL
+        )
+        return ClaudeGlobalScopedFeature(
+            unscoped_feature=self, config_dir_handle=self._config_dir_handle
+        )

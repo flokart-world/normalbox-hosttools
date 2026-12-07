@@ -2,8 +2,10 @@
 
 from unittest import mock
 
-from normalbox.features.base import App, FeatureRegistry, UnscopedFeature
+from normalbox.features.base import App, FeatureRegistry
 from normalbox.realm import Realm
+from tests.feature_fixtures import BareUnscopedFeature
+from tests.trust_fixtures import scope_registry_globally
 
 
 class FakeApp(App):
@@ -30,13 +32,15 @@ def mock_app(*, responds=False):
 
 
 def registry_with_app(app):
-    """Returns a registry whose only feature, fake-app, has `app`."""
+    """Returns a global scoped registry whose only feature, fake-app, has `app`."""
 
-    class FakeAppUnscopedFeature(UnscopedFeature):
+    class FakeAppUnscopedFeature(BareUnscopedFeature):
         name = "fake-app"
         allowed_initiators = frozenset({Realm.HOST})
 
         def app(self):
             return app
 
-    return FeatureRegistry(feature_factories=[FakeAppUnscopedFeature], integrations=[])
+    return scope_registry_globally(
+        FeatureRegistry(feature_factories=[FakeAppUnscopedFeature], integrations=[])
+    )

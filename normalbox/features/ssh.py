@@ -17,6 +17,7 @@ from .base import (
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
+    GlobalScopedFeature,
     ImageLayer,
     LayerSpec,
     RecipeSpec,
@@ -97,10 +98,13 @@ class SshImageLayer(ImageLayer):
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
 
 
-def _find_agent_socket(spec: RecipeSpec) -> Path:
+def _find_agent_socket(
+    *, spec: RecipeSpec, global_configuration: SshGlobalConfiguration | None
+) -> Path:
     """Returns the socket of the agent that the flavor of the run of `spec` names.
 
-    Raises CommandError when the flavor has no configuration of ssh.
+    `global_configuration` is the configuration of ssh in the global scope. Raises
+    CommandError when the flavor has no configuration of ssh.
     """
     flavor_configuration = cast(
         SshFlavorConfiguration | None, spec.flavor_configurations.get(_NAME)
@@ -110,14 +114,21 @@ def _find_agent_socket(spec: RecipeSpec) -> Path:
             f"workspace {spec.workspace_name} has the feature {_NAME}, but its flavor names no"
             f" agent of {_NAME}"
         )
-    global_configuration = cast(SshGlobalConfiguration, spec.global_configurations[_NAME])
+    # TODO: Find the socket when the configuration in a flavor is bound to
+    # the feature, so that the recipe holds the socket and needs no assert.
+    # The check across the scopes accepts the configuration in a flavor only
+    # when the global scope defines its agent.
+    assert global_configuration is not None
     return global_configuration.agents[flavor_configuration.agent]
 
 
 class SshContainerRecipe(ContainerRecipe):
     """The recipe that gives the container the ssh-agent that the flavor names."""
 
-    def __init__(self, auth_sock_handle: EnvHandle) -> None:
+    def __init__(
+        self, *, global_configuration: SshGlobalConfiguration | None, auth_sock_handle: EnvHandle
+    ) -> None:
+        self._global_configuration = global_configuration
         self._auth_sock_handle = auth_sock_handle
 
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
@@ -127,7 +138,9 @@ class SshContainerRecipe(ContainerRecipe):
         CommandError when the flavor names no agent, or when the path of the
         agent is not a socket.
         """
-        agent_socket = _find_agent_socket(spec)
+        agent_socket = _find_agent_socket(
+            spec=spec, global_configuration=self._global_configuration
+        )
         if not agent_socket.is_socket():
             raise CommandError(f"the agent {agent_socket} of {_NAME} is not a socket")
         return ContainerContribution(
@@ -137,6 +150,33 @@ class SshContainerRecipe(ContainerRecipe):
             # reach another workspace.
             volumes={_VOLUME_NAME: f"{spec.container_home}/.ssh"},
             bind_mounts=(BindMount(source=agent_socket, target=_AGENT_TARGET),),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class SshGlobalScopedFeature(GlobalScopedFeature):
+    """The feature ssh with its configuration in the global scope."""
+
+    configuration: SshGlobalConfiguration | None
+    auth_sock_handle: EnvHandle
+
+    def flavor_configuration_parser(self) -> ConfigurationParser:
+        return _parse_flavor_configuration
+
+    def check_across_scopes(self, *, context: str, flavor_configuration: object) -> None:
+        """Raises CommandError when the agent of the flavor is not defined in the global scope."""
+        _check_across_scopes(
+            context=context,
+            flavor_configuration=cast(SshFlavorConfiguration, flavor_configuration),
+            global_configuration=self.configuration,
+        )
+
+    def image_layer(self) -> ImageLayer:
+        return SshImageLayer()
+
+    def container_recipe(self) -> ContainerRecipe:
+        return SshContainerRecipe(
+            global_configuration=self.configuration, auth_sock_handle=self.auth_sock_handle
         )
 
 
@@ -151,24 +191,12 @@ class SshUnscopedFeature(UnscopedFeature):
     def __init__(self, reservation: EnvReservation) -> None:
         self._auth_sock_handle = reservation.reserve(_AUTH_SOCK_VAR)
 
-    def flavor_configuration_parser(self) -> ConfigurationParser:
-        return _parse_flavor_configuration
-
-    def global_configuration_parser(self) -> ConfigurationParser:
-        return _parse_global_configuration
-
-    def check_across_scopes(
-        self, *, context: str, flavor_configuration: object, global_configuration: object | None
-    ) -> None:
-        """Raises CommandError when the agent of the flavor is not defined in the global scope."""
-        _check_across_scopes(
-            context=context,
-            flavor_configuration=cast(SshFlavorConfiguration, flavor_configuration),
-            global_configuration=cast(SshGlobalConfiguration | None, global_configuration),
+    def scope_globally(self, *, config: object | None, context: str) -> SshGlobalScopedFeature:
+        configuration = (
+            None if config is None else _parse_global_configuration(config, context=context)
         )
-
-    def image_layer(self) -> ImageLayer:
-        return SshImageLayer()
-
-    def container_recipe(self) -> ContainerRecipe:
-        return SshContainerRecipe(self._auth_sock_handle)
+        return SshGlobalScopedFeature(
+            unscoped_feature=self,
+            configuration=configuration,
+            auth_sock_handle=self._auth_sock_handle,
+        )

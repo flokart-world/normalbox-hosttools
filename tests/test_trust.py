@@ -1,17 +1,18 @@
 import os
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import FeatureRegistry, UnscopedFeature
+from normalbox.features.base import FeatureRegistry, GlobalScopedFeature, UnscopedFeature
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.git import GitGlobalConfiguration, GitName
 from normalbox.features.ssh import SshGlobalConfiguration
 from normalbox.realm import Realm
-from normalbox.trust import Trust, Upstream, UpstreamType, load_trust, parse_trust
+from normalbox.trust import Upstream, UpstreamType, load_trust, parse_trust
 from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
 
@@ -57,8 +58,28 @@ def _parse_as_is(value, *, context):
     return value
 
 
+@dataclass(frozen=True, kw_only=True)
+class _CheckedAppGlobalScoped(GlobalScopedFeature):
+    """The app checked-app with `configuration`, its configuration in the global scope.
+
+    The feature appends each check across the scopes to `checks`, and rejects
+    the value 'bad'.
+    """
+
+    configuration: object
+    checks: list
+
+    def flavor_configuration_parser(self):
+        return _parse_as_is
+
+    def check_across_scopes(self, *, context, flavor_configuration):
+        self.checks.append((context, flavor_configuration, self.configuration))
+        if flavor_configuration == "bad":
+            raise CommandError(f"{context} is bad")
+
+
 class _CheckedApp(UnscopedFeature):
-    """An app that records each check across the scopes, and rejects the value 'bad'."""
+    """An app that records each check across the scopes in `checks`."""
 
     name = "checked-app"
     allowed_initiators = frozenset({Realm.HOST})
@@ -66,19 +87,26 @@ class _CheckedApp(UnscopedFeature):
     def __init__(self, reservation):
         self.checks = []
 
-    def flavor_configuration_parser(self):
-        return _parse_as_is
-
-    def global_configuration_parser(self):
-        return _parse_as_is
-
-    def check_across_scopes(self, *, context, flavor_configuration, global_configuration):
-        self.checks.append((context, flavor_configuration, global_configuration))
-        if flavor_configuration == "bad":
-            raise CommandError(f"{context} is bad")
-
     def app(self):
         return FakeApp()
+
+    def scope_globally(self, *, config, context):
+        return _CheckedAppGlobalScoped(
+            unscoped_feature=self, configuration=config, checks=self.checks
+        )
+
+
+def _global_configurations(trust):
+    """Returns the configurations of the built-in features in the global scope of `trust`.
+
+    The result has the features that take a configuration in the global
+    scope, by name.
+    """
+    return {
+        name: feature.configuration
+        for name, feature in trust.global_scoped_feature_registry.items()
+        if hasattr(feature, "configuration")
+    }
 
 
 class TempDirTest(unittest.TestCase):
@@ -102,23 +130,28 @@ class ParseTrustTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_empty_file_grants_nothing(self):
-        self.assertEqual(parse_trust(b"", feature_registry=BUILTIN_REGISTRY), Trust())
+        trust = parse_trust(b"", feature_registry=BUILTIN_REGISTRY)
+        self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_REGISTRY))
+        self.assertEqual(_global_configurations(trust), {"dind": None, "git": None, "ssh": None})
+        self.assertIsNone(trust.home)
+        self.assertEqual(trust.workspaces, {})
 
     def test_a_configuration_of_a_feature_that_the_host_tools_do_not_have_is_ignored(self):
         trust = parse_trust(
             b"configurations:\n  gpu:\n    count: 1\n", feature_registry=BUILTIN_REGISTRY
         )
-        self.assertEqual(trust.global_configurations, {})
+        self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_REGISTRY))
+        self.assertEqual(_global_configurations(trust), {"dind": None, "git": None, "ssh": None})
 
     def test_a_null_configuration_in_the_global_scope_gives_none(self):
         trust = parse_trust(b"configurations:\n  dind:\n", feature_registry=BUILTIN_REGISTRY)
-        self.assertEqual(trust.global_configurations, {})
+        self.assertIsNone(trust.global_scoped_feature_registry["dind"].configuration)
 
     def test_parses_every_section(self):
         trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
         self.assertEqual(trust.home, Path("/home/person/devcontainer-home"))
         self.assertEqual(
-            trust.global_configurations,
+            _global_configurations(trust),
             {
                 "dind": DindGlobalConfiguration(root=Path("/run/dockerbot")),
                 "git": GitGlobalConfiguration(
@@ -561,7 +594,7 @@ class LoadTrustTest(TempDirTest):
 
     def test_size_limit_is_64_kib(self):
         self.write(b"#" * (64 * 1024), name="config/normalbox/trust.yaml", mode=0o644)
-        self.assertEqual(load_trust(BUILTIN_REGISTRY), Trust())
+        self.assertEqual(load_trust(BUILTIN_REGISTRY).workspaces, {})
         self.write(b"#" * (64 * 1024 + 1), name="config/normalbox/trust.yaml", mode=0o644)
         with self.assertRaisesRegex(CommandError, "larger than 65536 bytes"):
             load_trust(BUILTIN_REGISTRY)

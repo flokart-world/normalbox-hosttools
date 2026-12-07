@@ -7,7 +7,7 @@ the workspace defines.
 
 import os
 import tempfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -64,7 +64,6 @@ def layer_build_commands(
     *,
     ws: Workspace,
     config: GuestConfig,
-    global_configurations: Mapping[str, object],
     image_layers: Sequence[ImageLayer],
     no_cache: bool,
 ) -> Iterator[list[list[str]]]:
@@ -72,8 +71,7 @@ def layer_build_commands(
 
     The commands build each of `image_layers` in order, on the base image or
     on the layer before it, and then the layer of the host tools on the last
-    one. The layers get the configurations in the flavor of `ws` and
-    `global_configurations`, the configurations in the global scope. The layer
+    one. The layers get the configurations in the flavor of `ws`. The layer
     of the host tools requires that the user of `config` has the uid of the
     current process.
 
@@ -83,10 +81,7 @@ def layer_build_commands(
     Raises CommandError when a layer cannot write its build context, or when
     the build args of a layer cannot be determined.
     """
-    spec = LayerSpec(
-        flavor_configurations=ws.grant.flavor.configurations,
-        global_configurations=global_configurations,
-    )
+    spec = LayerSpec(flavor_configurations=ws.grant.flavor.configurations)
     commands = []
     image_below = base_image_name(ws)
     with tempfile.TemporaryDirectory() as build_dir_name:

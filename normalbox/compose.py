@@ -215,7 +215,6 @@ def build_plan_draft(
     ws: Workspace,
     config: GuestConfig,
     workspace_dependency_set: DependencySet,
-    env_ledger: Mapping[EnvHandle, EnvEntry],
     app: App,
     trust: Trust,
     port: int,
@@ -227,15 +226,12 @@ def build_plan_draft(
     these features. The recipes get these integrations and the
     configurations in the flavor of `ws`. The box runs `app`.
 
-    `env_ledger` gives the feature and the name of each handle of an
-    environment variable that the registry of the features issued. The
-    ledger holds also the handles of the features outside
-    `workspace_dependency_set`, because the names of all of them are reserved
-    against config.yaml in every run.
-
     `trust` gives `home`, the directory on the host that holds the shared
-    files of the person, and the configurations in the global scope. The
-    recipes also get them.
+    files of the person. The recipes also get `home`. The ledger of the
+    global scoped features of `trust` gives the feature and the name of each
+    handle of an environment variable. The ledger holds also the handles of
+    the features outside `workspace_dependency_set`, because the names of
+    all of them are reserved against config.yaml in every run.
     The app is published on 127.0.0.1:`port`. The call issues a new proxy
     token and reads the secrets of the requested upstreams to check them,
     but uses no network and changes no file.
@@ -252,6 +248,7 @@ def build_plan_draft(
     - The container recipe of a feature sets a name of an environment
       variable or of a volume that the host tools or another feature set.
     """
+    env_ledger = trust.global_scoped_feature_registry.env_ledger
     _check_env_names(
         {entry.env_name for entry in env_ledger.values()},
         config=config,
@@ -263,7 +260,6 @@ def build_plan_draft(
         container_home=f"/home/{config.user}",
         host_home=trust.home,
         flavor_configurations=ws.grant.flavor.configurations,
-        global_configurations=trust.global_configurations,
         integrations=workspace_dependency_set.integrations,
     )
     host_env = {

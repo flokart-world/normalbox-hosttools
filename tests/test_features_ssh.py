@@ -22,9 +22,13 @@ from normalbox.workspace import Workspace
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import assert_declares_every_build_arg, with_check_call
 from tests.grant_fixtures import make_grant
+from tests.trust_fixtures import scope_builtin_feature_globally
 
-_SSH = BUILTIN_REGISTRY["ssh"]
 LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "ssh" / "Dockerfile"
+
+
+def _scope_globally(config):
+    return scope_builtin_feature_globally("ssh", config=config)
 
 
 def _trust_with_ssh(configurations):
@@ -43,17 +47,13 @@ def _trust_with_ssh(configurations):
 
 class SshConfigurationTest(unittest.TestCase):
     def test_the_global_configuration_gives_the_agents_by_name(self):
-        parse = _SSH.global_configuration_parser()
         self.assertEqual(
-            parse(
-                {"agents": {"ai": "/run/ai.sock", "ci": "/run/ci.sock"}},
-                context="configurations.ssh",
-            ),
+            _scope_globally({"agents": {"ai": "/run/ai.sock", "ci": "/run/ci.sock"}}).configuration,
             SshGlobalConfiguration(agents={"ai": Path("/run/ai.sock"), "ci": Path("/run/ci.sock")}),
         )
 
     def test_the_flavor_configuration_gives_the_name_of_the_agent(self):
-        parse = _SSH.flavor_configuration_parser()
+        parse = _scope_globally(None).flavor_configuration_parser()
         self.assertEqual(
             parse({"agent": "ai"}, context="flavors.f.configurations.ssh"),
             SshFlavorConfiguration(agent="ai"),
@@ -65,45 +65,43 @@ class SshConfigurationTest(unittest.TestCase):
             configuration.agents["ci"] = Path("/run/ci.sock")
 
     def test_rejects_invalid_configurations(self):
-        parse_global = _SSH.global_configuration_parser()
-        parse_flavor = _SSH.flavor_configuration_parser()
-        cases = {
-            "global without agents": (parse_global, {}, "must have the keys: agents"),
+        global_cases = {
+            "global without agents": ({}, "must have the keys: agents"),
             "agents not a mapping": (
-                parse_global,
                 {"agents": ["/run/ai.sock"]},
                 r"^configurations\.ssh\.agents must be a mapping",
             ),
             "agent name in capitals": (
-                parse_global,
                 {"agents": {"AI": "/run/ai.sock"}},
                 r"^configurations\.ssh\.agents has the name 'AI'",
             ),
             "relative socket": (
-                parse_global,
                 {"agents": {"ai": "ai.sock"}},
                 r"^configurations\.ssh\.agents\.ai must be an absolute path",
             ),
             "unknown key in the global scope": (
-                parse_global,
                 {"agents": {}, "agent": "ai"},
                 "has unknown keys: 'agent'",
             ),
+        }
+        for label, (value, message) in global_cases.items():
+            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
+                _scope_globally(value)
+        parse_flavor = _scope_globally(None).flavor_configuration_parser()
+        flavor_cases = {
             "agent not a string": (
-                parse_flavor,
                 {"agent": ["ai"]},
-                r"^configurations\.ssh\.agent must be a string",
+                r"^flavors\.f\.configurations\.ssh\.agent must be a string",
             ),
-            "flavor without agent": (parse_flavor, {}, "must have the keys: agent"),
+            "flavor without agent": ({}, "must have the keys: agent"),
             "unknown key in a flavor": (
-                parse_flavor,
                 {"agent": "ai", "agents": {}},
                 "has unknown keys: 'agents'",
             ),
         }
-        for label, (parse, value, message) in cases.items():
+        for label, (value, message) in flavor_cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse(value, context="configurations.ssh")
+                parse_flavor(value, context="flavors.f.configurations.ssh")
 
 
 class SshCheckAcrossScopesTest(unittest.TestCase):
@@ -112,7 +110,10 @@ class SshCheckAcrossScopesTest(unittest.TestCase):
             _trust_with_ssh(b"configurations:\n  ssh:\n    agents:\n      ai: /run/ai.sock\n"),
             feature_registry=BUILTIN_REGISTRY,
         )
-        self.assertEqual(trust.global_configurations["ssh"].agents, {"ai": Path("/run/ai.sock")})
+        self.assertEqual(
+            trust.global_scoped_feature_registry["ssh"].configuration.agents,
+            {"ai": Path("/run/ai.sock")},
+        )
 
     def test_rejects_an_agent_that_the_global_scope_does_not_define(self):
         cases = {
@@ -146,14 +147,14 @@ class SshContainerRecipeTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
         self.agent = self.base / "ai.sock"
-        self.global_configurations = {"ssh": SshGlobalConfiguration(agents={"ai": self.agent})}
 
     def bind_agent(self):
         listener = self.enterContext(socket.socket(socket.AF_UNIX))
         listener.bind(os.fspath(self.agent))
 
     def contribute(self, *, flavor_configurations=None):
-        return _SSH.container_recipe().contribute(
+        feature = _scope_globally({"agents": {"ai": str(self.agent)}})
+        return feature.container_recipe().contribute(
             RecipeSpec(
                 workspace_name="my-ws",
                 container_root="/workspaces/my-ws",
@@ -164,7 +165,6 @@ class SshContainerRecipeTest(unittest.TestCase):
                     if flavor_configurations is None
                     else flavor_configurations
                 ),
-                global_configurations=self.global_configurations,
                 integrations=(),
             )
         )
@@ -207,14 +207,14 @@ class SshContainerRecipeTest(unittest.TestCase):
 
 class SshImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(_SSH.image_layer(), SshImageLayer)
+        self.assertIsInstance(_scope_globally(None).image_layer(), SshImageLayer)
 
     def test_the_context_holds_only_the_dockerfile_of_the_layer(self):
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
             SshImageLayer().write_context(
                 directory=directory,
-                spec=LayerSpec(flavor_configurations={}, global_configurations={}),
+                spec=LayerSpec(flavor_configurations={}),
             )
             self.assertEqual([path.name for path in directory.iterdir()], ["Dockerfile"])
             self.assertEqual((directory / "Dockerfile").read_text(), LAYER_DOCKERFILE.read_text())
@@ -224,7 +224,6 @@ class SshImageLayerTest(unittest.TestCase):
         with images.layer_build_commands(
             ws=ws,
             config=GuestConfig(),
-            global_configurations={},
             image_layers=(SshImageLayer(),),
             no_cache=False,
         ) as commands:
@@ -245,7 +244,6 @@ class BuildSshLayerTest(unittest.TestCase):
         with images.layer_build_commands(
             ws=cls.ws,
             config=GuestConfig(user="dev"),
-            global_configurations={},
             image_layers=(SshImageLayer(),),
             no_cache=False,
         ) as commands:

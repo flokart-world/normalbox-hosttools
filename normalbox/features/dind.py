@@ -1,9 +1,7 @@
 import os
 import stat
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 from ..commands import capture_checked, run_checked
 from ..errors import CommandError
@@ -13,11 +11,11 @@ from .base import (
     BindMount,
     Cleanup,
     CleanupSpec,
-    ConfigurationParser,
     ContainerContribution,
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
+    GlobalScopedFeature,
     RecipeSpec,
     UnscopedFeature,
 )
@@ -40,15 +38,12 @@ def _parse_global_configuration(value: object, *, context: str) -> DindGlobalCon
         return DindGlobalConfiguration(root=reader.required(key="root", parse=parse_path))
 
 
-def _find_dind_dir(*, global_configurations: Mapping[str, object], workspace_name: str) -> Path:
+def _find_dind_dir(*, configuration: DindGlobalConfiguration | None, workspace_name: str) -> Path:
     """Returns the directory of the dind of the workspace `workspace_name`.
 
-    Raises CommandError when `global_configurations` has no configuration of
-    dind.
+    `configuration` is the configuration of dind in the global scope.
+    Raises CommandError when `configuration` is None.
     """
-    # The registry holds 1 feature for each name, and the parser of dind
-    # gives each configuration under its name.
-    configuration = cast(DindGlobalConfiguration | None, global_configurations.get(_NAME))
     if configuration is None:
         raise CommandError(
             f"workspace {workspace_name} has the feature {_NAME}, but the global scope has no"
@@ -60,18 +55,21 @@ def _find_dind_dir(*, global_configurations: Mapping[str, object], workspace_nam
 class DindContainerRecipe(ContainerRecipe):
     """The mount of the directory of the dind of the workspace, with DOCKER_HOST."""
 
-    def __init__(self, docker_host_handle: EnvHandle) -> None:
+    def __init__(
+        self, *, configuration: DindGlobalConfiguration | None, docker_host_handle: EnvHandle
+    ) -> None:
+        self._configuration = configuration
         self._docker_host_handle = docker_host_handle
 
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
         """Returns the mount of the directory of the dind at /run/dind, and DOCKER_HOST.
 
-        Raises CommandError when the global configurations have no
-        configuration of dind, or when the directory of the dind of the
-        workspace does not exist.
+        Raises CommandError when the global scope has no configuration of
+        dind, or when the directory of the dind of the workspace does not
+        exist.
         """
         dind_dir = _find_dind_dir(
-            global_configurations=spec.global_configurations, workspace_name=spec.workspace_name
+            configuration=self._configuration, workspace_name=spec.workspace_name
         )
         if not dind_dir.is_dir():
             raise CommandError(
@@ -85,19 +83,22 @@ class DindContainerRecipe(ContainerRecipe):
 
 
 def stop_dind_containers(
-    *, global_configurations: Mapping[str, object], workspace_name: str, timeout_in_seconds: float
+    *,
+    configuration: DindGlobalConfiguration | None,
+    workspace_name: str,
+    timeout_in_seconds: float,
 ) -> None:
     """Stops every container on the dind of the workspace `workspace_name`.
 
-    The configuration of dind in `global_configurations` gives the directory
-    of the dind. Raises CommandError in the following cases:
-    - `global_configurations` has no configuration of dind.
+    `configuration` is the configuration of dind in the global scope, which
+    gives the directory of the dind. Raises CommandError in the following
+    cases:
+    - `configuration` is None.
     - The socket of the dind cannot be opened, or is not a socket.
     - Docker fails, or does not finish in `timeout_in_seconds` seconds.
     """
     dind_socket = (
-        _find_dind_dir(global_configurations=global_configurations, workspace_name=workspace_name)
-        / _SOCKET_NAME
+        _find_dind_dir(configuration=configuration, workspace_name=workspace_name) / _SOCKET_NAME
     )
     # The AI can remove the socket from the box, where the directory is
     # mounted, or through its own dind. A missing socket therefore does not
@@ -138,16 +139,35 @@ def stop_dind_containers(
 class DindCleanup(Cleanup):
     """Stops the containers that remain on the dind of the workspace."""
 
+    def __init__(self, configuration: DindGlobalConfiguration | None) -> None:
+        self._configuration = configuration
+
     def run(self, spec: CleanupSpec) -> None:
         """Stops every container on the dind of the workspace of `spec`.
 
         Raises CommandError when stop_dind_containers fails.
         """
         stop_dind_containers(
-            global_configurations=spec.global_configurations,
+            configuration=self._configuration,
             workspace_name=spec.workspace_name,
             timeout_in_seconds=spec.timeout_in_seconds,
         )
+
+
+@dataclass(frozen=True, kw_only=True)
+class DindGlobalScopedFeature(GlobalScopedFeature):
+    """The feature dind with its configuration in the global scope."""
+
+    configuration: DindGlobalConfiguration | None
+    docker_host_handle: EnvHandle
+
+    def container_recipe(self) -> ContainerRecipe:
+        return DindContainerRecipe(
+            configuration=self.configuration, docker_host_handle=self.docker_host_handle
+        )
+
+    def cleanup(self) -> Cleanup:
+        return DindCleanup(self.configuration)
 
 
 class DindUnscopedFeature(UnscopedFeature):
@@ -161,11 +181,12 @@ class DindUnscopedFeature(UnscopedFeature):
     def __init__(self, reservation: EnvReservation) -> None:
         self._docker_host_handle = reservation.reserve(_DOCKER_HOST_VAR)
 
-    def global_configuration_parser(self) -> ConfigurationParser:
-        return _parse_global_configuration
-
-    def container_recipe(self) -> ContainerRecipe:
-        return DindContainerRecipe(self._docker_host_handle)
-
-    def cleanup(self) -> Cleanup:
-        return DindCleanup()
+    def scope_globally(self, *, config: object | None, context: str) -> DindGlobalScopedFeature:
+        configuration = (
+            None if config is None else _parse_global_configuration(config, context=context)
+        )
+        return DindGlobalScopedFeature(
+            unscoped_feature=self,
+            configuration=configuration,
+            docker_host_handle=self._docker_host_handle,
+        )

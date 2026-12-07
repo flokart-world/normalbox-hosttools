@@ -3,6 +3,8 @@ import os
 import socket
 import tempfile
 import unittest
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
@@ -22,11 +24,11 @@ from normalbox.features.base import (
     ContainerRecipe,
     EnvHandle,
     FeatureRegistry,
+    GlobalScopedFeature,
     UnscopedFeature,
 )
 from normalbox.features.claude import ClaudeUnscopedFeature
-from normalbox.features.dind import DindGlobalConfiguration
-from normalbox.features.ssh import SshFlavorConfiguration, SshGlobalConfiguration
+from normalbox.features.ssh import SshFlavorConfiguration
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration, VscodeUnscopedFeature
 from normalbox.flavor import Flavor
 from normalbox.guest_config import GeneratedSource, GuestConfig
@@ -37,10 +39,12 @@ from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
 from tests.app_fixtures import FakeApp
 from tests.grant_fixtures import make_grant
+from tests.trust_fixtures import BUILTIN_TRUST, scope_registry_globally
 from tests.workspace_dependency_set_fixtures import (
     CLAUDE_DEPENDENCY_SET,
-    DIND_DEPENDENCY_SET,
     VSCODE_ONLY_DEPENDENCY_SET,
+    dind_dependency_set,
+    select_dependency_set,
 )
 
 BUILTIN_ENV_NAMES = frozenset(entry.env_name for entry in BUILTIN_REGISTRY.env_ledger.values())
@@ -69,6 +73,19 @@ class FakeContainerRecipe(ContainerRecipe):
         return self.make_contribution(spec=spec, env_handle=self.env_handle)
 
 
+@dataclass(frozen=True, kw_only=True)
+class FakeGlobalScopedFeature(GlobalScopedFeature):
+    """The feature fake in the global scope, whose recipe is a FakeContainerRecipe."""
+
+    make_contribution: Callable[..., ContainerContribution]
+    env_handle: EnvHandle
+
+    def container_recipe(self):
+        return FakeContainerRecipe(
+            make_contribution=self.make_contribution, env_handle=self.env_handle
+        )
+
+
 class FakeUnscopedFeature(UnscopedFeature):
     """A feature that is not built in, and reserves the environment variable `env_name`.
 
@@ -83,9 +100,11 @@ class FakeUnscopedFeature(UnscopedFeature):
         self.make_contribution = make_contribution
         self.env_handle = reservation.reserve(env_name)
 
-    def container_recipe(self):
-        return FakeContainerRecipe(
-            make_contribution=self.make_contribution, env_handle=self.env_handle
+    def scope_globally(self, *, config, context):
+        return FakeGlobalScopedFeature(
+            unscoped_feature=self,
+            make_contribution=self.make_contribution,
+            env_handle=self.env_handle,
         )
 
 
@@ -128,28 +147,19 @@ class BuildPlanTest(unittest.TestCase):
         *,
         config=None,
         workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
-        env_ledger=BUILTIN_REGISTRY.env_ledger,
+        feature_registry=BUILTIN_REGISTRY,
         ws=None,
         host_home=None,
-        global_configurations=None,
     ):
-        """Returns the draft of a run of `ws`.
-
-        The global scope has the configuration of dind, with the
-        configurations of `global_configurations` added.
-        """
+        """Returns the draft of a run of `ws` on a host with the features of `feature_registry`."""
         return build_plan_draft(
             ws=ws or self.workspace(),
             config=config or GuestConfig(),
             workspace_dependency_set=workspace_dependency_set,
-            env_ledger=env_ledger,
             app=APP,
             trust=Trust(
+                global_scoped_feature_registry=scope_registry_globally(feature_registry),
                 home=host_home,
-                global_configurations={
-                    "dind": DindGlobalConfiguration(root=self.base / "dockerbot"),
-                    **(global_configurations or {}),
-                },
             ),
             port=47100,
         )
@@ -289,8 +299,10 @@ class BuildPlanTest(unittest.TestCase):
                 )
             },
         )
-        workspace_dependency_set = BUILTIN_REGISTRY.select(
-            CLAUDE_DEPENDENCY_SET.feature_names, integrations=(ClaudeVscodeIntegration(),)
+        workspace_dependency_set = select_dependency_set(
+            BUILTIN_REGISTRY,
+            feature_names=CLAUDE_DEPENDENCY_SET.feature_names,
+            integrations=(ClaudeVscodeIntegration(),),
         )
         box = self.build(
             workspace_dependency_set=workspace_dependency_set, ws=self.workspace(flavor=flavor)
@@ -327,9 +339,15 @@ class BuildPlanTest(unittest.TestCase):
             listener.bind(os.fspath(agent))
             (self.base / "dockerbot" / "ws").mkdir(parents=True)
             plan = self.build(
-                workspace_dependency_set=BUILTIN_REGISTRY.select(BUILTIN_REGISTRY),
+                workspace_dependency_set=select_dependency_set(
+                    BUILTIN_REGISTRY,
+                    feature_names=BUILTIN_REGISTRY,
+                    configs={
+                        "dind": {"root": str(self.base / "dockerbot")},
+                        "ssh": {"agents": {"ai": str(agent)}},
+                    },
+                ),
                 ws=self.workspace(flavor=flavor),
-                global_configurations={"ssh": SshGlobalConfiguration(agents={"ai": agent})},
             )
         # The layer of vscode sets the other names in the image.
         self.assertEqual(
@@ -343,14 +361,11 @@ class BuildPlanTest(unittest.TestCase):
         registry = FeatureRegistry(
             feature_factories=[VscodeUnscopedFeature, factory], integrations=[]
         )
-        return build_plan_draft(
-            ws=self.workspace(),
+        return self.draft(
             config=GuestConfig(user="dev"),
-            workspace_dependency_set=registry.select(registry),
-            env_ledger=registry.env_ledger,
-            app=APP,
-            trust=Trust(home=host_home),
-            port=47100,
+            workspace_dependency_set=select_dependency_set(registry, feature_names=registry),
+            feature_registry=registry,
+            host_home=host_home,
         )
 
     def test_container_gets_the_contributions_of_the_recipes_of_the_features(self):
@@ -428,8 +443,10 @@ class BuildPlanTest(unittest.TestCase):
             CommandError, "feature fake sets an environment variable that it did not reserve"
         ):
             self.draft(
-                workspace_dependency_set=registry.select({"vscode", "fake"}),
-                env_ledger=registry.env_ledger,
+                workspace_dependency_set=select_dependency_set(
+                    registry, feature_names={"vscode", "fake"}
+                ),
+                feature_registry=registry,
             )
 
     def test_rejects_recipes_that_set_the_same_volume(self):
@@ -487,9 +504,8 @@ class BuildPlanTest(unittest.TestCase):
             ws=self.workspace(),
             config=GuestConfig(),
             workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
-            env_ledger=BUILTIN_REGISTRY.env_ledger,
             app=APP,
-            trust=Trust(),
+            trust=BUILTIN_TRUST,
             port=47100,
         )
         box = self.finish(draft).document["services"]["box"]
@@ -500,11 +516,13 @@ class BuildPlanTest(unittest.TestCase):
         with self.assertRaisesRegex(
             CommandError, "Start the dind of workspace ws on the host first"
         ):
-            self.build(workspace_dependency_set=DIND_DEPENDENCY_SET)
+            self.build(workspace_dependency_set=dind_dependency_set(self.base / "dockerbot"))
 
     def test_a_run_with_dind_mounts_the_directory_of_its_dind(self):
         (self.base / "dockerbot" / "ws").mkdir(parents=True)
-        box = self.build(workspace_dependency_set=DIND_DEPENDENCY_SET).document["services"]["box"]
+        box = self.build(
+            workspace_dependency_set=dind_dependency_set(self.base / "dockerbot")
+        ).document["services"]["box"]
         self.assertEqual(box["environment"]["DOCKER_HOST"], "unix:///run/dind/docker.sock")
         self.assertIn(
             str(self.base / "dockerbot" / "ws"), {mount["source"] for mount in box["volumes"]}

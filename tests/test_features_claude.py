@@ -22,6 +22,9 @@ from tests.docker_build_fixtures import (
     with_check_call,
 )
 from tests.grant_fixtures import make_grant
+from tests.trust_fixtures import BUILTIN_TRUST
+
+_CLAUDE = BUILTIN_TRUST.global_scoped_feature_registry["claude"]
 
 LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "claude" / "Dockerfile"
 
@@ -32,26 +35,21 @@ def context_files(configurations):
         directory = Path(directory_name)
         ClaudeImageLayer().write_context(
             directory=directory,
-            spec=LayerSpec(flavor_configurations=configurations, global_configurations={}),
+            spec=LayerSpec(flavor_configurations=configurations),
         )
         return {path.name: path.read_text() for path in directory.iterdir()}
 
 
 class ClaudeContainerRecipeTest(unittest.TestCase):
     def test_the_recipe_sets_the_variable_that_the_feature_reserved(self):
-        contribution = (
-            BUILTIN_REGISTRY["claude"]
-            .container_recipe()
-            .contribute(
-                RecipeSpec(
-                    workspace_name="ws",
-                    container_root="/workspaces/ws",
-                    container_home="/home/dev",
-                    host_home=None,
-                    flavor_configurations={},
-                    global_configurations={},
-                    integrations=(),
-                )
+        contribution = _CLAUDE.container_recipe().contribute(
+            RecipeSpec(
+                workspace_name="ws",
+                container_root="/workspaces/ws",
+                container_home="/home/dev",
+                host_home=None,
+                flavor_configurations={},
+                integrations=(),
             )
         )
         self.assertEqual(
@@ -65,13 +63,11 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
 
 class ClaudeImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(BUILTIN_REGISTRY["claude"].image_layer(), ClaudeImageLayer)
+        self.assertIsInstance(_CLAUDE.image_layer(), ClaudeImageLayer)
 
     def test_the_layer_has_no_build_args_of_its_own(self):
         self.assertEqual(
-            ClaudeImageLayer().build_args(
-                LayerSpec(flavor_configurations={}, global_configurations={})
-            ),
+            ClaudeImageLayer().build_args(LayerSpec(flavor_configurations={})),
             {},
         )
 
@@ -122,7 +118,6 @@ class ClaudeImageLayerTest(unittest.TestCase):
         with images.layer_build_commands(
             ws=ws,
             config=GuestConfig(),
-            global_configurations={},
             image_layers=(ClaudeImageLayer(),),
             no_cache=False,
         ) as commands:
@@ -181,7 +176,6 @@ class BuildClaudeLayerTest(unittest.TestCase):
         with images.layer_build_commands(
             ws=cls.ws,
             config=GuestConfig(user="dev"),
-            global_configurations={},
             image_layers=(ClaudeImageLayer(),),
             no_cache=False,
         ) as commands:

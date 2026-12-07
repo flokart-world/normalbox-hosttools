@@ -11,7 +11,6 @@ from unittest import mock
 from normalbox import images
 from normalbox.features.base import ImageLayer, LayerSpec
 from normalbox.features.claude import ClaudeFlavorConfiguration
-from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.flavor import Flavor
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
@@ -81,7 +80,6 @@ def layer_command(*, ws, user="dev", no_cache=False):
     with images.layer_build_commands(
         ws=ws,
         config=GuestConfig(user=user),
-        global_configurations={},
         image_layers=(),
         no_cache=no_cache,
     ) as commands:
@@ -103,11 +101,9 @@ class BuildLayerCommandTest(unittest.TestCase):
             FakeImageLayer(text="FROM first\n", layer_build_args={"FIRST": "1"}),
             FakeImageLayer(text="FROM second\n"),
         )
-        global_configurations = {"dind": DindGlobalConfiguration(root=Path("/run/dind"))}
         with images.layer_build_commands(
             ws=ws,
             config=GuestConfig(user="dev"),
-            global_configurations=global_configurations,
             image_layers=layers,
             no_cache=True,
         ) as commands:
@@ -134,12 +130,7 @@ class BuildLayerCommandTest(unittest.TestCase):
                     self.assertEqual((context_dir / "Dockerfile").read_text(), text)
                     self.assertEqual(
                         (context_dir / "spec").read_text(),
-                        repr(
-                            LayerSpec(
-                                flavor_configurations=flavor.configurations,
-                                global_configurations=global_configurations,
-                            )
-                        ),
+                        repr(LayerSpec(flavor_configurations=flavor.configurations)),
                     )
             self.assertEqual(last[last.index("-t") + 1], "normalbox-ws")
             self.assertEqual(build_args(last)["BASE"], "normalbox-ws-feature-1")
@@ -151,7 +142,6 @@ class BuildLayerCommandTest(unittest.TestCase):
         with images.layer_build_commands(
             ws=self.ws,
             config=GuestConfig(user="dev"),
-            global_configurations={},
             image_layers=(layer,),
             no_cache=False,
         ) as commands:

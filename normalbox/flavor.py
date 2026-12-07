@@ -4,11 +4,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from .configuration_scope import ConfigurationScope, check_no_configuration
 from .errors import CommandError
-from .feature_configurations import ConfigurationScope, parse_feature_configurations
 from .feature_selection import check_initiator, check_integrated_feature_names, parse_feature_names
-from .features.base import FeatureRegistry
-from .parsing import MappingReader, entry_context
+from .features.base import GlobalScopedFeatureRegistry
+from .parsing import MappingReader, check_mapping, entry_context
 from .realm import Realm
 
 DEFAULT_FLAVOR_NAME = "default"
@@ -35,52 +35,95 @@ class Flavor:
         object.__setattr__(self, "configurations", MappingProxyType(dict(self.configurations)))
 
 
-def _parse_app(value: object, *, context: str, feature_registry: FeatureRegistry) -> str:
+def _parse_app(
+    value: object, *, context: str, global_scoped_feature_registry: GlobalScopedFeatureRegistry
+) -> str:
     app_names = sorted(
-        name for name in feature_registry if feature_registry.find_app(name) is not None
+        name
+        for name in global_scoped_feature_registry
+        if global_scoped_feature_registry.find_app(name) is not None
     )
     if not isinstance(value, str) or value not in app_names:
         raise CommandError(f"{context} must be one of: {', '.join(app_names)}")
-    check_initiator(Realm.HOST, context=context, names=(value,), feature_registry=feature_registry)
+    check_initiator(
+        Realm.HOST,
+        context=context,
+        names=(value,),
+        global_scoped_feature_registry=global_scoped_feature_registry,
+    )
     return value
 
 
 def _parse_features(
-    value: object, *, context: str, feature_registry: FeatureRegistry
+    value: object, *, context: str, global_scoped_feature_registry: GlobalScopedFeatureRegistry
 ) -> frozenset[str]:
-    names = parse_feature_names(value, context=context, feature_registry=feature_registry)
-    check_initiator(Realm.HOST, context=context, names=names, feature_registry=feature_registry)
+    names = parse_feature_names(
+        value, context=context, global_scoped_feature_registry=global_scoped_feature_registry
+    )
+    check_initiator(
+        Realm.HOST,
+        context=context,
+        names=names,
+        global_scoped_feature_registry=global_scoped_feature_registry,
+    )
     return names
 
 
 def _parse_configurations(
-    value: object, *, context: str, feature_registry: FeatureRegistry
+    value: object,
+    *,
+    context: str,
+    global_scoped_feature_registry: GlobalScopedFeatureRegistry,
 ) -> dict[str, object]:
     """Returns the configurations in the flavor that the mapping `value` gives.
 
-    The result maps the name of a feature to its configuration. Raises
-    CommandError in the cases of parse_feature_configurations, and when a
-    configuration names a feature that has no integration with the feature
-    of the configuration or that does not allow the realm HOST to enable it.
+    The result maps the name of a feature to its configuration. A key whose
+    value is null gives no configuration. A key that is not the name of a
+    feature in `global_scoped_feature_registry` is ignored. Raises
+    CommandError in the following cases:
+    - `value` is not a mapping.
+    - A configuration is not valid.
+    - A feature takes no configuration in a flavor.
+    - A configuration names a feature that has no integration with the
+      feature of the configuration, or that does not allow the realm HOST to
+      enable it.
     """
-    configurations = parse_feature_configurations(
-        value, context=context, feature_registry=feature_registry, scope=ConfigurationScope.FLAVOR
-    )
+    mapping = check_mapping(value, context=context)
+    configurations = {}
+    for name, item in mapping.items():
+        if name not in global_scoped_feature_registry:
+            continue
+        configuration_context = entry_context(context=context, key=name)
+        parse_configuration = global_scoped_feature_registry[name].flavor_configuration_parser()
+        if parse_configuration is None:
+            check_no_configuration(
+                item,
+                context=configuration_context,
+                feature_name=name,
+                scope=ConfigurationScope.FLAVOR,
+            )
+        elif item is not None:
+            configurations[name] = parse_configuration(item, context=configuration_context)
     # The check runs after all the configurations are parsed, so that
     # integrated_feature_names_by_key receives all the configurations,
     # whatever the order of the keys.
     for name in configurations:
-        names_by_key = feature_registry[name].integrated_feature_names_by_key(configurations)
+        names_by_key = global_scoped_feature_registry[name].integrated_feature_names_by_key(
+            configurations
+        )
         for key, names in names_by_key.items():
             names_context = entry_context(context=entry_context(context=context, key=name), key=key)
             check_integrated_feature_names(
-                names, context=names_context, target=name, feature_registry=feature_registry
+                names,
+                context=names_context,
+                target=name,
+                global_scoped_feature_registry=global_scoped_feature_registry,
             )
             check_initiator(
                 Realm.HOST,
                 context=names_context,
                 names=names,
-                feature_registry=feature_registry,
+                global_scoped_feature_registry=global_scoped_feature_registry,
             )
     return configurations
 
@@ -89,8 +132,15 @@ def _flavor_context(name: str) -> str:
     return f"flavors.{name}"
 
 
-def parse_flavor(value: object, *, name: str, feature_registry: FeatureRegistry) -> Flavor:
+def parse_flavor(
+    value: object,
+    *,
+    name: str,
+    global_scoped_feature_registry: GlobalScopedFeatureRegistry,
+) -> Flavor:
     """Returns the flavor `name` that the mapping `value` describes.
+
+    The flavor can use the features of `global_scoped_feature_registry`.
 
     The key `app` is required. A missing or null `features` or
     `configurations` gives none.
@@ -103,20 +153,26 @@ def parse_flavor(value: object, *, name: str, feature_registry: FeatureRegistry)
             app_name=reader.required(
                 key="app",
                 parse=lambda item, *, context: _parse_app(
-                    item, context=context, feature_registry=feature_registry
+                    item,
+                    context=context,
+                    global_scoped_feature_registry=global_scoped_feature_registry,
                 ),
             ),
             features=reader.optional(
                 key="features",
                 parse=lambda item, *, context: _parse_features(
-                    item, context=context, feature_registry=feature_registry
+                    item,
+                    context=context,
+                    global_scoped_feature_registry=global_scoped_feature_registry,
                 ),
                 default=_NO_FEATURES,
             ),
             configurations=reader.optional(
                 key="configurations",
                 parse=lambda item, *, context: _parse_configurations(
-                    item, context=context, feature_registry=feature_registry
+                    item,
+                    context=context,
+                    global_scoped_feature_registry=global_scoped_feature_registry,
                 ),
                 default=_NO_CONFIGURATIONS,
             ),
@@ -124,23 +180,17 @@ def parse_flavor(value: object, *, name: str, feature_registry: FeatureRegistry)
 
 
 def check_flavor_across_scopes(
-    flavor: Flavor,
-    *,
-    name: str,
-    global_configurations: Mapping[str, object],
-    feature_registry: FeatureRegistry,
+    flavor: Flavor, *, name: str, global_scoped_feature_registry: GlobalScopedFeatureRegistry
 ) -> None:
     """Calls the check across the scopes of each feature that `flavor` configures.
 
-    `name` is the name of the flavor, and `global_configurations` maps the
-    name of a feature to its configuration in the global scope. Each
-    configuration of `flavor` must come from a feature in
-    `feature_registry`. Raises CommandError when a check fails.
+    `name` is the name of the flavor. Each configuration of `flavor` must
+    come from a feature in `global_scoped_feature_registry`. Raises
+    CommandError when a check fails.
     """
     configurations_context = entry_context(context=_flavor_context(name), key="configurations")
     for feature_name, configuration in flavor.configurations.items():
-        feature_registry[feature_name].check_across_scopes(
+        global_scoped_feature_registry[feature_name].check_across_scopes(
             context=entry_context(context=configurations_context, key=feature_name),
             flavor_configuration=configuration,
-            global_configuration=global_configurations.get(feature_name),
         )

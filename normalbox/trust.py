@@ -17,13 +17,12 @@ import yaml
 
 from .entry_names import check_entry_name
 from .errors import CommandError
-from .feature_configurations import ConfigurationScope, parse_feature_configurations
-from .features.base import FeatureRegistry
+from .features.base import FeatureRegistry, GlobalScopedFeatureRegistry
 from .files import read_regular_file
 from .flavor import DEFAULT_FLAVOR_NAME, Flavor, check_flavor_across_scopes, parse_flavor
 from .hosttools_dirs import hosttools_config_dir
 from .origins import extract_https_origin
-from .parsing import check_keys, parse_member, parse_path
+from .parsing import check_keys, check_mapping, parse_member, parse_path
 
 TRUST_FILE_NAME = "trust.yaml"
 MAX_TRUST_BYTES = 64 * 1024
@@ -122,18 +121,13 @@ class WorkspaceGrant:
 
 @dataclass(frozen=True, kw_only=True)
 class Trust:
-    """The grants of the host."""
+    """The grants of the host, and its features with their configurations in the global scope."""
 
     home: Path | None = None
-    # The configuration of each feature in the global scope, by the name of
-    # the feature.
-    global_configurations: Mapping[str, object] = field(default_factory=dict)
+    global_scoped_feature_registry: GlobalScopedFeatureRegistry
     workspaces: Mapping[str, WorkspaceGrant] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self, "global_configurations", MappingProxyType(dict(self.global_configurations))
-        )
         object.__setattr__(self, "workspaces", MappingProxyType(dict(self.workspaces)))
 
     def find_grant(self, directory: str) -> WorkspaceGrant:
@@ -295,7 +289,9 @@ def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
     except Exception as load_error:
         raise CommandError(f"{TRUST_FILE_NAME} is not valid YAML: {load_error}") from None
     if document is None:
-        return Trust()
+        # An empty file still gives each feature the global scope without a
+        # configuration.
+        document = {}
     check_keys(
         document,
         context=TRUST_FILE_NAME,
@@ -311,29 +307,25 @@ def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
     )
 
     home = document.get("home")
-    global_configurations_value = document.get("configurations")
-    global_configurations = (
-        {}
-        if global_configurations_value is None
-        else parse_feature_configurations(
-            global_configurations_value,
-            context="configurations",
-            feature_registry=feature_registry,
-            scope=ConfigurationScope.GLOBAL,
-        )
+    configs = document.get("configurations")
+    global_scoped_feature_registry = GlobalScopedFeatureRegistry(
+        feature_registry=feature_registry,
+        configs={} if configs is None else check_mapping(configs, context="configurations"),
+        context="configurations",
     )
     flavors = {
-        name: parse_flavor(value, name=name, feature_registry=feature_registry)
+        name: parse_flavor(
+            value,
+            name=name,
+            global_scoped_feature_registry=global_scoped_feature_registry,
+        )
         for name, value in _named_entries(context="flavors", value=document.get("flavors"))
     }
     # A flavor that no workspace uses is checked too, so that a mistake does
     # not wait until a workspace uses the flavor.
     for name, flavor in flavors.items():
         check_flavor_across_scopes(
-            flavor,
-            name=name,
-            global_configurations=global_configurations,
-            feature_registry=feature_registry,
+            flavor, name=name, global_scoped_feature_registry=global_scoped_feature_registry
         )
     grantable = _GrantableEntries(
         upstreams={
@@ -361,7 +353,7 @@ def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
         owners[grant.path] = grant.name
     return Trust(
         home=None if home is None else parse_path(home, context="home"),
-        global_configurations=global_configurations,
+        global_scoped_feature_registry=global_scoped_feature_registry,
         workspaces=workspaces,
     )
 
