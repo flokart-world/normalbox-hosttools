@@ -146,7 +146,7 @@ def _start(
     The status is that of the open when the start succeeds and `open_window`
     is true. Raises CommandError when the window does not open.
     """
-    config = ws.load_config()
+    config = ws.load_guest_config()
     spec = lifecycle.StartSpec(
         ws=ws,
         trust=trust,

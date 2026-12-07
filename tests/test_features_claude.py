@@ -9,13 +9,13 @@ from pathlib import Path
 
 from normalbox import HOSTTOOLS_ROOT, images
 from normalbox.builtin_registry import BUILTIN_REGISTRY
-from normalbox.config import GuestConfig
 from normalbox.features.base import LayerSpec, RecipeSpec
 from normalbox.features.claude import (
     ClaudeFlavorConfiguration,
     ClaudeImageLayer,
 )
 from normalbox.flavor import Flavor
+from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
 from tests.docker_build_fixtures import (
     assert_declares_every_build_arg,

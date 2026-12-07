@@ -14,10 +14,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import callback_relay, proxy, seccomp, tokens
-from .config import CONFIG_FILE_NAME, GeneratedSource, GuestConfig
 from .errors import CommandError
 from .features.base import App, DependencySet, EnvEntry, EnvHandle, RecipeSpec
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
+from .guest_config import GUEST_CONFIG_FILE_NAME, GeneratedSource, GuestConfig
 from .images import image_name
 from .trust import Trust, Upstream
 from .workspace import Workspace
@@ -159,7 +159,7 @@ def _check_env_names(config: GuestConfig, feature_env_names: Set[str]) -> None:
     reserved = sorted((RESERVED_ENV_NAMES | feature_env_names) & config.env.keys())
     if reserved:
         raise CommandError(
-            f"env of {CONFIG_FILE_NAME} must not set the names that the host tools set: "
+            f"env of {GUEST_CONFIG_FILE_NAME} must not set the names that the host tools set: "
             + ", ".join(reserved)
         )
 
@@ -168,7 +168,7 @@ def _build_workspace_env(config: GuestConfig, proxy_token: str | None) -> dict[s
     env = {}
     for name, value in config.env.items():
         if value is GeneratedSource.PROXY_TOKEN:
-            # parse_config rejects a proxy token without upstreams.
+            # parse_guest_config rejects a proxy token without upstreams.
             assert proxy_token is not None
             env[name] = proxy_token
         else:

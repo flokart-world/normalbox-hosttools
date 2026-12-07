@@ -11,7 +11,6 @@ from unittest import mock
 from normalbox import browser, lifecycle, nginx_release, user_scopes, workspace_lock
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.compose import compose_file_path
-from normalbox.config import GuestConfig
 from normalbox.errors import CommandError
 from normalbox.feature_record import (
     feature_record_path,
@@ -22,6 +21,7 @@ from normalbox.features.base import Cleanup, Feature, FeatureRegistry
 from normalbox.features.claude import ClaudeImageLayer
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.vscode.feature import VscodeApp, VscodeImageLayer
+from normalbox.guest_config import GuestConfig
 from normalbox.realm import Realm
 from normalbox.trust import Trust
 from normalbox.workspace import Workspace

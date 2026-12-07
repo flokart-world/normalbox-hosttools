@@ -130,7 +130,7 @@ class CliTest(WorkspaceTestCase):
         ):
             return cli._stop(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY), cleanup
 
-    def test_stop_cleans_up_the_features_that_the_run_recorded_and_not_those_of_the_config(self):
+    def test_stop_cleans_up_the_recorded_features_and_not_those_of_the_guest_config(self):
         (self.root / ".normalbox" / "config.yaml").write_text("features: [claude]\n")
         write_feature_record(self.ws, ["vscode", "dind"])
         status, cleanup = self.stop_with_leftover()
@@ -638,7 +638,7 @@ class CliTest(WorkspaceTestCase):
             )
         return start
 
-    def test_start_runs_with_the_features_of_the_flavor_and_of_the_config(self):
+    def test_start_runs_with_the_features_of_the_flavor_and_of_the_guest_config(self):
         (self.root / ".normalbox" / "config.yaml").write_text("features: [dind]\n")
         flavor = Flavor(app_name="vscode", features=frozenset({"claude"}))
         ws = Workspace(make_grant(name="my-ws", path=self.root, flavor=flavor))
@@ -650,7 +650,7 @@ class CliTest(WorkspaceTestCase):
         # The plan reserves the names of every feature of the registry.
         self.assertIs(spec.workspace_dependencies.registry, BUILTIN_REGISTRY)
 
-    def test_start_rejects_a_config_with_an_unknown_feature(self):
+    def test_start_rejects_a_guest_config_with_an_unknown_feature(self):
         (self.root / ".normalbox" / "config.yaml").write_text("features: [gpu]\n")
         with self.assertRaisesRegex(CommandError, "feature 'gpu' in features of config.yaml"):
             self.start_with_mocked_lifecycle(self.ws)

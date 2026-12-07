@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import APP_DIR_NAME, tokens
-from .config import CONFIG_FILE_NAME, MAX_CONFIG_BYTES, GuestConfig, parse_config
 from .errors import CommandError
 from .files import (
     CopyQuota,
@@ -16,6 +15,12 @@ from .files import (
     differs_from_real_path,
     open_directory,
     read_regular_file,
+)
+from .guest_config import (
+    GUEST_CONFIG_FILE_NAME,
+    MAX_GUEST_CONFIG_BYTES,
+    GuestConfig,
+    parse_guest_config,
 )
 from .paths import app_state_home, make_app_state_home
 from .ports import reserve_port
@@ -98,7 +103,7 @@ class Workspace:
                 dir_fd, source_path=normalbox_dir, target_dir=target, quota=NORMALBOX_COPY_QUOTA
             )
 
-    def load_config(self) -> GuestConfig:
+    def load_guest_config(self) -> GuestConfig:
         """Returns the configuration of the workspace.
 
         Raises CommandError in the following cases:
@@ -106,7 +111,7 @@ class Workspace:
           directory.
         - The configuration cannot be opened, is a symbolic link or is not a
           regular file.
-        - The configuration is larger than MAX_CONFIG_BYTES bytes or is not
+        - The configuration is larger than MAX_GUEST_CONFIG_BYTES bytes or is not
           valid.
         """
         # Both opens refuse a link, and the file is opened in the directory
@@ -116,15 +121,15 @@ class Workspace:
         with open_directory(normalbox_dir) as dir_fd:
             try:
                 config_file = read_regular_file(
-                    Path(CONFIG_FILE_NAME),
-                    limit=MAX_CONFIG_BYTES,
+                    Path(GUEST_CONFIG_FILE_NAME),
+                    limit=MAX_GUEST_CONFIG_BYTES,
                     follow_links=False,
                     dir_fd=dir_fd,
                 )
             except CommandError as read_error:
                 # The error names the path relative to the directory.
                 raise CommandError(f"{normalbox_dir}: {read_error}") from None
-        return parse_config(config_file.data)
+        return parse_guest_config(config_file.data)
 
     def issue_token(self) -> str:
         """Returns a new connection token, which replaces the old one on disk."""

@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from normalbox.config import GuestConfig
 from normalbox.errors import CommandError
+from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
 
@@ -44,38 +44,38 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.ws.state_dir, self.base / "state" / "normalbox" / "my-ws")
         self.assertEqual(self.ws.runtime_dir, self.base / "run" / "normalbox" / "my-ws")
 
-    def test_loads_the_config_of_the_workspace(self):
+    def test_loads_the_guest_config_of_the_workspace(self):
         (self.root / ".normalbox" / "config.yaml").write_text("features: [dind]\n")
-        self.assertEqual(self.ws.load_config().features, frozenset({"dind"}))
+        self.assertEqual(self.ws.load_guest_config().features, frozenset({"dind"}))
 
-    def test_size_limit_of_the_config_is_64_kib(self):
+    def test_size_limit_of_the_guest_config_is_64_kib(self):
         path = self.root / ".normalbox" / "config.yaml"
         path.write_bytes(b"#" * (64 * 1024))
-        self.assertEqual(self.ws.load_config(), GuestConfig())
+        self.assertEqual(self.ws.load_guest_config(), GuestConfig())
         path.write_bytes(b"#" * (64 * 1024 + 1))
         with self.assertRaisesRegex(CommandError, "larger than 65536 bytes"):
-            self.ws.load_config()
+            self.ws.load_guest_config()
 
-    def test_rejects_a_missing_config(self):
+    def test_rejects_a_missing_guest_config(self):
         with self.assertRaisesRegex(CommandError, r"\.normalbox: cannot open config\.yaml"):
-            self.ws.load_config()
+            self.ws.load_guest_config()
 
-    def test_rejects_a_config_that_is_a_fifo(self):
+    def test_rejects_a_guest_config_that_is_a_fifo(self):
         os.mkfifo(self.root / ".normalbox" / "config.yaml")
         with self.assertRaisesRegex(CommandError, "must be a regular file"):
-            self.ws.load_config()
+            self.ws.load_guest_config()
 
-    def test_rejects_a_config_that_is_a_directory(self):
+    def test_rejects_a_guest_config_that_is_a_directory(self):
         (self.root / ".normalbox" / "config.yaml").mkdir()
         with self.assertRaisesRegex(CommandError, "must be a regular file"):
-            self.ws.load_config()
+            self.ws.load_guest_config()
 
-    def test_rejects_linked_config(self):
+    def test_rejects_linked_guest_config(self):
         secret = self.base / "secret.yaml"
         secret.write_text("env:\n  A: 'secret'\n")
         (self.root / ".normalbox" / "config.yaml").symlink_to(secret)
         with self.assertRaisesRegex(CommandError, "config.yaml must not be a symbolic link"):
-            self.ws.load_config()
+            self.ws.load_guest_config()
 
     def link_normalbox_dir(self):
         (self.root / ".normalbox").rmdir()
@@ -85,12 +85,12 @@ class WorkspaceTest(unittest.TestCase):
         (outside / "config.yaml").write_text("env:\n  A: 'secret'\n")
         (self.root / ".normalbox").symlink_to(outside)
 
-    def test_config_in_a_linked_normalbox_dir_is_not_read(self):
+    def test_guest_config_in_a_linked_normalbox_dir_is_not_read(self):
         self.link_normalbox_dir()
         with self.assertRaisesRegex(
             CommandError, r"\.normalbox must be a directory and not a symbolic link"
         ):
-            self.ws.load_config()
+            self.ws.load_guest_config()
 
     def test_linked_normalbox_dir_is_not_copied(self):
         self.link_normalbox_dir()
@@ -112,7 +112,7 @@ class WorkspaceTest(unittest.TestCase):
     def test_rejects_a_workspace_without_normalbox_dir(self):
         (self.root / ".normalbox").rmdir()
         with self.assertRaisesRegex(CommandError, r"cannot open .*\.normalbox"):
-            self.ws.load_config()
+            self.ws.load_guest_config()
 
     def test_requires_a_real_root(self):
         (self.base / "link").symlink_to(self.root)

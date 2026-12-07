@@ -12,7 +12,6 @@ from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT, images
 from normalbox.builtin_registry import BUILTIN_REGISTRY
-from normalbox.config import GuestConfig
 from normalbox.features.base import LayerSpec, RecipeSpec
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.vscode import feature, harness, serve_web
@@ -26,6 +25,7 @@ from normalbox.features.vscode.feature import (
 )
 from normalbox.features.vscode.release import VscodeRelease
 from normalbox.flavor import Flavor
+from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
 from tests.docker_build_fixtures import (
     RELEASE,

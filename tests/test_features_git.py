@@ -8,7 +8,6 @@ from pathlib import Path
 
 from normalbox import HOSTTOOLS_ROOT, images
 from normalbox.builtin_registry import BUILTIN_REGISTRY
-from normalbox.config import GuestConfig
 from normalbox.errors import CommandError
 from normalbox.features.base import LayerSpec
 from normalbox.features.git import (
@@ -17,6 +16,7 @@ from normalbox.features.git import (
     GitName,
     format_gitconfig,
 )
+from normalbox.guest_config import GuestConfig
 from normalbox.trust import parse_trust
 from normalbox.workspace import Workspace
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile

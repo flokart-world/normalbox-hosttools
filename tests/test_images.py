@@ -9,11 +9,11 @@ from typing import NamedTuple
 from unittest import mock
 
 from normalbox import images
-from normalbox.config import GuestConfig
 from normalbox.features.base import ImageLayer, LayerSpec
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.flavor import Flavor
+from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import (

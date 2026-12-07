@@ -15,7 +15,6 @@ from normalbox.compose import (
     remove_plan_files,
     write_plan,
 )
-from normalbox.config import GeneratedSource, GuestConfig
 from normalbox.errors import CommandError
 from normalbox.features.base import (
     BindMount,
@@ -31,6 +30,7 @@ from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.ssh import SshFlavorConfiguration, SshGlobalConfiguration
 from normalbox.features.vscode.feature import VscodeFeature, VscodeFlavorConfiguration
 from normalbox.flavor import Flavor
+from normalbox.guest_config import GeneratedSource, GuestConfig
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
 from normalbox.seccomp import build_profile

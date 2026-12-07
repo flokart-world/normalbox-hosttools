@@ -30,7 +30,6 @@ from . import (
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
-from .config import GuestConfig
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .errors import CommandError
 from .feature_record import (
@@ -49,6 +48,7 @@ from .features.base import (
 )
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
+from .guest_config import GuestConfig
 from .images import base_build_command, layer_build_commands
 from .log import say, warn
 from .nginx_release import select_nginx_image

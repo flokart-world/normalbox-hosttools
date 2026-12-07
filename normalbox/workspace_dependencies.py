@@ -2,10 +2,10 @@
 
 from collections.abc import Iterable
 
-from .config import CONFIG_FILE_NAME
 from .feature_selection import check_feature_names, check_initiator
 from .features.base import DependencySet, FeatureRegistry
 from .flavor import Flavor
+from .guest_config import GUEST_CONFIG_FILE_NAME
 from .realm import Realm
 
 
@@ -34,7 +34,7 @@ def resolve_dependencies(
     flavor.
     """
     requested = frozenset(requested_names)
-    requested_context = f"features of {CONFIG_FILE_NAME}"
+    requested_context = f"features of {GUEST_CONFIG_FILE_NAME}"
     check_feature_names(requested_context, requested, feature_registry=feature_registry)
     check_initiator(
         requested_context, requested, initiator=Realm.GUEST, feature_registry=feature_registry

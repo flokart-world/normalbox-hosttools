@@ -2,26 +2,26 @@ import sys
 import unittest
 from dataclasses import fields
 
-from normalbox.config import GeneratedSource, GuestConfig, parse_config
 from normalbox.errors import CommandError
+from normalbox.guest_config import GeneratedSource, GuestConfig, parse_guest_config
 
 
-class ParseConfigTest(unittest.TestCase):
+class ParseGuestConfigTest(unittest.TestCase):
     def test_empty_file_gives_defaults(self):
-        self.assertEqual(parse_config(b""), GuestConfig())
+        self.assertEqual(parse_guest_config(b""), GuestConfig())
 
     def test_null_values_give_defaults(self):
         document = "".join(f"{config_field.name}:\n" for config_field in fields(GuestConfig))
-        self.assertEqual(parse_config(document.encode()), GuestConfig())
+        self.assertEqual(parse_guest_config(document.encode()), GuestConfig())
 
     def test_missing_keys_give_defaults(self):
         self.assertEqual(
-            parse_config(b"features: [dind]\n"),
+            parse_guest_config(b"features: [dind]\n"),
             GuestConfig(features=frozenset({"dind"})),
         )
 
     def test_parses_every_key(self):
-        config = parse_config(
+        config = parse_guest_config(
             b"user: dev\n"
             b"env:\n"
             b"  DATABASE_URL: 'postgres://localhost/db'\n"
@@ -43,7 +43,7 @@ class ParseConfigTest(unittest.TestCase):
         self.assertEqual(config.upstreams, ("gitlab", "rxkv"))
 
     def test_env_is_read_only(self):
-        for config in (parse_config(b"env:\n  A: 'x'\n"), GuestConfig(env={"A": "x"})):
+        for config in (parse_guest_config(b"env:\n  A: 'x'\n"), GuestConfig(env={"A": "x"})):
             with self.subTest(config), self.assertRaises(TypeError):
                 config.env["A"] = "y"
 
@@ -69,7 +69,7 @@ class ParseConfigTest(unittest.TestCase):
         }
         for label, data in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, "not valid YAML"):
-                parse_config(data)
+                parse_guest_config(data)
 
     def test_rejects_invalid_configs(self):
         # Each case names text that this project writes for the rule of that
@@ -119,7 +119,7 @@ class ParseConfigTest(unittest.TestCase):
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_config(data)
+                parse_guest_config(data)
 
     def test_aliased_item_is_not_expanded_in_the_message(self):
         # Each level doubles the size of the repr, so 40 levels would be
@@ -129,7 +129,7 @@ class ParseConfigTest(unittest.TestCase):
         ]
         data = ("features:\n  - [" + ", ".join(levels) + "]\n").encode()
         with self.assertRaisesRegex(CommandError, "item of type list"):
-            parse_config(data)
+            parse_guest_config(data)
 
 
 if __name__ == "__main__":

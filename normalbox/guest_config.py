@@ -19,8 +19,8 @@ from .feature_selection import parse_unchecked_feature_names
 from .names import NAME_RE, NAME_RULE
 from .parsing import check_keys, parse_matching_strings, parse_member
 
-CONFIG_FILE_NAME = "config.yaml"
-MAX_CONFIG_BYTES = 64 * 1024
+GUEST_CONFIG_FILE_NAME = "config.yaml"
+MAX_GUEST_CONFIG_BYTES = 64 * 1024
 
 _USER_RE = re.compile(r"[a-z_][a-z0-9_-]*")
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -104,7 +104,7 @@ def _check_proxy_token(config: GuestConfig) -> None:
         )
 
 
-def parse_config(data: bytes) -> GuestConfig:
+def parse_guest_config(data: bytes) -> GuestConfig:
     """Returns the configuration that `data` describes.
 
     A key that is missing or set to null takes the default of GuestConfig. The
@@ -115,15 +115,15 @@ def parse_config(data: bytes) -> GuestConfig:
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as decode_error:
-        raise CommandError(f"{CONFIG_FILE_NAME} is not UTF-8: {decode_error}") from None
+        raise CommandError(f"{GUEST_CONFIG_FILE_NAME} is not UTF-8: {decode_error}") from None
     try:
         document = yaml.safe_load(text)
     except Exception as load_error:
-        raise CommandError(f"{CONFIG_FILE_NAME} is not valid YAML: {load_error}") from None
+        raise CommandError(f"{GUEST_CONFIG_FILE_NAME} is not valid YAML: {load_error}") from None
 
     if document is None:
         return GuestConfig()
-    check_keys(CONFIG_FILE_NAME, document, required=set(), optional=set(_PARSERS))
+    check_keys(GUEST_CONFIG_FILE_NAME, document, required=set(), optional=set(_PARSERS))
 
     values = {key: _PARSERS[key](value) for key, value in document.items() if value is not None}
     config = GuestConfig(**values)

@@ -12,8 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import HOSTTOOLS_ROOT
-from .config import GuestConfig
 from .features.base import ImageLayer, LayerSpec
+from .guest_config import GuestConfig
 from .workspace import Workspace
 
 LAYER_CONTEXT = HOSTTOOLS_ROOT / "image"
