@@ -16,12 +16,12 @@ from types import MappingProxyType
 import yaml
 
 from . import APP_DIR_NAME
+from .entry_names import check_entry_name
 from .errors import CommandError
 from .feature_configurations import ConfigurationScope, parse_feature_configurations
 from .features.base import FeatureRegistry
 from .files import read_regular_file
 from .flavor import DEFAULT_FLAVOR_NAME, Flavor, check_flavor_across_scopes, parse_flavor
-from .names import check_name
 from .origins import extract_https_origin
 from .parsing import check_keys, parse_member, parse_path
 from .xdg import config_home
@@ -169,7 +169,7 @@ def _named_entries(context: str, value: object) -> list[tuple[str, object]]:
         return []
     if not isinstance(value, dict):
         raise CommandError(f"{context} must be a mapping")
-    return [(check_name(context, name), item) for name, item in value.items()]
+    return [(check_entry_name(context, name), item) for name, item in value.items()]
 
 
 def _parse_origin(context: str, value: object) -> str:

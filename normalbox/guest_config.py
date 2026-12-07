@@ -14,9 +14,9 @@ from types import MappingProxyType
 
 import yaml
 
+from .entry_names import ENTRY_NAME_RE, ENTRY_NAME_RULE
 from .errors import CommandError
 from .feature_selection import parse_unchecked_feature_names
-from .names import NAME_RE, NAME_RULE
 from .parsing import check_keys, parse_matching_strings, parse_member
 
 GUEST_CONFIG_FILE_NAME = "config.yaml"
@@ -68,7 +68,7 @@ def _parse_env(value: object) -> Mapping[str, str | GeneratedSource]:
 
 
 def _parse_upstreams(value: object) -> tuple[str, ...]:
-    return parse_matching_strings("upstreams", value, pattern=NAME_RE, rule=NAME_RULE)
+    return parse_matching_strings("upstreams", value, pattern=ENTRY_NAME_RE, rule=ENTRY_NAME_RULE)
 
 
 def _parse_features(value: object) -> frozenset[str]:

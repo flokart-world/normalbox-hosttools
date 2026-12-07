@@ -124,8 +124,8 @@ def _workspace_projects_dir_name(container_root: str) -> str:
     # Claude Code 2.1.332 names the directory after the working directory,
     # with each character other than a letter or a digit replaced by '-'. It
     # shortens a name that is longer than 200 characters. The path of the
-    # workspace in the container is at most 75 characters long, because names.py
-    # limits the name of a workspace to 63 characters.
+    # workspace in the container is at most 75 characters long, because
+    # entry_names.py limits the name of a workspace to 63 characters.
     return re.sub(r"[^a-zA-Z0-9]", "-", container_root)
 
 

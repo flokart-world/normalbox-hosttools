@@ -6,8 +6,8 @@ from types import MappingProxyType
 from typing import cast
 
 from .. import HOSTTOOLS_ROOT
+from ..entry_names import check_entry_name
 from ..errors import CommandError
-from ..names import check_name
 from ..parsing import MappingReader, check_mapping, entry_context, parse_path
 from ..realm import Realm
 from .base import (
@@ -49,7 +49,7 @@ class SshFlavorConfiguration:
 
 def _parse_agents(context: str, value: object) -> dict[str, Path]:
     return {
-        check_name(context, name): parse_path(entry_context(context, key=name), path)
+        check_entry_name(context, name): parse_path(entry_context(context, key=name), path)
         for name, path in check_mapping(context, value).items()
     }
 

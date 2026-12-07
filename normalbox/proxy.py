@@ -11,8 +11,8 @@ secret is made.
 
 The values are written into the configuration without quoting rules of
 nginx, so every value must have a form that needs no quoting. This module
-checks the URLs. The names of the upstreams follow the rule of names.py,
-which `trust.py` checks, and the proxy token comes from
+checks the URLs. The names of the upstreams follow the rule of
+entry_names.py, which `trust.py` checks, and the proxy token comes from
 `tokens.generate_token`.
 """
 
