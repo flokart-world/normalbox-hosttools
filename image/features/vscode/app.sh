@@ -153,18 +153,19 @@ serve_web_pid=$!
 # VS Code, which has already started.
 exec > >(tee -a "$log") 2> >(tee -a "$log" >&2)
 
-# On VS Code 1.148.0, serve-web downloads the server on the first request,
-# and the CLI of that server installs the extensions for serve-web.
+# On VS Code 1.148.0, serve-web downloads a separate server only when it
+# receives a request. The code-server program of that server installs the
+# extensions that serve-web uses.
 server_cli=$HOME/.vscode/cli/serve-web/$commit/bin/code-server
 token=$(cat "$token_file")
 deadline=$((SECONDS + server_download_timeout_in_sec))
 while [ ! -x "$server_cli" ] && [ "$SECONDS" -lt "$deadline" ]; do
     # The script exits at once, so that the container stops with VS Code
-    # instead of after the wait. An exit before the download is a
-    # failure even with the status 0.
+    # instead of after the wait.
     if ! kill -0 "$serve_web_pid" 2>/dev/null; then
         echo "normalbox: VS Code exited before its server was downloaded" >&2
         wait "$serve_web_pid" || exit
+        # An exit before the download is a failure even with the status 0.
         exit 1
     fi
     # The URL goes through stdin, because the token must not appear in the
@@ -174,11 +175,7 @@ while [ ! -x "$server_cli" ] && [ "$SECONDS" -lt "$deadline" ]; do
     sleep 1
 done
 
-# VS Code must keep running when an extension is missing, because the
-# person can install the extension from VS Code.
-if [ ! -x "$server_cli" ]; then
-    report_problem "the server of VS Code was not downloaded, so no extension was installed"
-else
+if [ -x "$server_cli" ]; then
     # The harness comes first, so that it can show the problems of
     # the other steps. On VS Code 1.148.0, a VSIX file replaces an installed
     # copy of the same version, so the copy of this image is used.
@@ -203,6 +200,10 @@ else
         "$server_cli" --install-extension "$extension" \
             || report_problem "cannot install $extension"
     done
+else
+    # VS Code must keep running when an extension is missing, because the
+    # person can install the extension from VS Code.
+    report_problem "the server of VS Code was not downloaded, so no extension was installed"
 fi
 
 wait "$serve_web_pid"
