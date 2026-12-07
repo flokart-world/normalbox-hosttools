@@ -51,12 +51,12 @@ to `xdg-open`.
 | A page that Chrome announces after the request of the page | The hook asks Chrome whether the frame is a page. | Tests only |
 
 A URL of a new page can also start a relay of a callback, before
-`xdg-open` opens the URL. "Callbacks of sign-ins" in the README describes
-when a relay starts and when it closes. Rule 2 limits these URLs too, so
-the app can start a relay only immediately after an action of the
-user. While a relay runs, the programs and the pages on the host can
-connect to the port of the relay, and reach the program in the container
-that listens on the port.
+`xdg-open` opens the URL. "Callbacks of sign-ins" in
+[commands.md](commands.md) describes when a relay starts and when it
+closes. Rule 2 limits these URLs too, so the app can start a relay only
+immediately after an action of the user. While a relay runs, the programs
+and the pages on the host can connect to the port of the relay, and reach
+the program in the container that listens on the port.
 
 ## Ways that navigate a page of the app
 

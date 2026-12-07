@@ -133,10 +133,10 @@ following:
   AI can remove the socket from the box or through its own dind, so a
   missing socket does not show that the dind has stopped.
 - A record of the values of `trust.yaml` at the start of a run, for the
-  cleanup of what the run left. The README states which `trust.yaml`
-  each cleanup reads. A record of the values would need a way to record
-  the settings of every feature in the global scope, and only each
-  feature knows the form of its settings.
+  cleanup of what the run left. [commands.md](commands.md) states which
+  `trust.yaml` each cleanup reads. A record of the values would need a
+  way to record the settings of every feature in the global scope, and
+  only each feature knows the form of its settings.
 
 ### Releases
 
