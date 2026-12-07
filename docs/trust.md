@@ -1,0 +1,148 @@
+# trust.yaml
+
+The host decides what a workspace gets in `~/.config/normalbox/trust.yaml`
+(`$XDG_CONFIG_HOME/normalbox/trust.yaml`). No program in a box may write
+this file. The tools read it only when the current user owns it and no
+other user can write it.
+
+```yaml
+home: /home/me/normalbox-home   # shared files of the user
+configurations:                 # settings of the features for the whole host
+  dind:
+    root: /run/dockerbot        # parent of the per-workspace dind directories
+  git:
+    system:                     # /etc/gitconfig of the container
+      user.name: AI of Example
+      user.email: ai@example.com
+  ssh:
+    agents:
+      ai: /run/user/1000/ssh-agent-ai.sock
+flavors:
+  default:
+    app: vscode
+    features: [dind, git, ssh]
+    configurations:             # settings of the features for the flavor
+      ssh:
+        agent: ai
+      vscode:
+        features: [claude]      # features that vscode integrates
+upstreams:
+  gitlab:
+    type: bearer
+    url: https://gitlab.example.com
+    secret: ~/.config/normalbox/secrets/gitlab
+callback_sites:
+  # The sign-in pages that Claude Code 2.1.332 opens
+  claude-code: [https://claude.com, https://platform.claude.com]
+workspaces:
+  my-project:
+    path: /home/me/src/my-project
+    upstreams: [gitlab]
+    callback_sites: [claude-code]
+```
+
+| Key | Use |
+|---|---|
+| `home` | Optional. A directory with the files of the user that the feature `claude` shares with the container. See [features/claude.md](features/claude.md). |
+| `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. See "Features" and "Settings of the features". |
+| `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See "Flavors". |
+| `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
+| `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins" in [commands.md](commands.md). |
+| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` name the entries above that the workspace may use. `flavor` names the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
+
+A name in the file must be a lowercase RFC 1123 label: 1 to 63 lowercase
+letters, digits and `-`, with no `-` at the start or the end. A path must
+be absolute, and `~` is expanded.
+
+A subcommand accepts `<dir>` only when the real path of `<dir>` is the
+`path` of a workspace. The workspace takes its name from this
+registration.
+
+## Features
+
+A feature is a unit of what normalbox adds to a workspace. The tools have
+the following features. The document of each feature states which files
+can enable the feature, whether the feature can be the app of a flavor,
+what the container gets, and the settings of the feature.
+
+| Feature | Effect |
+|---|---|
+| [`vscode`](features/vscode.md) | VS Code as `code serve-web`. |
+| [`claude`](features/claude.md) | Claude Code. |
+| [`dind`](features/dind.md) | The Docker daemon that the host runs for the workspace. |
+| [`ssh`](features/ssh.md) | The ssh-agent that the flavor names. |
+| [`git`](features/git.md) | The system configuration of git. |
+
+Each workspace has volumes of its own.
+
+## Flavors
+
+A flavor has the following keys:
+
+| Key | Use |
+|---|---|
+| `app` | Required. The feature whose program the window that `open` opens shows. The feature must be one that can be the app. |
+| `features` | Optional. The features that the flavor enables. |
+| `configurations` | Optional. The settings of the features in the flavor scope, by the name of the feature. See "Settings of the features". |
+
+A workspace gets the following features:
+
+- The app of its flavor.
+- The features in `features` of its flavor.
+- The features in `configurations.vscode.features` of its flavor. These
+  features also get their integrations with `vscode`.
+- The features in `features` of `config.yaml`.
+
+normalbox does not choose an app or a feature for you, so it has no
+built-in flavor.
+
+A flavor can reuse the keys of another flavor with the anchors, the
+aliases and the merge keys of YAML. A merge key merges only the keys at
+its own level, and does not merge the mappings under them. So give each
+level an anchor to change a deeper value. A merge key cannot
+merge lists, so write the whole list to add an item to it. The following
+flavor `rust` adds an extension to the flavor `default`:
+
+```yaml
+flavors:
+  default: &default
+    app: vscode
+    features: [dind, git, ssh]
+    configurations: &default-configurations
+      ssh:
+        agent: ai
+      vscode: &default-vscode
+        features: [claude]
+        settings:
+          claudeCode.useTerminal: true
+  rust:
+    <<: *default
+    configurations:
+      <<: *default-configurations
+      vscode:
+        <<: *default-vscode
+        extensions: [rust-lang.rust-analyzer]
+workspaces:
+  my-project:
+    path: /home/me/src/my-project
+    flavor: rust
+```
+
+## Settings of the features
+
+`configurations` at the top level of `trust.yaml` holds the settings in
+the global scope, which is the whole host. `configurations` of a flavor
+holds the settings in the flavor scope. Each feature defines the scopes
+in which it accepts settings, and how it uses the settings of the 2
+scopes. Both scopes follow these rules:
+
+- An entry with a name that is not a feature of the tools is ignored.
+- An entry of a feature that accepts no settings in the scope is an
+  error.
+- An entry of a feature that no workspace enables is checked, but has no
+  effect. So you can remove a feature from `features` and keep its
+  settings.
+- A key in an entry that the feature does not define is an error.
+
+The document of each feature lists the settings that the feature accepts
+in each scope.

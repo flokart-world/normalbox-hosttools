@@ -1,0 +1,38 @@
+# Tests and checks
+
+```
+python3 -m unittest discover -s tests -t .
+uvx ruff check . && uvx ruff format --check .
+uvx --from shellcheck-py shellcheck image/entrypoint.sh image/features/vscode/app.sh \
+    tests/systemd/run.sh
+```
+
+The tests of the scopes of the systemd user manager need
+`NORMALBOX_SYSTEMD_TESTS=1`, the user manager and the session bus. Each
+test uses a scope with a name of its own. `tests/systemd/run.sh` runs
+these tests in a container that runs systemd. Then it checks that the end
+of the last session of a user sends SIGTERM to a process in such a scope.
+The script needs a Docker daemon that can run a privileged container.
+
+```
+env NORMALBOX_SYSTEMD_TESTS=1 python3 -m unittest tests.test_user_scopes tests.test_link_hook
+tests/systemd/run.sh
+```
+
+The tests of the bridge in `windows/` need `NORMALBOX_WINDOWS_TEST`. The
+tests do the same steps in each mode. The mode selects the commands of
+the steps, the directory where they run, and whether the test of the
+handle list runs. The tests fail when the variable is not set or when a tool
+of the mode is missing.
+
+| Mode | Compiler of C# 5 | Runner of programs | PowerShell |
+|---|---|---|---|
+| `native` (WSL) | `csc.exe` of .NET Framework 4 | Windows | `powershell.exe` |
+| `compat` | `mcs` | `wine` with Wine Mono | `pwsh` |
+
+`skip` skips the tests of the bridge. Wine 10.0 ignored the handle list, so
+`compat` skips the test of the list.
+
+```
+env NORMALBOX_WINDOWS_TEST=native python3 -m unittest tests.test_chrome_bridge_on_windows
+```

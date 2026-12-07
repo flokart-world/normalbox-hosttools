@@ -1,7 +1,7 @@
 # Design decisions
 
 This document records the following things, which the code and the
-README do not show:
+other documents do not show:
 
 - The threat model.
 - The risks that normalbox accepts.
