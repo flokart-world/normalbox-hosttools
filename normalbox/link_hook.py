@@ -1,13 +1,13 @@
-"""Opens the links of the app in the default browser of the person.
+"""Opens the links of the app in the default browser of the user.
 
 A link that the app opens in a new window would open in the profile of
 the workspace. That profile does not suit a site, for these reasons:
-- The box can change the code of the app. When the person signs in to a
+- The box can change the code of the app. When the user signs in to a
   site in the profile, such as for the authentication of Claude Code, the
   page of the app could send requests that carry the cookies of the
-  session, and act on the site as the person.
+  session, and act on the site as the user.
 - The profile has none of the sign-ins, the saved passwords and the
-  extensions of the person, such as a password manager.
+  extensions of the user, such as a password manager.
 - The profile asks sites for English pages, because normalbox sets the
   languages of the profile so that the app is in English.
 
@@ -166,9 +166,9 @@ class LinkHook:
         # only requests of http and https, but the scheme decides which program
         # starts, so the hook checks the scheme itself.
         if urlsplit(url).scheme in _OPENED_SCHEMES:
-            # Nothing checks that the person chose the URL. Chrome opens a new
-            # page only just after an action of the person, so the app can
-            # open a URL of its choice after each action of the person.
+            # Nothing checks that the user chose the URL. Chrome opens a new
+            # page only just after an action of the user, so the app can
+            # open a URL of its choice after each action of the user.
             self._open_url(url)
         else:
             self._warn(f"{url} was not opened, because only http and https links are opened")
@@ -204,7 +204,7 @@ class LinkHook:
             self._continue(request)
         elif request.frame_id in self._page_urls:
             # A page that shows the app can load another site without an
-            # action of the person, such as by setting location.href. With
+            # action of the user, such as by setting location.href. With
             # Chrome 158 on Linux, a script did that 10 times in 3 seconds, so
             # the hook does not open such a URL.
             if self._is_on_app(self._page_urls[request.frame_id]):

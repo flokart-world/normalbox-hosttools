@@ -13,8 +13,8 @@ ARG HOST_UID
 USER root
 
 # The box writes the bind mount of the workspace and reads the files that
-# only the host user can read, such as the token, so the user must have the
-# uid of the host user.
+# only the Unix user of the host can read, such as the token, so the Unix
+# user of the container must have the uid of the Unix user of the host.
 RUN : "${USER:?}" "${HOST_UID:?}" \
     && if ! uid=$(id -u "${USER}"); then \
         echo "normalbox: the image has no user ${USER}" >&2; \
@@ -22,8 +22,8 @@ RUN : "${USER:?}" "${HOST_UID:?}" \
     fi \
     && if [ "${uid}" != "${HOST_UID}" ]; then \
         echo "normalbox: user ${USER} of the image has uid ${uid}," \
-            "but the host user has uid ${HOST_UID}." \
-            "Give the user uid ${HOST_UID} in .normalbox/Dockerfile." >&2; \
+            "but the Unix user of the host has uid ${HOST_UID}." \
+            "Give user ${USER} uid ${HOST_UID} in .normalbox/Dockerfile." >&2; \
         exit 1; \
     fi
 

@@ -1,10 +1,10 @@
 """Carries the requests of the commands of normalbox to the supervisor of a workspace.
 
 The supervisor listens on a unix socket in the runtime directory of the
-workspace. Only the user can enter that directory. Each connection carries 1 request
-and then 1 reply. Each of them is a JSON object on 1 line. The module also
-defines the requests and the replies, so that both sides read them from 1
-place.
+workspace. Only the Unix user of the host can enter that directory. Each
+connection carries 1 request and then 1 reply. Each of them is a JSON
+object on 1 line. The module also defines the requests and the replies, so
+that both sides read them from 1 place.
 """
 
 import dataclasses

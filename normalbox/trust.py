@@ -1,6 +1,6 @@
 """Reads `trust.yaml`, which holds the grants of the host.
 
-Only the person on the host writes this file, so it is trusted input. The
+Only the user on the host writes this file, so it is trusted input. The
 reader still rejects unknown keys and malformed values, because a typing
 mistake must stop the command instead of changing a grant without notice.
 """

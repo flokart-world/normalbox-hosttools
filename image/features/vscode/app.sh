@@ -95,7 +95,7 @@ remove_dropped_extensions() {
             continue
         fi
         # The image or the configuration is assumed to install every
-        # extension of the publisher of the harness. The person may have
+        # extension of the publisher of the harness. The user may have
         # installed any other extension in VS Code, so the record decides.
         if [[ $installed_id == "$publisher".* ]] \
             || contains_line "$recorded_ids" "$installed_id"; then
@@ -202,7 +202,7 @@ if [ -x "$server_cli" ]; then
     done
 else
     # VS Code must keep running when an extension is missing, because the
-    # person can install the extension from VS Code.
+    # user can install the extension from VS Code.
     report_problem "the server of VS Code was not downloaded, so no extension was installed"
 fi
 

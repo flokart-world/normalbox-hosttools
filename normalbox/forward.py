@@ -90,8 +90,8 @@ def _build_exec_command(*, sidecar_id: str, box_port: int) -> list[str]:
         "docker",
         "exec",
         "-i",
-        # The reference of docker container exec does not state the user of
-        # the command when the option is absent:
+        # The reference of docker container exec does not state the Unix user
+        # of the command when the option is absent:
         # https://docs.docker.com/reference/cli/docker/container/exec/
         "--user",
         sidecar_containers.SIDECAR_USER,
@@ -319,7 +319,7 @@ class ForwardRegistry:
             raise CommandError("the forwards are closed, because the workspace is stopping")
         current = {port: entry.forward.box_port for port, entry in self._forwards.items()}
         target = compute_box_ports_after(current=current, change=change)
-        # A person recovers a forward whose relay has stopped with 1 change.
+        # The user recovers a forward whose relay has stopped with 1 change.
         host_ports_to_remake = {
             forward.host_port
             for forward in change.forwards_to_create

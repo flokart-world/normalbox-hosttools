@@ -7,15 +7,16 @@ ARG USER
 USER root
 
 # Docker fills an empty named volume from the image, including the owner, so
-# these directories allow the user to write in the volume and in the mount
-# point inside it.
+# these directories allow the Unix user of the container to write in the
+# volume and in the mount point inside it.
 RUN : "${USER:?}" \
     && group=$(id -gn "${USER}") \
     && install -d -o "${USER}" -g "${group}" -m 0755 \
         "/home/${USER}/.claude" \
         "/home/${USER}/.claude/projects"
 
-# The user installs Claude Code, so that Claude Code can update itself.
+# The Unix user of the container installs Claude Code, so that Claude Code
+# can update itself.
 USER ${USER}
 RUN work_dir=$(mktemp -d) \
     # The configuration that the installer of Claude Code 2.1.337 writes holds
@@ -39,8 +40,8 @@ RUN --mount=type=bind,source=.claude.json,target=/tmp/normalbox/.claude.json \
     --mount=type=bind,source=settings.json,target=/tmp/normalbox/settings.json \
     group=$(id -gn "${USER}") \
     # The file holds the account data of the user, such as the email address,
-    # so the mode prevents other users from reading the file. Claude Code
-    # 2.1.337 also writes the file with this mode.
+    # so the mode prevents other Unix users from reading the file. Claude
+    # Code 2.1.337 also writes the file with this mode.
     && install -o "${USER}" -g "${group}" -m 0600 /tmp/normalbox/.claude.json \
         "/home/${USER}/.claude/.claude.json" \
     && install -o "${USER}" -g "${group}" -m 0644 /tmp/normalbox/settings.json \

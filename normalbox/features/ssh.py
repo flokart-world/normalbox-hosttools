@@ -110,7 +110,7 @@ def _find_agent_socket(
 
 
 class SshImageLayer(ImageLayer):
-    """The layer that creates the directory ~/.ssh of the user for the volume of the feature."""
+    """The layer that creates ~/.ssh of the Unix user of the container for the volume."""
 
     def write_context(self, *, directory: Path) -> None:
         """Writes the Dockerfile of the layer into `directory`."""

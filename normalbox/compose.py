@@ -192,7 +192,7 @@ def _build_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> d
     ]
     return {
         "command": proxy.COMMAND,
-        # The secret files can be read only by the host user (trust.py).
+        # The secret files can be read only by the Unix user of the host (trust.py).
         "user": f"{os.getuid()}:{os.getgid()}",
         "tmpfs": [
             f"{path}:uid={os.getuid()},gid={os.getgid()},mode=0700" for path in proxy.WRITABLE_DIRS
@@ -226,7 +226,7 @@ def build_plan_draft(
     these features. The recipes get these integrations. The box runs `app`.
 
     `trust` gives `home`, the directory on the host that holds the shared
-    files of the person. The recipes also get `home`. The ledger of the
+    files of the user. The recipes also get `home`. The ledger of the
     global scoped features of `trust` gives the feature and the name of each
     handle of an environment variable. The ledger holds also the handles of
     the features outside `workspace_dependency_set`, because the names of
@@ -379,8 +379,8 @@ def write_plan(plan: ProjectPlan, *, ws: Workspace) -> Path:
     Compose file. The Compose file and the configuration of the proxy hold
     the proxy token, so only the owner can read the files.
     """
-    # The source of a bind mount must exist. The user creates it, so that
-    # the user and not the daemon owns it.
+    # The source of a bind mount must exist. normalbox creates it, so that
+    # the Unix user of the host and not the daemon owns it.
     for directory in plan.host_directories:
         directory.mkdir(parents=True, exist_ok=True)
     make_private_directory(ws.runtime_dir)

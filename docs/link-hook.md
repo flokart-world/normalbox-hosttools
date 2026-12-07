@@ -2,7 +2,7 @@
 
 The link hook of `normalbox/link_hook.py` keeps the pages of the profile
 of the workspace on the app. It gives the URL of some pages to `xdg-open`,
-and so to the default browser of the person. This file lists the ways in
+and so to the default browser of the user. This file lists the ways in
 which a page can reach another site, and how each one is handled. Check a
 new feature of browsers against this list. Then add the feature to the
 list with the result of the check.
@@ -17,10 +17,10 @@ Chrome:
    document of the app, and stops the other documents of a page. So a
    new way to load a page is stopped when Chrome makes such a request for
    it. A way that loads a site without such a request is outside the hook.
-2. **A new page opens only just after an action of the person.** The hook
+2. **A new page opens only just after an action of the user.** The hook
    gives the http or https URL of a new page to `xdg-open`, and does not
-   check that the person chose the URL. The popup blocker of Chrome limits
-   these URLs to 1 for each click or key press of the person ("user
+   check that the user chose the URL. The popup blocker of Chrome limits
+   these URLs to 1 for each click or key press of the user ("user
    activation" in the HTML standard). A way that opens a new page without
    an action breaks this limit.
 
@@ -46,22 +46,22 @@ to `xdg-open`.
 | A form to `_blank` without an action | The popup blocker opens no page. | Chrome 158 on Linux |
 | An opener that navigates its popup of `about:blank` many times without an action | 1 URL opens, because the hook closes the popup at its first request. | Chrome 158 on Linux |
 | A new page that a URL of the app redirects to another site | The redirected request is paused too, and 1 URL opens. | Chrome 158 on Linux |
-| A new tab, such as one that the person opens with Ctrl+T in a browser window of the profile | The hook closes the tab, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Target.createTarget`, and on Windows with Ctrl+T |
-| A URL typed in the address bar of a browser window that the person opens with "Open in browser window" in the menu of the title bar of the window of the app | The hook closes the window, and gives the URL to `xdg-open` without a warning. The window of the app stays. | Chrome 158 on Windows |
+| A new tab, such as one that the user opens with Ctrl+T in a browser window of the profile | The hook closes the tab, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Target.createTarget`, and on Windows with Ctrl+T |
+| A URL typed in the address bar of a browser window that the user opens with "Open in browser window" in the menu of the title bar of the window of the app | The hook closes the window, and gives the URL to `xdg-open` without a warning. The window of the app stays. | Chrome 158 on Windows |
 | A page that Chrome announces after the request of the page | The hook asks Chrome whether the frame is a page. | Tests only |
 
 A URL of a new page can also start a relay of a callback, before
 `xdg-open` opens the URL. "Callbacks of sign-ins" in the README describes
 when a relay starts and when it closes. Rule 2 limits these URLs too, so
 the app can start a relay only immediately after an action of the
-person. While a relay runs, the programs and the pages on the host can
+user. While a relay runs, the programs and the pages on the host can
 connect to the port of the relay, and reach the program in the container
 that listens on the port.
 
 ## Ways that navigate a page of the app
 
 Some of these ways, such as setting `location.href`, need no action of the
-person. So the hook stops each of these ways and warns. It does not give
+user. So the hook stops each of these ways and warns. It does not give
 the URL to `xdg-open`.
 
 | Way | Checked with |
@@ -72,7 +72,7 @@ the URL to `xdg-open`.
 | A URL typed in the address bar of a tab that shows the app | Chrome 158 on Linux |
 
 With Chrome 158 on Windows, a link dropped on the window of the app
-changed nothing that the person saw.
+changed nothing that the user saw.
 
 ## Frames inside a page
 
@@ -91,7 +91,7 @@ document. See "Responses that a page might show later".
 | Way | The frame of the request | Checked with |
 |---|---|---|
 | `<link rel=prerender>` in a page | A target of the type `other` | Chrome 158 on Linux |
-| The suggestions of the search engine, such as `https://www.google.com/search?q=...`, while the person types in the address bar | Not a target | Chrome 158 on Linux |
+| The suggestions of the search engine, such as `https://www.google.com/search?q=...`, while the user types in the address bar | Not a target | Chrome 158 on Linux |
 
 ## Responses that a page might show later
 
@@ -99,9 +99,9 @@ Some requests are not made for a page. A prefetch is one example, and a
 document that Chrome loads in advance is another. Such a request reaches
 the site from the profile. Whether a page can later show the response
 without a new request is not checked. If a page can do so, the hook does
-not stop the page, because the hook sees only requests. Then the person
+not stop the page, because the hook sees only requests. Then the user
 could sign in to the site in the profile.
 
-With Chrome 158 on Linux, the person entered a search in the address bar
+With Chrome 158 on Linux, the user entered a search in the address bar
 of a tab that shows the app, and Chrome had not loaded the search in
 advance. The search made a new request, and the hook stopped it.

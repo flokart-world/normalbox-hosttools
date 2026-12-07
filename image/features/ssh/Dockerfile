@@ -7,7 +7,8 @@ ARG USER
 USER root
 
 # Docker fills an empty named volume from the image, including the owner and
-# the mode, so this directory allows the user to write in the volume.
+# the mode, so this directory allows the Unix user of the container to
+# write in the volume.
 RUN : "${USER:?}" \
     && group=$(id -gn "${USER}") \
     # The mode is the one that ssh-keygen of OpenSSH gives the directory.

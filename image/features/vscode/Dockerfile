@@ -7,8 +7,8 @@ ARG USER
 USER root
 
 # Docker fills an empty named volume from the image, including the owner, so
-# these directories allow the user to write in the volumes and in the mount
-# points inside them.
+# these directories allow the Unix user of the container to write in the
+# volumes and in the mount points inside them.
 RUN : "${USER:?}" \
     && group=$(id -gn "${USER}") \
     && install -d -o "${USER}" -g "${group}" -m 0755 \

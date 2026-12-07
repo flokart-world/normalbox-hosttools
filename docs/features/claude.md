@@ -7,7 +7,7 @@ cannot be the `app` of a flavor.
 
 ## What the container gets
 
-- Claude Code, which the image installs as the user.
+- Claude Code, which the image installs as the Unix user of the container.
 - The volume `~/.claude`. `CLAUDE_CONFIG_DIR` names it.
 - When `trust.yaml` has `home`, the following files of `home`:
   - `.claude/CLAUDE.md`, which is mounted read-only.

@@ -226,7 +226,7 @@ class BuildLayerTest(unittest.TestCase):
         return cls._builds[key]
 
     def run_shell(self, script, *, ws):
-        """Returns the output of `script`, which runs in the image of `ws` as its user."""
+        """Returns the output of `script`, which runs in the image of `ws` as its Unix user."""
         return subprocess.run(
             ["docker", "run", "--rm", "--entrypoint", "sh", images.image_name(ws), "-c", script],
             text=True,
@@ -270,7 +270,7 @@ class BuildLayerTest(unittest.TestCase):
     def test_stops_when_the_user_has_another_uid(self):
         _, result = self.build(base_uid=os.getuid() + 1)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(f"but the host user has uid {os.getuid()}", result.stderr)
+        self.assertIn(f"but the Unix user of the host has uid {os.getuid()}", result.stderr)
 
     def test_stops_when_the_image_has_no_user(self):
         _, result = self.build(user="absent")

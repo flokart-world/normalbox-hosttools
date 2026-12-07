@@ -32,8 +32,8 @@ following:
   `security.insecure` of BuildKit, so a build of a workspace cannot run
   a privileged step.
 - The host runs systemd with the user manager.
-- The app runs in the box, and the person uses it in a window of Chrome
-  in app mode.
+- The app runs in the box, and the user operates it in a window of
+  Chrome in app mode.
 
 ### What normalbox does not protect
 
@@ -41,29 +41,29 @@ following:
 - A vulnerability of the browser, because the browser is the last
   boundary.
 - Data that leaves through a granted upstream or a granted site.
-- What the person handles in the app, such as an open file or a secret
-  that the person types in the terminal. The AI can see it.
-- What the person takes out of the browser, such as a downloaded file or
+- What the user handles in the app, such as an open file or a secret
+  that the user types in the terminal. The AI can see it.
+- What the user takes out of the browser, such as a downloaded file or
   the clipboard.
-- A link of an external scheme that the person allows in the dialog of
+- A link of an external scheme that the user allows in the dialog of
   Chrome.
 
 ## Accepted risks
 
 - A program in the terminal of the box can write any text to the
-  clipboard of the host with OSC 52, just after the person presses a key
-  or a button of the mouse. If the person pastes that text into a
+  clipboard of the host with OSC 52, just after the user presses a key
+  or a button of the mouse. If the user pastes that text into a
   terminal of the host, the text can run there. The box still cannot read
   the clipboard.
 - A page that the box changed can open 1 URL of its choice in the default
-  browser for each action of the person. normalbox does not show the URL
+  browser for each action of the user. normalbox does not show the URL
   for a check.
 - A page can open 1 link of an external scheme, such as mailto, without
-  an action of the person.
+  an action of the user.
 - While a relay of a callback runs, any program or page on the host can
   reach the program in the box that listens on the port.
 - A page of a forwarded port can read the cookies of the other ports of
-  `127.0.0.1` in the default browser. The person opens such a port
+  `127.0.0.1` in the default browser. The user opens such a port
   explicitly.
 - An AI can do on a Git hosting service, such as GitLab, whatever the
   keys in the ssh-agent that its flavor names allow. Put in the agent
@@ -76,7 +76,7 @@ following:
   reports it.
 - The harness can miss the output that arrives at the same time as the
   start of a command. Claude Code copies text after an action of the
-  person, and that action comes after the start of Claude Code.
+  user, and that action comes after the start of Claude Code.
 - When Chrome is a child process of the supervisor, nothing ends Chrome
   when the supervisor is killed.
 - The cleanup after a stop of the host without `stop` is best effort. A
@@ -100,7 +100,7 @@ following:
   - A change that an AI makes in the home directory would stay after the
     container is created again.
 - normalbox does not stop the updates of Claude Code, because the
-  person decides whether to stop them.
+  user decides whether to stop them.
 
 ## Alternatives not taken
 
@@ -112,7 +112,7 @@ following:
   create a directory with the name of another workspace elsewhere and
   receive its grants, such as its upstreams, its dind and its directory in
   `projects/`.
-- A grant of dind to each workspace in `trust.yaml`. The person who starts
+- A grant of dind to each workspace in `trust.yaml`. The user who starts
   the dind of a workspace in `configurations.dind.root` grants dind
   already.
 - Syntax of substitution in a string of `env`. A generated value is a
@@ -192,9 +192,9 @@ following:
 - A VSIX in the repository. A VSIX cannot be reviewed.
 - The settings of the workspace (`.vscode/settings.json`) for the
   defaults of the harness. They override the user settings, and the
-  person could not change them back.
+  user could not change them back.
 - A step in the container that writes `"copyOnSelect": false` at each
-  start of the container. It would overwrite the choice of the person,
+  start of the container. It would overwrite the choice of the user,
   or would need a tool that edits JSON in the image of the workspace.
 
 ### Links
@@ -207,7 +207,7 @@ following:
   it.
 - Giving the URL to `xdg-open` when a page of the app navigates to
   another site. A page can change `location.href` many times without an
-  action of the person.
+  action of the user.
 - `docker exec` for the relay of a callback. It enters every namespace
   of the box.
 - A published port of Docker for the relay of a callback. It reaches only
@@ -216,7 +216,7 @@ following:
 ### Forwards of ports
 
 - A forward that runs in the foreground. The benefit of such a forward is
-  that it closes when the person stops the command. A forward stays open
+  that it closes when the user stops the command. A forward stays open
   while the workspace is in use, so this benefit does not apply. Such a
   forward also gives no way to delete or to list the forwards.
 - A column of the state of the relay in the list. While the workspace
@@ -224,7 +224,7 @@ following:
   connection reports the failure.
 - Monitoring of the sidecars. When the box stops, the workspace stops.
   When only a sidecar ends, the warning of each connection tells the
-  person, and the person deletes the forward with `-d` and then creates it
+  user, and the user deletes the forward with `-d` and then creates it
   again with `-c`.
 - Exit status 3 of `forward` for a workspace that does not run. Exit
   status 3 of `status` reports the result of a query, and not the failure
@@ -247,7 +247,7 @@ following:
   service ends, so `start` cannot return when the workspace is ready.
 - An exec into `systemd-run --scope`. After the exec, the process is
   `systemd-run`, so normalbox cannot receive the error when the scope is
-  not created, and the person sees only the error text of systemd. The
+  not created, and the user sees only the error text of systemd. The
   lock of the workspace is a lock on an open file description, so the
   exec would also have to pass its file descriptor to the command.
   systemd-run(1) of systemd v257.13 does not state that the command

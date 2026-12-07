@@ -64,7 +64,7 @@ class ParseGuestConfigTest(unittest.TestCase):
 
     def test_errors_of_the_yaml_library_are_reported(self):
         # These inputs make safe_load raise errors of several types, and
-        # each one must reach the person as a CommandError.
+        # each one must reach the user as a CommandError.
         depth = sys.getrecursionlimit() * 3
         cases = {
             "python tag": b"env: !!python/object/apply:os.system ['id']\n",

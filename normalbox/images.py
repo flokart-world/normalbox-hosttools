@@ -42,8 +42,8 @@ def base_build_command(
     """Returns the command that builds the base image of `ws` from `dockerfile`.
 
     The build gets the uid and the gid of the current process as the build
-    args HOST_UID and HOST_GID, so that the Dockerfile can give its user the
-    ids of the host user.
+    args HOST_UID and HOST_GID, so that the Dockerfile can give its Unix user
+    the ids of the Unix user of the host.
     """
     # Not UID, because bash sets UID itself and ignores a value from the
     # environment.
@@ -71,8 +71,8 @@ def layer_build_commands(
 
     The commands build each of `image_layers` in order, on the base image or
     on the layer before it, and then the layer of the host tools on the last
-    one. The layer of the host tools requires that the user of `config` has
-    the uid of the current process.
+    one. The layer of the host tools requires that the Unix user that
+    `config` names has the uid of the current process.
 
     The commands must run inside the `with` block, because they read the
     files of the builds from a temporary directory that the block removes.

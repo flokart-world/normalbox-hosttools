@@ -8,11 +8,11 @@ class Realm(Enum):
 
     The guest is the whole isolated environment, such as the containers of a
     workspace. The realm of a setting is the realm of the least trusted
-    writer of the setting. A setting that both the person on the host and
+    writer of the setting. A setting that both the user on the host and
     the guest can write therefore belongs to GUEST.
     """
 
-    # The settings that only the person on the host can write, such as
+    # The settings that only the user on the host can write, such as
     # trust.yaml.
     HOST = "the host"
     # The settings that the guest can write, such as config.yaml.

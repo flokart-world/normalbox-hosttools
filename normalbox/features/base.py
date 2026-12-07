@@ -26,14 +26,14 @@ class ImageLayer(ABC):
 
     The Dockerfile of the layer gets the following build args:
     - BASE, the image that the layer builds on.
-    - USER, the user of the container, whose home is /home/$USER.
+    - USER, the Unix user of the container, whose home is /home/$USER.
     - The build args that build_args returns. BASE and USER of the host
       tools replace the build args with the same names.
 
     The layer builds on the image that the workspace defines, or on the layer
     of another feature. The layer of the host tools builds on the last layer.
     The Dockerfile must end with USER $USER, because the next layer starts
-    with the user that the layer ends with.
+    with the Unix user that the layer ends with.
     """
 
     def build_args(self) -> Mapping[str, str]:
@@ -103,7 +103,7 @@ class RecipeSpec:
     workspace_name: str
     container_root: str
     container_home: str
-    # The directory on the host that holds the shared files of the person.
+    # The directory on the host that holds the shared files of the user.
     host_home: Path | None
     integrations: tuple[Integration, ...]
 
@@ -140,7 +140,7 @@ class ContainerRecipe(ABC):
 
     A recipe adds environment variables, volumes and mounts to the
     container. It also gives the directories on the host that the mounts
-    need, and warnings to the person.
+    need, and warnings to the user.
     """
 
     @abstractmethod

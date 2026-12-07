@@ -1,4 +1,4 @@
-"""Reserves a host port for each workspace of the user."""
+"""Reserves a host port for each workspace of the Unix user of the host."""
 
 import errno
 import fcntl
@@ -78,7 +78,7 @@ def reserve_port(*, hosttools_state_dir: Path, name: str) -> int:
     """
     path = hosttools_state_dir / name / PORT_FILE_NAME
     # 2 workspaces can start at the same time, so the reservation holds a lock
-    # that all workspaces of the user share.
+    # that all workspaces of the Unix user of the host share.
     with open(hosttools_state_dir / PORT_LOCK_FILE_NAME, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         stored_port = _read_port(path)

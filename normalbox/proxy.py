@@ -5,9 +5,9 @@ token, and relays the request to an upstream with the secret of the
 upstream. The box gets the proxy token and never a secret.
 
 The secret stays in its file on the host. The proxy runs with the uid of
-the host user, so that it can read the file through a read-only bind mount,
-and `proxy/bearer.js` reads the file for each request. No copy of the
-secret is made.
+the Unix user of the host, so that it can read the file through a
+read-only bind mount, and `proxy/bearer.js` reads the file for each
+request. No copy of the secret is made.
 
 The values are written into the configuration without quoting rules of
 nginx, so every value must have a form that needs no quoting. This module
@@ -76,7 +76,7 @@ def secret_target(upstream: Upstream) -> str:
 
 def _validate_bearer_secret(upstream: Upstream) -> None:
     # The proxy checks the secret again for each request. This check stops
-    # the run at the start, with a message for the person.
+    # the run at the start, with a message for the user.
     if not _BEARER_SECRET_RE.fullmatch(upstream.read_secret()):
         raise CommandError(
             f"{upstream.secret_path} must hold a secret that has {_BEARER_SECRET_RULE}"

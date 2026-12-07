@@ -3,16 +3,16 @@
 The host tools of normalbox.
 
 normalbox runs the programs of a workspace, such as an AI agent, and an
-app in 1 container, which is called the box. The app is the program that a
-person uses in a browser window on the host, such as VS Code
+app in 1 container, which is called the box. The app is the program that
+the user operates in a browser window on the host, such as VS Code
 (`code serve-web`). The app therefore reaches the host only through the
 browser, which treats the page as untrusted.
 
 normalbox is named after the normal suit of the Universal Century, the
 timeline in which the TV anime *Mobile Suit Gundam* (Nippon Sunrise, 1979)
 is set. The normal suit protects its wearer in vacuum. In the same way,
-normalbox protects a person who works in a hostile environment, which is a
-container where programs that the person does not trust run, such as an AI
+normalbox protects a user who works in a hostile environment, which is a
+container where programs that the user does not trust run, such as an AI
 agent. The programs work in the container as in a normal development
 environment. The name does not mean that the container is not isolated.
 
@@ -226,7 +226,7 @@ you accept this.
 
 A program in the container, such as Claude Code, can sign in with OAuth.
 The program listens on a port in the container, and gives the sign-in
-page a URL such as `http://localhost:<port>/callback`. After the person
+page a URL such as `http://localhost:<port>/callback`. After the user
 signs in on the page in the default browser, the page sends the browser
 to that URL. The browser runs on the host, so it cannot reach the port in
 the container.
@@ -265,7 +265,7 @@ tools read it only when the current user owns it and no other user can
 write it.
 
 ```yaml
-home: /home/me/normalbox-home   # shared files of the person
+home: /home/me/normalbox-home   # shared files of the user
 configurations:                 # settings of the features for the whole host
   dind:
     root: /run/dockerbot        # parent of the per-workspace dind directories
@@ -302,7 +302,7 @@ workspaces:
 
 | Key | Use |
 |---|---|
-| `home` | Optional. A directory with the files of the person that the feature `claude` shares with the container. See [docs/features/claude.md](docs/features/claude.md). |
+| `home` | Optional. A directory with the files of the user that the feature `claude` shares with the container. See [docs/features/claude.md](docs/features/claude.md). |
 | `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. See "Features" and "Settings of the features". |
 | `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See "Flavors". |
 | `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
@@ -431,7 +431,7 @@ run exceeds. `config.yaml` must not be a symbolic link either.
 
 | File | Use |
 |---|---|
-| `Dockerfile` | The image of the workspace. The copy of `.normalbox/` is the build context. The image must contain `bash`, `curl`, `sha256sum`, `tar`, `id` and `install`, and the user that `config.yaml` names. That user must have the uid of the host user. The build gets the uid and the gid of the host user as the build args `HOST_UID` and `HOST_GID`. |
+| `Dockerfile` | The image of the workspace. The copy of `.normalbox/` is the build context. The image must contain `bash`, `curl`, `sha256sum`, `tar`, `id` and `install`, and the Unix user of the container that `config.yaml` names. That Unix user must have the uid of the Unix user of the host. The build gets the uid and the gid of the Unix user of the host as the build args `HOST_UID` and `HOST_GID`. |
 | `config.yaml` | The settings that the workspace requests. |
 | `start.sh` | Optional. Runs in the container after the app starts. |
 | `stop.sh` | Optional. Runs in the container during the cleanup, when the container still runs, before the tools stop what the features leave, such as the containers that remain on the dind. Use it to stop the services that the workspace started, such as the services on the dind. |
@@ -439,7 +439,7 @@ run exceeds. `config.yaml` must not be a symbolic link either.
 `config.yaml` accepts only these keys:
 
 ```yaml
-user: vscode            # the user that runs the app
+user: vscode            # the Unix user of the container
 env:                    # variables of the container, as quoted strings
   DATABASE_URL: "postgres://localhost:5432/db"
   GITLAB_TOKEN:         # the token of the credential proxy

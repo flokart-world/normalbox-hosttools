@@ -127,7 +127,7 @@ def _wait_for_or_stop_scope_of_earlier_run_locked(ws: Workspace) -> None:
 
 
 def _ignore_stop_signals() -> None:
-    # The cleanup must finish even when the person presses Ctrl+C again or
+    # The cleanup must finish even when the user presses Ctrl+C again or
     # closes the terminal.
     for sig in STOP_SIGNALS:
         signal.signal(sig, signal.SIG_IGN)
@@ -154,7 +154,7 @@ def _build_images(
     # The Docker client follows a symbolic link in the path of the build
     # context and of the Dockerfile (Docker Buildx v0.39.1), and an AI can
     # make such a link at any time. The build therefore reads a copy that
-    # only this user can write.
+    # only the Unix user of the host can write.
     make_private_directory(ws.runtime_dir)
     with tempfile.TemporaryDirectory(dir=ws.runtime_dir, prefix=_BUILD_CONTEXT_PREFIX) as name:
         context_dir = Path(name)
@@ -377,7 +377,7 @@ def _down_locked(ws: Workspace, *, trust: Trust) -> int:
             f" {feature_record_path(ws)} after you stop the parts of the features."
         )
         # The parts of the features were not removed, so the cleanup is not
-        # complete, and the record stays for a person to check.
+        # complete, and the record stays for the user to check.
         _cleanup(ws, features=())
         return exit_statuses.FAILURE
     # A custom feature can be removed from the host after the run. The other
@@ -527,7 +527,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         )
         lazy_sidecar_image = sidecar_image.LazySidecarImage(no_cache=spec.rebuild)
         # The image must be on the host before a callback arrives. The forwards
-        # build it when a person first creates a forward.
+        # build it when the user first creates a forward.
         sidecar_image_id = lazy_sidecar_image.get_id() if ws.grant.callback_origins else None
         write_feature_record(ws=ws, names=spec.workspace_dependency_set.feature_names)
         compose_file = write_plan(plan, ws=ws)

@@ -34,7 +34,7 @@ app=$!
 # the app, which has already started.
 exec > >(tee -a "$log") 2> >(tee -a "$log" >&2)
 
-# The app must keep running when the start script fails, because the person
+# The app must keep running when the start script fails, because the user
 # needs the app to fix the script. The script runs in the background, so that
 # the container stops with the app also while the script runs.
 start_script=$workspace/.normalbox/start.sh

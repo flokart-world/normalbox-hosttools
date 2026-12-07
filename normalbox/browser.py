@@ -7,11 +7,11 @@ another workspace.
 
 Other users of the host can read the arguments of a process. So Chrome
 must get the URL that gives the token to the app only from a page that
-only the user can read. The page is beside the token file. Headless Chrome
-opens the page first, and the page navigates Chrome to that URL. The app
-stores the token in a cookie of the profile. Then the window opens the
-app without the token. On WSL, the page is private only when Windows
-reads it as the Linux user that runs normalbox.
+only the Unix user of the host can read. The page is beside the token
+file. Headless Chrome opens the page first, and the page navigates Chrome
+to that URL. The app stores the token in a cookie of the profile. Then the
+window opens the app without the token. On WSL, the page is private only
+when Windows reads it as the Unix user that runs normalbox.
 
 The window cannot open the page itself. On VS Code 1.148.0, the cookie has
 SameSite=Strict, and VS Code redirects the URL with the token. A
@@ -392,7 +392,7 @@ class ChromeLauncher:
             "--no-first-run",
             "--no-default-browser-check",
             # The box can read the clipboard of the host through the app when
-            # Chrome gives the app the permission. A paste by the person needs
+            # Chrome gives the app the permission. A paste by the user needs
             # no permission. The switch also denies the other permissions that
             # need a prompt, such as notifications.
             "--deny-permission-prompts",
