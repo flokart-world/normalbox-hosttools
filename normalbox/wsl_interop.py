@@ -89,7 +89,7 @@ def _build_keeper_command(*, setpriv: str, wsl: str, distro: str, watched_pid: i
     ]
 
 
-def _read_interop_path(keeper: subprocess.Popen, stderr_file: IO[bytes]) -> str:
+def _read_interop_path(*, keeper: subprocess.Popen, stderr_file: IO[bytes]) -> str:
     """Returns the path of the interop server that the first line of `keeper` names.
 
     The read has no time limit, because a keeper that fails closes its output
@@ -154,7 +154,7 @@ def start_interop_keeper() -> None:
         except OSError as start_error:
             raise CommandError(f"cannot start {setpriv}: {start_error}") from None
         try:
-            interop_path = _read_interop_path(keeper, stderr_file)
+            interop_path = _read_interop_path(keeper=keeper, stderr_file=stderr_file)
         except BaseException:
             # Nothing else would end the keeper before this process exits.
             keeper.kill()

@@ -47,7 +47,7 @@ def open_directory(path: Path) -> Iterator[int]:
         os.close(fd)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class RegularFile:
     """The content of a regular file and the status of the opened file."""
 
@@ -119,7 +119,7 @@ class _OpenDirectory:
     names: Iterator[str]
 
 
-def _copy_file(directory: _OpenDirectory, name: str, *, remaining_byte_count: int) -> int | None:
+def _copy_file(name: str, *, directory: _OpenDirectory, remaining_byte_count: int) -> int | None:
     """Copies the regular file `name` of `directory` to its target.
 
     Returns the size of the file, or None when the file holds more than
@@ -182,7 +182,9 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQ
                 raise CommandError(f"cannot read {entry_path}: {stat_error}") from None
             if stat.S_ISREG(entry_mode):
                 size = _copy_file(
-                    current, name, remaining_byte_count=quota.max_bytes - copied_byte_count
+                    name,
+                    directory=current,
+                    remaining_byte_count=quota.max_bytes - copied_byte_count,
                 )
                 if size is None:
                     raise CommandError(
@@ -243,7 +245,7 @@ def make_private_directory(path: Path) -> None:
     os.chmod(path, PRIVATE_DIR_MODE)
 
 
-def write_atomically(path: Path, text: str, *, mode: int) -> None:
+def write_atomically(text: str, *, path: Path, mode: int) -> None:
     """Replaces `path` with a file that holds `text` and has `mode`.
 
     A reader sees either the old file or the new file, and never a part of

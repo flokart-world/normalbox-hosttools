@@ -44,7 +44,7 @@ def hold_lock(ws: Workspace) -> Iterator[bool]:
 
 
 def run_as_owner(
-    ws: Workspace, work: Callable[[], int], *, if_lock_taken_by_other: Callable[[], int]
+    work: Callable[[], int], *, ws: Workspace, if_lock_taken_by_other: Callable[[], int]
 ) -> int:
     """Calls `work` while this process holds the lock of `ws`, and returns its status.
 

@@ -153,7 +153,7 @@ class ScopeRemainsError(CommandError):
     """The error that reports a scope that remains after the wait for its removal."""
 
 
-def wait_until_scope_is_gone(name: str, *, timeout_in_seconds: float) -> None:
+def wait_until_scope_is_gone(*, name: str, timeout_in_seconds: float) -> None:
     """Waits until the user manager has no unit `name`.
 
     A scope ends when its last process exits, and the user manager removes

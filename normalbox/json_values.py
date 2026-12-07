@@ -7,14 +7,14 @@ from .errors import CommandError
 from .parsing import check_mapping
 
 
-def parse_json_object(context: str, value: object) -> Mapping[str, object]:
+def parse_json_object(value: object, *, context: str) -> Mapping[str, object]:
     """Returns the mapping `value`.
 
     Raises CommandError unless `value` is a mapping that can be written as
     JSON without a change. The error names the place of the value from
     `context`.
     """
-    check_mapping(context, value)
+    check_mapping(value, context=context)
     # An exit entry ends the ancestry of its container, so a container that
     # 2 keys share through an alias passes, and only a container inside
     # itself is rejected.

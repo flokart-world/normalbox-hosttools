@@ -59,7 +59,7 @@ class UpstreamType(Enum):
     BEARER = "bearer"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Upstream:
     """A service that the proxy relays to, with the secret that it adds."""
 
@@ -93,7 +93,7 @@ class Upstream:
         return text
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class WorkspaceGrant:
     """A registered workspace and what the host grants to it."""
 
@@ -120,7 +120,7 @@ class WorkspaceGrant:
         return tuple(self.upstreams[name] for name in requested)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Trust:
     """The grants of the host."""
 
@@ -163,15 +163,15 @@ class Trust:
         raise CommandError(f"{real} is not the path of a workspace in {TRUST_FILE_NAME}")
 
 
-def _named_entries(context: str, value: object) -> list[tuple[str, object]]:
+def _named_entries(*, context: str, value: object) -> list[tuple[str, object]]:
     if value is None:
         return []
     if not isinstance(value, dict):
         raise CommandError(f"{context} must be a mapping")
-    return [(check_entry_name(context, name), item) for name, item in value.items()]
+    return [(check_entry_name(name, context=context), item) for name, item in value.items()]
 
 
-def _parse_origin(context: str, value: object) -> str:
+def _parse_origin(value: object, *, context: str) -> str:
     # A callback carries a code that grants access, so only a page that is
     # served over https may send it.
     origin = extract_https_origin(value) if isinstance(value, str) else None
@@ -185,17 +185,19 @@ def _parse_origin(context: str, value: object) -> str:
     return origin
 
 
-def _parse_callback_site(name: str, value: object) -> frozenset[str]:
+def _parse_callback_site(value: object, *, name: str) -> frozenset[str]:
     context = f"callback_site {name}"
     if not isinstance(value, list):
         raise CommandError(f"{context} must be a list of origins")
-    return frozenset(_parse_origin(f"origin of {context}", item) for item in value)
+    return frozenset(_parse_origin(item, context=f"origin of {context}") for item in value)
 
 
-def _parse_upstream(name: str, value: object) -> Upstream:
+def _parse_upstream(value: object, *, name: str) -> Upstream:
     context = f"upstream {name}"
-    check_keys(context, value, required={"type", "url", "secret"}, optional=set())
-    upstream_type = parse_member(f"type of {context}", value["type"], UpstreamType)
+    check_keys(value, context=context, required={"type", "url", "secret"}, optional=set())
+    upstream_type = parse_member(
+        value["type"], context=f"type of {context}", enum_type=UpstreamType
+    )
     url = value["url"]
     if not isinstance(url, str):
         raise CommandError(f"url of {context} must be a string")
@@ -203,12 +205,12 @@ def _parse_upstream(name: str, value: object) -> Upstream:
         name=name,
         type=upstream_type,
         url=url,
-        secret_path=parse_path(f"secret of {context}", value["secret"]),
+        secret_path=parse_path(value["secret"], context=f"secret of {context}"),
     )
 
 
 def _parse_granted_names(
-    context: str, workspace: dict, *, key: str, defined: Mapping[str, object]
+    *, context: str, workspace: dict, key: str, defined: Mapping[str, object]
 ) -> list[str]:
     """Returns the names that `workspace` lists under `key`.
 
@@ -229,7 +231,7 @@ def _parse_granted_names(
     return granted
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _GrantableEntries:
     """The named entries of `trust.yaml` that a workspace can be granted."""
 
@@ -237,17 +239,19 @@ class _GrantableEntries:
     callback_sites: Mapping[str, frozenset[str]]
     flavors: Mapping[str, Flavor]
 
-    def parse_upstreams(self, context: str, workspace: dict) -> dict[str, Upstream]:
-        names = _parse_granted_names(context, workspace, key="upstreams", defined=self.upstreams)
+    def parse_upstreams(self, workspace: dict, *, context: str) -> dict[str, Upstream]:
+        names = _parse_granted_names(
+            context=context, workspace=workspace, key="upstreams", defined=self.upstreams
+        )
         return {name: self.upstreams[name] for name in names}
 
-    def parse_callback_origins(self, context: str, workspace: dict) -> frozenset[str]:
+    def parse_callback_origins(self, workspace: dict, *, context: str) -> frozenset[str]:
         names = _parse_granted_names(
-            context, workspace, key="callback_sites", defined=self.callback_sites
+            context=context, workspace=workspace, key="callback_sites", defined=self.callback_sites
         )
         return frozenset().union(*(self.callback_sites[name] for name in names))
 
-    def resolve_flavor(self, context: str, workspace: dict) -> Flavor:
+    def resolve_flavor(self, workspace: dict, *, context: str) -> Flavor:
         name = workspace.get("flavor")
         if name is None:
             if DEFAULT_FLAVOR_NAME not in self.flavors:
@@ -260,24 +264,24 @@ class _GrantableEntries:
         return self.flavors[name]
 
 
-def _parse_workspace(name: str, value: object, grantable: _GrantableEntries) -> WorkspaceGrant:
+def _parse_workspace(value: object, *, name: str, grantable: _GrantableEntries) -> WorkspaceGrant:
     context = f"workspace {name}"
     check_keys(
-        context,
         value,
+        context=context,
         required={"path"},
         optional={"upstreams", "callback_sites", "flavor"},
     )
     return WorkspaceGrant(
         name=name,
-        path=parse_path(f"path of {context}", value["path"]),
-        upstreams=grantable.parse_upstreams(context, value),
-        callback_origins=grantable.parse_callback_origins(context, value),
-        flavor=grantable.resolve_flavor(context, value),
+        path=parse_path(value["path"], context=f"path of {context}"),
+        upstreams=grantable.parse_upstreams(value, context=context),
+        callback_origins=grantable.parse_callback_origins(value, context=context),
+        flavor=grantable.resolve_flavor(value, context=context),
     )
 
 
-def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
+def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
     """Returns the grants that `data` describes.
 
     Raises CommandError when the data is not a valid `trust.yaml`.
@@ -293,8 +297,8 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
     if document is None:
         return Trust()
     check_keys(
-        TRUST_FILE_NAME,
         document,
+        context=TRUST_FILE_NAME,
         required=set(),
         optional={
             "home",
@@ -312,39 +316,41 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
         {}
         if global_configurations_value is None
         else parse_feature_configurations(
-            "configurations",
             global_configurations_value,
+            context="configurations",
             feature_registry=feature_registry,
             scope=ConfigurationScope.GLOBAL,
         )
     )
     flavors = {
-        name: parse_flavor(name, value, feature_registry)
-        for name, value in _named_entries("flavors", document.get("flavors"))
+        name: parse_flavor(value, name=name, feature_registry=feature_registry)
+        for name, value in _named_entries(context="flavors", value=document.get("flavors"))
     }
     # A flavor that no workspace uses is checked too, so that a mistake does
     # not wait until a workspace uses the flavor.
     for name, flavor in flavors.items():
         check_flavor_across_scopes(
-            name,
             flavor,
+            name=name,
             global_configurations=global_configurations,
             feature_registry=feature_registry,
         )
     grantable = _GrantableEntries(
         upstreams={
-            name: _parse_upstream(name, value)
-            for name, value in _named_entries("upstreams", document.get("upstreams"))
+            name: _parse_upstream(value, name=name)
+            for name, value in _named_entries(context="upstreams", value=document.get("upstreams"))
         },
         callback_sites={
-            name: _parse_callback_site(name, value)
-            for name, value in _named_entries("callback_sites", document.get("callback_sites"))
+            name: _parse_callback_site(value, name=name)
+            for name, value in _named_entries(
+                context="callback_sites", value=document.get("callback_sites")
+            )
         },
         flavors=flavors,
     )
     workspaces = {
-        name: _parse_workspace(name, value, grantable)
-        for name, value in _named_entries("workspaces", document.get("workspaces"))
+        name: _parse_workspace(value, name=name, grantable=grantable)
+        for name, value in _named_entries(context="workspaces", value=document.get("workspaces"))
     }
     owners: dict[Path, str] = {}
     for grant in workspaces.values():
@@ -354,7 +360,7 @@ def parse_trust(data: bytes, feature_registry: FeatureRegistry) -> Trust:
             )
         owners[grant.path] = grant.name
     return Trust(
-        home=None if home is None else parse_path("home", home),
+        home=None if home is None else parse_path(home, context="home"),
         global_configurations=global_configurations,
         workspaces=workspaces,
     )
@@ -372,4 +378,4 @@ def load_trust(feature_registry: FeatureRegistry) -> Trust:
     data = _read_owned_file(
         trust_path(), forbidden_mode=_TRUST_FORBIDDEN_MODE, limit=MAX_TRUST_BYTES
     )
-    return parse_trust(data, feature_registry)
+    return parse_trust(data, feature_registry=feature_registry)

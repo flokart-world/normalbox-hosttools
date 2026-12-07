@@ -139,7 +139,7 @@ class UserScopeTest(unittest.TestCase):
     def test_wait_until_scope_is_gone_polls_until_the_unit_is_not_found(self):
         results = [completed(stdout="loaded\n"), completed(stdout="not-found\n")]
         with mock.patch("subprocess.run", side_effect=results) as run:
-            user_scopes.wait_until_scope_is_gone(_SCOPE, timeout_in_seconds=30)
+            user_scopes.wait_until_scope_is_gone(name=_SCOPE, timeout_in_seconds=30)
         self.assertEqual(
             run.call_args.args[0],
             ["systemctl", "--user", "show", "--property=LoadState", "--value", _SCOPE],
@@ -154,14 +154,14 @@ class UserScopeTest(unittest.TestCase):
                 user_scopes.ScopeRemainsError, f"^{_SCOPE} still exists after 30 seconds"
             ),
         ):
-            user_scopes.wait_until_scope_is_gone(_SCOPE, timeout_in_seconds=30)
+            user_scopes.wait_until_scope_is_gone(name=_SCOPE, timeout_in_seconds=30)
 
     def test_wait_until_scope_is_gone_reports_a_failure_of_systemctl(self):
         with (
             mock.patch("subprocess.run", return_value=completed(returncode=1, stderr="no bus")),
             self.assertRaisesRegex(CommandError, "failed with status 1: no bus$"),
         ):
-            user_scopes.wait_until_scope_is_gone(_SCOPE, timeout_in_seconds=30)
+            user_scopes.wait_until_scope_is_gone(name=_SCOPE, timeout_in_seconds=30)
 
     def test_stop_scope_stops_the_scope_with_systemctl(self):
         with mock.patch("subprocess.run", return_value=completed()) as run:
@@ -214,7 +214,7 @@ class UserScopeSystemdTest(ScopeTestCase):
         user_scopes.stop_scope(self.name)
 
     def test_wait_until_scope_is_gone_returns_for_a_unit_that_never_existed(self):
-        user_scopes.wait_until_scope_is_gone(self.name, timeout_in_seconds=0)
+        user_scopes.wait_until_scope_is_gone(name=self.name, timeout_in_seconds=0)
 
 
 if __name__ == "__main__":

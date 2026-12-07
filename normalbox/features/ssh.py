@@ -47,47 +47,52 @@ class SshFlavorConfiguration:
     agent: str
 
 
-def _parse_agents(context: str, value: object) -> dict[str, Path]:
+def _parse_agents(value: object, *, context: str) -> dict[str, Path]:
     return {
-        check_entry_name(context, name): parse_path(entry_context(context, key=name), path)
-        for name, path in check_mapping(context, value).items()
+        check_entry_name(name, context=context): parse_path(
+            path, context=entry_context(context=context, key=name)
+        )
+        for name, path in check_mapping(value, context=context).items()
     }
 
 
-def _parse_global_configuration(context: str, value: object) -> SshGlobalConfiguration:
-    with MappingReader(context, value) as reader:
-        return SshGlobalConfiguration(agents=reader.required("agents", parse=_parse_agents))
+def _parse_global_configuration(value: object, *, context: str) -> SshGlobalConfiguration:
+    with MappingReader(context=context, value=value) as reader:
+        return SshGlobalConfiguration(agents=reader.required(key="agents", parse=_parse_agents))
 
 
-def _parse_agent_name(context: str, value: object) -> str:
+def _parse_agent_name(value: object, *, context: str) -> str:
     if not isinstance(value, str):
         raise CommandError(f"{context} must be a string")
     return value
 
 
-def _parse_flavor_configuration(context: str, value: object) -> SshFlavorConfiguration:
-    with MappingReader(context, value) as reader:
-        return SshFlavorConfiguration(agent=reader.required(_AGENT_KEY, parse=_parse_agent_name))
+def _parse_flavor_configuration(value: object, *, context: str) -> SshFlavorConfiguration:
+    with MappingReader(context=context, value=value) as reader:
+        return SshFlavorConfiguration(
+            agent=reader.required(key=_AGENT_KEY, parse=_parse_agent_name)
+        )
 
 
 def _check_across_scopes(
-    context: str,
     *,
+    context: str,
     flavor_configuration: SshFlavorConfiguration,
     global_configuration: SshGlobalConfiguration | None,
 ) -> None:
     agent = flavor_configuration.agent
     if global_configuration is None or agent not in global_configuration.agents:
+        agent_context = entry_context(context=context, key=_AGENT_KEY)
         raise CommandError(
-            f"{entry_context(context, key=_AGENT_KEY)} has the name {agent!r}, which the agents"
-            " in the global scope do not define"
+            f"{agent_context} has the name {agent!r}, which the agents in the global scope do not"
+            " define"
         )
 
 
 class SshImageLayer(ImageLayer):
     """The layer that creates the directory ~/.ssh of the user for the volume of the feature."""
 
-    def write_context(self, directory: Path, spec: LayerSpec) -> None:
+    def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
         """Writes the Dockerfile of the layer into `directory`."""
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
 
@@ -131,7 +136,7 @@ class SshContainerRecipe(ContainerRecipe):
             # workspace has its own volume, so what the AI writes does not
             # reach another workspace.
             volumes={_VOLUME_NAME: f"{spec.container_home}/.ssh"},
-            bind_mounts=(BindMount(agent_socket, _AGENT_TARGET),),
+            bind_mounts=(BindMount(source=agent_socket, target=_AGENT_TARGET),),
         )
 
 
@@ -153,11 +158,11 @@ class SshFeature(Feature):
         return _parse_global_configuration
 
     def check_across_scopes(
-        self, context: str, *, flavor_configuration: object, global_configuration: object | None
+        self, *, context: str, flavor_configuration: object, global_configuration: object | None
     ) -> None:
         """Raises CommandError when the agent of the flavor is not defined in the global scope."""
         _check_across_scopes(
-            context,
+            context=context,
             flavor_configuration=cast(SshFlavorConfiguration, flavor_configuration),
             global_configuration=cast(SshGlobalConfiguration | None, global_configuration),
         )

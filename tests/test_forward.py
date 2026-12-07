@@ -30,7 +30,7 @@ _REQUEST_RETRY_INTERVAL_IN_SECONDS = 0.1
 
 class ComputeBoxPortsAfterTest(unittest.TestCase):
     def compute(self, current, **change):
-        return forward.compute_box_ports_after(current, ForwardChange(**change))
+        return forward.compute_box_ports_after(current=current, change=ForwardChange(**change))
 
     def test_creates_a_forward(self):
         self.assertEqual(
@@ -181,7 +181,7 @@ class ForwardRegistryTest(unittest.TestCase):
 
     def assert_kept_forward_serves(self, port):
         """Asserts that the first forward, on `port`, still serves after a change failed."""
-        self.assertEqual(self.answer(open_connection(self, port)), b"sidecar-1 3000\n")
+        self.assertEqual(self.answer(open_connection(test=self, port=port)), b"sidecar-1 3000\n")
 
     def assert_port_is_free(self, port):
         with socket.create_server(("127.0.0.1", port)):
@@ -191,7 +191,9 @@ class ForwardRegistryTest(unittest.TestCase):
         host_port = free_port()
         self.create(Forward(host_port=host_port, box_port=3000))
         self.assertEqual(self.registry.snapshot(), (Forward(host_port=host_port, box_port=3000),))
-        self.assertEqual(self.answer(open_connection(self, host_port)), b"sidecar-1 3000\n")
+        self.assertEqual(
+            self.answer(open_connection(test=self, port=host_port)), b"sidecar-1 3000\n"
+        )
         self.assertEqual(self.warnings, [])
 
     def test_lists_the_forwards_in_the_order_of_the_host_ports(self):
@@ -261,7 +263,7 @@ class ForwardRegistryTest(unittest.TestCase):
     def test_a_delete_ends_the_connections_and_frees_the_port(self):
         host_port = free_port()
         self.create(Forward(host_port=host_port, box_port=3000))
-        connection = open_connection(self, host_port)
+        connection = open_connection(test=self, port=host_port)
         self.assertEqual(self.answer(connection), b"sidecar-1 3000\n")
         self.registry.apply(ForwardChange(host_ports_to_delete=(host_port,)))
         self.assertEqual(receive_all(connection), b"")
@@ -272,7 +274,7 @@ class ForwardRegistryTest(unittest.TestCase):
     def test_a_new_forward_takes_the_port_of_a_deleted_forward(self):
         host_port = free_port()
         self.create(Forward(host_port=host_port, box_port=3000))
-        old_connection = open_connection(self, host_port)
+        old_connection = open_connection(test=self, port=host_port)
         self.assertEqual(self.answer(old_connection), b"sidecar-1 3000\n")
         self.registry.apply(
             ForwardChange(
@@ -281,14 +283,16 @@ class ForwardRegistryTest(unittest.TestCase):
             )
         )
         self.assertEqual(receive_all(old_connection), b"")
-        self.assertEqual(self.answer(open_connection(self, host_port)), b"sidecar-2 4000\n")
+        self.assertEqual(
+            self.answer(open_connection(test=self, port=host_port)), b"sidecar-2 4000\n"
+        )
         self.assertEqual(self.removed_sidecars, ["sidecar-1"])
         self.assertEqual(self.registry.snapshot(), (Forward(host_port=host_port, box_port=4000),))
 
     def test_a_forward_that_is_deleted_and_created_again_keeps_its_connections(self):
         host_port = free_port()
         self.create(Forward(host_port=host_port, box_port=3000))
-        connection = open_connection(self, host_port)
+        connection = open_connection(test=self, port=host_port)
         self.assertEqual(self.answer(connection), b"sidecar-1 3000\n")
         self.registry.apply(
             ForwardChange(
@@ -359,20 +363,22 @@ class ForwardRegistryTest(unittest.TestCase):
         not_permitted = OSError(errno.EPERM, "Operation not permitted")
         with mock.patch.object(socket.socket, "accept", side_effect=not_permitted):
             # The relay accepts when a client waits.
-            open_connection(self, host_port)
+            open_connection(test=self, port=host_port)
             self.assertTrue(relay.wait_until_stopped(WAIT_IN_SECONDS))
 
     def test_a_create_remakes_a_forward_whose_relay_has_stopped(self):
         host_port = free_port()
         self.create(Forward(host_port=host_port, box_port=3000))
         self.stop_relay(host_port)
-        assert_port_in_use(self, host_port)
+        assert_port_in_use(test=self, port=host_port)
         self.assertEqual(self.registry.snapshot(), (Forward(host_port=host_port, box_port=3000),))
         self.create(Forward(host_port=host_port, box_port=3000))
         self.assertEqual(self.started_sidecars, ["sidecar-1", "sidecar-2"])
         self.assertEqual(self.removed_sidecars, ["sidecar-1"])
         self.assertEqual(self.registry.snapshot(), (Forward(host_port=host_port, box_port=3000),))
-        self.assertEqual(self.answer(open_connection(self, host_port)), b"sidecar-2 3000\n")
+        self.assertEqual(
+            self.answer(open_connection(test=self, port=host_port)), b"sidecar-2 3000\n"
+        )
         self.assertEqual(
             self.warnings,
             [
@@ -393,7 +399,9 @@ class ForwardRegistryTest(unittest.TestCase):
         )
         self.assertEqual(self.started_sidecars, ["sidecar-1", "sidecar-2"])
         self.assertEqual(self.removed_sidecars, ["sidecar-1"])
-        self.assertEqual(self.answer(open_connection(self, host_port)), b"sidecar-2 3000\n")
+        self.assertEqual(
+            self.answer(open_connection(test=self, port=host_port)), b"sidecar-2 3000\n"
+        )
 
     def test_a_port_in_use_changes_nothing(self):
         kept_port, free, used = free_ports(3)
@@ -464,7 +472,7 @@ class ForwardRegistryTest(unittest.TestCase):
     def test_close_ends_the_forwards_and_refuses_a_later_change(self):
         host_port = free_port()
         self.create(Forward(host_port=host_port, box_port=3000))
-        connection = open_connection(self, host_port)
+        connection = open_connection(test=self, port=host_port)
         self.assertEqual(self.answer(connection), b"sidecar-1 3000\n")
         self.registry.close()
         self.assertEqual(self.registry.snapshot(), ())
@@ -570,14 +578,14 @@ class ForwardOnDockerTest(unittest.TestCase):
 
     def sidecar_ids(self):
         return forward.sidecar_containers.find_sidecars(
-            self.project, timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS
+            project=self.project, timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS
         )
 
     def request(self, host_port):
         """Sends a request and its end, and returns the answer."""
         deadline = time.monotonic() + WAIT_IN_SECONDS
         while True:
-            connection = open_connection(self, host_port)
+            connection = open_connection(test=self, port=host_port)
             connection.sendall(b"request")
             connection.shutdown(socket.SHUT_WR)
             answer = receive_all(connection)

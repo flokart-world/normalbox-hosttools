@@ -31,7 +31,7 @@ _NAME_RULE = (
 GitValue = str | bool | int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class GitName:
     """The name of a setting of git, such as user.name, which `git config` takes."""
 
@@ -71,7 +71,7 @@ def _split_name(name: str) -> GitName | None:
     return GitName(section=section, subsection=subsection, variable=variable)
 
 
-def _parse_value(context: str, value: object) -> GitValue:
+def _parse_value(value: object, *, context: str) -> GitValue:
     if not isinstance(value, str | bool | int):
         raise CommandError(f"{context} must be a string, a boolean or an integer")
     if isinstance(value, str) and "\0" in value:
@@ -80,12 +80,12 @@ def _parse_value(context: str, value: object) -> GitValue:
     return value
 
 
-def _parse_system(context: str, value: object) -> dict[GitName, GitValue]:
+def _parse_system(value: object, *, context: str) -> dict[GitName, GitValue]:
     system: dict[GitName, GitValue] = {}
     # git ignores the case of a section and of a variable, so 2 names that
     # differ only there would give 1 setting 2 values.
     names_by_folded_name: dict[tuple[str, str | None, str], str] = {}
-    for name, item in check_mapping(context, value).items():
+    for name, item in check_mapping(value, context=context).items():
         if not isinstance(name, str):
             raise CommandError(f"{context} has a name of type {type(name).__name__}")
         git_name = _split_name(name)
@@ -100,13 +100,13 @@ def _parse_system(context: str, value: object) -> dict[GitName, GitValue]:
                 " which git reads as 1 name"
             )
         names_by_folded_name[folded_name] = name
-        system[git_name] = _parse_value(entry_context(context, key=name), item)
+        system[git_name] = _parse_value(item, context=entry_context(context=context, key=name))
     return system
 
 
-def _parse_global_configuration(context: str, value: object) -> GitGlobalConfiguration:
-    with MappingReader(context, value) as reader:
-        return GitGlobalConfiguration(system=reader.required("system", parse=_parse_system))
+def _parse_global_configuration(value: object, *, context: str) -> GitGlobalConfiguration:
+    with MappingReader(context=context, value=value) as reader:
+        return GitGlobalConfiguration(system=reader.required(key="system", parse=_parse_system))
 
 
 def _quote_subsection(subsection: str) -> str:
@@ -148,7 +148,7 @@ def format_gitconfig(system: Mapping[GitName, GitValue]) -> str:
 class GitImageLayer(ImageLayer):
     """The layer that puts the values of the global configuration of git in /etc/gitconfig."""
 
-    def write_context(self, directory: Path, spec: LayerSpec) -> None:
+    def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
         """Writes the Dockerfile and the file gitconfig into `directory`.
 
         Raises CommandError when the global configurations have no

@@ -21,9 +21,9 @@ class ContainerRun(NamedTuple):
 
 
 def run_container(
+    *,
     test,
     image_name: str,
-    *,
     env: Mapping[str, str],
     files: Mapping[str, Mapping[str, str]],
     timeout_in_seconds: float,

@@ -38,7 +38,7 @@ _DENIED_CLONE_NAMESPACES = _CLONE_NEWNS | _CLONE_NEWCGROUP | _CLONE_NEWUTS | _CL
 _DENIED_UNSHARE_NAMESPACES = _DENIED_CLONE_NAMESPACES | _CLONE_NEWTIME
 
 
-def _build_namespace_rule(name: str, denied: int) -> dict:
+def _build_namespace_rule(*, name: str, denied: int) -> dict:
     return {
         "names": [name],
         "action": "SCMP_ACT_ALLOW",
@@ -48,8 +48,8 @@ def _build_namespace_rule(name: str, denied: int) -> dict:
 
 
 _ADDED_RULES = [
-    _build_namespace_rule("clone", _DENIED_CLONE_NAMESPACES),
-    _build_namespace_rule("unshare", _DENIED_UNSHARE_NAMESPACES),
+    _build_namespace_rule(name="clone", denied=_DENIED_CLONE_NAMESPACES),
+    _build_namespace_rule(name="unshare", denied=_DENIED_UNSHARE_NAMESPACES),
     {
         "names": ["personality"],
         "action": "SCMP_ACT_ALLOW",

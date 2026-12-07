@@ -38,13 +38,15 @@ def _parse_user(value: object) -> str:
     return value
 
 
-def _parse_env_value(name: str, item: object) -> str | GeneratedSource:
+def _parse_env_value(item: object, *, name: str) -> str | GeneratedSource:
     if isinstance(item, dict):
         # A generated value is a mapping, so that every string stays a
         # literal value and needs no escape.
         if set(item) != {"from"}:
             raise CommandError(f"env {name} must be a string or a mapping with only 'from'")
-        return parse_member(f"'from' of env {name}", item["from"], GeneratedSource)
+        return parse_member(
+            item["from"], context=f"'from' of env {name}", enum_type=GeneratedSource
+        )
     # Converting a number or a boolean to a string would hide a typing
     # mistake, so the value must be quoted.
     if not isinstance(item, str):
@@ -63,19 +65,21 @@ def _parse_env(value: object) -> Mapping[str, str | GeneratedSource]:
             raise CommandError(f"env has a name of type {type(name).__name__}")
         if not _ENV_NAME_RE.fullmatch(name):
             raise CommandError(f"env has an invalid name: {name!r}")
-        env[name] = _parse_env_value(name, item)
+        env[name] = _parse_env_value(item, name=name)
     return env
 
 
 def _parse_upstreams(value: object) -> tuple[str, ...]:
-    return parse_matching_strings("upstreams", value, pattern=ENTRY_NAME_RE, rule=ENTRY_NAME_RULE)
+    return parse_matching_strings(
+        value, context="upstreams", pattern=ENTRY_NAME_RE, rule=ENTRY_NAME_RULE
+    )
 
 
 def _parse_features(value: object) -> frozenset[str]:
-    return parse_unchecked_feature_names("features", value)
+    return parse_unchecked_feature_names(value, context="features")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class GuestConfig:
     """The settings that the guest writes in `.normalbox/config.yaml` of a workspace."""
 
@@ -123,7 +127,7 @@ def parse_guest_config(data: bytes) -> GuestConfig:
 
     if document is None:
         return GuestConfig()
-    check_keys(GUEST_CONFIG_FILE_NAME, document, required=set(), optional=set(_PARSERS))
+    check_keys(document, context=GUEST_CONFIG_FILE_NAME, required=set(), optional=set(_PARSERS))
 
     values = {key: _PARSERS[key](value) for key, value in document.items() if value is not None}
     config = GuestConfig(**values)

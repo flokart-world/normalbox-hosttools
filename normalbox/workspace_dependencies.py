@@ -10,7 +10,7 @@ from .realm import Realm
 
 
 def resolve_dependencies(
-    flavor: Flavor, requested_names: Iterable[str], feature_registry: FeatureRegistry
+    *, flavor: Flavor, requested_names: Iterable[str], feature_registry: FeatureRegistry
 ) -> DependencySet:
     """Returns the dependencies of a workspace with `flavor`.
 
@@ -35,9 +35,12 @@ def resolve_dependencies(
     """
     requested = frozenset(requested_names)
     requested_context = f"features of {GUEST_CONFIG_FILE_NAME}"
-    check_feature_names(requested_context, requested, feature_registry=feature_registry)
+    check_feature_names(requested, context=requested_context, feature_registry=feature_registry)
     check_initiator(
-        requested_context, requested, initiator=Realm.GUEST, feature_registry=feature_registry
+        Realm.GUEST,
+        context=requested_context,
+        names=requested,
+        feature_registry=feature_registry,
     )
     names_by_key = feature_registry[flavor.app_name].integrated_feature_names_by_key(
         flavor.configurations

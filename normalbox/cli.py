@@ -59,7 +59,7 @@ class _SilentSupervisorError(CommandError):
 
 
 def _request(
-    ws: Workspace, request: ControlMessage, *, timeout_in_seconds: float
+    request: ControlMessage, *, ws: Workspace, timeout_in_seconds: float
 ) -> ControlMessage:
     """Sends `request` to the supervisor of `ws`, and returns the reply.
 
@@ -67,7 +67,7 @@ def _request(
     answers. Raises CommandError when the reply is an error.
     """
     try:
-        reply = send_request_to_supervisor(ws, request, timeout_in_seconds=timeout_in_seconds)
+        reply = send_request_to_supervisor(request, ws=ws, timeout_in_seconds=timeout_in_seconds)
     except SupervisorUnreachable:
         if workspace_lock.lock_is_free(ws):
             raise _NotRunningError(f"{ws.name} is not running") from None
@@ -88,14 +88,14 @@ def _request_status(ws: Workspace) -> StatusReply:
     error.
     """
     reply = _request(
-        ws,
         build_request(ControlCommand.STATUS),
+        ws=ws,
         timeout_in_seconds=_SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS,
     )
     return StatusReply.from_message(reply)
 
 
-def _retry_after_lock_release(ws: Workspace, attempt: Callable[[], int]) -> int:
+def _retry_after_lock_release(attempt: Callable[[], int], *, ws: Workspace) -> int:
     """Calls `attempt`, which takes the lock of `ws` or asks the supervisor, and returns its status.
 
     Calls `attempt` again when it raises _NotRunningError. Raises
@@ -113,7 +113,7 @@ def _retry_after_lock_release(ws: Workspace, attempt: Callable[[], int]) -> int:
     raise CommandError(f"cannot take the lock of {ws.name}. Try again later.")
 
 
-def _say_warnings(ws: Workspace, warnings: WarningSummary) -> None:
+def _say_warnings(warnings: WarningSummary, *, ws: Workspace) -> None:
     """Tells the user about the warnings of the supervisor of `ws`, and says nothing without one."""
     if warnings.last is not None:
         say(
@@ -129,14 +129,14 @@ def _report_already_running(ws: Workspace) -> int:
     if status.state != WorkspaceState.RUNNING:
         raise CommandError(f"{ws.name} is {status.state}. Try again later.")
     say(f"{ws.name} is already running")
-    _say_warnings(ws, status.warnings)
+    _say_warnings(status.warnings, ws=ws)
     return exit_statuses.SUCCESS
 
 
 def _start(
     ws: Workspace,
-    trust: Trust,
     *,
+    trust: Trust,
     feature_registry: FeatureRegistry,
     rebuild: bool,
     open_window: bool,
@@ -152,14 +152,18 @@ def _start(
         trust=trust,
         config=config,
         workspace_dependencies=resolve_dependencies(
-            ws.grant.flavor, config.features, feature_registry
+            flavor=ws.grant.flavor,
+            requested_names=config.features,
+            feature_registry=feature_registry,
         ),
         port=ws.reserve_port(),
         rebuild=rebuild,
     )
     status = _retry_after_lock_release(
-        ws,
-        lambda: lifecycle.start(spec, if_lock_taken_by_other=lambda: _report_already_running(ws)),
+        lambda: lifecycle.start(
+            spec=spec, if_lock_taken_by_other=lambda: _report_already_running(ws)
+        ),
+        ws=ws,
     )
     if status != exit_statuses.SUCCESS or not open_window:
         return status
@@ -191,8 +195,8 @@ def _stop_supervisor(ws: Workspace) -> int:
     say(f"stopping {ws.name}")
     try:
         reply = _request(
-            ws,
             build_request(ControlCommand.STOP),
+            ws=ws,
             timeout_in_seconds=lifecycle.STOP_REPLY_TIMEOUT_IN_SECONDS,
         )
     except SupervisorTimeout as timeout_error:
@@ -215,35 +219,35 @@ def _stop_supervisor(ws: Workspace) -> int:
     return exit_statuses.SUCCESS
 
 
-def _stop(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry) -> int:
+def _stop(ws: Workspace, *, trust: Trust, feature_registry: FeatureRegistry) -> int:
     return _retry_after_lock_release(
-        ws,
         lambda: lifecycle.clean_up_leftover(
-            ws,
-            trust,
+            ws=ws,
+            trust=trust,
             feature_registry=feature_registry,
             if_lock_taken_by_other=lambda: _stop_supervisor(ws),
         ),
+        ws=ws,
     )
 
 
 def _restart(
     ws: Workspace,
-    trust: Trust,
     *,
+    trust: Trust,
     feature_registry: FeatureRegistry,
     rebuild: bool,
     open_window: bool,
 ) -> int:
-    status = _stop(ws, trust, feature_registry=feature_registry)
+    status = _stop(ws, trust=trust, feature_registry=feature_registry)
     if status != exit_statuses.SUCCESS:
         return status
     return _start(
-        ws, trust, feature_registry=feature_registry, rebuild=rebuild, open_window=open_window
+        ws, trust=trust, feature_registry=feature_registry, rebuild=rebuild, open_window=open_window
     )
 
 
-def _describe_app(ws: Workspace, status: StatusReply, feature_registry: FeatureRegistry) -> str:
+def _describe_app(*, ws: Workspace, status: StatusReply, feature_registry: FeatureRegistry) -> str:
     # The app can fail while its box runs, and the watch of the box finds a
     # stopped box only at its next check, so the status asks the app.
     if status.state != WorkspaceState.RUNNING:
@@ -260,7 +264,7 @@ def _describe_app(ws: Workspace, status: StatusReply, feature_registry: FeatureR
         return "no token"
     except OSError as read_error:
         return f"cannot read the token: {read_error}"
-    return "responds" if app.responds(status.port, token) else "does not respond"
+    return "responds" if app.responds(port=status.port, token=token) else "does not respond"
 
 
 def _describe_stopped(ws: Workspace) -> str:
@@ -271,10 +275,11 @@ def _describe_stopped(ws: Workspace) -> str:
     return f"{ws.name}: stopped, but {leftover}. Run `normalbox stop`. {orphan_window_warning}"
 
 
-def _print_status(ws: Workspace, feature_registry: FeatureRegistry) -> int:
+def _print_status(*, ws: Workspace, feature_registry: FeatureRegistry) -> int:
     status = _request_status(ws)
     print(f"{ws.name}: {status.state}")
-    print(f"  app: 127.0.0.1:{status.port} ({_describe_app(ws, status, feature_registry)})")
+    app_description = _describe_app(ws=ws, status=status, feature_registry=feature_registry)
+    print(f"  app: 127.0.0.1:{status.port} ({app_description})")
     if status.started_at is not None:
         print(f"  running since: {status.started_at}")
     print(f"  Chrome: {'running' if status.chrome_running else 'not running'}")
@@ -288,11 +293,11 @@ def _print_status(ws: Workspace, feature_registry: FeatureRegistry) -> int:
     return exit_statuses.SUCCESS
 
 
-def _status(ws: Workspace, *, feature_registry: FeatureRegistry) -> int:
+def _status(*, ws: Workspace, feature_registry: FeatureRegistry) -> int:
     # The status does not take the lock, so that it cannot make a start or
     # a stop fail.
     try:
-        return _print_status(ws, feature_registry)
+        return _print_status(ws=ws, feature_registry=feature_registry)
     except _NotRunningError:
         print(_describe_stopped(ws))
         return exit_statuses.NOT_RUNNING
@@ -304,23 +309,25 @@ def _status(ws: Workspace, *, feature_registry: FeatureRegistry) -> int:
 def _open(ws: Workspace) -> int:
     reply = OpenReply.from_message(
         _request(
-            ws,
             build_request(ControlCommand.OPEN),
+            ws=ws,
             timeout_in_seconds=_SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS,
         )
     )
-    _say_warnings(ws, reply.warnings)
+    _say_warnings(reply.warnings, ws=ws)
     return exit_statuses.SUCCESS
 
 
-def _forward(ws: Workspace, change: ForwardChange, *, list_forwards: bool) -> int:
+def _forward(*, ws: Workspace, change: ForwardChange, list_forwards: bool) -> int:
     """Asks the supervisor of `ws` to apply `change`, and returns the exit status.
 
     Prints the forwards after `change` when `list_forwards` is true.
     """
     try:
         reply = _request(
-            ws, build_forward_request(change), timeout_in_seconds=_FORWARD_REPLY_TIMEOUT_IN_SECONDS
+            build_forward_request(change),
+            ws=ws,
+            timeout_in_seconds=_FORWARD_REPLY_TIMEOUT_IN_SECONDS,
         )
     except SupervisorTimeout as timeout_error:
         raise CommandError(
@@ -404,7 +411,7 @@ def _build_forward_change(args: argparse.Namespace) -> ForwardChange:
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Invocation:
     """What a subcommand runs with."""
 
@@ -414,7 +421,7 @@ class _Invocation:
     args: argparse.Namespace
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Subcommand:
     help: str
     run: Callable[[_Invocation], int]
@@ -426,7 +433,7 @@ _SUBCOMMANDS = {
         help="builds the images, starts the containers and returns when the app is ready",
         run=lambda invocation: _start(
             invocation.ws,
-            invocation.trust,
+            trust=invocation.trust,
             feature_registry=invocation.feature_registry,
             rebuild=invocation.args.rebuild,
             open_window=invocation.args.open_window,
@@ -437,7 +444,7 @@ _SUBCOMMANDS = {
         help="stops the workspace if it runs, and starts it",
         run=lambda invocation: _restart(
             invocation.ws,
-            invocation.trust,
+            trust=invocation.trust,
             feature_registry=invocation.feature_registry,
             rebuild=invocation.args.rebuild,
             open_window=invocation.args.open_window,
@@ -447,13 +454,15 @@ _SUBCOMMANDS = {
     "stop": _Subcommand(
         help="closes the windows and cleans up, also after a failed run",
         run=lambda invocation: _stop(
-            invocation.ws, invocation.trust, feature_registry=invocation.feature_registry
+            invocation.ws, trust=invocation.trust, feature_registry=invocation.feature_registry
         ),
     ),
     "status": _Subcommand(
         help="shows whether the workspace runs. The status is"
         f" {exit_statuses.NOT_RUNNING} when it does not run",
-        run=lambda invocation: _status(invocation.ws, feature_registry=invocation.feature_registry),
+        run=lambda invocation: _status(
+            ws=invocation.ws, feature_registry=invocation.feature_registry
+        ),
     ),
     "open": _Subcommand(
         help="opens a window of the app of a running workspace",
@@ -463,8 +472,8 @@ _SUBCOMMANDS = {
         help="changes the forwards of ports from the host to a running workspace. It applies"
         " -D, -d and -c in this order, and changes nothing when a part fails",
         run=lambda invocation: _forward(
-            invocation.ws,
-            _build_forward_change(invocation.args),
+            ws=invocation.ws,
+            change=_build_forward_change(invocation.args),
             list_forwards=invocation.args.list,
         ),
         add_options=_add_forward_options,

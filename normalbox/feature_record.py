@@ -23,11 +23,11 @@ def feature_record_path(ws: Workspace) -> Path:
     return ws.state_dir / _RECORD_FILE_NAME
 
 
-def write_feature_record(ws: Workspace, names: Iterable[str]) -> None:
+def write_feature_record(*, ws: Workspace, names: Iterable[str]) -> None:
     """Writes the record that the run of `ws` uses the features `names`."""
     make_private_directory(ws.state_dir)
     write_atomically(
-        feature_record_path(ws), json.dumps(sorted(names)) + "\n", mode=PRIVATE_FILE_MODE
+        json.dumps(sorted(names)) + "\n", path=feature_record_path(ws), mode=PRIVATE_FILE_MODE
     )
 
 

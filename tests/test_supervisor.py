@@ -72,7 +72,10 @@ class SupervisorContextTest(unittest.TestCase):
 
     def make_context(self):
         made = supervisor.SupervisorContext(
-            self.ws, port=PORT, request_stop=self.request_stop, print_warning=self.warnings.append
+            ws=self.ws,
+            port=PORT,
+            request_stop=self.request_stop,
+            print_warning=self.warnings.append,
         )
         self.addCleanup(self.stop_once)
         return made
@@ -89,13 +92,13 @@ class SupervisorContextTest(unittest.TestCase):
 
     def request(self, command):
         return supervisor_control.send_request_to_supervisor(
-            self.ws, {"command": command}, timeout_in_seconds=_TIMEOUT_IN_SEC
+            {"command": command}, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC
         )
 
     def request_forward(self, change=_CHANGE):
         return supervisor_control.send_request_to_supervisor(
-            self.ws,
             supervisor_control.build_forward_request(change),
+            ws=self.ws,
             timeout_in_seconds=_TIMEOUT_IN_SEC,
         )
 
@@ -166,7 +169,7 @@ class SupervisorContextTest(unittest.TestCase):
         self.enter_running()
         self.assertEqual(self.request("open"), {"warnings": {"count": 0, "last": None}})
         self.start_window.assert_called_once_with(
-            self.launcher,
+            launcher=self.launcher,
             app=self.app,
             port=PORT,
             before_open=self.before_open,
@@ -336,7 +339,7 @@ class SupervisorContextTest(unittest.TestCase):
         for command, request in requests.items():
             with self.subTest(command):
                 reply = supervisor_control.send_request_to_supervisor(
-                    self.ws, request, timeout_in_seconds=_TIMEOUT_IN_SEC
+                    request, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC
                 )
                 self.assertIsNone(supervisor_control.find_error(reply))
 
@@ -401,15 +404,17 @@ class SupervisorContextTest(unittest.TestCase):
         (supervisor_control.control_socket_path(other) / "entry").write_text("")
         with self.assertRaisesRegex(CommandError, "cannot listen on .*control.sock"):
             supervisor.SupervisorContext(
-                other, port=PORT, request_stop=mock.Mock(), print_warning=mock.Mock()
+                ws=other, port=PORT, request_stop=mock.Mock(), print_warning=mock.Mock()
             )
 
 
 class ChromeRegistryTest(unittest.TestCase):
     def test_refuses_to_open_after_close_all(self):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
-        registry = supervisor._ChromeRegistry(ws, warn=mock.Mock())
-        registry.accept_windows(mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock())
+        registry = supervisor._ChromeRegistry(ws=ws, warn=mock.Mock())
+        registry.accept_windows(
+            launcher=mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock()
+        )
         self.assertTrue(registry.close_all())
         with (
             mock.patch.object(supervisor.browser, "start_chrome_with_link_hook") as start_window,
@@ -421,8 +426,10 @@ class ChromeRegistryTest(unittest.TestCase):
     def test_closes_a_chrome_that_started_during_close_all(self):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
         warnings = []
-        registry = supervisor._ChromeRegistry(ws, warn=warnings.append)
-        registry.accept_windows(mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock())
+        registry = supervisor._ChromeRegistry(ws=ws, warn=warnings.append)
+        registry.accept_windows(
+            launcher=mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock()
+        )
         chrome = _FakeChrome()
 
         def start_window(*args, **kwargs):

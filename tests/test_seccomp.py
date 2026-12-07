@@ -9,7 +9,7 @@ from normalbox.seccomp import DOCKER_DEFAULT_PROFILE, build_profile
 DOCKER_DEFAULT_SHA256 = "6416b47770785a41ac59073cdc77d9fe98517df2799dc83ef207e622de3053f6"
 
 
-def rules_for(profile, name):
+def rules_for(*, profile, name):
     return [rule for rule in profile["syscalls"] if name in rule["names"]]
 
 
@@ -29,7 +29,7 @@ class BuildProfileTest(unittest.TestCase):
         self.assertEqual(self.profile["defaultAction"], "SCMP_ACT_ERRNO")
         for name in ("io_uring_setup", "keyctl"):
             with self.subTest(name):
-                self.assertEqual(rules_for(self.profile, name), [])
+                self.assertEqual(rules_for(profile=self.profile, name=name), [])
 
     def test_keeps_every_rule_of_docker(self):
         docker_rules = self.docker_default["syscalls"]
@@ -56,7 +56,7 @@ class BuildProfileTest(unittest.TestCase):
             with self.subTest(name):
                 added = [
                     rule
-                    for rule in rules_for(self.profile, name)
+                    for rule in rules_for(profile=self.profile, name=name)
                     if "includes" not in rule and "excludes" not in rule
                 ]
                 self.assertEqual(
@@ -65,7 +65,9 @@ class BuildProfileTest(unittest.TestCase):
                 )
 
     def test_allows_turning_off_address_space_randomization(self):
-        values = {rule["args"][0]["value"] for rule in rules_for(self.profile, "personality")}
+        values = {
+            rule["args"][0]["value"] for rule in rules_for(profile=self.profile, name="personality")
+        }
         self.assertIn(0x40000, values)
 
 

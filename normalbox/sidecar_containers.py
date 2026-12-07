@@ -44,7 +44,7 @@ def build_sidecar_options(*, box_id: str, project: str) -> list[str]:
     ]
 
 
-def find_sidecars(project: str, *, timeout_in_seconds: float) -> list[str]:
+def find_sidecars(*, project: str, timeout_in_seconds: float) -> list[str]:
     """Returns the IDs of the sidecars of `project`, which include the sidecars that have stopped.
 
     Raises CommandError when Docker fails.

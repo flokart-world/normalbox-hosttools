@@ -29,7 +29,7 @@ class ControlTest(unittest.TestCase):
     def start_server(self, handle):
         """Starts a server that answers each connection with `handle`."""
         server = supervisor_control.ControlServer(
-            self.ws, handle=handle, report_accept_error=self.accept_errors.append
+            ws=self.ws, handle=handle, report_accept_error=self.accept_errors.append
         )
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -52,7 +52,7 @@ class ControlTest(unittest.TestCase):
 
         self.start_server(answer)
         reply = supervisor_control.send_request_to_supervisor(
-            self.ws, {"command": "status"}, timeout_in_seconds=_TIMEOUT_IN_SEC
+            {"command": "status"}, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC
         )
         self.assertEqual(reply, {"state": "running"})
         self.assertEqual(requests, [{"command": "status"}])
@@ -65,7 +65,7 @@ class ControlTest(unittest.TestCase):
     def test_reports_a_missing_supervisor(self):
         with self.assertRaises(supervisor_control.SupervisorUnreachable):
             supervisor_control.send_request_to_supervisor(
-                self.ws, {"command": "status"}, timeout_in_seconds=_TIMEOUT_IN_SEC
+                {"command": "status"}, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC
             )
 
     def test_reports_the_socket_of_a_killed_supervisor(self):
@@ -74,7 +74,7 @@ class ControlTest(unittest.TestCase):
             left.bind(str(self.path))
         with self.assertRaises(supervisor_control.SupervisorUnreachable):
             supervisor_control.send_request_to_supervisor(
-                self.ws, {"command": "status"}, timeout_in_seconds=_TIMEOUT_IN_SEC
+                {"command": "status"}, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC
             )
 
     def test_a_server_replaces_the_socket_of_a_killed_supervisor(self):
@@ -84,7 +84,7 @@ class ControlTest(unittest.TestCase):
         self.start_server(self.reply_empty)
         self.assertEqual(
             supervisor_control.send_request_to_supervisor(
-                self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC
+                {}, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC
             ),
             {},
         )
@@ -97,7 +97,7 @@ class ControlTest(unittest.TestCase):
             self.assertRaisesRegex(CommandError, "cannot connect to .*control.sock: denied"),
         ):
             supervisor_control.send_request_to_supervisor(
-                self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC
+                {}, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC
             )
 
     def test_a_server_that_cannot_bind_closes_its_socket(self):
@@ -114,17 +114,17 @@ class ControlTest(unittest.TestCase):
             self.assertRaisesRegex(OSError, "in use"),
         ):
             supervisor_control.ControlServer(
-                self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
+                ws=self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
             )
         self.assertEqual(sockets[-1].fileno(), -1)
         # The failed server has released its lock.
         supervisor_control.ControlServer(
-            self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
+            ws=self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
         ).server_close()
 
     def test_reports_the_first_error_of_each_series_of_failed_accepts(self):
         server = supervisor_control.ControlServer(
-            self.ws, handle=mock.Mock(), report_accept_error=self.accept_errors.append
+            ws=self.ws, handle=mock.Mock(), report_accept_error=self.accept_errors.append
         )
         self.addCleanup(server.server_close)
         first = OSError("too many open files")
@@ -151,7 +151,7 @@ class ControlTest(unittest.TestCase):
 
     def test_close_removes_the_socket(self):
         server = supervisor_control.ControlServer(
-            self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
+            ws=self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
         )
         self.assertTrue(self.path.is_socket())
         server.server_close()
@@ -167,7 +167,7 @@ class ControlTest(unittest.TestCase):
             self.assertRaisesRegex(PermissionError, "denied"),
         ):
             supervisor_control.ControlServer(
-                self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
+                ws=self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
             )
         close.assert_called_once()
         self.assertFalse(self.path.exists())
@@ -178,11 +178,11 @@ class ControlTest(unittest.TestCase):
             supervisor_control.ControlServerExists, "another server holds .*control.lock"
         ):
             supervisor_control.ControlServer(
-                self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
+                ws=self.ws, handle=mock.Mock(), report_accept_error=mock.Mock()
             )
         self.assertEqual(
             supervisor_control.send_request_to_supervisor(
-                self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC
+                {}, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC
             ),
             {},
         )
@@ -211,7 +211,7 @@ class ControlTest(unittest.TestCase):
             thread.start()
             with self.subTest(label), self.assertRaisesRegex(error_class, message):
                 supervisor_control.send_request_to_supervisor(
-                    self.ws, {}, timeout_in_seconds=_TIMEOUT_IN_SEC
+                    {}, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC
                 )
             thread.join(_TIMEOUT_IN_SEC)
 
@@ -222,7 +222,7 @@ class ControlTest(unittest.TestCase):
         # before server_close waits for its thread.
         self.addCleanup(replied.set)
         with self.assertRaisesRegex(supervisor_control.SupervisorTimeout, "did not reply in time"):
-            supervisor_control.send_request_to_supervisor(self.ws, {}, timeout_in_seconds=0.1)
+            supervisor_control.send_request_to_supervisor({}, ws=self.ws, timeout_in_seconds=0.1)
 
     def test_refuses_a_message_that_is_too_long(self):
         left, right = socket.socketpair()

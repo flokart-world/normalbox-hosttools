@@ -8,11 +8,12 @@ from tests.feature_fixtures import Other, Plain, PlainOther
 
 class ParseFeatureNamesTest(unittest.TestCase):
     def setUp(self):
-        self.registry = FeatureRegistry([Plain, Other], [])
+        self.registry = FeatureRegistry(feature_factories=[Plain, Other], integrations=[])
 
     def test_parses_the_names_of_features(self):
         self.assertEqual(
-            parse_feature_names("features", ["plain"], feature_registry=self.registry), {"plain"}
+            parse_feature_names(["plain"], context="features", feature_registry=self.registry),
+            {"plain"},
         )
 
     def test_rejects_invalid_names(self):
@@ -24,16 +25,18 @@ class ParseFeatureNamesTest(unittest.TestCase):
         }
         for label, (value, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_feature_names("features", value, feature_registry=self.registry)
+                parse_feature_names(value, context="features", feature_registry=self.registry)
 
 
 class CheckIntegratedFeatureNamesTest(unittest.TestCase):
     def setUp(self):
-        self.registry = FeatureRegistry([Plain, Other], [PlainOther()])
+        self.registry = FeatureRegistry(
+            feature_factories=[Plain, Other], integrations=[PlainOther()]
+        )
 
     def test_accepts_the_names_of_features_that_integrate_with_the_target(self):
         check_integrated_feature_names(
-            "features", ["plain"], target="other", feature_registry=self.registry
+            ["plain"], context="features", target="other", feature_registry=self.registry
         )
 
     def test_rejects_an_unknown_name_and_a_name_without_an_integration(self):
@@ -47,7 +50,7 @@ class CheckIntegratedFeatureNamesTest(unittest.TestCase):
         for label, (value, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
                 check_integrated_feature_names(
-                    "features", value, target="other", feature_registry=self.registry
+                    value, context="features", target="other", feature_registry=self.registry
                 )
 
 

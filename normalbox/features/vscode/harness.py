@@ -85,7 +85,7 @@ def _manifest(package: dict) -> bytes:
     return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def _add(archive: zipfile.ZipFile, name: str, data: bytes) -> None:
+def _add(data: bytes, *, archive: zipfile.ZipFile, name: str) -> None:
     info = zipfile.ZipInfo(name, date_time=_ZIP_TIME)
     info.external_attr = _ZIP_FILE_MODE << 16
     info.compress_type = zipfile.ZIP_DEFLATED
@@ -102,7 +102,7 @@ def extension_id() -> str:
     return f"{package['publisher']}.{package['name']}"
 
 
-def write_vsix(directory: Path, *, settings: Mapping[str, object]) -> None:
+def write_vsix(*, directory: Path, settings: Mapping[str, object]) -> None:
     """Writes the VSIX file of the harness into `directory`.
 
     The defaults of the settings of VS Code in the file are DEFAULT_SETTINGS
@@ -114,8 +114,8 @@ def write_vsix(directory: Path, *, settings: Mapping[str, object]) -> None:
     package["contributes"]["configurationDefaults"] = {**DEFAULT_SETTINGS, **settings}
     package_bytes = (json.dumps(package, indent=2, sort_keys=True) + "\n").encode()
     with zipfile.ZipFile(directory / VSIX_FILE_NAME, "w") as archive:
-        _add(archive, "extension.vsixmanifest", _manifest(package))
-        _add(archive, "[Content_Types].xml", _CONTENT_TYPES.encode())
+        _add(_manifest(package), archive=archive, name="extension.vsixmanifest")
+        _add(_CONTENT_TYPES.encode(), archive=archive, name="[Content_Types].xml")
         for source in sorted(SOURCE_DIR.iterdir()):
             data = package_bytes if source.name == _PACKAGE_FILE_NAME else source.read_bytes()
-            _add(archive, f"extension/{source.name}", data)
+            _add(data, archive=archive, name=f"extension/{source.name}")

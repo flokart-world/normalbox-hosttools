@@ -29,7 +29,7 @@ class ServeWebRespondsTest(unittest.TestCase):
                 self.subTest(label),
                 mock.patch.object(serve_web.urllib.request, "build_opener", return_value=opener),
             ):
-                self.assertEqual(serve_web.responds(47100, "t"), expected)
+                self.assertEqual(serve_web.responds(port=47100, token="t"), expected)
 
     def test_responds_to_a_redirect_without_following_it(self):
         requests = []
@@ -50,7 +50,7 @@ class ServeWebRespondsTest(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
-        self.assertTrue(serve_web.responds(server.server_address[1], "t"))
+        self.assertTrue(serve_web.responds(port=server.server_address[1], token="t"))
         self.assertEqual(requests, ["/?tkn=t"])
 
 

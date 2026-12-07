@@ -45,7 +45,7 @@ def _layer_build_commands(command):
     return layer
 
 
-def _context_class(events=None, *, stop_result=None):
+def _context_class(*, events=None, stop_result=None):
     """Returns a mock of SupervisorContext whose stop runs the cleanup that stop receives.
 
     The stop adds "stop" and then ("cleanup returns", <result>) to `events`.
@@ -66,7 +66,7 @@ def _context_class(events=None, *, stop_result=None):
 
 
 class _RecordingCleanup(Cleanup):
-    def __init__(self, name, calls, error=None):
+    def __init__(self, *, name, calls, error=None):
         self._name = name
         self._calls = calls
         self._error = error
@@ -77,7 +77,7 @@ class _RecordingCleanup(Cleanup):
             raise self._error
 
 
-def _feature_with_cleanup(feature_name, calls, error=None):
+def _feature_with_cleanup(*, feature_name, calls, error=None):
     """Returns a feature whose cleanup part appends `feature_name` and its spec to `calls`.
 
     The part raises `error` when it is given.
@@ -88,9 +88,9 @@ def _feature_with_cleanup(feature_name, calls, error=None):
         allowed_initiators = frozenset(Realm)
 
         def cleanup(self):
-            return _RecordingCleanup(feature_name, calls, error)
+            return _RecordingCleanup(name=feature_name, calls=calls, error=error)
 
-    (feature,) = FeatureRegistry([_Feature], []).values()
+    (feature,) = FeatureRegistry(feature_factories=[_Feature], integrations=[]).values()
     return feature
 
 
@@ -168,8 +168,8 @@ class LifecycleTest(WorkspaceTestCase):
     def build_images(self, *, rebuild):
         """Runs lifecycle._build_images for the workspace without layers of features."""
         lifecycle._build_images(
-            self.ws,
-            GuestConfig(),
+            ws=self.ws,
+            config=GuestConfig(),
             global_configurations={},
             image_layers=(),
             rebuild=rebuild,
@@ -182,14 +182,14 @@ class LifecycleTest(WorkspaceTestCase):
         """
         with mock.patch.object(lifecycle, "find_leftover", return_value=leftover):
             return lifecycle.start(
-                self.start_spec(), if_lock_taken_by_other=if_lock_taken_by_other or mock.Mock()
+                spec=self.start_spec(), if_lock_taken_by_other=if_lock_taken_by_other or mock.Mock()
             )
 
     def test_start_cleans_up_a_leftover_before_it_enters_the_scope(self):
         events = []
         self.enter_scope.side_effect = lambda name: events.append("enter")
 
-        def down(ws, trust, *, feature_registry):
+        def down(ws, *, trust, feature_registry):
             self.assertIs(feature_registry, VSCODE_ONLY_DEPENDENCIES.registry)
             self.assertFalse(workspace_lock.lock_is_free(self.ws))
             events.append("cleanup")
@@ -240,7 +240,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.enter_scope.assert_not_called()
 
     def test_start_holds_the_lock_while_it_starts_the_daemon(self):
-        def start_daemon(serve, *, log_path, failure_status):
+        def start_daemon(*, serve, log_path, failure_status):
             self.assertFalse(workspace_lock.lock_is_free(self.ws))
             return 0
 
@@ -250,7 +250,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_start_enters_the_scope_of_the_run_before_it_starts_the_daemon(self):
         events = []
 
-        def wait_until_scope_is_gone(name, *, timeout_in_seconds):
+        def wait_until_scope_is_gone(*, name, timeout_in_seconds):
             self.assertFalse(workspace_lock.lock_is_free(self.ws))
             events.append(("wait", name))
 
@@ -284,7 +284,7 @@ class LifecycleTest(WorkspaceTestCase):
         """Makes the first wait for the removal of the scope fail, and records the calls."""
         results = iter([user_scopes.ScopeRemainsError("the scope remains")])
 
-        def wait_until_scope_is_gone(name, *, timeout_in_seconds):
+        def wait_until_scope_is_gone(*, name, timeout_in_seconds):
             events.append(("wait", name))
             error = next(results, None)
             if error is not None:
@@ -332,8 +332,8 @@ class LifecycleTest(WorkspaceTestCase):
         with mock.patch.object(lifecycle, "find_leftover", return_value=None):
             self.assertEqual(
                 lifecycle.clean_up_leftover(
-                    self.ws,
-                    Trust(),
+                    ws=self.ws,
+                    trust=Trust(),
                     feature_registry=BUILTIN_REGISTRY,
                     if_lock_taken_by_other=mock.Mock(),
                 ),
@@ -348,8 +348,8 @@ class LifecycleTest(WorkspaceTestCase):
         with mock.patch.object(lifecycle, "find_leftover") as find_leftover:
             self.assertEqual(
                 lifecycle.clean_up_leftover(
-                    self.ws,
-                    Trust(),
+                    ws=self.ws,
+                    trust=Trust(),
                     feature_registry=BUILTIN_REGISTRY,
                     if_lock_taken_by_other=lambda: 7,
                 ),
@@ -358,14 +358,14 @@ class LifecycleTest(WorkspaceTestCase):
         find_leftover.assert_not_called()
 
     def run_supervisor(self):
-        return lifecycle._run_supervisor(self.start_spec(), completion=mock.Mock())
+        return lifecycle._run_supervisor(spec=self.start_spec(), completion=mock.Mock())
 
     def test_start_returns_the_status_of_a_failed_daemon(self):
         with mock.patch.object(lifecycle, "start_daemon", return_value=130):
             self.assertEqual(self.start(), 130)
 
     def test_the_supervisor_reports_a_failed_start_with_status_1(self):
-        def start_daemon(serve, *, log_path, failure_status):
+        def start_daemon(*, serve, log_path, failure_status):
             return serve(mock.Mock())
 
         with (
@@ -378,7 +378,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_cleanup_removes_the_files_when_docker_fails(self):
         self.write_run_files()
         with mock.patch("subprocess.run", return_value=completed(returncode=1)):
-            lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust())
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust())
         self.assertFalse(self.ws.token_path.exists())
         self.assertFalse(browser.launch_page_path(self.ws).exists())
         self.assertFalse(compose_file_path(self.ws).exists())
@@ -393,7 +393,7 @@ class LifecycleTest(WorkspaceTestCase):
             ),
             mock.patch("subprocess.run", return_value=completed()) as run,
         ):
-            lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust())
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust())
         self.assertFalse(self.ws.token_path.exists())
         self.assertIn("cannot remove the files of the run: denied", self.stderr.getvalue())
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
@@ -401,7 +401,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_cleanup_continues_when_docker_cannot_start(self):
         self.write_run_files()
         with mock.patch("subprocess.run", side_effect=FileNotFoundError("docker")):
-            lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust())
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust())
         self.assertFalse(self.ws.token_path.exists())
         self.assertIn("cannot run docker", self.stderr.getvalue())
 
@@ -468,7 +468,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch.object(lifecycle.time, "sleep"),
             self.assertRaises(lifecycle._StopRequested),
         ):
-            lifecycle._watch_box(self.ws, report_warning=warnings.append)
+            lifecycle._watch_box(ws=self.ws, report_warning=warnings.append)
         return warnings
 
     def test_watch_box_warns_1_time_when_the_box_stops(self):
@@ -494,9 +494,12 @@ class LifecycleTest(WorkspaceTestCase):
     def test_cleanup_runs_the_cleanup_parts_in_order_with_the_global_configurations(self):
         calls = []
         trust = Trust(global_configurations={"dind": DindGlobalConfiguration(root=Path("/r"))})
-        features = (_feature_with_cleanup("a", calls), _feature_with_cleanup("b", calls))
+        features = (
+            _feature_with_cleanup(feature_name="a", calls=calls),
+            _feature_with_cleanup(feature_name="b", calls=calls),
+        )
         with mock.patch("subprocess.run", return_value=completed()):
-            self.assertTrue(lifecycle._cleanup(self.ws, features, trust))
+            self.assertTrue(lifecycle._cleanup(self.ws, features=features, trust=trust))
         self.assertEqual([name for name, _ in calls], ["a", "b"])
         for _, spec in calls:
             self.assertEqual(spec.workspace_name, "my-ws")
@@ -511,9 +514,9 @@ class LifecycleTest(WorkspaceTestCase):
             # The box runs, so the stop script runs.
             return completed(stdout="box-id\n" if "ps" in command and "-q" in command else "")
 
-        feature = _feature_with_cleanup("a", events)
+        feature = _feature_with_cleanup(feature_name="a", calls=events)
         with mock.patch("subprocess.run", side_effect=run):
-            lifecycle._cleanup(self.ws, (feature,), Trust())
+            lifecycle._cleanup(self.ws, features=(feature,), trust=Trust())
         cleanup_index = next(
             index for index, event in enumerate(events) if isinstance(event, tuple)
         )
@@ -523,11 +526,13 @@ class LifecycleTest(WorkspaceTestCase):
     def test_a_failed_cleanup_part_warns_and_the_later_steps_run(self):
         calls = []
         features = (
-            _feature_with_cleanup("a", calls, CommandError("socket is gone")),
-            _feature_with_cleanup("b", calls),
+            _feature_with_cleanup(
+                feature_name="a", calls=calls, error=CommandError("socket is gone")
+            ),
+            _feature_with_cleanup(feature_name="b", calls=calls),
         )
         with mock.patch("subprocess.run", return_value=completed()) as run:
-            self.assertFalse(lifecycle._cleanup(self.ws, features, Trust()))
+            self.assertFalse(lifecycle._cleanup(self.ws, features=features, trust=Trust()))
         self.assertEqual([name for name, _ in calls], ["a", "b"])
         self.assertIn("cannot clean up feature a: socket is gone", self.stderr.getvalue())
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
@@ -542,7 +547,9 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", return_value=completed(returncode=1)) as run,
         ):
             self.assertFalse(
-                lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust())
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust()
+                )
             )
         self.assertFalse(self.ws.token_path.exists())
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
@@ -551,7 +558,9 @@ class LifecycleTest(WorkspaceTestCase):
         hung = subprocess.TimeoutExpired(cmd="docker", timeout=300)
         with mock.patch("subprocess.run", side_effect=hung) as run:
             self.assertFalse(
-                lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust())
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust()
+                )
             )
         self.assertEqual(run.call_args.kwargs["timeout"], 300)
         self.assertIn("did not finish in 300 seconds", self.stderr.getvalue())
@@ -562,7 +571,11 @@ class LifecycleTest(WorkspaceTestCase):
         (copy_dir / "sub" / "file").write_text("x")
         os.chmod(copy_dir / "sub", 0o555)
         with mock.patch("subprocess.run", return_value=completed()):
-            self.assertTrue(lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust()))
+            self.assertTrue(
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust()
+                )
+            )
         self.assertFalse(copy_dir.exists())
 
     def run_with_plan(
@@ -592,18 +605,18 @@ class LifecycleTest(WorkspaceTestCase):
         returns `status`.
         """
         events = [] if events is None else events
-        context_class = _context_class(events)
+        context_class = _context_class(events=events)
         context = context_class.return_value
         context.enter_running.side_effect = lambda **kwargs: events.append("running")
         completion = mock.Mock()
         completion.move_output_and_report_ready.side_effect = lambda: events.append("ready")
 
-        def set_up_profile(launcher, *, app, port, token):
+        def set_up_profile(*, launcher, app, port, token):
             events.append("profile")
             if profile_error is not None:
                 raise profile_error
 
-        def watch_box_until_stop(ws, *, report_warning):
+        def watch_box_until_stop(*, ws, report_warning):
             self.assertEqual(report_warning, context.warn)
             events.append("wait")
             raise lifecycle._StopRequested()
@@ -653,7 +666,7 @@ class LifecycleTest(WorkspaceTestCase):
             browser_steps.attach_mock(start_interop_keeper, "start_interop_keeper")
             self.assertEqual(
                 lifecycle._run_supervisor(
-                    self.start_spec(
+                    spec=self.start_spec(
                         port=self.ws.reserve_port(),
                         rebuild=rebuild,
                         workspace_dependencies=workspace_dependencies,
@@ -726,10 +739,10 @@ class LifecycleTest(WorkspaceTestCase):
         run = mocks.run
         # The cleanup removes the token file, so the token comes from the
         # check that the app responds.
-        token = mocks.responds.call_args.args[1]
+        token = mocks.responds.call_args.kwargs["token"]
         port = self.ws.reserve_port()
         mocks.set_up_profile.assert_called_once_with(
-            mocks.launcher, app=mocks.app, port=port, token=token
+            launcher=mocks.launcher, app=mocks.app, port=port, token=token
         )
         mocks.context.enter_running.assert_called_once_with(
             launcher=mocks.launcher,
@@ -826,7 +839,7 @@ class LifecycleTest(WorkspaceTestCase):
             "close forwards"
         )
 
-        def cleanup(*args):
+        def cleanup(*args, **kwargs):
             events.append("cleanup")
             return True
 
@@ -938,7 +951,7 @@ class LifecycleTest(WorkspaceTestCase):
             completed(),
         ]
         with mock.patch("subprocess.run", side_effect=results) as run:
-            lifecycle._cleanup(self.ws, DIND_DEPENDENCIES.features, trust)
+            lifecycle._cleanup(self.ws, features=DIND_DEPENDENCIES.features, trust=trust)
         commands = [call.args[0] for call in run.call_args_list]
         compose_cwds = {
             call.kwargs.get("cwd") for call in run.call_args_list if call.args[0][1] == "compose"
@@ -957,7 +970,11 @@ class LifecycleTest(WorkspaceTestCase):
     def test_cleanup_runs_the_stop_script_without_dind(self):
         results = [completed(stdout="box-id\n"), completed(), completed(stdout=""), completed()]
         with mock.patch("subprocess.run", side_effect=results) as run:
-            self.assertTrue(lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust()))
+            self.assertTrue(
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust()
+                )
+            )
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[1][4:6], ["exec", "-T"])
         self.assertIn("/workspaces/my-ws/.normalbox/stop.sh", commands[1])
@@ -966,7 +983,11 @@ class LifecycleTest(WorkspaceTestCase):
     def test_cleanup_skips_stop_script_when_the_box_is_not_running(self):
         results = [completed(stdout=""), completed(stdout=""), completed()]
         with mock.patch("subprocess.run", side_effect=results) as run:
-            self.assertTrue(lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust()))
+            self.assertTrue(
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust()
+                )
+            )
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[1][:2], ["docker", "ps"])
         self.assertEqual(commands[2][-2:], ["down", "--remove-orphans"])
@@ -979,7 +1000,7 @@ class LifecycleTest(WorkspaceTestCase):
             completed(),
         ]
         with mock.patch("subprocess.run", side_effect=results):
-            lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust())
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust())
         self.assertRegex(
             self.stderr.getvalue(), r"cannot run stop\.sh: .*stop\.sh .* failed with status 3"
         )
@@ -992,7 +1013,7 @@ class LifecycleTest(WorkspaceTestCase):
             completed(),
         ]
         with mock.patch("subprocess.run", side_effect=results):
-            lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust())
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust())
         self.assertRegex(self.stderr.getvalue(), r"stop\.sh .* did not finish in 120 seconds")
 
     def test_cleanup_warns_when_dind_cannot_list_its_containers(self):
@@ -1004,14 +1025,18 @@ class LifecycleTest(WorkspaceTestCase):
             completed(),
         ]
         with mock.patch("subprocess.run", side_effect=results):
-            lifecycle._cleanup(self.ws, DIND_DEPENDENCIES.features, trust)
+            lifecycle._cleanup(self.ws, features=DIND_DEPENDENCIES.features, trust=trust)
         self.assertIn("cannot clean up feature dind: docker -H", self.stderr.getvalue())
         self.assertIn("cannot connect", self.stderr.getvalue())
 
     def test_cleanup_removes_the_sidecars_before_the_box(self):
         results = [completed(stdout=""), completed(stdout="s1\ns2\n"), completed(), completed()]
         with mock.patch("subprocess.run", side_effect=results) as run:
-            self.assertTrue(lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust()))
+            self.assertTrue(
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust()
+                )
+            )
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(
             commands[1],
@@ -1028,7 +1053,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(commands[3][-2:], ["down", "--remove-orphans"])
 
     def test_the_record_of_the_features_is_removed_after_the_containers(self):
-        write_feature_record(self.ws, ["vscode"])
+        write_feature_record(ws=self.ws, names=["vscode"])
         record_exists = []
 
         def run(command, **kwargs):
@@ -1037,7 +1062,7 @@ class LifecycleTest(WorkspaceTestCase):
 
         with mock.patch("subprocess.run", side_effect=run) as run_mock:
             self.assertEqual(
-                lifecycle._down_locked(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY),
+                lifecycle._down_locked(self.ws, trust=Trust(), feature_registry=BUILTIN_REGISTRY),
                 lifecycle.exit_statuses.SUCCESS,
             )
         self.assertEqual(run_mock.call_args.args[0][-2:], ["down", "--remove-orphans"])
@@ -1045,26 +1070,26 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertFalse(feature_record_path(self.ws).exists())
 
     def test_the_record_of_the_features_stays_when_a_step_of_the_cleanup_fails(self):
-        write_feature_record(self.ws, ["vscode", "dind"])
+        write_feature_record(ws=self.ws, names=["vscode", "dind"])
         with mock.patch("subprocess.run", return_value=completed(returncode=1)):
             self.assertEqual(
-                lifecycle._down_locked(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY),
+                lifecycle._down_locked(self.ws, trust=Trust(), feature_registry=BUILTIN_REGISTRY),
                 lifecycle.exit_statuses.FAILURE,
             )
         self.assertEqual(read_feature_record(self.ws), frozenset({"vscode", "dind"}))
 
     def test_a_record_with_a_feature_that_the_registry_lacks_cleans_up_the_others(self):
-        write_feature_record(self.ws, ["dind", "gpu", "vscode"])
+        write_feature_record(ws=self.ws, names=["dind", "gpu", "vscode"])
         with (
             mock.patch("subprocess.run", return_value=completed()),
             mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
         ):
             self.assertEqual(
-                lifecycle._down_locked(self.ws, Trust(), feature_registry=BUILTIN_REGISTRY),
+                lifecycle._down_locked(self.ws, trust=Trust(), feature_registry=BUILTIN_REGISTRY),
                 lifecycle.exit_statuses.FAILURE,
             )
         cleanup.assert_called_once_with(
-            self.ws, (BUILTIN_REGISTRY["dind"], BUILTIN_REGISTRY["vscode"]), Trust()
+            self.ws, features=(BUILTIN_REGISTRY["dind"], BUILTIN_REGISTRY["vscode"]), trust=Trust()
         )
         self.assertIn(
             "the host tools do not have the features that the run used: gpu",
@@ -1080,7 +1105,9 @@ class LifecycleTest(WorkspaceTestCase):
         ]
         with mock.patch("subprocess.run", side_effect=results) as run:
             self.assertFalse(
-                lifecycle._cleanup(self.ws, VSCODE_ONLY_DEPENDENCIES.features, Trust())
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCIES.features, trust=Trust()
+                )
             )
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
         self.assertIn("cannot remove the sidecars: docker ps", self.stderr.getvalue())
@@ -1091,7 +1118,7 @@ class LifecycleTest(WorkspaceTestCase):
             self.assertEqual(lifecycle.find_leftover(self.ws), "a run left sidecars")
 
     def test_a_record_of_the_features_is_a_leftover(self):
-        write_feature_record(self.ws, ["vscode", "dind"])
+        write_feature_record(ws=self.ws, names=["vscode", "dind"])
         with mock.patch("subprocess.run", return_value=completed(stdout="")):
             self.assertEqual(lifecycle.find_leftover(self.ws), "a cleanup of a run did not finish")
 
@@ -1106,7 +1133,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_a_failed_start_cleans_up_through_the_context(self):
         events = []
         with (
-            mock.patch.object(lifecycle, "SupervisorContext", _context_class(events)),
+            mock.patch.object(lifecycle, "SupervisorContext", _context_class(events=events)),
             mock.patch.object(lifecycle, "build_plan_draft", side_effect=CommandError("bad plan")),
             mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
             self.assertRaisesRegex(CommandError, "bad plan"),
@@ -1226,7 +1253,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", side_effect=results) as run,
             self.assertRaisesRegex(CommandError, f"the container stopped. See its log in {log}"),
         ):
-            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
         self.assertEqual(run.call_args.args[0][4:], ["logs", "--no-color", "box"])
         self.assertEqual(run.call_args.kwargs["errors"], "replace")
         self.assertTrue(run.call_args.kwargs["start_new_session"])
@@ -1241,7 +1268,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", side_effect=results),
             self.assertRaisesRegex(CommandError, "Its log cannot be saved: cannot write"),
         ):
-            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
 
     def test_wait_ready_reports_a_log_that_cannot_be_saved(self):
         results = [completed(stdout=""), completed(returncode=1, stderr="no such service")]
@@ -1249,7 +1276,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", side_effect=results),
             self.assertRaisesRegex(CommandError, "Its log cannot be saved: .*no such service"),
         ):
-            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
 
     def test_wait_ready_reports_a_failure_of_compose(self):
         failed = completed(returncode=1, stderr="daemon is down")
@@ -1257,7 +1284,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", return_value=failed),
             self.assertRaisesRegex(CommandError, "daemon is down"),
         ):
-            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
 
     def test_wait_ready_gives_up_at_the_deadline(self):
         with (
@@ -1266,7 +1293,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch.object(lifecycle.time, "sleep"),
             self.assertRaisesRegex(CommandError, "did not start in time"),
         ):
-            lifecycle._wait_ready(self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
 
 
 if __name__ == "__main__":

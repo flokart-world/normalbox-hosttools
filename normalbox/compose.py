@@ -50,7 +50,7 @@ RESERVED_ENV_NAMES = frozenset(
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ProjectPlan:
     """What a run of a workspace writes, creates and reports before it starts the containers.
 
@@ -108,7 +108,7 @@ def seccomp_profile_path(ws: Workspace) -> Path:
     return ws.runtime_dir / SECCOMP_PROFILE_FILE_NAME
 
 
-def _build_bind_mount(source: Path, target: str, *, read_only: bool = False) -> dict:
+def _build_bind_mount(*, source: Path, target: str, read_only: bool = False) -> dict:
     mount = {"type": "bind", "source": os.fspath(source), "target": target}
     if read_only:
         mount["read_only"] = True
@@ -120,7 +120,7 @@ def _build_volume_mount(*, name: str, target: str) -> dict:
 
 
 def _resolve_env(
-    feature_name: str, env: Mapping[EnvHandle, str], env_ledger: Mapping[EnvHandle, EnvEntry]
+    env: Mapping[EnvHandle, str], *, feature_name: str, env_ledger: Mapping[EnvHandle, EnvEntry]
 ) -> dict[str, str]:
     """Returns `env` of the feature `feature_name` by the names that `env_ledger` gives.
 
@@ -139,8 +139,8 @@ def _resolve_env(
     return resolved
 
 
-def _check_not_already_set(
-    feature_name: str, *, contributed_names: Set[str], existing_names: Set[str]
+def _check_names_not_already_set(
+    contributed_names: Set[str], *, feature_name: str, existing_names: Set[str]
 ) -> None:
     """Raises CommandError when the feature `feature_name` sets a name in `existing_names`."""
     clashing = sorted(contributed_names & existing_names)
@@ -150,7 +150,7 @@ def _check_not_already_set(
         )
 
 
-def _check_env_names(config: GuestConfig, feature_env_names: Set[str]) -> None:
+def _check_env_names(feature_env_names: Set[str], *, config: GuestConfig) -> None:
     """Raises CommandError when env of `config` sets a name that the host tools set.
 
     The host tools set the names in RESERVED_ENV_NAMES, and the features
@@ -164,7 +164,7 @@ def _check_env_names(config: GuestConfig, feature_env_names: Set[str]) -> None:
         )
 
 
-def _build_workspace_env(config: GuestConfig, proxy_token: str | None) -> dict[str, str]:
+def _build_workspace_env(*, config: GuestConfig, proxy_token: str | None) -> dict[str, str]:
     env = {}
     for name, value in config.env.items():
         if value is GeneratedSource.PROXY_TOKEN:
@@ -176,7 +176,7 @@ def _build_workspace_env(config: GuestConfig, proxy_token: str | None) -> dict[s
     return env
 
 
-def _build_proxy_service(ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
+def _build_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
     # An upstream becomes a host name in the network of the project.
     names = [upstream.name for upstream in upstreams]
     clashing = sorted({_BOX_SERVICE, _PROXY_SERVICE} & set(names))
@@ -185,7 +185,9 @@ def _build_proxy_service(ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict
             f"upstreams must not have the name of a service of normalbox: {', '.join(clashing)}"
         )
     secret_mounts = [
-        _build_bind_mount(upstream.secret_path, proxy.secret_target(upstream), read_only=True)
+        _build_bind_mount(
+            source=upstream.secret_path, target=proxy.secret_target(upstream), read_only=True
+        )
         for upstream in upstreams
     ]
     return {
@@ -196,8 +198,12 @@ def _build_proxy_service(ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict
             f"{path}:uid={os.getuid()},gid={os.getgid()},mode=0700" for path in proxy.WRITABLE_DIRS
         ],
         "volumes": [
-            _build_bind_mount(proxy_config_path(ws), proxy.CONFIG_TARGET, read_only=True),
-            _build_bind_mount(proxy.SCRIPT_SOURCE, proxy.SCRIPT_TARGET, read_only=True),
+            _build_bind_mount(
+                source=proxy_config_path(ws), target=proxy.CONFIG_TARGET, read_only=True
+            ),
+            _build_bind_mount(
+                source=proxy.SCRIPT_SOURCE, target=proxy.SCRIPT_TARGET, read_only=True
+            ),
             *secret_mounts,
         ],
         "networks": {"default": {"aliases": names}},
@@ -205,9 +211,9 @@ def _build_proxy_service(ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict
 
 
 def build_plan_draft(
+    *,
     ws: Workspace,
     config: GuestConfig,
-    *,
     workspace_dependencies: DependencySet,
     app: App,
     trust: Trust,
@@ -240,7 +246,8 @@ def build_plan_draft(
       variable or of a volume that the host tools or another feature set.
     """
     _check_env_names(
-        config, {entry.env_name for entry in workspace_dependencies.registry.env_ledger.values()}
+        {entry.env_name for entry in workspace_dependencies.registry.env_ledger.values()},
+        config=config,
     )
     warnings: list[str] = []
     recipe_spec = RecipeSpec(
@@ -265,36 +272,40 @@ def build_plan_draft(
             continue
         contribution = recipe.contribute(recipe_spec)
         feature_env = _resolve_env(
-            feature.name, contribution.env, workspace_dependencies.registry.env_ledger
+            contribution.env,
+            feature_name=feature.name,
+            env_ledger=workspace_dependencies.registry.env_ledger,
         )
         feature_volumes = {
             f"{ws.project}-{name}": target for name, target in contribution.volumes.items()
         }
-        _check_not_already_set(
-            feature.name,
-            contributed_names=feature_env.keys(),
+        _check_names_not_already_set(
+            feature_env.keys(),
+            feature_name=feature.name,
             existing_names=RESERVED_ENV_NAMES,
         )
-        _check_not_already_set(
-            feature.name,
-            contributed_names=feature_volumes.keys(),
+        _check_names_not_already_set(
+            feature_volumes.keys(),
+            feature_name=feature.name,
             existing_names=named_volumes.keys(),
         )
         host_env.update(feature_env)
         named_volumes.update(feature_volumes)
         feature_mounts.extend(
-            _build_bind_mount(mount.source, mount.target, read_only=mount.read_only)
+            _build_bind_mount(source=mount.source, target=mount.target, read_only=mount.read_only)
             for mount in contribution.bind_mounts
         )
         host_directories.extend(contribution.host_directories)
         warnings.extend(contribution.warnings)
     volumes = [
-        _build_bind_mount(ws.root, ws.container_root),
-        _build_bind_mount(ws.token_path, _TOKEN_TARGET, read_only=True),
+        _build_bind_mount(source=ws.root, target=ws.container_root),
+        _build_bind_mount(source=ws.token_path, target=_TOKEN_TARGET, read_only=True),
         *(_build_volume_mount(name=name, target=target) for name, target in named_volumes.items()),
     ]
     if Path(_TIMEZONE_FILE).is_file():
-        volumes.append(_build_bind_mount(Path(_TIMEZONE_FILE), _TIMEZONE_FILE, read_only=True))
+        volumes.append(
+            _build_bind_mount(source=Path(_TIMEZONE_FILE), target=_TIMEZONE_FILE, read_only=True)
+        )
     volumes.extend(feature_mounts)
 
     box: dict = {
@@ -326,12 +337,15 @@ def build_plan_draft(
     proxy_token = None
     proxy_config = None
     if upstreams:
-        services[_PROXY_SERVICE] = _build_proxy_service(ws, upstreams)
+        services[_PROXY_SERVICE] = _build_proxy_service(ws=ws, upstreams=upstreams)
         proxy_token = tokens.generate_token()
-        proxy_config = proxy.build_config(upstreams, proxy_token)
+        proxy_config = proxy.build_config(upstreams=upstreams, proxy_token=proxy_token)
         box["depends_on"] = [_PROXY_SERVICE]
 
-    box["environment"] = {**_build_workspace_env(config, proxy_token), **host_env}
+    box["environment"] = {
+        **_build_workspace_env(config=config, proxy_token=proxy_token),
+        **host_env,
+    }
     document = {
         "name": ws.project,
         "services": services,
@@ -357,7 +371,7 @@ def _escape_interpolation(text: str) -> str:
     return text.replace("$", "$$")
 
 
-def write_plan(ws: Workspace, plan: ProjectPlan) -> Path:
+def write_plan(plan: ProjectPlan, *, ws: Workspace) -> Path:
     """Writes the files of `plan` in the runtime directory of `ws`.
 
     Also creates the host directories of `plan`. Returns the path of the
@@ -370,16 +384,16 @@ def write_plan(ws: Workspace, plan: ProjectPlan) -> Path:
         directory.mkdir(parents=True, exist_ok=True)
     make_private_directory(ws.runtime_dir)
     write_atomically(
-        seccomp_profile_path(ws), json.dumps(plan.seccomp_profile), mode=PRIVATE_FILE_MODE
+        json.dumps(plan.seccomp_profile), path=seccomp_profile_path(ws), mode=PRIVATE_FILE_MODE
     )
     if plan.proxy_config is None:
         proxy_config_path(ws).unlink(missing_ok=True)
     else:
-        write_atomically(proxy_config_path(ws), plan.proxy_config, mode=PRIVATE_FILE_MODE)
+        write_atomically(plan.proxy_config, path=proxy_config_path(ws), mode=PRIVATE_FILE_MODE)
     compose_file = compose_file_path(ws)
     write_atomically(
-        compose_file,
         _escape_interpolation(json.dumps(plan.document, indent=2)),
+        path=compose_file,
         mode=PRIVATE_FILE_MODE,
     )
     return compose_file

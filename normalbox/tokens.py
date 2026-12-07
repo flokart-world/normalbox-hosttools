@@ -23,7 +23,7 @@ def issue_token(runtime_dir: Path) -> str:
     """Writes a new token in `runtime_dir` over the old one and returns it."""
     make_private_directory(runtime_dir)
     token = generate_token()
-    write_atomically(token_path(runtime_dir), token, mode=PRIVATE_FILE_MODE)
+    write_atomically(token, path=token_path(runtime_dir), mode=PRIVATE_FILE_MODE)
     return token
 
 

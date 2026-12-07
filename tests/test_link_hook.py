@@ -43,8 +43,8 @@ class _FakeChrome:
         self.opened: list[str] = []
         self.warnings: list[str] = []
         self._hook = link_hook.LinkHook(
-            self._reader,
-            self._writer,
+            from_chrome=self._reader,
+            to_chrome=self._writer,
             app_url=APP_URL,
             open_url=self.opened.append,
             warn=self.warnings.append,
@@ -77,7 +77,7 @@ class _FakeChrome:
         raw, self._pending = self._pending.split(b"\0", 1)
         return json.loads(raw)
 
-    def expect(self, method: str, params=None) -> dict:
+    def expect(self, method: str, *, params=None) -> dict:
         """Receives the next message, and checks its method and params."""
         message = self.receive()
         self._test.assertEqual(
@@ -85,12 +85,12 @@ class _FakeChrome:
         )
         return message
 
-    def reply(self, method: str, params, reply: dict) -> None:
-        self.send({"id": self.expect(method, params)["id"], **reply})
+    def reply(self, reply: dict, *, method: str, params) -> None:
+        self.send({"id": self.expect(method, params=params)["id"], **reply})
 
-    def identify_frame(self, frame: str, reply: dict) -> None:
+    def identify_frame(self, frame: str, *, reply: dict) -> None:
         """Answers the command that asks whether `frame` is a page."""
-        self.reply("Target.getTargetInfo", {"targetId": frame}, reply)
+        self.reply(reply, method="Target.getTargetInfo", params={"targetId": frame})
 
     def close_pipe(self) -> None:
         """Closes the pipe to the hook, and waits until the hook returns."""
@@ -109,10 +109,10 @@ class _FakeChrome:
         self._test.fail(f"the hook sent {self._pending!r} more")
 
     def finish_hook(self) -> None:
-        self.reply("Target.setDiscoverTargets", {"discover": True}, ACCEPTED)
-        self.reply("Fetch.enable", DOCUMENT_PATTERNS, ACCEPTED)
+        self.reply(ACCEPTED, method="Target.setDiscoverTargets", params={"discover": True})
+        self.reply(ACCEPTED, method="Fetch.enable", params=DOCUMENT_PATTERNS)
 
-    def announce(self, target_id, url, *, event="Target.targetCreated", target_type="page"):
+    def announce(self, target_id, *, url, event="Target.targetCreated", target_type="page"):
         self.send(
             {
                 "method": event,
@@ -138,7 +138,7 @@ class _FakeChrome:
 class _WiredFakeChrome(_FakeChrome):
     """A _FakeChrome whose hook start_link_hook starts with open_in_default_browser."""
 
-    def __init__(self, test: unittest.TestCase, *, before_open: Callable[[str], None]) -> None:
+    def __init__(self, *, test: unittest.TestCase, before_open: Callable[[str], None]) -> None:
         super().__init__(test)
         self._before_open = before_open
 
@@ -146,8 +146,8 @@ class _WiredFakeChrome(_FakeChrome):
         # start_link_hook starts a thread of its own, so this thread ends
         # immediately, and the hook keeps running.
         link_hook.start_link_hook(
-            self._reader,
-            self._writer,
+            from_chrome=self._reader,
+            to_chrome=self._writer,
             app_url=APP_URL,
             before_open=self._before_open,
             warn=self.warnings.append,
@@ -159,13 +159,13 @@ class LinkHookTest(unittest.TestCase):
         self.chrome = _FakeChrome(self)
         self.chrome.start()
         self.chrome.finish_hook()
-        self.chrome.announce(APP_PAGE, APP_URL)
+        self.chrome.announce(APP_PAGE, url=APP_URL)
 
     def test_opens_a_new_page_of_another_origin_in_the_default_browser(self):
-        self.chrome.announce(NEW_PAGE, "")
+        self.chrome.announce(NEW_PAGE, url="")
         self.chrome.send_paused_request("https://claude.ai/oauth?code=1")
-        self.chrome.expect("Fetch.failRequest", ABORT)
-        self.chrome.expect("Target.closeTarget", {"targetId": NEW_PAGE})
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, ["https://claude.ai/oauth?code=1"])
         self.assertEqual(self.chrome.warnings, [])
@@ -179,7 +179,7 @@ class LinkHookTest(unittest.TestCase):
         )
         sending_thread.start()
         sending_thread.join(_TIMEOUT_IN_SEC)
-        self.chrome.reply("Browser.close", None, REJECTED)
+        self.chrome.reply(REJECTED, method="Browser.close", params=None)
         self.chrome.close_pipe()
         self.assertEqual(replies, [{"id": mock.ANY, **REJECTED}])
 
@@ -190,11 +190,11 @@ class LinkHookTest(unittest.TestCase):
 
     def test_keeps_the_app_in_a_page_that_tries_to_leave_it(self):
         self.chrome.send_paused_request("https://example.com/", frame=APP_PAGE)
-        self.chrome.expect("Fetch.failRequest", ABORT)
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
         # The next command of the hook is for the next request, so the hook
         # did not close the page.
         self.chrome.send_paused_request(APP_URL, frame=APP_PAGE)
-        self.chrome.expect("Fetch.continueRequest", CONTINUE)
+        self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
@@ -210,7 +210,7 @@ class LinkHookTest(unittest.TestCase):
         for url, frame in cases.items():
             with self.subTest(url):
                 self.chrome.send_paused_request(url, frame=frame)
-                self.chrome.expect("Fetch.continueRequest", CONTINUE)
+                self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
 
@@ -219,15 +219,15 @@ class LinkHookTest(unittest.TestCase):
         for reply in (NOT_A_TARGET, iframe_target):
             with self.subTest(reply):
                 self.chrome.send_paused_request("https://example.com/", frame="webview-frame")
-                self.chrome.identify_frame("webview-frame", reply)
-                self.chrome.expect("Fetch.continueRequest", CONTINUE)
+                self.chrome.identify_frame("webview-frame", reply=reply)
+                self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
 
     def test_stops_a_document_of_a_frame_that_chrome_cannot_identify(self):
         self.chrome.send_paused_request("https://example.com/", frame="unknown-frame")
-        self.chrome.identify_frame("unknown-frame", REJECTED)
-        self.chrome.expect("Fetch.failRequest", ABORT)
+        self.chrome.identify_frame("unknown-frame", reply=REJECTED)
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
@@ -241,18 +241,20 @@ class LinkHookTest(unittest.TestCase):
     def test_does_not_take_a_target_other_than_a_page_as_a_page(self):
         # The id of the target of an iframe in another process is also the id
         # of its frame.
-        self.chrome.announce("webview-frame", "", target_type="iframe")
+        self.chrome.announce("webview-frame", url="", target_type="iframe")
         self.chrome.send_paused_request("https://example.com/", frame="webview-frame")
-        self.chrome.identify_frame("webview-frame", {"result": {"targetInfo": {"type": "iframe"}}})
-        self.chrome.expect("Fetch.continueRequest", CONTINUE)
+        self.chrome.identify_frame(
+            "webview-frame", reply={"result": {"targetInfo": {"type": "iframe"}}}
+        )
+        self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
 
     def test_closes_a_page_that_chrome_announces_after_its_request(self):
         self.chrome.send_paused_request("https://example.com/")
-        self.chrome.identify_frame(NEW_PAGE, {"result": {"targetInfo": {"type": "page"}}})
-        self.chrome.expect("Fetch.failRequest", ABORT)
-        self.chrome.expect("Target.closeTarget", {"targetId": NEW_PAGE})
+        self.chrome.identify_frame(NEW_PAGE, reply={"result": {"targetInfo": {"type": "page"}}})
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, ["https://example.com/"])
 
@@ -260,30 +262,30 @@ class LinkHookTest(unittest.TestCase):
         urls = ["http://localhost:47101/", "https://localhost:47100/", "http://127.0.0.1:47100/"]
         for url in urls:
             with self.subTest(url):
-                self.chrome.announce(NEW_PAGE, "")
+                self.chrome.announce(NEW_PAGE, url="")
                 self.chrome.send_paused_request(url)
-                self.chrome.expect("Fetch.failRequest", ABORT)
-                self.chrome.expect("Target.closeTarget", {"targetId": NEW_PAGE})
+                self.chrome.expect("Fetch.failRequest", params=ABORT)
+                self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, urls)
 
     def test_follows_the_url_and_the_end_of_a_page(self):
-        self.chrome.announce(NEW_PAGE, "")
-        self.chrome.announce(NEW_PAGE, APP_URL, event="Target.targetInfoChanged")
+        self.chrome.announce(NEW_PAGE, url="")
+        self.chrome.announce(NEW_PAGE, url=APP_URL, event="Target.targetInfoChanged")
         self.chrome.send_paused_request("https://example.com/")
-        self.chrome.expect("Fetch.failRequest", ABORT)
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
         # The page shows the app now, so the hook does not close it, and
         # after the end of the page, its id is no longer a page.
         self.chrome.send({"method": "Target.targetDestroyed", "params": {"targetId": NEW_PAGE}})
         self.chrome.send_paused_request("https://example.com/")
-        self.chrome.identify_frame(NEW_PAGE, NOT_A_TARGET)
-        self.chrome.expect("Fetch.continueRequest", CONTINUE)
+        self.chrome.identify_frame(NEW_PAGE, reply=NOT_A_TARGET)
+        self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
 
     def test_drops_a_url_with_a_scheme_other_than_http(self):
-        self.chrome.announce(NEW_PAGE, "")
+        self.chrome.announce(NEW_PAGE, url="")
         self.chrome.send_paused_request("ms-settings:privacy")
-        self.chrome.expect("Fetch.failRequest", ABORT)
-        self.chrome.expect("Target.closeTarget", {"targetId": NEW_PAGE})
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
@@ -301,8 +303,8 @@ class LinkHookTest(unittest.TestCase):
         self.chrome.write(raw[10:] + raw.replace(NEW_PAGE.encode(), b"other-page"))
         for frame in (NEW_PAGE, "other-page"):
             self.chrome.send_paused_request("https://example.com/", frame=frame)
-            self.chrome.expect("Fetch.failRequest", ABORT)
-            self.chrome.expect("Target.closeTarget", {"targetId": frame})
+            self.chrome.expect("Fetch.failRequest", params=ABORT)
+            self.chrome.expect("Target.closeTarget", params={"targetId": frame})
 
     def test_ends_without_a_warning_when_chrome_closes_the_pipe(self):
         self.chrome.close_pipe()
@@ -314,11 +316,11 @@ class RejectedCommandTest(unittest.TestCase):
         self.chrome = _FakeChrome(self)
         self.chrome.start()
         self.chrome.finish_hook()
-        self.chrome.announce(NEW_PAGE, "")
+        self.chrome.announce(NEW_PAGE, url="")
 
     def test_reports_a_rejected_load(self):
         self.chrome.send_paused_request(APP_URL)
-        self.chrome.reply("Fetch.continueRequest", CONTINUE, REJECTED)
+        self.chrome.reply(REJECTED, method="Fetch.continueRequest", params=CONTINUE)
         self.chrome.close_pipe()
         self.assertEqual(
             self.chrome.warnings,
@@ -327,8 +329,8 @@ class RejectedCommandTest(unittest.TestCase):
 
     def test_reports_a_rejected_stop_and_close(self):
         self.chrome.send_paused_request("https://e/")
-        self.chrome.reply("Fetch.failRequest", ABORT, REJECTED)
-        self.chrome.reply("Target.closeTarget", {"targetId": NEW_PAGE}, REJECTED)
+        self.chrome.reply(REJECTED, method="Fetch.failRequest", params=ABORT)
+        self.chrome.reply(REJECTED, method="Target.closeTarget", params={"targetId": NEW_PAGE})
         self.chrome.close_pipe()
         self.assertEqual(
             self.chrome.warnings,
@@ -343,8 +345,8 @@ class LinkHookProblemTest(unittest.TestCase):
     def test_reports_that_chrome_rejected_the_hook(self):
         chrome = _FakeChrome(self)
         chrome.start()
-        chrome.reply("Target.setDiscoverTargets", {"discover": True}, ACCEPTED)
-        chrome.reply("Fetch.enable", DOCUMENT_PATTERNS, REJECTED)
+        chrome.reply(ACCEPTED, method="Target.setDiscoverTargets", params={"discover": True})
+        chrome.reply(REJECTED, method="Fetch.enable", params=DOCUMENT_PATTERNS)
         chrome.close_pipe()
         self.assertEqual(
             chrome.warnings,
@@ -357,9 +359,9 @@ class LinkHookProblemTest(unittest.TestCase):
     def test_ends_the_hook_when_chrome_rejects_the_discovery_of_pages(self):
         chrome = _FakeChrome(self)
         chrome.start()
-        chrome.reply("Target.setDiscoverTargets", {"discover": True}, REJECTED)
-        chrome.reply("Fetch.enable", DOCUMENT_PATTERNS, ACCEPTED)
-        chrome.reply("Fetch.disable", None, ACCEPTED)
+        chrome.reply(REJECTED, method="Target.setDiscoverTargets", params={"discover": True})
+        chrome.reply(ACCEPTED, method="Fetch.enable", params=DOCUMENT_PATTERNS)
+        chrome.reply(ACCEPTED, method="Fetch.disable", params=None)
         chrome.close_pipe()
         chrome.expect_closed()
         self.assertEqual(
@@ -394,7 +396,7 @@ class LinkHookProblemTest(unittest.TestCase):
         chrome.start()
         chrome.finish_hook()
         chrome.write(b"{\0")
-        chrome.reply("Fetch.disable", None, ACCEPTED)
+        chrome.reply(ACCEPTED, method="Fetch.disable", params=None)
         chrome.close_pipe()
         chrome.expect_closed()
         self.assertEqual(
@@ -427,7 +429,11 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock()
         warnings = []
         hook = link_hook.LinkHook(
-            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
+            from_chrome=reader,
+            to_chrome=writer,
+            app_url=APP_URL,
+            open_url=mock.Mock(),
+            warn=warnings.append,
         )
         hook.run()
         # The drain after the failure cannot read the pipe either.
@@ -448,7 +454,11 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock(**{"flush.side_effect": [None, None, BrokenPipeError()]})
         warnings = []
         hook = link_hook.LinkHook(
-            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
+            from_chrome=reader,
+            to_chrome=writer,
+            app_url=APP_URL,
+            open_url=mock.Mock(),
+            warn=warnings.append,
         )
         hook.run()
         self.assertEqual(len(warnings), 1)
@@ -461,7 +471,11 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
         warnings = []
         hook = link_hook.LinkHook(
-            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
+            from_chrome=reader,
+            to_chrome=writer,
+            app_url=APP_URL,
+            open_url=mock.Mock(),
+            warn=warnings.append,
         )
         hook.run()
         self.assertEqual(warnings, [])
@@ -475,7 +489,11 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
         warnings = []
         hook = link_hook.LinkHook(
-            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
+            from_chrome=reader,
+            to_chrome=writer,
+            app_url=APP_URL,
+            open_url=mock.Mock(),
+            warn=warnings.append,
         )
         hook.run()
         self.assertEqual(warnings, ["the link hook ended: KeyError(99)"])
@@ -485,7 +503,11 @@ class LinkHookProblemTest(unittest.TestCase):
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
         warnings = []
         hook = link_hook.LinkHook(
-            reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
+            from_chrome=reader,
+            to_chrome=writer,
+            app_url=APP_URL,
+            open_url=mock.Mock(),
+            warn=warnings.append,
         )
         hook.run()
         self.assertEqual(
@@ -513,8 +535,8 @@ class StartLinkHookTest(unittest.TestCase):
             mock.patch.object(link_hook.threading, "Thread"),
         ):
             send = link_hook.start_link_hook(
-                mock.Mock(),
-                mock.Mock(),
+                from_chrome=mock.Mock(),
+                to_chrome=mock.Mock(),
                 app_url=APP_URL,
                 before_open=mock.Mock(),
                 warn=mock.Mock(),
@@ -529,13 +551,13 @@ class StartLinkHookTest(unittest.TestCase):
             events.append(("open", url))
             opened.set()
 
-        chrome = _WiredFakeChrome(self, before_open=lambda url: events.append(("before", url)))
+        chrome = _WiredFakeChrome(test=self, before_open=lambda url: events.append(("before", url)))
         with mock.patch.object(
             link_hook, "open_in_default_browser", side_effect=record_open
         ) as open_in_default_browser:
             chrome.start()
             chrome.finish_hook()
-            chrome.announce(NEW_PAGE, "")
+            chrome.announce(NEW_PAGE, url="")
             chrome.send_paused_request("https://example.com/")
             self.assertTrue(opened.wait(_TIMEOUT_IN_SEC))
         open_in_default_browser.assert_called_once_with(
@@ -546,7 +568,7 @@ class StartLinkHookTest(unittest.TestCase):
         )
 
 
-def _install_fake_opener(test: unittest.TestCase, script: str) -> Path:
+def _install_fake_opener(*, test: unittest.TestCase, script: str) -> Path:
     """Writes `script` as xdg-open in a directory that lasts until the end of `test`.
 
     Returns the directory.
@@ -598,7 +620,7 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
         self.assertEqual(self.warnings, [])
 
     def test_the_opener_script_does_not_pass_on_the_stderr_of_xdg_open(self):
-        opener_dir = _install_fake_opener(self, '#!/bin/sh\necho "noise for $1" >&2\n')
+        opener_dir = _install_fake_opener(test=self, script='#!/bin/sh\necho "noise for $1" >&2\n')
         search_path = _prepend_to_path(opener_dir)
         result = subprocess.run(
             ["sh", "-c", link_hook._OPENER_SCRIPT, "sh", "https://e/"],
@@ -617,7 +639,7 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
             text=True,
             env={**os.environ, "PATH": empty_dir},
         )
-        link_hook._wait_for_opener(process, "https://e/", self.warnings.append)
+        link_hook._wait_for_opener(process=process, url="https://e/", warn=self.warnings.append)
         self.assertEqual(
             self.warnings, ["cannot start xdg-open for https://e/: xdg-open is not found"]
         )
@@ -643,7 +665,7 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
             with self.subTest(script=script):
                 warnings = []
                 process = subprocess.Popen(["sh", "-c", script], stderr=subprocess.PIPE, text=True)
-                link_hook._wait_for_opener(process, "https://e/", warnings.append)
+                link_hook._wait_for_opener(process=process, url="https://e/", warn=warnings.append)
                 self.assertEqual(warnings, expected)
 
 
@@ -658,7 +680,7 @@ echo $! > "$NORMALBOX_TEST_BROWSER_PID"
 @needs_systemd
 class OpenInDefaultBrowserSystemdTest(ScopeTestCase):
     def test_a_browser_that_xdg_open_starts_leaves_the_scope_of_the_workspace(self):
-        work_dir = _install_fake_opener(self, _FAKE_OPENER)
+        work_dir = _install_fake_opener(test=self, script=_FAKE_OPENER)
         pid_path = work_dir / "browser.pid"
         env = {
             "PATH": _prepend_to_path(work_dir),

@@ -83,7 +83,7 @@ def _validate_bearer_secret(upstream: Upstream) -> None:
         )
 
 
-def _build_server_block(upstream: Upstream, proxy_token: str) -> str:
+def _build_server_block(*, upstream: Upstream, proxy_token: str) -> str:
     _validate_url(upstream)
     match upstream.type:
         case UpstreamType.BEARER:
@@ -124,7 +124,7 @@ def _build_server_block(upstream: Upstream, proxy_token: str) -> str:
     )
 
 
-def build_config(upstreams: Sequence[Upstream], proxy_token: str) -> str:
+def build_config(*, upstreams: Sequence[Upstream], proxy_token: str) -> str:
     """Returns the nginx configuration that relays to `upstreams`.
 
     `proxy_token` must come from `tokens.generate_token`. The box reaches an
@@ -135,7 +135,9 @@ def build_config(upstreams: Sequence[Upstream], proxy_token: str) -> str:
     that this module accepts, or when its secret cannot be read or does not
     have the form of its type.
     """
-    servers = [_build_server_block(upstream, proxy_token) for upstream in upstreams]
+    servers = [
+        _build_server_block(upstream=upstream, proxy_token=proxy_token) for upstream in upstreams
+    ]
     return "\n".join(
         [
             f"js_import bearer from {SCRIPT_TARGET};\n"

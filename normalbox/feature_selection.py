@@ -8,16 +8,16 @@ from .parsing import parse_unique_strings
 from .realm import Realm
 
 
-def parse_unchecked_feature_names(context: str, value: object) -> frozenset[str]:
+def parse_unchecked_feature_names(value: object, *, context: str) -> frozenset[str]:
     """Returns the names of features in the list `value`, without a check against a registry.
 
     Raises CommandError unless `value` is a list of strings without a duplicate.
     """
-    return frozenset(parse_unique_strings(context, value))
+    return frozenset(parse_unique_strings(value, context=context))
 
 
 def check_feature_names(
-    context: str, names: Iterable[str], *, feature_registry: FeatureRegistry
+    names: Iterable[str], *, context: str, feature_registry: FeatureRegistry
 ) -> None:
     """Raises CommandError unless each of `names` is the name of a feature in `feature_registry`.
 
@@ -31,7 +31,7 @@ def check_feature_names(
 
 
 def check_initiator(
-    context: str, names: Iterable[str], *, initiator: Realm, feature_registry: FeatureRegistry
+    initiator: Realm, *, context: str, names: Iterable[str], feature_registry: FeatureRegistry
 ) -> None:
     """Raises CommandError unless each feature of `names` allows `initiator` to enable it.
 
@@ -47,27 +47,27 @@ def check_initiator(
 
 
 def parse_feature_names(
-    context: str, value: object, *, feature_registry: FeatureRegistry
+    value: object, *, context: str, feature_registry: FeatureRegistry
 ) -> frozenset[str]:
     """Returns the names of features in the list `value`.
 
     Raises CommandError unless `value` is a list of names of features in
     `feature_registry`, without a duplicate.
     """
-    names = parse_unchecked_feature_names(context, value)
-    check_feature_names(context, names, feature_registry=feature_registry)
+    names = parse_unchecked_feature_names(value, context=context)
+    check_feature_names(names, context=context, feature_registry=feature_registry)
     return names
 
 
 def check_integrated_feature_names(
-    context: str, names: Collection[str], *, target: str, feature_registry: FeatureRegistry
+    names: Collection[str], *, context: str, target: str, feature_registry: FeatureRegistry
 ) -> None:
     """Raises CommandError unless each of `names` integrates with the feature `target`.
 
     A name that is not in `feature_registry` also raises CommandError.
     """
-    check_feature_names(context, names, feature_registry=feature_registry)
-    unintegrated = feature_registry.find_name_without_integration(names, target=target)
+    check_feature_names(names, context=context, feature_registry=feature_registry)
+    unintegrated = feature_registry.find_name_without_integration(names=names, target=target)
     if unintegrated is not None:
         raise CommandError(
             f"feature {unintegrated!r} in {context} has no integration with feature {target}"

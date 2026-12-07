@@ -8,7 +8,7 @@ from normalbox.features.vscode.release import VscodeRelease
 RELEASE = VscodeRelease(commit="a" * 40, cli_sha256="b" * 64)
 
 
-def option_values(command, option):
+def option_values(*, command, option):
     """Returns the values of each `option` of `command`, which have the form name=value."""
     values = [command[index + 1] for index, item in enumerate(command) if item == option]
     return dict(value.split("=", 1) for value in values)
@@ -16,10 +16,10 @@ def option_values(command, option):
 
 def build_args(command):
     """Returns the build args of `command` by name."""
-    return option_values(command, "--build-arg")
+    return option_values(command=command, option="--build-arg")
 
 
-def assert_declares_every_build_arg(test, dockerfile_text, command):
+def assert_declares_every_build_arg(*, test, dockerfile_text, command):
     """Asserts that the Dockerfile declares exactly the build args of `command`.
 
     Docker ignores an undeclared build arg with only a warning.

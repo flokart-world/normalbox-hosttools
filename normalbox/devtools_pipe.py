@@ -20,7 +20,7 @@ class CommandSender(Protocol):
     """A callable with the parameters of Connection.send, such as the send of a Connection."""
 
     def __call__(
-        self, method: str, params: Message | None = None, *, then: ReplyHandler
+        self, method: str, *, params: Message | None = None, then: ReplyHandler
     ) -> None: ...
 
 
@@ -30,7 +30,7 @@ class Connection:
     1 thread reads the connection, and any thread can send a command.
     """
 
-    def __init__(self, from_chrome: BufferedReader, to_chrome: BufferedWriter) -> None:
+    def __init__(self, *, from_chrome: BufferedReader, to_chrome: BufferedWriter) -> None:
         self._from_chrome = from_chrome
         self._to_chrome = to_chrome
         self._last_id = 0
@@ -61,13 +61,7 @@ class Connection:
             with contextlib.suppress(BrokenPipeError):
                 self._to_chrome.close()
 
-    def send(
-        self,
-        method: str,
-        params: Message | None = None,
-        *,
-        then: ReplyHandler,
-    ) -> None:
+    def send(self, method: str, *, params: Message | None = None, then: ReplyHandler) -> None:
         """Sends a command, and calls `then` in the reading thread with the reply when it arrives.
 
         Raises BrokenPipeError when the connection is closed, or when Chrome

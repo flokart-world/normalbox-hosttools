@@ -112,7 +112,7 @@ def _render_launch_page(target_url: str) -> str:
     )
 
 
-def _capture_stdout(command: list[str], *, cwd: str | None = None) -> bytes:
+def _capture_stdout(*, command: list[str], cwd: str | None = None) -> bytes:
     """Returns the output of `command`, which must exit with 0 in time.
 
     Raises OSError or subprocess.SubprocessError when the command fails.
@@ -138,7 +138,8 @@ def _read_windows_variable(name: str) -> str | None:
         # writes the code page of the console, and a user name outside ASCII
         # would not decode.
         output = _capture_stdout(
-            [cmd, "/d", "/u", "/c", f"echo %{name}%"], cwd=wsl_interop.start_directory_of(cmd)
+            command=[cmd, "/d", "/u", "/c", f"echo %{name}%"],
+            cwd=wsl_interop.start_directory_of(cmd),
         )
         value = output.decode("utf-16-le").strip()
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as run_error:
@@ -171,7 +172,7 @@ def _convert_to_linux_path(windows_path: str) -> str | None:
     Raises CommandError when wslpath cannot run.
     """
     try:
-        return _capture_stdout(["wslpath", "-u", windows_path]).decode().strip()
+        return _capture_stdout(command=["wslpath", "-u", windows_path]).decode().strip()
     # A path that wslpath rejects is skipped like a missing file.
     except subprocess.CalledProcessError:
         return None
@@ -202,7 +203,7 @@ def _convert_to_windows_path(path: str) -> str:
     Raises CommandError when wslpath fails.
     """
     try:
-        return _capture_stdout(["wslpath", "-w", path]).decode().strip()
+        return _capture_stdout(command=["wslpath", "-w", path]).decode().strip()
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as convert_error:
         raise CommandError(f"cannot convert {path} to a Windows path: {convert_error}") from None
 
@@ -217,11 +218,11 @@ def _convert_to_windows_file_url(path: Path) -> str:
         ) from None
 
 
-def _build_chrome_start_error(program: str, start_error: Exception) -> CommandError:
+def _build_chrome_start_error(*, program: str, start_error: Exception) -> CommandError:
     return CommandError(f"cannot start {program}: {start_error}. Set {_CHROME_VAR}.")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _ChromeWithDevToolsPipe(ABC):
     """A started Chrome and its DevTools pipe.
 
@@ -255,7 +256,7 @@ class _ChromeWithDevToolsPipe(ABC):
     def __exit__(self, *exception: object) -> None: ...
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _FdPipedChrome(_ChromeWithDevToolsPipe):
     """A Chrome of Linux that reads its DevTools pipe on the fds 3 and 4."""
 
@@ -287,7 +288,9 @@ class _FdPipedChrome(_ChromeWithDevToolsPipe):
                     preexec_fn=map_pipe,
                 )
             except (OSError, subprocess.SubprocessError) as start_error:
-                raise _build_chrome_start_error(command[0], start_error) from None
+                raise _build_chrome_start_error(
+                    program=command[0], start_error=start_error
+                ) from None
         except BaseException:
             os.close(to_chrome_write)
             os.close(from_chrome_read)
@@ -309,7 +312,7 @@ class _FdPipedChrome(_ChromeWithDevToolsPipe):
         pass
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _BridgedChrome(_ChromeWithDevToolsPipe):
     """A Chrome of Windows that the bridge of chrome_bridge started.
 
@@ -332,7 +335,9 @@ class _BridgedChrome(_ChromeWithDevToolsPipe):
             raise CommandError(
                 "powershell.exe is not found, so Chrome cannot start with the link hook"
             )
-        script = chrome_bridge.compose_script(_convert_to_windows_path(command[0]), command[1:])
+        script = chrome_bridge.compose_script(
+            chrome_path=_convert_to_windows_path(command[0]), arguments=command[1:]
+        )
         bridge_errors = tempfile.TemporaryFile()  # noqa: SIM115 (the with block of the result closes it)
         try:
             process = subprocess.Popen(
@@ -366,7 +371,7 @@ class _BridgedChrome(_ChromeWithDevToolsPipe):
         self.bridge_errors.close()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ChromeLauncher:
     """Starts the Chrome of this platform with the profile of a workspace.
 
@@ -414,7 +419,9 @@ class ChromeLauncher:
                 stderr=subprocess.DEVNULL,
             )
         except OSError as start_error:
-            raise _build_chrome_start_error(self.executable, start_error) from None
+            raise _build_chrome_start_error(
+                program=self.executable, start_error=start_error
+            ) from None
 
     def start_with_pipe(self, *args: str) -> _ChromeWithDevToolsPipe:
         """Starts Chrome with the profile, `args` and a DevTools pipe.
@@ -424,7 +431,7 @@ class ChromeLauncher:
         return self.chrome_class.start(self._build_command(args))
 
 
-def _with_hint(error: CommandError, variable: str) -> CommandError:
+def _with_hint(*, error: CommandError, variable: str) -> CommandError:
     return CommandError(f"{error}. Set {variable}.")
 
 
@@ -435,15 +442,17 @@ def _prepare_wsl_launcher(ws: Workspace) -> ChromeLauncher:
         try:
             executable = _find_windows_chrome(reader)
         except CommandError as find_error:
-            raise _with_hint(find_error, _CHROME_VAR) from None
+            raise _with_hint(error=find_error, variable=_CHROME_VAR) from None
     root = os.environ.get(_PROFILE_ROOT_VAR)
     if not root:
         try:
             local_app_data = reader.read("LOCALAPPDATA")
         except CommandError as read_error:
-            raise _with_hint(read_error, _PROFILE_ROOT_VAR) from None
+            raise _with_hint(error=read_error, variable=_PROFILE_ROOT_VAR) from None
         if local_app_data is None:
-            raise _with_hint(CommandError("%LOCALAPPDATA% is not set"), _PROFILE_ROOT_VAR)
+            raise _with_hint(
+                error=CommandError("%LOCALAPPDATA% is not set"), variable=_PROFILE_ROOT_VAR
+            )
         root = f"{local_app_data}\\{HOSTTOOLS_DIR_NAME}"
     # A Windows file name cannot hold a quote, so a quote is a mistake, such
     # as the quotes that "Copy as path" of Explorer adds.
@@ -499,7 +508,7 @@ def prepare_launcher(ws: Workspace) -> ChromeLauncher:
     return _prepare_wsl_launcher(ws) if is_wsl() else _prepare_native_launcher(ws)
 
 
-def _run_headless_chrome(launcher: ChromeLauncher, page_url: str) -> None:
+def _run_headless_chrome(*, launcher: ChromeLauncher, page_url: str) -> None:
     """Opens `page_url` in headless Chrome, so that the profile gets the token and the language.
 
     Raises CommandError when Chrome fails or does not exit in time.
@@ -552,9 +561,9 @@ class ChromeWithLinkHook:
 
     def __init__(
         self,
+        *,
         piped_chrome: _ChromeWithDevToolsPipe,
         send_command: CommandSender,
-        *,
         warn: Callable[[str], None],
     ) -> None:
         self._piped_chrome = piped_chrome
@@ -608,7 +617,7 @@ class ChromeWithLinkHook:
         return True
 
 
-def set_up_profile(launcher: ChromeLauncher, *, app: App, port: int, token: str) -> None:
+def set_up_profile(*, launcher: ChromeLauncher, app: App, port: int, token: str) -> None:
     """Gives `token` to `app` on `port` in the profile of `launcher`, through headless Chrome.
 
     `token` must be the token that `app` on `port` accepts. The function
@@ -631,17 +640,21 @@ def set_up_profile(launcher: ChromeLauncher, *, app: App, port: int, token: str)
     ws = launcher.ws
     page = launch_page_path(ws)
     make_private_directory(page.parent)
-    write_atomically(page, _render_launch_page(app.token_url(port, token)), mode=PRIVATE_FILE_MODE)
+    write_atomically(
+        _render_launch_page(app.token_url(port=port, token=token)),
+        path=page,
+        mode=PRIVATE_FILE_MODE,
+    )
     try:
-        _run_headless_chrome(launcher, launcher.to_file_url(page))
+        _run_headless_chrome(launcher=launcher, page_url=launcher.to_file_url(page))
     except BaseException:
         remove_launch_page(ws)
         raise
 
 
 def start_chrome_with_link_hook(
-    launcher: ChromeLauncher,
     *,
+    launcher: ChromeLauncher,
     app: App,
     port: int,
     before_open: Callable[[str], None],
@@ -676,8 +689,8 @@ def start_chrome_with_link_hook(
     piped_chrome = launcher.start_with_pipe(_build_app_switch(window_url))
     try:
         send_command = start_link_hook(
-            piped_chrome.from_chrome,
-            piped_chrome.to_chrome,
+            from_chrome=piped_chrome.from_chrome,
+            to_chrome=piped_chrome.to_chrome,
             app_url=window_url,
             before_open=before_open,
             warn=warn,
@@ -689,4 +702,4 @@ def start_chrome_with_link_hook(
             piped_chrome.from_chrome.close()
             piped_chrome.to_chrome.close()
         raise
-    return ChromeWithLinkHook(piped_chrome, send_command, warn=warn)
+    return ChromeWithLinkHook(piped_chrome=piped_chrome, send_command=send_command, warn=warn)

@@ -61,7 +61,7 @@ def _sign_in_url(*redirect_uris: str, site: str = _SITE) -> str:
 
 class FindCallbackPortTest(unittest.TestCase):
     def find(self, url):
-        return callback_relay.find_callback_port(url, origins=_ORIGINS)
+        return callback_relay.find_callback_port(url=url, origins=_ORIGINS)
 
     def test_finds_the_port_of_a_callback(self):
         for host in ("localhost", "127.0.0.1", "LOCALHOST"):
@@ -338,7 +338,7 @@ class CallbackRelayTest(unittest.TestCase):
             callback_relay, "_build_sidecar_command", return_value=sidecar_command
         ):
             relay = callback_relay.CallbackRelay(
-                self.box,
+                box=self.box,
                 image=_IMAGE,
                 project=_PROJECT,
                 port=self.port,
@@ -349,7 +349,7 @@ class CallbackRelayTest(unittest.TestCase):
         return relay
 
     def connect(self):
-        return open_connection(self, self.port)
+        return open_connection(test=self, port=self.port)
 
     def test_relays_a_connection_through_the_sidecar(self):
         # cat represents the sidecar, and the program in the box echoes the
@@ -512,7 +512,7 @@ class CallbackRelayTest(unittest.TestCase):
 class _FakeRelay:
     """Records the arguments of a CallbackRelay in place of starting one."""
 
-    def __init__(self, box, *, image, project, port, warn, on_closed):
+    def __init__(self, *, box, image, project, port, warn, on_closed):
         self.box = box
         self.image = image
         self.project = project
@@ -576,12 +576,12 @@ class CallbackRelayRegistryTest(unittest.TestCase):
         box.listening.clear()
         return box
 
-    def start_relay_for_port(self, port, registry=None):
+    def start_relay_for_port(self, *, port, registry=None):
         url = _sign_in_url(f"http://localhost:{port}/callback")
         (registry or self.registry).start_relay_for(url)
 
     def test_starts_a_relay_for_a_callback(self):
-        self.start_relay_for_port(20000)
+        self.start_relay_for_port(port=20000)
         [relay] = self.started
         self.assertIs(relay.box, self.boxes[0])
         self.assertEqual((relay.image, relay.project, relay.port), (_IMAGE, _PROJECT, 20000))
@@ -593,7 +593,9 @@ class CallbackRelayRegistryTest(unittest.TestCase):
         self.assertEqual(self.warnings, [])
 
     def test_warns_when_no_program_listens(self):
-        self.start_relay_for_port(20000, self.make_registry(self.open_box_without_listener))
+        self.start_relay_for_port(
+            port=20000, registry=self.make_registry(self.open_box_without_listener)
+        )
         self.assertEqual(self.started, [])
         self.assertTrue(self.boxes[0].closed.is_set())
         self.assertEqual(
@@ -606,7 +608,7 @@ class CallbackRelayRegistryTest(unittest.TestCase):
 
     def test_warns_when_the_box_cannot_be_opened(self):
         open_box = mock.Mock(side_effect=CommandError("the box does not run"))
-        self.start_relay_for_port(20000, self.make_registry(open_box))
+        self.start_relay_for_port(port=20000, registry=self.make_registry(open_box))
         self.assertEqual(
             self.warnings, ["the callback on port 20000 is not relayed: the box does not run"]
         )
@@ -614,14 +616,14 @@ class CallbackRelayRegistryTest(unittest.TestCase):
     def test_warns_when_the_port_is_in_use(self):
         in_use = OSError(errno.EADDRINUSE, "Address already in use")
         with mock.patch.object(callback_relay, "CallbackRelay", side_effect=in_use):
-            self.start_relay_for_port(20000)
+            self.start_relay_for_port(port=20000)
         self.assertTrue(self.boxes[0].closed.is_set())
         self.assertEqual(len(self.warnings), 1)
         self.assertIn("Address already in use", self.warnings[0])
 
     def test_replaces_the_relay_of_the_same_port(self):
-        self.start_relay_for_port(20000)
-        self.start_relay_for_port(20000)
+        self.start_relay_for_port(port=20000)
+        self.start_relay_for_port(port=20000)
         first, second = self.started
         self.assertTrue(first.closed)
         self.assertFalse(second.closed)
@@ -629,8 +631,8 @@ class CallbackRelayRegistryTest(unittest.TestCase):
         self.assertEqual(self.earlier_relays_closed, [True, True])
 
     def test_another_port_starts_while_a_relay_closes(self):
-        self.start_relay_for_port(20000)
-        other_start = threading.Thread(target=self.start_relay_for_port, args=(20001,))
+        self.start_relay_for_port(port=20000)
+        other_start = threading.Thread(target=self.start_relay_for_port, kwargs={"port": 20001})
         ended_during_close = []
 
         def start_other_port():
@@ -639,20 +641,20 @@ class CallbackRelayRegistryTest(unittest.TestCase):
             ended_during_close.append(not other_start.is_alive())
 
         self.started[0].during_close = start_other_port
-        self.start_relay_for_port(20000)
+        self.start_relay_for_port(port=20000)
         other_start.join()
         self.assertEqual(ended_during_close, [True])
         self.assertEqual([relay.port for relay in self.started], [20000, 20001, 20000])
 
     def test_keeps_the_relays_of_other_ports(self):
-        self.start_relay_for_port(20000)
-        self.start_relay_for_port(20001)
+        self.start_relay_for_port(port=20000)
+        self.start_relay_for_port(port=20001)
         self.assertEqual([relay.port for relay in self.started], [20000, 20001])
         self.assertFalse(any(relay.closed for relay in self.started))
 
     def test_close_closes_the_later_relays_when_a_close_raises(self):
-        self.start_relay_for_port(20000)
-        self.start_relay_for_port(20001)
+        self.start_relay_for_port(port=20000)
+        self.start_relay_for_port(port=20001)
         first, second = self.started
         first.during_close = mock.Mock(side_effect=RuntimeError("close failed"))
         second.during_close = mock.Mock(side_effect=RuntimeError("close failed"))
@@ -661,24 +663,24 @@ class CallbackRelayRegistryTest(unittest.TestCase):
         self.assertEqual((first.close_calls, second.close_calls), (1, 1))
 
     def test_close_closes_every_relay_and_stops_starting(self):
-        self.start_relay_for_port(20000)
-        self.start_relay_for_port(20001)
+        self.start_relay_for_port(port=20000)
+        self.start_relay_for_port(port=20001)
         self.registry.close()
         self.assertTrue(all(relay.closed for relay in self.started))
-        self.start_relay_for_port(20002)
+        self.start_relay_for_port(port=20002)
         self.assertEqual(len(self.boxes), 2)
         self.assertEqual(len(self.started), 2)
 
     def test_forgets_a_relay_that_closed_itself(self):
-        self.start_relay_for_port(20000)
+        self.start_relay_for_port(port=20000)
         [relay] = self.started
         relay.close()
         self.registry.close()
         self.assertEqual(relay.close_calls, 1)
 
     def test_a_late_close_keeps_the_new_relay_of_the_port(self):
-        self.start_relay_for_port(20000)
-        self.start_relay_for_port(20000)
+        self.start_relay_for_port(port=20000)
+        self.start_relay_for_port(port=20000)
         first, second = self.started
         first.report_closed()
         self.registry.close()
@@ -714,7 +716,7 @@ class CallbackRelayRegistryTest(unittest.TestCase):
             return relay
 
         with mock.patch.object(callback_relay, "CallbackRelay", side_effect=start_closing_relay):
-            self.start_relay_for_port(20000, registry)
+            self.start_relay_for_port(port=20000, registry=registry)
         reports[0].join()
         registry.close()
         self.assertEqual(held_during_start, [True])
@@ -727,7 +729,7 @@ class CallbackRelayRegistryTest(unittest.TestCase):
             return box
 
         self.registry = self.make_registry(open_box_and_close)
-        self.start_relay_for_port(20000)
+        self.start_relay_for_port(port=20000)
         self.assertEqual(self.started, [])
         self.assertTrue(self.boxes[0].closed.is_set())
         self.assertEqual(self.warnings, [])
@@ -797,7 +799,7 @@ class SidecarOnDockerTest(unittest.TestCase):
         box = _FakeBox()
         box.container_id = self.container_id
         relay = callback_relay.CallbackRelay(
-            box,
+            box=box,
             image=self.sidecar_image_id,
             project=_PROJECT,
             port=port,
@@ -837,7 +839,7 @@ class SidecarOnDockerTest(unittest.TestCase):
         self.assertEqual(len(self.sidecar_ids()), count)
 
     def connect(self):
-        return open_connection(self, self.port)
+        return open_connection(test=self, port=self.port)
 
     def receive_response(self, connection):
         """Returns the status line of the response, after its body has arrived."""
@@ -876,7 +878,7 @@ class SidecarOnDockerTest(unittest.TestCase):
 
     def test_passes_the_end_of_the_request_to_the_box(self):
         self.start_relay(self.eof_port)
-        connection = open_connection(self, self.eof_port)
+        connection = open_connection(test=self, port=self.eof_port)
         connection.sendall(b"request")
         connection.shutdown(socket.SHUT_WR)
         self.assertEqual(receive_all(connection), b"got-eof\n")
@@ -884,7 +886,7 @@ class SidecarOnDockerTest(unittest.TestCase):
 
     def test_ends_the_sidecar_when_the_client_closes_first(self):
         self.start_relay(self.eof_port)
-        connection = open_connection(self, self.eof_port)
+        connection = open_connection(test=self, port=self.eof_port)
         connection.sendall(b"request")
         self.wait_until_sidecar_count(1)
         connection.close()

@@ -31,7 +31,7 @@ class DindGlobalConfigurationTest(unittest.TestCase):
     def test_the_configuration_gives_the_root(self):
         parse = _DIND.global_configuration_parser()
         self.assertEqual(
-            parse("configurations.dind", {"root": "/run/dockerbot"}),
+            parse({"root": "/run/dockerbot"}, context="configurations.dind"),
             DindGlobalConfiguration(root=Path("/run/dockerbot")),
         )
 
@@ -41,7 +41,7 @@ class DindGlobalConfigurationTest(unittest.TestCase):
     def test_rejects_an_unknown_key(self):
         parse = _DIND.global_configuration_parser()
         with self.assertRaisesRegex(CommandError, r"configurations\.dind has unknown keys: 'sock'"):
-            parse("configurations.dind", {"root": "/run/dockerbot", "sock": "/a"})
+            parse({"root": "/run/dockerbot", "sock": "/a"}, context="configurations.dind")
 
 
 class DindContainerRecipeTest(DindTestCase):
@@ -130,7 +130,11 @@ class StopDindContainersTest(DindTestCase):
         with mock.patch(
             "subprocess.run", side_effect=[completed(stdout="a\nb\n"), completed()]
         ) as run:
-            stop_dind_containers(self.global_configurations, "my-ws", timeout_in_seconds=5)
+            stop_dind_containers(
+                global_configurations=self.global_configurations,
+                workspace_name="my-ws",
+                timeout_in_seconds=5,
+            )
         for call in run.call_args_list:
             (socket_fd,) = call.kwargs["pass_fds"]
             self.assertEqual(
@@ -143,7 +147,11 @@ class StopDindContainersTest(DindTestCase):
     def test_stops_nothing_when_no_container_runs(self):
         self.bind_socket(self.dind_dir / "docker.sock")
         with mock.patch("subprocess.run", return_value=completed(stdout="")) as run:
-            stop_dind_containers(self.global_configurations, "my-ws", timeout_in_seconds=5)
+            stop_dind_containers(
+                global_configurations=self.global_configurations,
+                workspace_name="my-ws",
+                timeout_in_seconds=5,
+            )
         run.assert_called_once()
 
     def test_refuses_a_link_to_another_socket(self):
@@ -153,7 +161,11 @@ class StopDindContainersTest(DindTestCase):
             mock.patch("subprocess.run") as run,
             self.assertRaisesRegex(CommandError, "docker.sock is not a socket"),
         ):
-            stop_dind_containers(self.global_configurations, "my-ws", timeout_in_seconds=5)
+            stop_dind_containers(
+                global_configurations=self.global_configurations,
+                workspace_name="my-ws",
+                timeout_in_seconds=5,
+            )
         run.assert_not_called()
 
     def test_reports_a_missing_socket(self):
@@ -164,7 +176,11 @@ class StopDindContainersTest(DindTestCase):
                 "cannot open .*docker.sock.*Start the dind of workspace my-ws, or restart it",
             ),
         ):
-            stop_dind_containers(self.global_configurations, "my-ws", timeout_in_seconds=5)
+            stop_dind_containers(
+                global_configurations=self.global_configurations,
+                workspace_name="my-ws",
+                timeout_in_seconds=5,
+            )
         run.assert_not_called()
 
 

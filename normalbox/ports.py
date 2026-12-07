@@ -40,7 +40,7 @@ def _read_port(path: Path) -> int | None:
     return int(stripped)
 
 
-def _ports_of_other_workspaces(base: Path, name: str) -> set[int]:
+def _ports_of_other_workspaces(*, base: Path, name: str) -> set[int]:
     used = set()
     for entry in base.iterdir():
         if entry.name == name or not entry.is_dir():
@@ -67,7 +67,7 @@ def _is_free(port: int) -> bool:
     return True
 
 
-def reserve_port(hosttools_state_dir: Path, name: str) -> int:
+def reserve_port(*, hosttools_state_dir: Path, name: str) -> int:
     """Returns the port of workspace `name`, and reserves it on first use.
 
     `hosttools_state_dir` holds 1 state directory for each workspace, and must
@@ -84,10 +84,10 @@ def reserve_port(hosttools_state_dir: Path, name: str) -> int:
         stored_port = _read_port(path)
         if stored_port is not None:
             return stored_port
-        used = _ports_of_other_workspaces(hosttools_state_dir, name)
+        used = _ports_of_other_workspaces(base=hosttools_state_dir, name=name)
         for candidate in range(PORT_FIRST, PORT_LAST + 1):
             if candidate not in used and _is_free(candidate):
                 path.parent.mkdir(exist_ok=True)
-                write_atomically(path, f"{candidate}\n", mode=_PORT_FILE_MODE)
+                write_atomically(f"{candidate}\n", path=path, mode=_PORT_FILE_MODE)
                 return candidate
     raise CommandError(f"no free port in {PORT_FIRST}-{PORT_LAST}")

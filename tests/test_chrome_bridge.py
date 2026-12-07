@@ -47,7 +47,9 @@ class CommandLengthTest(unittest.TestCase):
         chrome_path, *chrome_arguments = _CommandRecorder.command
         chrome_bridge.build_powershell_command(
             powershell=LONG_PATH,
-            script=chrome_bridge.compose_script(chrome_path, chrome_arguments),
+            script=chrome_bridge.compose_script(
+                chrome_path=chrome_path, arguments=chrome_arguments
+            ),
         )
 
     def test_a_command_over_the_limit_raises(self):

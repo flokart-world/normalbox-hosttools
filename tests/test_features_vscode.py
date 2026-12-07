@@ -94,7 +94,7 @@ def context_files(spec):
     """Returns the files of the context of the layer for `spec`, by name."""
     with tempfile.TemporaryDirectory() as directory_name:
         directory = Path(directory_name)
-        VscodeImageLayer().write_context(directory, spec)
+        VscodeImageLayer().write_context(directory=directory, spec=spec)
         return {path.name: path.read_bytes() for path in directory.iterdir()}
 
 
@@ -162,14 +162,16 @@ class VscodeImageLayerTest(unittest.TestCase):
         with (
             selecting(RELEASE),
             images.layer_build_commands(
-                ws,
-                GuestConfig(),
+                ws=ws,
+                config=GuestConfig(),
                 global_configurations={},
                 image_layers=(VscodeImageLayer(),),
                 no_cache=False,
             ) as commands,
         ):
-            assert_declares_every_build_arg(self, LAYER_DOCKERFILE.read_text(), commands[0])
+            assert_declares_every_build_arg(
+                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=commands[0]
+            )
 
     def test_the_feature_reserves_each_variable_that_the_dockerfile_sets(self):
         names = set(re.findall(r"^ENV (\w+)=", LAYER_DOCKERFILE.read_text(), re.MULTILINE))
@@ -197,12 +199,12 @@ class VscodeAppTest(unittest.TestCase):
     def test_the_urls_are_those_of_serve_web(self):
         app = VscodeApp()
         self.assertEqual(app.window_url(47100), "http://localhost:47100/")
-        self.assertEqual(app.token_url(47100, "t"), "http://localhost:47100/?tkn=t")
+        self.assertEqual(app.token_url(port=47100, token="t"), "http://localhost:47100/?tkn=t")
 
     def test_the_check_of_the_response_gives_the_port_and_the_token_to_serve_web(self):
         with mock.patch.object(serve_web, "responds", return_value=True) as responds:
-            self.assertTrue(VscodeApp().responds(47100, "t"))
-        responds.assert_called_once_with(47100, "t")
+            self.assertTrue(VscodeApp().responds(port=47100, token="t"))
+        responds.assert_called_once_with(port=47100, token="t")
 
 
 class VscodeContainerRecipeTest(unittest.TestCase):
@@ -250,13 +252,16 @@ class CollectVscodeExtensionsTest(unittest.TestCase):
         }
         self.assertEqual(
             collect_vscode_extensions(
-                [FirstVscodeIntegration(), SecondVscodeIntegration()], configurations
+                integrations=[FirstVscodeIntegration(), SecondVscodeIntegration()],
+                flavor_configurations=configurations,
             ),
             ("first.one", "shared.one", "second.one", "configured.one", "shared.one"),
         )
 
     def test_ignores_an_integration_with_another_feature(self):
-        self.assertEqual(collect_vscode_extensions([PlainOther()], {}), ())
+        self.assertEqual(
+            collect_vscode_extensions(integrations=[PlainOther()], flavor_configurations={}), ()
+        )
 
 
 # The base image needs the commands that the layer runs.
@@ -284,7 +289,7 @@ class BuildVscodeLayerTest(unittest.TestCase):
         cls.ws = Workspace(
             make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w"), flavor=flavor)
         )
-        cls.layer_image = images.feature_image_name(cls.ws, 0)
+        cls.layer_image = images.feature_image_name(ws=cls.ws, index=0)
         for image_name in (images.base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
@@ -297,10 +302,10 @@ class BuildVscodeLayerTest(unittest.TestCase):
             capture_output=True,
             check=True,
         )
-        cls.result = cls.build_layer(REAL_RELEASE)
+        cls.result = cls.build_layer(release=REAL_RELEASE)
 
     @classmethod
-    def build_layer(cls, release, *, check_only=False):
+    def build_layer(cls, *, release, check_only=False):
         """Builds the layer of vscode with `release`, and returns the result.
 
         With `check_only`, the build only checks the Dockerfile.
@@ -308,8 +313,8 @@ class BuildVscodeLayerTest(unittest.TestCase):
         with (
             selecting(release),
             images.layer_build_commands(
-                cls.ws,
-                GuestConfig(user="dev"),
+                ws=cls.ws,
+                config=GuestConfig(user="dev"),
                 global_configurations={},
                 image_layers=(VscodeImageLayer(),),
                 no_cache=False,
@@ -328,7 +333,7 @@ class BuildVscodeLayerTest(unittest.TestCase):
         ).stdout
 
     def test_passes_the_build_checks(self):
-        result = self.build_layer(REAL_RELEASE, check_only=True)
+        result = self.build_layer(release=REAL_RELEASE, check_only=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_ends_as_the_user(self):
@@ -356,7 +361,9 @@ class BuildVscodeLayerTest(unittest.TestCase):
         self.assertEqual(output, [f"dev {VOLUME_DIRS[name]} {name}" for name in VOLUME_DIRS])
 
     def test_stops_when_the_cli_has_another_hash(self):
-        result = self.build_layer(VscodeRelease(commit=REAL_RELEASE.commit, cli_sha256="0" * 64))
+        result = self.build_layer(
+            release=VscodeRelease(commit=REAL_RELEASE.commit, cli_sha256="0" * 64)
+        )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"the CLI of VS Code {REAL_RELEASE.commit} does not have", result.stderr)
 

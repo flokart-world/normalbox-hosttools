@@ -140,4 +140,4 @@ class Workspace:
 
     def reserve_port(self) -> int:
         """Returns the host port of the app, and reserves it on first use."""
-        return reserve_port(make_hosttools_state_dir(), self.name)
+        return reserve_port(hosttools_state_dir=make_hosttools_state_dir(), name=self.name)

@@ -80,7 +80,7 @@ class FilesTest(unittest.TestCase):
         source = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.base)))
         return source
 
-    def copy(self, source, quota=_QUOTA):
+    def copy(self, source, *, quota=_QUOTA):
         target = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.base)))
         with open_directory(source) as dir_fd:
             copy_directory(dir_fd, source_path=source, target_dir=target, quota=quota)
@@ -120,7 +120,7 @@ class FilesTest(unittest.TestCase):
         (source / "a" / "b").mkdir(parents=True)
         (source / "a" / "b" / "file").write_bytes(b"12")
         (source / "file").write_bytes(b"345")
-        target = self.copy(source, CopyQuota(max_bytes=5, max_entries=4, max_depth=2))
+        target = self.copy(source, quota=CopyQuota(max_bytes=5, max_entries=4, max_depth=2))
         self.assertEqual((target / "a" / "b" / "file").read_bytes(), b"12")
 
     def test_copy_rejects_a_tree_beyond_its_limits(self):
@@ -135,7 +135,7 @@ class FilesTest(unittest.TestCase):
         }
         for label, (quota, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                self.copy(source, quota)
+                self.copy(source, quota=quota)
 
     def test_copy_reports_a_failed_write(self):
         source = self.make_source()
@@ -149,7 +149,7 @@ class FilesTest(unittest.TestCase):
             copy_directory(dir_fd, source_path=source, target_dir=target, quota=_QUOTA)
         self.assertEqual((target / "file").read_bytes(), b"old")
 
-    def copy_with_a_swap_after_the_lstat(self, make, reported):
+    def copy_with_a_swap_after_the_lstat(self, *, make, reported):
         # The lstat of the copy reports `reported`, as it would before the
         # entry is replaced.
         source = self.make_source()
@@ -189,7 +189,7 @@ class FilesTest(unittest.TestCase):
         }
         for label, (make, reported, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                self.copy_with_a_swap_after_the_lstat(make, reported)
+                self.copy_with_a_swap_after_the_lstat(make=make, reported=reported)
 
     def test_private_directory_is_created_or_restricted(self):
         # The umask must not remove the bits, or the test passes without
@@ -208,14 +208,14 @@ class FilesTest(unittest.TestCase):
     def test_write_replaces_the_file_with_the_mode(self):
         old_umask = os.umask(0o077)
         self.addCleanup(os.umask, old_umask)
-        write_atomically(self.file, "new", mode=0o644)
+        write_atomically("new", path=self.file, mode=0o644)
         self.assertEqual(self.file.read_text(), "new")
         self.assertEqual(os.stat(self.file).st_mode & 0o777, 0o644)
         self.assertEqual(sorted(path.name for path in self.base.iterdir()), ["file", "link"])
 
     def test_failed_write_keeps_the_old_file(self):
         with self.assertRaises(TypeError):
-            write_atomically(self.file, b"bytes", mode=0o644)
+            write_atomically(b"bytes", path=self.file, mode=0o644)
         self.assertEqual(self.file.read_bytes(), b"abc")
         self.assertEqual(sorted(path.name for path in self.base.iterdir()), ["file", "link"])
 

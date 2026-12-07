@@ -25,7 +25,7 @@ class _HostOnly(Feature):
     allowed_initiators = frozenset({Realm.HOST})
 
 
-_REGISTRY_WITH_REALMS = FeatureRegistry([_App, _HostOnly, Plain], [])
+_REGISTRY_WITH_REALMS = FeatureRegistry(feature_factories=[_App, _HostOnly, Plain], integrations=[])
 
 
 def vscode_flavor(*, features=frozenset(), integrated=frozenset()):
@@ -39,12 +39,16 @@ def vscode_flavor(*, features=frozenset(), integrated=frozenset()):
 class ResolveDependenciesTest(unittest.TestCase):
     def test_holds_the_registry_with_its_whole_ledger(self):
         # The run has no claude, but the name of claude is reserved too.
-        dependencies = resolve_dependencies(vscode_flavor(), (), BUILTIN_REGISTRY)
+        dependencies = resolve_dependencies(
+            flavor=vscode_flavor(), requested_names=(), feature_registry=BUILTIN_REGISTRY
+        )
         self.assertIs(dependencies.registry, BUILTIN_REGISTRY)
 
     def test_the_app_is_a_feature(self):
         flavor = Flavor(app_name="vscode")
-        workspace_dependencies = resolve_dependencies(flavor, (), BUILTIN_REGISTRY)
+        workspace_dependencies = resolve_dependencies(
+            flavor=flavor, requested_names=(), feature_registry=BUILTIN_REGISTRY
+        )
         self.assertEqual(workspace_dependencies.feature_names, frozenset({"vscode"}))
         self.assertEqual(workspace_dependencies.integrations, ())
 
@@ -65,7 +69,9 @@ class ResolveDependenciesTest(unittest.TestCase):
         for label, (flavor, requested_names, expected) in cases.items():
             with self.subTest(label):
                 workspace_dependencies = resolve_dependencies(
-                    flavor, requested_names, BUILTIN_REGISTRY
+                    flavor=flavor,
+                    requested_names=requested_names,
+                    feature_registry=BUILTIN_REGISTRY,
                 )
                 self.assertEqual(workspace_dependencies.feature_names, frozenset(expected))
 
@@ -77,11 +83,15 @@ class ResolveDependenciesTest(unittest.TestCase):
         for label, (flavor, requested_names) in cases.items():
             with self.subTest(label):
                 workspace_dependencies = resolve_dependencies(
-                    flavor, requested_names, BUILTIN_REGISTRY
+                    flavor=flavor,
+                    requested_names=requested_names,
+                    feature_registry=BUILTIN_REGISTRY,
                 )
                 self.assertEqual(workspace_dependencies.integrations, ())
         workspace_dependencies = resolve_dependencies(
-            vscode_flavor(integrated=frozenset({"claude"})), (), BUILTIN_REGISTRY
+            flavor=vscode_flavor(integrated=frozenset({"claude"})),
+            requested_names=(),
+            feature_registry=BUILTIN_REGISTRY,
         )
         self.assertEqual(
             [type(integration) for integration in workspace_dependencies.integrations],
@@ -103,7 +113,11 @@ class ResolveDependenciesTest(unittest.TestCase):
                     "feature 'host-only' in features of config.yaml cannot be enabled by the guest",
                 ),
             ):
-                resolve_dependencies(flavor, ("plain", "host-only"), _REGISTRY_WITH_REALMS)
+                resolve_dependencies(
+                    flavor=flavor,
+                    requested_names=("plain", "host-only"),
+                    feature_registry=_REGISTRY_WITH_REALMS,
+                )
 
     def test_rejects_a_requested_feature_that_is_not_in_the_registry(self):
         cases = {
@@ -112,7 +126,11 @@ class ResolveDependenciesTest(unittest.TestCase):
         }
         for label, (name, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                resolve_dependencies(Flavor(app_name="vscode"), (name,), BUILTIN_REGISTRY)
+                resolve_dependencies(
+                    flavor=Flavor(app_name="vscode"),
+                    requested_names=(name,),
+                    feature_registry=BUILTIN_REGISTRY,
+                )
 
 
 if __name__ == "__main__":

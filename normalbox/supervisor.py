@@ -44,7 +44,7 @@ def _build_stopping_text(ws: Workspace) -> str:
 class _ChromeRegistry:
     """Holds each Chrome that the supervisor started until it exits, so that a stop can close it."""
 
-    def __init__(self, ws: Workspace, *, warn: Callable[[str], None]) -> None:
+    def __init__(self, *, ws: Workspace, warn: Callable[[str], None]) -> None:
         self._ws = ws
         self._warn = warn
         self._chromes_lock = threading.Lock()
@@ -87,8 +87,8 @@ class _ChromeRegistry:
 
     def accept_windows(
         self,
-        launcher: browser.ChromeLauncher,
         *,
+        launcher: browser.ChromeLauncher,
         app: App,
         port: int,
         before_open: Callable[[str], None],
@@ -97,7 +97,7 @@ class _ChromeRegistry:
 
         def start_window() -> browser.ChromeWithLinkHook:
             return browser.start_chrome_with_link_hook(
-                launcher, app=app, port=port, before_open=before_open, warn=self._warn
+                launcher=launcher, app=app, port=port, before_open=before_open, warn=self._warn
             )
 
         with self._chromes_lock:
@@ -148,8 +148,8 @@ class SupervisorContext:
 
     def __init__(
         self,
-        ws: Workspace,
         *,
+        ws: Workspace,
         port: int,
         request_stop: Callable[[], None],
         print_warning: Callable[[str], None],
@@ -176,13 +176,13 @@ class SupervisorContext:
         self._state = WorkspaceState.STARTING
         self._started_at: datetime | None = None
         self._forward_registry: ForwardRegistry | None = None
-        self._chrome_registry = _ChromeRegistry(ws, warn=self.warn)
+        self._chrome_registry = _ChromeRegistry(ws=ws, warn=self.warn)
         self._stop_requested = False
         self._stopped = threading.Event()
         self._all_steps_succeeded = False
         try:
             self._server = ControlServer(
-                ws,
+                ws=ws,
                 handle=self._handle_and_report_failure,
                 report_accept_error=lambda accept_error: self.warn(
                     f"cannot accept a request: {accept_error}"
@@ -307,7 +307,7 @@ class SupervisorContext:
         `launcher` must hold the token that `app` accepts.
         """
         self._chrome_registry.accept_windows(
-            launcher, app=app, port=self._port, before_open=before_open
+            launcher=launcher, app=app, port=self._port, before_open=before_open
         )
         with self._state_lock:
             self._started_at = datetime.now(UTC)

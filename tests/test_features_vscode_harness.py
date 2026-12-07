@@ -198,7 +198,7 @@ _BEL = "\x07"
 _ST = "\x1b\\"
 
 
-def _osc52(text, terminator=_BEL, selection="c"):
+def _osc52(*, text, terminator=_BEL, selection="c"):
     return f"\x1b]52;{selection};{base64.b64encode(text.encode()).decode()}{terminator}"
 
 
@@ -233,21 +233,23 @@ class HarnessOsc52Test(unittest.TestCase):
         return json.loads(output)
 
     def test_writes_the_text_of_each_sequence(self):
-        result = self.run_executions([[f"a{_osc52('first')}b{_osc52('second', terminator=_ST)}c"]])
+        result = self.run_executions(
+            [[f"a{_osc52(text='first')}b{_osc52(text='second', terminator=_ST)}c"]]
+        )
         self.assertEqual(result["written"], ["first", "second"])
 
     def test_writes_for_any_selection(self):
-        executions = [[_osc52("text", selection=selection)] for selection in ("p", "s", "")]
+        executions = [[_osc52(text="text", selection=selection)] for selection in ("p", "s", "")]
         result = self.run_executions(executions)
         self.assertEqual(result["written"], ["text"] * 3)
 
     def test_decodes_utf_8(self):
-        result = self.run_executions([[_osc52("日本語 ✓")]])
+        result = self.run_executions([[_osc52(text="日本語 ✓")]])
         self.assertEqual(result["written"], ["日本語 ✓"])
 
     def test_finds_a_sequence_split_at_any_position(self):
         for terminator in (_BEL, _ST):
-            output = f"x{_osc52('text', terminator=terminator)}y"
+            output = f"x{_osc52(text='text', terminator=terminator)}y"
             executions = [
                 [output[:split_position], output[split_position:]]
                 for split_position in range(len(output) + 1)
@@ -257,7 +259,7 @@ class HarnessOsc52Test(unittest.TestCase):
                 self.assertEqual(result["written"], ["text"] * len(executions))
 
     def test_keeps_the_output_of_each_execution_apart(self):
-        sequence = _osc52("text")
+        sequence = _osc52(text="text")
         result = self.run_executions([[sequence[:4]], [sequence[4:]]])
         self.assertEqual(result["written"], [])
 
@@ -270,12 +272,12 @@ class HarnessOsc52Test(unittest.TestCase):
         self.assertEqual(result["written"], [])
 
     def test_shows_a_failed_write(self):
-        result = self.run_executions([[_osc52("text")]], WRITE_FAILS="1")
+        result = self.run_executions([[_osc52(text="text")]], WRITE_FAILS="1")
         self.assertIn("normalbox: cannot write the clipboard: lost", result["shown"])
 
     def test_drops_a_long_sequence_without_an_end_and_reads_the_next_one(self):
         unterminated = "\x1b]52;c;" + "A" * (8 * 1024 * 1024)
-        result = self.run_executions([[unterminated, _osc52("text")]])
+        result = self.run_executions([[unterminated, _osc52(text="text")]])
         self.assertEqual(result["written"], ["text"])
         self.assertEqual(
             result["shown"],
@@ -283,7 +285,7 @@ class HarnessOsc52Test(unittest.TestCase):
         )
 
     def test_shows_a_failed_read(self):
-        result = self.run_executions([[_osc52("text")]], READ_FAILS="1")
+        result = self.run_executions([[_osc52(text="text")]], READ_FAILS="1")
         self.assertEqual(result["written"], ["text"])
         self.assertEqual(result["shown"], ["normalbox: cannot read the terminal: closed"])
 
@@ -294,10 +296,10 @@ class VsixTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
 
-    def write(self, name, settings=None):
+    def write(self, settings=None, *, name):
         directory = self.dir / name
         directory.mkdir()
-        harness.write_vsix(directory, settings={} if settings is None else settings)
+        harness.write_vsix(directory=directory, settings={} if settings is None else settings)
         return directory / harness.VSIX_FILE_NAME
 
     def read_package(self, vsix):
@@ -305,17 +307,18 @@ class VsixTest(unittest.TestCase):
             return json.loads(archive.read("extension/package.json"))
 
     def test_writes_the_same_bytes_for_the_same_sources(self):
-        self.assertEqual(self.write("a").read_bytes(), self.write("b").read_bytes())
+        self.assertEqual(self.write(name="a").read_bytes(), self.write(name="b").read_bytes())
 
     def test_writes_the_same_bytes_for_the_same_settings_in_another_order(self):
         settings = {"editor.fontSize": 14, "files.exclude": {"b": True, "a": False}}
         reordered = {"files.exclude": {"a": False, "b": True}, "editor.fontSize": 14}
         self.assertEqual(
-            self.write("a", settings).read_bytes(), self.write("b", reordered).read_bytes()
+            self.write(settings, name="a").read_bytes(),
+            self.write(reordered, name="b").read_bytes(),
         )
 
     def test_gives_the_settings_that_the_paste_needs_as_defaults(self):
-        package = self.read_package(self.write("a"))
+        package = self.read_package(self.write(name="a"))
         self.assertEqual(
             package["contributes"].pop("configurationDefaults"),
             {
@@ -330,7 +333,7 @@ class VsixTest(unittest.TestCase):
             "terminal.integrated.rightClickBehavior": "paste",
             "claudeCode.useTerminal": True,
         }
-        package = self.read_package(self.write("a", settings))
+        package = self.read_package(self.write(settings, name="a"))
         self.assertEqual(
             package["contributes"]["configurationDefaults"],
             {
@@ -341,7 +344,7 @@ class VsixTest(unittest.TestCase):
         )
 
     def test_manifest_names_the_extension_of_package_json(self):
-        with zipfile.ZipFile(self.write("a")) as archive:
+        with zipfile.ZipFile(self.write(name="a")) as archive:
             names = set(archive.namelist())
             package = json.loads(archive.read("extension/package.json"))
             manifest = archive.read("extension.vsixmanifest")

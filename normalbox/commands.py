@@ -69,22 +69,26 @@ def capture_checked(
     ).stdout
 
 
-def _compose_command(project: str, args: list[str]) -> list[str]:
+def _compose_command(*, project: str, args: list[str]) -> list[str]:
     # Without -f, Compose finds the containers by the name of the project.
     # On Docker Compose v5.8.0, ps, exec and down did so after the Compose
     # file of the project was removed.
     return ["docker", "compose", "-p", project, *args]
 
 
-def run_compose(project: str, args: list[str], *, timeout_in_seconds: float | None = None) -> None:
+def run_compose(*, project: str, args: list[str], timeout_in_seconds: float | None = None) -> None:
     run_checked(
-        _compose_command(project, args), cwd=COMPOSE_CWD, timeout_in_seconds=timeout_in_seconds
+        _compose_command(project=project, args=args),
+        cwd=COMPOSE_CWD,
+        timeout_in_seconds=timeout_in_seconds,
     )
 
 
 def capture_compose(
-    project: str, args: list[str], *, timeout_in_seconds: float | None = None
+    *, project: str, args: list[str], timeout_in_seconds: float | None = None
 ) -> str:
     return capture_checked(
-        _compose_command(project, args), cwd=COMPOSE_CWD, timeout_in_seconds=timeout_in_seconds
+        _compose_command(project=project, args=args),
+        cwd=COMPOSE_CWD,
+        timeout_in_seconds=timeout_in_seconds,
     )

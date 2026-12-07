@@ -121,7 +121,7 @@ def find_error(reply: ControlMessage) -> str | None:
     return reply.get(_ERROR_KEY)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class WarningSummary:
     """The warnings that a supervisor gave since the start."""
 
@@ -146,7 +146,7 @@ class _Reply:
         return cls(**message)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class StatusReply(_Reply):
     """The reply to a status request."""
 
@@ -213,7 +213,7 @@ def control_socket_path(ws: Workspace) -> Path:
     return ws.runtime_dir / CONTROL_SOCKET_NAME
 
 
-def _send_message(sock: socket.socket, message: ControlMessage) -> None:
+def _send_message(message: ControlMessage, *, sock: socket.socket) -> None:
     sock.sendall(json.dumps(message).encode() + _MESSAGE_END)
 
 
@@ -239,7 +239,7 @@ def _receive_message(sock: socket.socket) -> ControlMessage:
 
 
 def send_request_to_supervisor(
-    ws: Workspace, request: ControlMessage, *, timeout_in_seconds: float
+    request: ControlMessage, *, ws: Workspace, timeout_in_seconds: float
 ) -> ControlMessage:
     """Sends `request` to the supervisor of `ws`, and returns the reply.
 
@@ -263,7 +263,7 @@ def send_request_to_supervisor(
         except OSError as connect_error:
             raise CommandError(f"cannot connect to {path}: {connect_error}") from None
         try:
-            _send_message(sock, request)
+            _send_message(request, sock=sock)
             return _receive_message(sock)
         except TimeoutError:
             raise SupervisorTimeout(f"the supervisor of {ws.name} did not reply in time") from None
@@ -293,7 +293,7 @@ class ControlConnection:
 
         Raises OSError when the socket cannot be written.
         """
-        _send_message(self._socket, message)
+        _send_message(message, sock=self._socket)
 
 
 def _take_server_lock(path: Path) -> int:
@@ -333,8 +333,8 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
 
     def __init__(
         self,
-        ws: Workspace,
         *,
+        ws: Workspace,
         handle: Callable[[ControlConnection], None],
         report_accept_error: Callable[[OSError], None],
     ) -> None:

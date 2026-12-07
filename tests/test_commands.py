@@ -38,7 +38,7 @@ class CommandsTest(unittest.TestCase):
 
     def test_compose_runs_in_the_root_directory_with_the_project(self):
         with mock.patch.object(commands, "run_checked") as run:
-            commands.run_compose("normalbox-my-ws", ["down"], timeout_in_seconds=5)
+            commands.run_compose(project="normalbox-my-ws", args=["down"], timeout_in_seconds=5)
         run.assert_called_once_with(
             ["docker", "compose", "-p", "normalbox-my-ws", "down"], cwd="/", timeout_in_seconds=5
         )

@@ -17,7 +17,7 @@ _NO_FEATURES: frozenset[str] = frozenset()
 _NO_CONFIGURATIONS: Mapping[str, object] = MappingProxyType({})
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Flavor:
     """An app and the features that a workspace uses, with their settings."""
 
@@ -35,26 +35,26 @@ class Flavor:
         object.__setattr__(self, "configurations", MappingProxyType(dict(self.configurations)))
 
 
-def _parse_app(context: str, value: object, feature_registry: FeatureRegistry) -> str:
+def _parse_app(value: object, *, context: str, feature_registry: FeatureRegistry) -> str:
     app_names = sorted(
         name for name in feature_registry if feature_registry.find_app(name) is not None
     )
     if not isinstance(value, str) or value not in app_names:
         raise CommandError(f"{context} must be one of: {', '.join(app_names)}")
-    check_initiator(context, (value,), initiator=Realm.HOST, feature_registry=feature_registry)
+    check_initiator(Realm.HOST, context=context, names=(value,), feature_registry=feature_registry)
     return value
 
 
 def _parse_features(
-    context: str, value: object, feature_registry: FeatureRegistry
+    value: object, *, context: str, feature_registry: FeatureRegistry
 ) -> frozenset[str]:
-    names = parse_feature_names(context, value, feature_registry=feature_registry)
-    check_initiator(context, names, initiator=Realm.HOST, feature_registry=feature_registry)
+    names = parse_feature_names(value, context=context, feature_registry=feature_registry)
+    check_initiator(Realm.HOST, context=context, names=names, feature_registry=feature_registry)
     return names
 
 
 def _parse_configurations(
-    context: str, value: object, feature_registry: FeatureRegistry
+    value: object, *, context: str, feature_registry: FeatureRegistry
 ) -> dict[str, object]:
     """Returns the configurations in the flavor that the mapping `value` gives.
 
@@ -64,7 +64,7 @@ def _parse_configurations(
     of the configuration or that does not allow the realm HOST to enable it.
     """
     configurations = parse_feature_configurations(
-        context, value, feature_registry=feature_registry, scope=ConfigurationScope.FLAVOR
+        value, context=context, feature_registry=feature_registry, scope=ConfigurationScope.FLAVOR
     )
     # The check runs after all the configurations are parsed, so that
     # integrated_feature_names_by_key receives all the configurations,
@@ -72,12 +72,15 @@ def _parse_configurations(
     for name in configurations:
         names_by_key = feature_registry[name].integrated_feature_names_by_key(configurations)
         for key, names in names_by_key.items():
-            names_context = entry_context(entry_context(context, key=name), key=key)
+            names_context = entry_context(context=entry_context(context=context, key=name), key=key)
             check_integrated_feature_names(
-                names_context, names, target=name, feature_registry=feature_registry
+                names, context=names_context, target=name, feature_registry=feature_registry
             )
             check_initiator(
-                names_context, names, initiator=Realm.HOST, feature_registry=feature_registry
+                Realm.HOST,
+                context=names_context,
+                names=names,
+                feature_registry=feature_registry,
             )
     return configurations
 
@@ -86,7 +89,7 @@ def _flavor_context(name: str) -> str:
     return f"flavors.{name}"
 
 
-def parse_flavor(name: str, value: object, feature_registry: FeatureRegistry) -> Flavor:
+def parse_flavor(value: object, *, name: str, feature_registry: FeatureRegistry) -> Flavor:
     """Returns the flavor `name` that the mapping `value` describes.
 
     The key `app` is required. A missing or null `features` or
@@ -95,28 +98,35 @@ def parse_flavor(name: str, value: object, feature_registry: FeatureRegistry) ->
     Raises CommandError when `value` is not a valid flavor, or when the flavor
     enables a feature that does not allow the realm HOST to enable it.
     """
-    with MappingReader(_flavor_context(name), value) as reader:
+    with MappingReader(context=_flavor_context(name), value=value) as reader:
         return Flavor(
             app_name=reader.required(
-                "app", parse=lambda context, item: _parse_app(context, item, feature_registry)
+                key="app",
+                parse=lambda item, *, context: _parse_app(
+                    item, context=context, feature_registry=feature_registry
+                ),
             ),
             features=reader.optional(
-                "features",
-                parse=lambda context, item: _parse_features(context, item, feature_registry),
+                key="features",
+                parse=lambda item, *, context: _parse_features(
+                    item, context=context, feature_registry=feature_registry
+                ),
                 default=_NO_FEATURES,
             ),
             configurations=reader.optional(
-                "configurations",
-                parse=lambda context, item: _parse_configurations(context, item, feature_registry),
+                key="configurations",
+                parse=lambda item, *, context: _parse_configurations(
+                    item, context=context, feature_registry=feature_registry
+                ),
                 default=_NO_CONFIGURATIONS,
             ),
         )
 
 
 def check_flavor_across_scopes(
-    name: str,
     flavor: Flavor,
     *,
+    name: str,
     global_configurations: Mapping[str, object],
     feature_registry: FeatureRegistry,
 ) -> None:
@@ -127,10 +137,10 @@ def check_flavor_across_scopes(
     configuration of `flavor` must come from a feature in
     `feature_registry`. Raises CommandError when a check fails.
     """
-    configurations_context = entry_context(_flavor_context(name), key="configurations")
+    configurations_context = entry_context(context=_flavor_context(name), key="configurations")
     for feature_name, configuration in flavor.configurations.items():
         feature_registry[feature_name].check_across_scopes(
-            entry_context(configurations_context, key=feature_name),
+            context=entry_context(context=configurations_context, key=feature_name),
             flavor_configuration=configuration,
             global_configuration=global_configurations.get(feature_name),
         )

@@ -15,10 +15,10 @@ class FakeApp(App):
     def window_url(self, port):
         return f"http://localhost:{port}/window/"
 
-    def token_url(self, port, token):
+    def token_url(self, *, port, token):
         return f"http://localhost:{port}/token/{token}"
 
-    def responds(self, port, token):
+    def responds(self, *, port, token):
         raise AssertionError("the test checks no response")
 
 
@@ -39,4 +39,4 @@ def registry_with_app(app):
         def app(self):
             return app
 
-    return FeatureRegistry([FakeAppFeature], [])
+    return FeatureRegistry(feature_factories=[FakeAppFeature], integrations=[])

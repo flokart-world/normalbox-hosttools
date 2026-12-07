@@ -38,7 +38,7 @@ class Forward:
         return f"127.0.0.1:{self.host_port} -> {self.box_port}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ForwardChange:
     """A change of the forwards.
 
@@ -56,7 +56,7 @@ def _check_port(port: int) -> None:
         raise CommandError(f"port {port} is not in the range from {PORT_FIRST} to {PORT_LAST}")
 
 
-def compute_box_ports_after(current: Mapping[int, int], change: ForwardChange) -> dict[int, int]:
+def compute_box_ports_after(*, current: Mapping[int, int], change: ForwardChange) -> dict[int, int]:
     """Returns the box port of each host port after `change` is applied to `current`.
 
     `current` maps each host port to its box port. A create of a forward that
@@ -130,7 +130,7 @@ def _bind(host_port: int) -> sidecar_relay.ListeningPort:
         raise CommandError(f"cannot listen on 127.0.0.1:{host_port}: {listen_error}") from None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _ForwardEntry:
     """A forward with its sidecar and its relay."""
 
@@ -143,7 +143,7 @@ class _ForwardEntry:
     relay: sidecar_relay.SidecarRelay
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Preparation:
     """The ports that a change bound and the sidecars that it started, before its relays start."""
 
@@ -179,7 +179,7 @@ def _end_forwards(
     return kept_ports
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _ChangeEffect:
     """What a change closes and creates."""
 
@@ -251,7 +251,7 @@ class ForwardRegistry:
             # project, and find_sidecars lists the sidecar later.
             self._warn(f"cannot remove the sidecars of {description}: {remove_error}")
 
-    def _prepare(self, effect: _ChangeEffect, *, image: str) -> _Preparation:
+    def _prepare(self, *, effect: _ChangeEffect, image: str) -> _Preparation:
         """Binds the free host ports and starts the sidecars of the new forwards of `effect`.
 
         `image` is the image of the sidecars. Undoes each step when one fails,
@@ -279,7 +279,7 @@ class ForwardRegistry:
             undo.pop_all()
         return _Preparation(bound_ports=bound_ports, sidecar_ids=sidecar_ids)
 
-    def _commit(self, effect: _ChangeEffect, preparation: _Preparation) -> None:
+    def _commit(self, *, effect: _ChangeEffect, preparation: _Preparation) -> None:
         """Closes the forwards that `effect` closes, and starts the relays of `preparation`.
 
         A sidecar that cannot be removed gives a warning, and the commit
@@ -299,7 +299,7 @@ class ForwardRegistry:
                 forward=new_forward,
                 sidecar_id=sidecar_id,
                 relay=sidecar_relay.SidecarRelay(
-                    ports[new_forward.host_port],
+                    host_port=ports[new_forward.host_port],
                     sidecar_command=_build_exec_command(
                         sidecar_id=sidecar_id, box_port=new_forward.box_port
                     ),
@@ -318,7 +318,7 @@ class ForwardRegistry:
         if self._closed:
             raise CommandError("the forwards are closed, because the workspace is stopping")
         current = {port: entry.forward.box_port for port, entry in self._forwards.items()}
-        target = compute_box_ports_after(current, change)
+        target = compute_box_ports_after(current=current, change=change)
         # A person recovers a forward whose relay has stopped with 1 change.
         host_ports_to_remake = {
             forward.host_port
@@ -361,7 +361,10 @@ class ForwardRegistry:
         with self._lock:
             effect_before_build = self._compute_effect(change)
             if not effect_before_build.new_forwards:
-                self._commit(effect_before_build, _Preparation(bound_ports={}, sidecar_ids={}))
+                self._commit(
+                    effect=effect_before_build,
+                    preparation=_Preparation(bound_ports={}, sidecar_ids={}),
+                )
                 return self._listed_forwards
         # A build of the image can take minutes, and the lock would make a
         # close wait for it.
@@ -369,8 +372,8 @@ class ForwardRegistry:
         with self._lock:
             # Another change or a close can have run during the build.
             effect_after_build = self._compute_effect(change)
-            preparation = self._prepare(effect_after_build, image=image)
-            self._commit(effect_after_build, preparation)
+            preparation = self._prepare(effect=effect_after_build, image=image)
+            self._commit(effect=effect_after_build, preparation=preparation)
             return self._listed_forwards
 
     def close(self) -> None:

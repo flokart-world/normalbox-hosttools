@@ -39,7 +39,6 @@ class GitConfigurationTest(unittest.TestCase):
         parse = _GIT.global_configuration_parser()
         self.assertEqual(
             parse(
-                "configurations.git",
                 {
                     "system": {
                         "user.name": "AI of Example",
@@ -49,6 +48,7 @@ class GitConfigurationTest(unittest.TestCase):
                         "branch..merge": "x",
                     }
                 },
+                context="configurations.git",
             ),
             GitGlobalConfiguration(
                 system={
@@ -76,7 +76,7 @@ class GitConfigurationTest(unittest.TestCase):
     def test_trust_yaml_gives_the_configuration(self):
         trust = parse_trust(
             b"configurations:\n  git:\n    system:\n      user.name: AI of Example\n",
-            BUILTIN_REGISTRY,
+            feature_registry=BUILTIN_REGISTRY,
         )
         self.assertEqual(
             trust.global_configurations["git"],
@@ -122,12 +122,13 @@ class GitConfigurationTest(unittest.TestCase):
         parse = _GIT.global_configuration_parser()
         for label, (value, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse("configurations.git", value)
+                parse(value, context="configurations.git")
 
     def test_accepts_names_that_differ_in_the_case_of_the_subsection(self):
         parse = _GIT.global_configuration_parser()
         system = parse(
-            "configurations.git", {"system": {"url.A.insteadOf": "a", "url.a.insteadOf": "b"}}
+            {"system": {"url.A.insteadOf": "a", "url.a.insteadOf": "b"}},
+            context="configurations.git",
         ).system
         self.assertEqual(sorted(name.subsection for name in system), ["A", "a"])
 
@@ -187,7 +188,7 @@ class FormatGitconfigTest(unittest.TestCase):
                 b"      Core.Abbrev: 12\n"
                 b"      commit.gpgSign: true\n"
                 b'      branch..merge: ""\n',
-                BUILTIN_REGISTRY,
+                feature_registry=BUILTIN_REGISTRY,
             )
             .global_configurations["git"]
             .system
@@ -222,7 +223,8 @@ class GitImageLayerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
             GitImageLayer().write_context(
-                directory, _layer_spec({"git": GitGlobalConfiguration(system=_SYSTEM)})
+                directory=directory,
+                spec=_layer_spec({"git": GitGlobalConfiguration(system=_SYSTEM)}),
             )
             self.assertEqual(
                 sorted(path.name for path in directory.iterdir()), ["Dockerfile", "gitconfig"]
@@ -238,18 +240,20 @@ class GitImageLayerTest(unittest.TestCase):
                 "^the feature git is enabled, but the global scope has no configuration of git$",
             ),
         ):
-            GitImageLayer().write_context(Path(directory_name), _layer_spec({}))
+            GitImageLayer().write_context(directory=Path(directory_name), spec=_layer_spec({}))
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
         with images.layer_build_commands(
-            ws,
-            GuestConfig(),
+            ws=ws,
+            config=GuestConfig(),
             global_configurations={"git": GitGlobalConfiguration(system=_SYSTEM)},
             image_layers=(GitImageLayer(),),
             no_cache=False,
         ) as commands:
-            assert_declares_every_build_arg(self, LAYER_DOCKERFILE.read_text(), commands[0])
+            assert_declares_every_build_arg(
+                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=commands[0]
+            )
 
 
 @unittest.skipUnless(
@@ -262,8 +266,8 @@ class BuildGitLayerTest(unittest.TestCase):
     def layer_command(cls):
         """Gives the command that builds the layer of git."""
         with images.layer_build_commands(
-            cls.ws,
-            GuestConfig(user="dev"),
+            ws=cls.ws,
+            config=GuestConfig(user="dev"),
             global_configurations={"git": GitGlobalConfiguration(system=_SYSTEM)},
             image_layers=(GitImageLayer(),),
             no_cache=False,
@@ -273,7 +277,7 @@ class BuildGitLayerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
-        cls.layer_image = images.feature_image_name(cls.ws, 0)
+        cls.layer_image = images.feature_image_name(ws=cls.ws, index=0)
         for image_name in (images.base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True

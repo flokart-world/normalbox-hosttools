@@ -35,12 +35,12 @@ class DindGlobalConfiguration:
     root: Path
 
 
-def _parse_global_configuration(context: str, value: object) -> DindGlobalConfiguration:
-    with MappingReader(context, value) as reader:
-        return DindGlobalConfiguration(root=reader.required("root", parse=parse_path))
+def _parse_global_configuration(value: object, *, context: str) -> DindGlobalConfiguration:
+    with MappingReader(context=context, value=value) as reader:
+        return DindGlobalConfiguration(root=reader.required(key="root", parse=parse_path))
 
 
-def _find_dind_dir(global_configurations: Mapping[str, object], workspace_name: str) -> Path:
+def _find_dind_dir(*, global_configurations: Mapping[str, object], workspace_name: str) -> Path:
     """Returns the directory of the dind of the workspace `workspace_name`.
 
     Raises CommandError when `global_configurations` has no configuration of
@@ -70,7 +70,9 @@ class DindContainerRecipe(ContainerRecipe):
         configuration of dind, or when the directory of the dind of the
         workspace does not exist.
         """
-        dind_dir = _find_dind_dir(spec.global_configurations, spec.workspace_name)
+        dind_dir = _find_dind_dir(
+            global_configurations=spec.global_configurations, workspace_name=spec.workspace_name
+        )
         if not dind_dir.is_dir():
             raise CommandError(
                 f"{dind_dir} does not exist. Start the dind of workspace"
@@ -78,15 +80,12 @@ class DindContainerRecipe(ContainerRecipe):
             )
         return ContainerContribution(
             env={self._docker_host_handle: f"unix://{_TARGET}/{_SOCKET_NAME}"},
-            bind_mounts=(BindMount(dind_dir, _TARGET),),
+            bind_mounts=(BindMount(source=dind_dir, target=_TARGET),),
         )
 
 
 def stop_dind_containers(
-    global_configurations: Mapping[str, object],
-    workspace_name: str,
-    *,
-    timeout_in_seconds: float,
+    *, global_configurations: Mapping[str, object], workspace_name: str, timeout_in_seconds: float
 ) -> None:
     """Stops every container on the dind of the workspace `workspace_name`.
 
@@ -96,7 +95,10 @@ def stop_dind_containers(
     - The socket of the dind cannot be opened, or is not a socket.
     - Docker fails, or does not finish in `timeout_in_seconds` seconds.
     """
-    dind_socket = _find_dind_dir(global_configurations, workspace_name) / _SOCKET_NAME
+    dind_socket = (
+        _find_dind_dir(global_configurations=global_configurations, workspace_name=workspace_name)
+        / _SOCKET_NAME
+    )
     # The AI can remove the socket from the box, where the directory is
     # mounted, or through its own dind. A missing socket therefore does not
     # show that dind has stopped, so the hint also names a restart, which
@@ -142,8 +144,8 @@ class DindCleanup(Cleanup):
         Raises CommandError when stop_dind_containers fails.
         """
         stop_dind_containers(
-            spec.global_configurations,
-            spec.workspace_name,
+            global_configurations=spec.global_configurations,
+            workspace_name=spec.workspace_name,
             timeout_in_seconds=spec.timeout_in_seconds,
         )
 

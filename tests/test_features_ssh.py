@@ -45,14 +45,17 @@ class SshConfigurationTest(unittest.TestCase):
     def test_the_global_configuration_gives_the_agents_by_name(self):
         parse = _SSH.global_configuration_parser()
         self.assertEqual(
-            parse("configurations.ssh", {"agents": {"ai": "/run/ai.sock", "ci": "/run/ci.sock"}}),
+            parse(
+                {"agents": {"ai": "/run/ai.sock", "ci": "/run/ci.sock"}},
+                context="configurations.ssh",
+            ),
             SshGlobalConfiguration(agents={"ai": Path("/run/ai.sock"), "ci": Path("/run/ci.sock")}),
         )
 
     def test_the_flavor_configuration_gives_the_name_of_the_agent(self):
         parse = _SSH.flavor_configuration_parser()
         self.assertEqual(
-            parse("flavors.f.configurations.ssh", {"agent": "ai"}),
+            parse({"agent": "ai"}, context="flavors.f.configurations.ssh"),
             SshFlavorConfiguration(agent="ai"),
         )
 
@@ -100,14 +103,14 @@ class SshConfigurationTest(unittest.TestCase):
         }
         for label, (parse, value, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse("configurations.ssh", value)
+                parse(value, context="configurations.ssh")
 
 
 class SshCheckAcrossScopesTest(unittest.TestCase):
     def test_accepts_an_agent_that_the_global_scope_defines(self):
         trust = parse_trust(
             _trust_with_ssh(b"configurations:\n  ssh:\n    agents:\n      ai: /run/ai.sock\n"),
-            BUILTIN_REGISTRY,
+            feature_registry=BUILTIN_REGISTRY,
         )
         self.assertEqual(trust.global_configurations["ssh"].agents, {"ai": Path("/run/ai.sock")})
 
@@ -125,7 +128,7 @@ class SshCheckAcrossScopesTest(unittest.TestCase):
                     " in the global scope do not define$",
                 ),
             ):
-                parse_trust(_trust_with_ssh(configurations), BUILTIN_REGISTRY)
+                parse_trust(_trust_with_ssh(configurations), feature_registry=BUILTIN_REGISTRY)
 
     def test_rejects_a_flavor_that_names_no_agent(self):
         with self.assertRaisesRegex(
@@ -133,7 +136,7 @@ class SshCheckAcrossScopesTest(unittest.TestCase):
         ):
             parse_trust(
                 b"flavors:\n  f:\n    app: vscode\n    configurations:\n      ssh: {}\n",
-                BUILTIN_REGISTRY,
+                feature_registry=BUILTIN_REGISTRY,
             )
 
 
@@ -210,7 +213,8 @@ class SshImageLayerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
             SshImageLayer().write_context(
-                directory, LayerSpec(flavor_configurations={}, global_configurations={})
+                directory=directory,
+                spec=LayerSpec(flavor_configurations={}, global_configurations={}),
             )
             self.assertEqual([path.name for path in directory.iterdir()], ["Dockerfile"])
             self.assertEqual((directory / "Dockerfile").read_text(), LAYER_DOCKERFILE.read_text())
@@ -218,13 +222,15 @@ class SshImageLayerTest(unittest.TestCase):
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
         with images.layer_build_commands(
-            ws,
-            GuestConfig(),
+            ws=ws,
+            config=GuestConfig(),
             global_configurations={},
             image_layers=(SshImageLayer(),),
             no_cache=False,
         ) as commands:
-            assert_declares_every_build_arg(self, LAYER_DOCKERFILE.read_text(), commands[0])
+            assert_declares_every_build_arg(
+                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=commands[0]
+            )
 
 
 @unittest.skipUnless(
@@ -237,8 +243,8 @@ class BuildSshLayerTest(unittest.TestCase):
     def layer_command(cls):
         """Gives the command that builds the layer of ssh."""
         with images.layer_build_commands(
-            cls.ws,
-            GuestConfig(user="dev"),
+            ws=cls.ws,
+            config=GuestConfig(user="dev"),
             global_configurations={},
             image_layers=(SshImageLayer(),),
             no_cache=False,
@@ -248,7 +254,7 @@ class BuildSshLayerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
-        cls.layer_image = images.feature_image_name(cls.ws, 0)
+        cls.layer_image = images.feature_image_name(ws=cls.ws, index=0)
         for image_name in (images.base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True

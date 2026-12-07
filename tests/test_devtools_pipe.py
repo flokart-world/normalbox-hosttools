@@ -15,7 +15,7 @@ class ConnectionTest(unittest.TestCase):
         to_chrome = mock.Mock(
             **{"flush.side_effect": BrokenPipeError(), "close.side_effect": BrokenPipeError()}
         )
-        connection = Connection(from_chrome, to_chrome)
+        connection = Connection(from_chrome=from_chrome, to_chrome=to_chrome)
         with self.assertRaises(BrokenPipeError):
             connection.send("Browser.close", then=mock.Mock())
         # Another thread can be reading the pipe.
@@ -28,7 +28,7 @@ class ConnectionTest(unittest.TestCase):
     def test_the_end_of_the_pipe_closes_the_pipe(self):
         from_chrome = mock.Mock(**{"read1.return_value": b""})
         to_chrome = mock.Mock()
-        Connection(from_chrome, to_chrome).drain_until_end()
+        Connection(from_chrome=from_chrome, to_chrome=to_chrome).drain_until_end()
         from_chrome.close.assert_called_once_with()
         to_chrome.close.assert_called_once_with()
 
@@ -47,7 +47,7 @@ class ConnectionTest(unittest.TestCase):
             **{"read1.side_effect": [b'{"id": 1}\0', b""], "close.side_effect": input_closed.set}
         )
         to_chrome = mock.Mock()
-        connection = Connection(from_chrome, to_chrome)
+        connection = Connection(from_chrome=from_chrome, to_chrome=to_chrome)
         replied = threading.Event()
         connection.send("Target.getTargets", then=lambda reply: replied.set())
         # The next command fills the pipe.
@@ -69,7 +69,7 @@ class ConnectionTest(unittest.TestCase):
     def test_refuses_a_command_after_a_write_finds_the_pipe_broken(self):
         from_chrome = mock.Mock()
         to_chrome = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
-        connection = Connection(from_chrome, to_chrome)
+        connection = Connection(from_chrome=from_chrome, to_chrome=to_chrome)
         with self.assertRaises(BrokenPipeError):
             connection.send("Browser.close", then=mock.Mock())
         to_chrome.write.reset_mock()
@@ -81,6 +81,8 @@ class ConnectionTest(unittest.TestCase):
         from_chrome = mock.Mock()
         to_chrome = mock.Mock(**{"flush.side_effect": OSError("write failed")})
         with self.assertRaises(OSError):
-            Connection(from_chrome, to_chrome).send("Browser.close", then=mock.Mock())
+            Connection(from_chrome=from_chrome, to_chrome=to_chrome).send(
+                "Browser.close", then=mock.Mock()
+            )
         from_chrome.close.assert_not_called()
         to_chrome.close.assert_not_called()

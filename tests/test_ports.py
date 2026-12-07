@@ -16,7 +16,7 @@ class ReservePortTest(unittest.TestCase):
         self.base = Path(self.tmp.name).resolve()
 
     def reserve(self, name):
-        return ports.reserve_port(self.base, name)
+        return ports.reserve_port(hosttools_state_dir=self.base, name=name)
 
     def test_reads_the_state_under_the_reservation_lock(self):
         events = []

@@ -53,7 +53,7 @@ workspaces:
 )
 
 
-def _parse_as_is(context, value):
+def _parse_as_is(value, *, context):
     return value
 
 
@@ -72,7 +72,7 @@ class _CheckedApp(Feature):
     def global_configuration_parser(self):
         return _parse_as_is
 
-    def check_across_scopes(self, context, *, flavor_configuration, global_configuration):
+    def check_across_scopes(self, *, context, flavor_configuration, global_configuration):
         self.checks.append((context, flavor_configuration, global_configuration))
         if flavor_configuration == "bad":
             raise CommandError(f"{context} is bad")
@@ -87,7 +87,7 @@ class TempDirTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
 
-    def write(self, name, data, mode):
+    def write(self, data, *, name, mode):
         path = self.base / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
@@ -102,18 +102,20 @@ class ParseTrustTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_empty_file_grants_nothing(self):
-        self.assertEqual(parse_trust(b"", BUILTIN_REGISTRY), Trust())
+        self.assertEqual(parse_trust(b"", feature_registry=BUILTIN_REGISTRY), Trust())
 
     def test_a_configuration_of_a_feature_that_the_host_tools_do_not_have_is_ignored(self):
-        trust = parse_trust(b"configurations:\n  gpu:\n    count: 1\n", BUILTIN_REGISTRY)
+        trust = parse_trust(
+            b"configurations:\n  gpu:\n    count: 1\n", feature_registry=BUILTIN_REGISTRY
+        )
         self.assertEqual(trust.global_configurations, {})
 
     def test_a_null_configuration_in_the_global_scope_gives_none(self):
-        trust = parse_trust(b"configurations:\n  dind:\n", BUILTIN_REGISTRY)
+        trust = parse_trust(b"configurations:\n  dind:\n", feature_registry=BUILTIN_REGISTRY)
         self.assertEqual(trust.global_configurations, {})
 
     def test_parses_every_section(self):
-        trust = parse_trust(FULL, BUILTIN_REGISTRY)
+        trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
         self.assertEqual(trust.home, Path("/home/person/devcontainer-home"))
         self.assertEqual(
             trust.global_configurations,
@@ -146,7 +148,7 @@ class ParseTrustTest(unittest.TestCase):
         self.assertEqual(dict(plain.upstreams), {})
 
     def test_grants_the_origins_of_the_callback_sites(self):
-        trust = parse_trust(FULL, BUILTIN_REGISTRY)
+        trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
         self.assertEqual(
             trust.workspaces["rx-devcontainer"].callback_origins,
             {"https://claude.ai", "https://platform.claude.com", "https://login.example.com:8443"},
@@ -166,7 +168,7 @@ workspaces:
 """
         )
         self.assertEqual(
-            parse_trust(data, BUILTIN_REGISTRY).workspaces["ws"].callback_origins,
+            parse_trust(data, feature_registry=BUILTIN_REGISTRY).workspaces["ws"].callback_origins,
             {"https://[::1]:8443"},
         )
 
@@ -174,15 +176,15 @@ workspaces:
         for name in ("a", "a" * 63, "rx-devcontainer", "0x"):
             with self.subTest(name):
                 data = DEFAULT_FLAVOR_YAML + f"workspaces:\n  {name}:\n    path: /a\n".encode()
-                self.assertIn(name, parse_trust(data, BUILTIN_REGISTRY).workspaces)
+                self.assertIn(name, parse_trust(data, feature_registry=BUILTIN_REGISTRY).workspaces)
 
     def test_selects_only_requested_upstreams(self):
-        grant = parse_trust(FULL, BUILTIN_REGISTRY).workspaces["rx-devcontainer"]
+        grant = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY).workspaces["rx-devcontainer"]
         self.assertEqual([upstream.name for upstream in grant.select_upstreams(["rxkv"])], ["rxkv"])
         self.assertEqual(grant.select_upstreams([]), ())
 
     def test_rejects_upstreams_beyond_the_grant(self):
-        trust = parse_trust(FULL, BUILTIN_REGISTRY)
+        trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
         cases = {
             "not granted to the workspace": ("plain", ["gitlab"], "'gitlab'"),
             "not defined at all": ("rx-devcontainer", ["gitlab", "github"], "upstreams: 'github'"),
@@ -192,7 +194,7 @@ workspaces:
                 trust.workspaces[name].select_upstreams(requested)
 
     def test_grants_are_read_only(self):
-        trust = parse_trust(FULL, BUILTIN_REGISTRY)
+        trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
         with self.assertRaises(TypeError):
             trust.workspaces["other"] = trust.workspaces["plain"]
         with self.assertRaises(TypeError):
@@ -200,7 +202,9 @@ workspaces:
 
     def test_a_workspace_without_a_flavor_uses_the_flavor_default(self):
         self.assertEqual(
-            parse_trust(TRUST_YAML_WITH_FLAVORS, BUILTIN_REGISTRY).workspaces["other"].flavor,
+            parse_trust(TRUST_YAML_WITH_FLAVORS, feature_registry=BUILTIN_REGISTRY)
+            .workspaces["other"]
+            .flavor,
             DEFAULT_FLAVOR,
         )
 
@@ -225,7 +229,7 @@ workspaces:
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_trust(data, BUILTIN_REGISTRY)
+                parse_trust(data, feature_registry=BUILTIN_REGISTRY)
 
     def test_rejects_invalid_files(self):
         # Each case names text that this project writes for the rule of that
@@ -390,13 +394,13 @@ workspaces:
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_trust(data, BUILTIN_REGISTRY)
+                parse_trust(data, feature_registry=BUILTIN_REGISTRY)
 
 
 class FindGrantTest(TempDirTest):
     def trust(self, path):
         data = DEFAULT_FLAVOR_YAML + f"workspaces:\n  ws:\n    path: {path}\n".encode()
-        return parse_trust(data, BUILTIN_REGISTRY)
+        return parse_trust(data, feature_registry=BUILTIN_REGISTRY)
 
     def test_returns_the_grant_of_the_registered_path(self):
         root = self.base / "src" / "dir-name"
@@ -436,7 +440,7 @@ class ReadSecretTest(TempDirTest):
     def test_reads_1_line(self):
         for data in (b"glpat-x\n", b"glpat-x"):
             with self.subTest(data):
-                path = self.write("secret", data, 0o600)
+                path = self.write(data, name="secret", mode=0o600)
                 self.assertEqual(self.upstream(path).read_secret(), "glpat-x")
 
     def test_rejects_invalid_secrets(self):
@@ -449,12 +453,12 @@ class ReadSecretTest(TempDirTest):
             "too large": (b"x" * (4 * 1024 + 1), 0o600, "larger than 4096 bytes"),
         }
         for label, (data, mode, message) in cases.items():
-            path = self.write("secret", data, mode)
+            path = self.write(data, name="secret", mode=mode)
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
                 self.upstream(path).read_secret()
 
     def test_rejects_a_secret_of_another_user(self):
-        path = self.write("secret", b"x\n", 0o600)
+        path = self.write(b"x\n", name="secret", mode=0o600)
         with (
             mock.patch("os.getuid", return_value=os.getuid() + 1),
             self.assertRaisesRegex(CommandError, "must be owned by the current user"),
@@ -474,7 +478,7 @@ class ReadSecretTest(TempDirTest):
 
 class CheckAcrossScopesTest(unittest.TestCase):
     def setUp(self):
-        self.registry = FeatureRegistry([_CheckedApp], [])
+        self.registry = FeatureRegistry(feature_factories=[_CheckedApp], integrations=[])
 
     def test_checks_each_configuration_of_each_flavor_with_the_global_configuration(self):
         parse_trust(
@@ -497,7 +501,7 @@ workspaces:
     path: /a
     flavor: used
 """,
-            self.registry,
+            feature_registry=self.registry,
         )
         self.assertEqual(
             self.registry["checked-app"].checks,
@@ -510,7 +514,7 @@ workspaces:
     def test_gives_none_without_a_global_configuration(self):
         parse_trust(
             b"flavors:\n  f:\n    app: checked-app\n    configurations:\n      checked-app: a\n",
-            self.registry,
+            feature_registry=self.registry,
         )
         self.assertEqual(
             self.registry["checked-app"].checks,
@@ -524,7 +528,7 @@ workspaces:
             parse_trust(
                 b"flavors:\n  f:\n    app: checked-app\n    configurations:\n"
                 b"      checked-app: bad\n",
-                self.registry,
+                feature_registry=self.registry,
             )
 
 
@@ -536,11 +540,11 @@ class LoadTrustTest(TempDirTest):
         self.addCleanup(patcher.stop)
 
     def test_loads_the_file_of_the_user(self):
-        self.write("config/normalbox/trust.yaml", b"home: /h\n", 0o644)
+        self.write(b"home: /h\n", name="config/normalbox/trust.yaml", mode=0o644)
         self.assertEqual(load_trust(BUILTIN_REGISTRY).home, Path("/h"))
 
     def test_rejects_a_file_of_another_user(self):
-        self.write("config/normalbox/trust.yaml", b"home: /h\n", 0o644)
+        self.write(b"home: /h\n", name="config/normalbox/trust.yaml", mode=0o644)
         # A test cannot create a file of another user without privileges, so
         # the current user takes another uid instead.
         with (
@@ -551,14 +555,14 @@ class LoadTrustTest(TempDirTest):
 
     def test_rejects_a_file_that_others_can_write(self):
         for mode in (0o664, 0o646):
-            self.write("config/normalbox/trust.yaml", b"home: /h\n", mode)
+            self.write(b"home: /h\n", name="config/normalbox/trust.yaml", mode=mode)
             with self.subTest(oct(mode)), self.assertRaisesRegex(CommandError, "mode bits 0022"):
                 load_trust(BUILTIN_REGISTRY)
 
     def test_size_limit_is_64_kib(self):
-        self.write("config/normalbox/trust.yaml", b"#" * (64 * 1024), 0o644)
+        self.write(b"#" * (64 * 1024), name="config/normalbox/trust.yaml", mode=0o644)
         self.assertEqual(load_trust(BUILTIN_REGISTRY), Trust())
-        self.write("config/normalbox/trust.yaml", b"#" * (64 * 1024 + 1), 0o644)
+        self.write(b"#" * (64 * 1024 + 1), name="config/normalbox/trust.yaml", mode=0o644)
         with self.assertRaisesRegex(CommandError, "larger than 65536 bytes"):
             load_trust(BUILTIN_REGISTRY)
 

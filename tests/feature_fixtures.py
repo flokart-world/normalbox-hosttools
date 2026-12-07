@@ -21,5 +21,5 @@ class PlainOther(Integration):
 
 def create_feature(factory: FeatureFactory) -> Feature:
     """Returns the feature that `factory` creates in a registry of its own."""
-    (feature,) = FeatureRegistry([factory], []).values()
+    (feature,) = FeatureRegistry(feature_factories=[factory], integrations=[]).values()
     return feature

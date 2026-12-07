@@ -25,7 +25,7 @@ class FeatureTest(unittest.TestCase):
             name = "unrealmed"
 
         with self.assertRaisesRegex(TypeError, "allowed_initiators"):
-            FeatureRegistry([Unrealmed], [])
+            FeatureRegistry(feature_factories=[Unrealmed], integrations=[])
 
     def test_the_built_in_features_allow_their_realms(self):
         self.assertEqual(
@@ -51,14 +51,14 @@ class FeatureTest(unittest.TestCase):
     def test_a_feature_checks_nothing_across_the_scopes_by_default(self):
         self.assertIsNone(
             create_feature(Plain).check_across_scopes(
-                "flavors.f", flavor_configuration=object(), global_configuration=None
+                context="flavors.f", flavor_configuration=object(), global_configuration=None
             )
         )
 
 
 class DependencySetTest(unittest.TestCase):
     def test_holds_the_features_in_the_order_of_their_names(self):
-        registry = FeatureRegistry([Plain, ClaudeFeature, Other], [])
+        registry = FeatureRegistry(feature_factories=[Plain, ClaudeFeature, Other], integrations=[])
         dependencies = DependencySet(
             registry=registry, feature_names=frozenset({"plain", "claude", "other"})
         )
@@ -67,7 +67,7 @@ class DependencySetTest(unittest.TestCase):
         )
 
     def test_gives_the_layers_of_only_the_features_that_have_them(self):
-        registry = FeatureRegistry([Plain, ClaudeFeature], [])
+        registry = FeatureRegistry(feature_factories=[Plain, ClaudeFeature], integrations=[])
         dependencies = DependencySet(
             registry=registry, feature_names=frozenset({"plain", "claude"})
         )
@@ -77,13 +77,15 @@ class DependencySetTest(unittest.TestCase):
 class FeatureRegistryTest(unittest.TestCase):
     def setUp(self):
         self.integration = PlainOther()
-        self.registry = FeatureRegistry([Plain, Other], [self.integration])
+        self.registry = FeatureRegistry(
+            feature_factories=[Plain, Other], integrations=[self.integration]
+        )
 
     def test_rejects_a_variable_that_another_feature_reserved(self):
         class Reserving(Feature):
             allowed_initiators = frozenset(Realm)
 
-            def __init__(self, reservation, name):
+            def __init__(self, reservation, *, name):
                 self._name = name
                 reservation.reserve("SHARED_VAR")
 
@@ -95,9 +97,9 @@ class FeatureRegistryTest(unittest.TestCase):
             ValueError, "feature second reserves SHARED_VAR, which feature first reserved"
         ):
             FeatureRegistry(
-                [lambda reservation: Reserving(reservation, "first")]
-                + [lambda reservation: Reserving(reservation, "second")],
-                [],
+                feature_factories=[lambda reservation: Reserving(reservation, name="first")]
+                + [lambda reservation: Reserving(reservation, name="second")],
+                integrations=[],
             )
 
     def test_the_ledger_gives_the_feature_and_the_name_of_each_handle(self):
@@ -108,7 +110,7 @@ class FeatureRegistryTest(unittest.TestCase):
             def __init__(self, reservation):
                 self.handles = (reservation.reserve("A_VAR"), reservation.reserve("B_VAR"))
 
-        registry = FeatureRegistry([Reserving], [])
+        registry = FeatureRegistry(feature_factories=[Reserving], integrations=[])
         a_handle, b_handle = registry["reserving"].handles
         self.assertEqual(
             dict(registry.env_ledger),
@@ -143,20 +145,22 @@ class FeatureRegistryTest(unittest.TestCase):
         self.assertIsNone(self.registry.find_integration(source="other", target="plain"))
 
     def test_finds_a_name_without_an_integration_with_a_target(self):
-        self.assertIsNone(self.registry.find_name_without_integration(["plain"], target="other"))
+        self.assertIsNone(
+            self.registry.find_name_without_integration(names=["plain"], target="other")
+        )
         self.assertEqual(
-            self.registry.find_name_without_integration(["plain", "other"], target="plain"),
+            self.registry.find_name_without_integration(names=["plain", "other"], target="plain"),
             "other",
         )
 
     def test_finds_the_app_of_a_feature_by_its_name(self):
-        registry = FeatureRegistry([Plain, VscodeFeature], [])
+        registry = FeatureRegistry(feature_factories=[Plain, VscodeFeature], integrations=[])
         self.assertIsInstance(registry.find_app("vscode"), VscodeApp)
         self.assertIsNone(registry.find_app("plain"))
         self.assertIsNone(registry.find_app("absent"))
 
     def test_requires_the_app_of_a_feature_by_its_name(self):
-        registry = FeatureRegistry([Plain, VscodeFeature], [])
+        registry = FeatureRegistry(feature_factories=[Plain, VscodeFeature], integrations=[])
         self.assertIsInstance(registry.require_app("vscode"), VscodeApp)
         for name in ("plain", "absent"):
             with (
@@ -169,7 +173,7 @@ class FeatureRegistryTest(unittest.TestCase):
 
     def test_rejects_an_integration_with_an_unknown_feature(self):
         with self.assertRaisesRegex(ValueError, "names the unknown feature other"):
-            FeatureRegistry([Plain], [self.integration])
+            FeatureRegistry(feature_factories=[Plain], integrations=[self.integration])
 
 
 if __name__ == "__main__":

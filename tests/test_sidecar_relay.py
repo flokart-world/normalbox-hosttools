@@ -50,7 +50,7 @@ class CopyTest(unittest.TestCase):
         sidecar_input = _ShortWriter()
         self.client.sendall(b"GET /page HTTP/1.1\r\n\r\n")
         self.client.shutdown(socket.SHUT_WR)
-        sidecar_relay._copy_to_sidecar(self.relay_side, sidecar_input)
+        sidecar_relay._copy_to_sidecar(connection=self.relay_side, sidecar_input=sidecar_input)
         self.assertEqual(sidecar_input.written, b"GET /page HTTP/1.1\r\n\r\n")
         self.assertTrue(sidecar_input.closed)
 
@@ -58,7 +58,7 @@ class CopyTest(unittest.TestCase):
         sidecar_input = mock.Mock()
         sidecar_input.write.side_effect = BrokenPipeError
         self.client.sendall(b"GET / HTTP/1.1\r\n\r\n")
-        sidecar_relay._copy_to_sidecar(self.relay_side, sidecar_input)
+        sidecar_relay._copy_to_sidecar(connection=self.relay_side, sidecar_input=sidecar_input)
         sidecar_input.close.assert_called_once()
 
     def test_reads_all_errors_and_keeps_the_first_ones(self):
@@ -66,7 +66,7 @@ class CopyTest(unittest.TestCase):
         first_errors = b"a" * 4096
         sidecar_errors = io.BytesIO(first_errors + b"b" * sidecar_relay._COPY_BUFFER_SIZE * 2)
         kept = bytearray()
-        sidecar_relay._keep_errors(sidecar_errors, kept)
+        sidecar_relay._keep_errors(sidecar_errors=sidecar_errors, kept=kept)
         self.assertEqual(kept, first_errors)
         self.assertEqual(sidecar_errors.read(), b"")
 
@@ -75,7 +75,7 @@ class CopyTest(unittest.TestCase):
         # The output is longer than 1 read of the copy, so the copy has more
         # to read after the first write fails.
         sidecar_output = io.BytesIO(b"x" * sidecar_relay._COPY_BUFFER_SIZE * 2)
-        sidecar_relay._copy_from_sidecar(sidecar_output, self.relay_side)
+        sidecar_relay._copy_from_sidecar(sidecar_output=sidecar_output, connection=self.relay_side)
         self.assertLess(sidecar_output.tell(), len(sidecar_output.getvalue()))
 
 
@@ -97,7 +97,7 @@ class ListeningPortTest(unittest.TestCase):
 
     def test_holds_the_port_until_close(self):
         host_port = self.listen()
-        assert_port_in_use(self, self.port)
+        assert_port_in_use(test=self, port=self.port)
         host_port.close()
         socket.create_server(("127.0.0.1", self.port)).close()
 
@@ -117,7 +117,7 @@ class ListeningPortTest(unittest.TestCase):
         moved = host_port._move()
         self.addCleanup(moved.close)
         host_port.close()
-        assert_port_in_use(self, self.port)
+        assert_port_in_use(test=self, port=self.port)
         with self.assertRaisesRegex(ValueError, f"port {self.port} has moved"):
             host_port._move()
 
@@ -127,9 +127,9 @@ class SidecarRelayTest(unittest.TestCase):
         self.warnings = []
         self.port = free_port()
 
-    def start_relay(self, sidecar_command, *, host_port=None):
+    def start_relay(self, *, sidecar_command, host_port=None):
         relay = sidecar_relay.SidecarRelay(
-            sidecar_relay.ListeningPort(self.port) if host_port is None else host_port,
+            host_port=sidecar_relay.ListeningPort(self.port) if host_port is None else host_port,
             sidecar_command=sidecar_command,
             name=_NAME,
             warn=self.warnings.append,
@@ -143,12 +143,12 @@ class SidecarRelayTest(unittest.TestCase):
             relay.release().close()
 
     def connect(self):
-        return open_connection(self, self.port)
+        return open_connection(test=self, port=self.port)
 
     def test_relays_a_connection_through_the_sidecar(self):
         # cat represents the sidecar, and the program in the box echoes the
         # request.
-        self.start_relay(["cat"])
+        self.start_relay(sidecar_command=["cat"])
         connection = self.connect()
         connection.sendall(b"GET /page?query=1 HTTP/1.1\r\n\r\n")
         connection.shutdown(socket.SHUT_WR)
@@ -157,39 +157,39 @@ class SidecarRelayTest(unittest.TestCase):
 
     def test_closes_the_connection_when_the_sidecar_ends(self):
         # The test does not end its side of the connection.
-        self.start_relay(["sh", "-c", "echo response"])
+        self.start_relay(sidecar_command=["sh", "-c", "echo response"])
         connection = self.connect()
         self.assertEqual(receive_all(connection), b"response\n")
         self.assertEqual(self.warnings, [])
 
     def test_takes_the_ownership_of_the_host_port(self):
         host_port = sidecar_relay.ListeningPort(self.port)
-        self.start_relay(["cat"], host_port=host_port)
+        self.start_relay(sidecar_command=["cat"], host_port=host_port)
         host_port.close()
-        assert_port_in_use(self, self.port)
+        assert_port_in_use(test=self, port=self.port)
         with self.assertRaisesRegex(ValueError, f"port {self.port} has moved"):
-            self.start_relay(["cat"], host_port=host_port)
+            self.start_relay(sidecar_command=["cat"], host_port=host_port)
 
     def test_release_returns_the_host_port_that_still_listens(self):
-        first = self.start_relay(["sh", "-c", "echo first"])
+        first = self.start_relay(sidecar_command=["sh", "-c", "echo first"])
         self.assertEqual(receive_all(self.connect()), b"first\n")
         host_port = first.release()
         self.assertTrue(first.is_stopped())
         # The host port still listens, so a client can connect before the
         # next relay starts.
         waiting = self.connect()
-        self.start_relay(["sh", "-c", "echo second"], host_port=host_port)
+        self.start_relay(sidecar_command=["sh", "-c", "echo second"], host_port=host_port)
         self.assertEqual(receive_all(waiting), b"second\n")
         self.assertEqual(self.warnings, [])
 
     def test_a_second_release_raises(self):
-        relay = self.start_relay(["cat"])
+        relay = self.start_relay(sidecar_command=["cat"])
         relay.release().close()
         with self.assertRaisesRegex(ValueError, f"port {self.port} has moved"):
             relay.release()
 
     def test_wait_until_stopped_returns_when_a_release_starts(self):
-        relay = self.start_relay(["cat"])
+        relay = self.start_relay(sidecar_command=["cat"])
         self.assertFalse(relay.wait_until_stopped(0.01))
         releaser = threading.Timer(0.01, lambda: relay.release().close())
         releaser.start()
@@ -199,13 +199,13 @@ class SidecarRelayTest(unittest.TestCase):
     def test_stops_and_keeps_the_host_port_when_the_accept_fails(self):
         not_permitted = OSError(errno.EPERM, "Operation not permitted")
         with mock.patch.object(socket.socket, "accept", side_effect=not_permitted):
-            relay = self.start_relay(["cat"])
+            relay = self.start_relay(sidecar_command=["cat"])
             # The relay accepts when a client waits.
             self.connect()
             self.assertTrue(relay.wait_until_stopped(WAIT_IN_SECONDS))
             relay._acceptor.thread.join(WAIT_IN_SECONDS)
             self.assertFalse(relay._acceptor.thread.is_alive())
-        assert_port_in_use(self, self.port)
+        assert_port_in_use(test=self, port=self.port)
         relay.release().close()
         self.assertEqual(self.warnings, [f"{_NAME} stopped: [Errno 1] Operation not permitted"])
 
@@ -222,7 +222,7 @@ class SidecarRelayTest(unittest.TestCase):
             return accept(listener)
 
         with mock.patch.object(socket.socket, "accept", fail_before_the_accept):
-            relay = self.start_relay(["sh", "-c", "echo response"])
+            relay = self.start_relay(sidecar_command=["sh", "-c", "echo response"])
             # Each error leaves the connection in the queue in this test, so
             # the relay accepts it after the retries.
             connection = self.connect()
@@ -246,19 +246,19 @@ class SidecarRelayTest(unittest.TestCase):
                 threading.Thread, "start", side_effect=RuntimeError("can't start new thread")
             ),
         ):
-            relay = self.start_relay(["cat"])
+            relay = self.start_relay(sidecar_command=["cat"])
         self.assertTrue(relay.is_stopped())
         self.assertEqual(self.warnings, [f"{_NAME} stopped: cannot start: can't start new thread"])
         self.assertEqual(len(created_pairs), 1)
         for wake_socket in created_pairs[0]:
             self.assertEqual(wake_socket.fileno(), -1)
-        assert_port_in_use(self, self.port)
+        assert_port_in_use(test=self, port=self.port)
         relay.release().close()
 
     def test_stops_when_the_sockets_to_wake_cannot_be_created(self):
         too_many_files = OSError(errno.EMFILE, "Too many open files")
         with mock.patch.object(sidecar_relay.socket, "socketpair", side_effect=too_many_files):
-            relay = self.start_relay(["cat"])
+            relay = self.start_relay(sidecar_command=["cat"])
         self.assertTrue(relay.is_stopped())
         self.assertEqual(
             self.warnings, [f"{_NAME} stopped: cannot start: [Errno 24] Too many open files"]
@@ -276,7 +276,7 @@ class SidecarRelayTest(unittest.TestCase):
             return accept(listener)
 
         with mock.patch.object(socket.socket, "accept", fail_during_the_shortage):
-            relay = self.start_relay(["sh", "-c", "echo response"])
+            relay = self.start_relay(sidecar_command=["sh", "-c", "echo response"])
             connection = self.connect()
             self.assertEqual(receive_all(connection), b"response\n")
         self.assertFalse(relay.is_stopped())
@@ -292,7 +292,7 @@ class SidecarRelayTest(unittest.TestCase):
         self.enterContext(mock.patch.object(sidecar_relay, "_SHORTAGE_WAIT_IN_SECONDS", 60))
         too_many_files = OSError(errno.EMFILE, "Too many open files")
         with mock.patch.object(socket.socket, "accept", side_effect=too_many_files):
-            relay = self.start_relay(["cat"])
+            relay = self.start_relay(sidecar_command=["cat"])
             self.connect()
             deadline = time.monotonic() + WAIT_IN_SECONDS
             while not self.warnings:
@@ -304,7 +304,7 @@ class SidecarRelayTest(unittest.TestCase):
         self.assertFalse(relay._acceptor.thread.is_alive())
 
     def test_release_ends_the_sidecars(self):
-        relay = self.start_relay(["sh", "-c", "echo running; exec sleep 60"])
+        relay = self.start_relay(sidecar_command=["sh", "-c", "echo running; exec sleep 60"])
         connection = self.connect()
         self.assertEqual(connection.recv(RECEIVE_SIZE), b"running\n")
         relay.release().close()
@@ -316,7 +316,11 @@ class SidecarRelayTest(unittest.TestCase):
         ended = Path(self.enterContext(tempfile.TemporaryDirectory())) / "ended"
         # The sidecar ignores SIGTERM, and ends when the test creates the file.
         relay = self.start_relay(
-            ["sh", "-c", f"trap '' TERM; echo running; until [ -e {ended} ]; do sleep 0.01; done"]
+            sidecar_command=[
+                "sh",
+                "-c",
+                f"trap '' TERM; echo running; until [ -e {ended} ]; do sleep 0.01; done",
+            ]
         )
         connection = self.connect()
         self.assertEqual(connection.recv(RECEIVE_SIZE), b"running\n")
@@ -352,7 +356,7 @@ class SidecarRelayTest(unittest.TestCase):
             mock.patch.object(sidecar_relay.threading, "Thread", create_thread_after_a_release),
             mock.patch.object(sidecar_relay.subprocess, "Popen") as popen,
         ):
-            relay = self.start_relay(["cat"])
+            relay = self.start_relay(sidecar_command=["cat"])
             connection = self.connect()
             self.assertEqual(receive_all(connection), b"")
         self.assertEqual(stops_seen_by_the_factory, [True])
@@ -363,7 +367,7 @@ class SidecarRelayTest(unittest.TestCase):
         self.assertEqual(self.warnings, [])
 
     def test_starts_no_sidecar_after_the_release(self):
-        relay = self.start_relay(["cat"])
+        relay = self.start_relay(sidecar_command=["cat"])
         relay.release().close()
         accepted, client = socket.socketpair()
         self.addCleanup(client.close)
@@ -374,7 +378,11 @@ class SidecarRelayTest(unittest.TestCase):
 
     def test_warns_with_the_errors_of_a_failed_sidecar(self):
         relay = self.start_relay(
-            ["sh", "-c", f"echo 'Unable to find image' >&2; exit {_DOCKER_FAILED_STATUS}"]
+            sidecar_command=[
+                "sh",
+                "-c",
+                f"echo 'Unable to find image' >&2; exit {_DOCKER_FAILED_STATUS}",
+            ]
         )
         connection = self.connect()
         self.assertEqual(receive_all(connection), b"")
@@ -385,7 +393,7 @@ class SidecarRelayTest(unittest.TestCase):
         )
 
     def test_warns_when_the_sidecar_cannot_start(self):
-        self.start_relay(["/nonexistent/docker"])
+        self.start_relay(sidecar_command=["/nonexistent/docker"])
         connection = self.connect()
         # The relay warns before it closes the connection.
         self.assertEqual(receive_all(connection), b"")

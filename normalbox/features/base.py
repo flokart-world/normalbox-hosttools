@@ -5,6 +5,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ..errors import CommandError
+from ..parsing import Parser
 from ..realm import Realm
 
 
@@ -23,10 +24,10 @@ class Integration(ABC):
 # Returns the configuration of a feature that the value describes, and takes
 # the context of the value for the errors. Raises CommandError when the value
 # is not valid. A parser does not check the names of features in the value.
-ConfigurationParser = Callable[[str, object], object]
+ConfigurationParser = Parser[object]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class LayerSpec:
     """What the layers of the features get for the build of the image of a run."""
 
@@ -62,7 +63,7 @@ class ImageLayer(ABC):
         return {}
 
     @abstractmethod
-    def write_context(self, directory: Path, spec: LayerSpec) -> None:
+    def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
         """Writes the build context of the layer into the empty `directory`.
 
         The context must hold the file Dockerfile. Raises CommandError when
@@ -87,7 +88,7 @@ class EnvHandle:
     __slots__ = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class EnvEntry:
     """What the ledger of a registry records for 1 handle of an environment variable."""
 
@@ -113,7 +114,7 @@ class EnvReservation:
         return handle
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class RecipeSpec:
     """What the container recipes get from a run."""
 
@@ -131,7 +132,7 @@ class RecipeSpec:
     integrations: tuple[Integration, ...]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class BindMount:
     """A bind mount of `source` on the host to `target` in the container."""
 
@@ -140,7 +141,7 @@ class BindMount:
     read_only: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ContainerContribution:
     """What a feature adds to the container in a run."""
 
@@ -175,7 +176,7 @@ class ContainerRecipe(ABC):
         """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CleanupSpec:
     """What the cleanup parts get from the cleanup of a run."""
 
@@ -237,7 +238,7 @@ class App(ABC):
         """Returns the URL that the window opens for the app on `port` of the host."""
 
     @abstractmethod
-    def token_url(self, port: int, token: str) -> str:
+    def token_url(self, *, port: int, token: str) -> str:
         """Returns the URL that gives `token` to the app on `port` of the host.
 
         The browser opens the URL 1 time before the window, so that its
@@ -245,7 +246,7 @@ class App(ABC):
         """
 
     @abstractmethod
-    def responds(self, port: int, token: str) -> bool:
+    def responds(self, *, port: int, token: str) -> bool:
         """Returns whether the app on `port` of the host accepts `token` and can show the window."""
 
 
@@ -288,7 +289,7 @@ class Feature(ABC):
         return None
 
     def check_across_scopes(
-        self, context: str, *, flavor_configuration: object, global_configuration: object | None
+        self, *, context: str, flavor_configuration: object, global_configuration: object | None
     ) -> None:
         """Raises CommandError when `flavor_configuration` does not fit `global_configuration`.
 
@@ -336,7 +337,7 @@ class FeatureRegistry(Mapping[str, Feature]):
     """The features that a host can use by name, and the integrations between them."""
 
     def __init__(
-        self, feature_factories: Iterable[FeatureFactory], integrations: Iterable[Integration]
+        self, *, feature_factories: Iterable[FeatureFactory], integrations: Iterable[Integration]
     ) -> None:
         """Creates the features with `feature_factories`.
 
@@ -411,7 +412,7 @@ class FeatureRegistry(Mapping[str, Feature]):
             raise CommandError(f"the host tools have no app of feature {name}")
         return app
 
-    def find_name_without_integration(self, names: Iterable[str], *, target: str) -> str | None:
+    def find_name_without_integration(self, *, names: Iterable[str], target: str) -> str | None:
         """Returns the first of the sorted `names` without an integration with `target`, or None."""
         for name in sorted(names):
             if self.find_integration(source=name, target=target) is None:
@@ -419,7 +420,7 @@ class FeatureRegistry(Mapping[str, Feature]):
         return None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class DependencySet:
     """A set of features of a registry, and integrations between the features.
 

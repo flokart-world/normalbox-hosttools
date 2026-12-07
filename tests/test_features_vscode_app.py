@@ -141,7 +141,7 @@ class VscodeAppScriptTest(unittest.TestCase):
         )
         build_dev_user_image(cls.image_name, dockerfile=IMAGE_DOCKERFILE)
 
-    def run_script(self, env=APP_ENV, *, record=None, server_download_timeout_in_sec=None):
+    def run_script(self, *, env=APP_ENV, record=None, server_download_timeout_in_sec=None):
         """Runs the script of the app with the stub of `code`.
 
         When `record` is a string, the record of the configured extensions
@@ -172,8 +172,8 @@ class VscodeAppScriptTest(unittest.TestCase):
         elif record is not None:
             files["/home/dev/.vscode-server"] = {f"normalbox/{RECORD_NAME}": record}
         return run_container(
-            self,
-            self.image_name,
+            test=self,
+            image_name=self.image_name,
             env=env,
             # The entrypoint of the host tools creates the status directory.
             command=["bash", "-c", 'mkdir -p "$NORMALBOX_STATUS_DIR" && exec "$0"', APP_SCRIPT],
@@ -181,8 +181,8 @@ class VscodeAppScriptTest(unittest.TestCase):
             timeout_in_seconds=RUN_TIMEOUT_IN_SEC,
         )
 
-    def run_to_success(self, env=APP_ENV, *, record=None):
-        run = self.run_script(env, record=record)
+    def run_to_success(self, *, env=APP_ENV, record=None):
+        run = self.run_script(env=env, record=record)
         self.assertEqual(run.result.returncode, 0, run.result.stderr)
         return run
 
@@ -227,7 +227,7 @@ class VscodeAppScriptTest(unittest.TestCase):
 
     def test_keeps_a_harness_whose_id_has_another_case(self):
         _, read = self.run_to_success(
-            {**APP_ENV, "NORMALBOX_VSCODE_HARNESS_ID": "NormalBox.Harness"}
+            env={**APP_ENV, "NORMALBOX_VSCODE_HARNESS_ID": "NormalBox.Harness"}
         )
         self.assertEqual(uninstall_calls(read), ["--uninstall-extension normalbox.status"])
 
@@ -259,7 +259,7 @@ class VscodeAppScriptTest(unittest.TestCase):
 
     def test_reports_a_list_that_cannot_be_read(self):
         _, read = self.run_to_success(
-            {**APP_ENV, "STUB_FAIL_LIST": "1"}, record="removed.extension\ngood.extension\n"
+            env={**APP_ENV, "STUB_FAIL_LIST": "1"}, record="removed.extension\ngood.extension\n"
         )
         problems = read(PROBLEMS_PATH).splitlines()
         self.assertIn(
@@ -274,7 +274,7 @@ class VscodeAppScriptTest(unittest.TestCase):
 
     def test_reports_an_extension_that_cannot_be_uninstalled(self):
         _, read = self.run_to_success(
-            {**APP_ENV, "STUB_FAIL_UNINSTALL": "1"}, record="removed.extension\n"
+            env={**APP_ENV, "STUB_FAIL_UNINSTALL": "1"}, record="removed.extension\n"
         )
         problems = read(PROBLEMS_PATH).splitlines()
         self.assertIn("cannot uninstall normalbox.status", problems)
@@ -283,14 +283,14 @@ class VscodeAppScriptTest(unittest.TestCase):
         self.assertEqual(read(RECORD_PATH), CONFIGURED_RECORD + "removed.extension\n")
 
     def test_reports_a_harness_that_cannot_be_installed(self):
-        _, read = self.run_to_success({**APP_ENV, "STUB_FAIL_HARNESS": "1"})
+        _, read = self.run_to_success(env={**APP_ENV, "STUB_FAIL_HARNESS": "1"})
         self.assertEqual(
             read(PROBLEMS_PATH).splitlines()[0], "cannot install the harness of normalbox"
         )
 
     def test_reports_a_server_that_is_not_downloaded(self):
         result, read = self.run_script(
-            {**APP_ENV, "STUB_NO_SERVER": "1"}, server_download_timeout_in_sec=2
+            env={**APP_ENV, "STUB_NO_SERVER": "1"}, server_download_timeout_in_sec=2
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
@@ -301,7 +301,7 @@ class VscodeAppScriptTest(unittest.TestCase):
     def test_exits_when_vscode_exits_before_the_download(self):
         for code_status, expected_script_status in ((3, 3), (0, 1)):
             with self.subTest(code_status=code_status):
-                result, _ = self.run_script({**APP_ENV, "STUB_CODE_STATUS": str(code_status)})
+                result, _ = self.run_script(env={**APP_ENV, "STUB_CODE_STATUS": str(code_status)})
                 self.assertEqual(result.returncode, expected_script_status)
                 self.assertIn("VS Code exited before its server was downloaded", result.stderr)
 

@@ -27,7 +27,7 @@ class SidecarsTest(unittest.TestCase):
         with mock.patch.object(
             sidecar_containers, "capture_checked", return_value="aaa\nbbb\n"
         ) as capture:
-            ids = sidecar_containers.find_sidecars("normalbox-ws", timeout_in_seconds=5)
+            ids = sidecar_containers.find_sidecars(project="normalbox-ws", timeout_in_seconds=5)
         self.assertEqual(ids, ["aaa", "bbb"])
         capture.assert_called_once_with(
             [

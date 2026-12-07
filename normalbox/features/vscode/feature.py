@@ -37,7 +37,7 @@ _APP_SCRIPT = f"/usr/local/lib/normalbox/vscode/{_APP_SCRIPT_NAME}"
 _IMAGE_ENV_NAMES = ("NORMALBOX_VSCODE_COMMIT", "NORMALBOX_VSCODE_HARNESS_ID")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class VscodeFlavorConfiguration:
     # The features whose integrations with vscode apply.
     features: frozenset[str] = frozenset()
@@ -51,18 +51,18 @@ class VscodeFlavorConfiguration:
         object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
 
 
-def _parse_flavor_configuration(context: str, value: object) -> VscodeFlavorConfiguration:
+def _parse_flavor_configuration(value: object, *, context: str) -> VscodeFlavorConfiguration:
     defaults = VscodeFlavorConfiguration()
-    with MappingReader(context, value) as reader:
+    with MappingReader(context=context, value=value) as reader:
         return VscodeFlavorConfiguration(
             features=reader.optional(
-                _FEATURES_KEY, parse=parse_unchecked_feature_names, default=defaults.features
+                key=_FEATURES_KEY, parse=parse_unchecked_feature_names, default=defaults.features
             ),
             extensions=reader.optional(
-                "extensions", parse=parse_extension_ids, default=defaults.extensions
+                key="extensions", parse=parse_extension_ids, default=defaults.extensions
             ),
             settings=reader.optional(
-                "settings", parse=parse_json_object, default=defaults.settings
+                key="settings", parse=parse_json_object, default=defaults.settings
             ),
         )
 
@@ -102,7 +102,7 @@ class VscodeImageLayer(ImageLayer):
             "HARNESS_ID": harness.extension_id(),
         }
 
-    def write_context(self, directory: Path, spec: LayerSpec) -> None:
+    def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
         """Writes the Dockerfile, the script of the app and the harness into `directory`.
 
         The harness gives the settings of the configuration of vscode as
@@ -111,7 +111,7 @@ class VscodeImageLayer(ImageLayer):
         for name in ("Dockerfile", _APP_SCRIPT_NAME):
             shutil.copyfile(LAYER_SOURCE_DIR / name, directory / name)
         harness.write_vsix(
-            directory,
+            directory=directory,
             settings=find_vscode_flavor_configuration(spec.flavor_configurations).settings,
         )
 
@@ -127,7 +127,9 @@ class VscodeContainerRecipe(ContainerRecipe):
 
         The volumes are ~/.vscode/cli and ~/.vscode-server.
         """
-        extensions = collect_vscode_extensions(spec.integrations, spec.flavor_configurations)
+        extensions = collect_vscode_extensions(
+            integrations=spec.integrations, flavor_configurations=spec.flavor_configurations
+        )
         # FIXME: Remove old servers from the volume of the server. A run with a
         # new commit makes the box download a new server, and the old ones stay.
         return ContainerContribution(
@@ -146,13 +148,13 @@ class VscodeApp(App):
         return (_APP_SCRIPT,)
 
     def window_url(self, port: int) -> str:
-        return serve_web.server_url(port)
+        return serve_web.server_url(port=port)
 
-    def token_url(self, port: int, token: str) -> str:
-        return serve_web.token_url(port, token)
+    def token_url(self, *, port: int, token: str) -> str:
+        return serve_web.token_url(port=port, token=token)
 
-    def responds(self, port: int, token: str) -> bool:
-        return serve_web.responds(port, token)
+    def responds(self, *, port: int, token: str) -> bool:
+        return serve_web.responds(port=port, token=token)
 
 
 class VscodeFeature(Feature):
@@ -197,7 +199,7 @@ class VscodeIntegration(Integration):
 
 
 def collect_vscode_extensions(
-    integrations: Iterable[Integration], flavor_configurations: Mapping[str, object]
+    *, integrations: Iterable[Integration], flavor_configurations: Mapping[str, object]
 ) -> tuple[str, ...]:
     """Returns the IDs of the extensions that vscode installs.
 

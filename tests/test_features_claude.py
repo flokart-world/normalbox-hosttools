@@ -31,7 +31,8 @@ def context_files(configurations):
     with tempfile.TemporaryDirectory() as directory_name:
         directory = Path(directory_name)
         ClaudeImageLayer().write_context(
-            directory, LayerSpec(flavor_configurations=configurations, global_configurations={})
+            directory=directory,
+            spec=LayerSpec(flavor_configurations=configurations, global_configurations={}),
         )
         return {path.name: path.read_text() for path in directory.iterdir()}
 
@@ -119,13 +120,15 @@ class ClaudeImageLayerTest(unittest.TestCase):
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
         with images.layer_build_commands(
-            ws,
-            GuestConfig(),
+            ws=ws,
+            config=GuestConfig(),
             global_configurations={},
             image_layers=(ClaudeImageLayer(),),
             no_cache=False,
         ) as commands:
-            assert_declares_every_build_arg(self, LAYER_DOCKERFILE.read_text(), commands[0])
+            assert_declares_every_build_arg(
+                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=commands[0]
+            )
 
 
 # Mimics the installer of Claude Code 2.1.337. It writes the configuration
@@ -176,8 +179,8 @@ class BuildClaudeLayerTest(unittest.TestCase):
     def layer_command(cls):
         """Gives the command that builds the layer of claude."""
         with images.layer_build_commands(
-            cls.ws,
-            GuestConfig(user="dev"),
+            ws=cls.ws,
+            config=GuestConfig(user="dev"),
             global_configurations={},
             image_layers=(ClaudeImageLayer(),),
             no_cache=False,
@@ -197,7 +200,7 @@ class BuildClaudeLayerTest(unittest.TestCase):
         cls.ws = Workspace(
             make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w"), flavor=flavor)
         )
-        cls.layer_image = images.feature_image_name(cls.ws, 0)
+        cls.layer_image = images.feature_image_name(ws=cls.ws, index=0)
         for image_name in (images.base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True

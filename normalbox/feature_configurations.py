@@ -26,7 +26,7 @@ class ConfigurationScope(Enum):
 
 
 def parse_feature_configurations(
-    context: str, value: object, *, feature_registry: FeatureRegistry, scope: ConfigurationScope
+    value: object, *, context: str, feature_registry: FeatureRegistry, scope: ConfigurationScope
 ) -> dict[str, object]:
     """Returns the configurations in `scope` that the mapping `value` gives, by feature name.
 
@@ -35,19 +35,19 @@ def parse_feature_configurations(
     when `value` is not a mapping, when a configuration is not valid, or
     when a feature takes no configuration in `scope`.
     """
-    mapping = check_mapping(context, value)
+    mapping = check_mapping(value, context=context)
     configurations = {}
     for name, item in mapping.items():
         # A person can remove a custom feature from the host and keep its
         # configurations, so that the feature can be added again later.
         if item is None or name not in feature_registry:
             continue
-        configuration_context = entry_context(context, key=name)
+        configuration_context = entry_context(context=context, key=name)
         parse_configuration = scope.find_parser(feature_registry[name])
         if parse_configuration is None:
             raise CommandError(
                 f"{configuration_context} is not allowed, because feature {name} has no"
                 f" settings in {scope.value}"
             )
-        configurations[name] = parse_configuration(configuration_context, item)
+        configurations[name] = parse_configuration(item, context=configuration_context)
     return configurations

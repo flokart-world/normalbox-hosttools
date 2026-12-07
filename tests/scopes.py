@@ -29,7 +29,7 @@ class ChildInScope:
     before it reports the result.
     """
 
-    def __init__(self, name: str, *, then: Callable[[], None] | None = None) -> None:
+    def __init__(self, *, name: str, then: Callable[[], None] | None = None) -> None:
         result_read, result_write = os.pipe()
         self._pid: int | None = os.fork()
         if self._pid == 0:
@@ -94,6 +94,6 @@ class ScopeTestCase(unittest.TestCase):
             )
 
     def enter_child(self, *, then: Callable[[], None] | None = None) -> ChildInScope:
-        child = ChildInScope(self.name, then=then)
+        child = ChildInScope(name=self.name, then=then)
         self.addCleanup(child.end)
         return child

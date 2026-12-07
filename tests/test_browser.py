@@ -19,7 +19,7 @@ from tests.grant_fixtures import make_grant
 TOKEN = "0123456789abcdef"
 PORT = 47100
 APP = FakeApp()
-TOKEN_URL = APP.token_url(PORT, TOKEN)
+TOKEN_URL = APP.token_url(port=PORT, token=TOKEN)
 APP_URL = APP.window_url(PORT)
 PROFILE_SETUP_ARGS = [
     "--headless",
@@ -33,7 +33,7 @@ def _decode_bridge_script(command: list[str]) -> str:
     return base64.b64decode(command[-1]).decode("utf-16-le")
 
 
-def _decode_bridge_data(script: str, *, name: str) -> bytes:
+def _decode_bridge_data(*, script: str, name: str) -> bytes:
     """Returns the data that the line of `script` for the variable `name` assigns in Base64."""
     encoded = re.search(
         "^" + re.escape(f"${name} = '") + "([A-Za-z0-9+/=]*)'$", script, re.MULTILINE
@@ -53,8 +53,8 @@ class _FakeWindows:
 
     def __init__(
         self,
-        base: Path,
         *,
+        base: Path,
         variables=None,
         linux_paths=None,
         unc=None,
@@ -112,7 +112,7 @@ class _FakeProcess:
     A result that is an exception is raised.
     """
 
-    def __init__(self, name, events, wait_results):
+    def __init__(self, *, name, events, wait_results):
         self.name = name
         self.events = events
         self.wait_results = list(wait_results)
@@ -211,7 +211,7 @@ class BrowserTest(unittest.TestCase):
             if name == "window" and hasattr(kwargs.get("stderr"), "write"):
                 kwargs["stderr"].write(bridge_errors)
             waits = headless_waits if name == "headless" else window_waits
-            self.processes[name] = _FakeProcess(name, self.events, waits)
+            self.processes[name] = _FakeProcess(name=name, events=self.events, wait_results=waits)
             return self.processes[name]
 
         return mock.Mock(side_effect=start)
@@ -222,7 +222,11 @@ class BrowserTest(unittest.TestCase):
 
     def start_window(self, launcher):
         return browser.start_chrome_with_link_hook(
-            launcher, app=APP, port=PORT, before_open=self.before_open, warn=self.warnings.append
+            launcher=launcher,
+            app=APP,
+            port=PORT,
+            before_open=self.before_open,
+            warn=self.warnings.append,
         )
 
     def run_chrome_with_link_hook(
@@ -246,7 +250,7 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
             launcher = browser.prepare_launcher(self.ws)
-            browser.set_up_profile(launcher, app=APP, port=PORT, token=TOKEN)
+            browser.set_up_profile(launcher=launcher, app=APP, port=PORT, token=TOKEN)
             self.start_window(launcher).wait()
         return popen
 
@@ -296,7 +300,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(os.stat(profile).st_mode & 0o777, 0o700)
 
     def test_windows_chrome_gets_the_page_through_wslpath_and_not_the_token(self):
-        windows = _FakeWindows(self.base)
+        windows = _FakeWindows(base=self.base)
         with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "D:\\p\\normalbox"}):
             popen = self.run_wsl(windows)
         page_url = "file://wsl.localhost/My%20Distro" + self.page.as_uri()[len("file://") :]
@@ -316,7 +320,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(popen.call_args_list[0].kwargs["cwd"], str(self.base))
 
     def test_the_window_of_windows_chrome_starts_through_the_bridge(self):
-        windows = _FakeWindows(self.base)
+        windows = _FakeWindows(base=self.base)
         with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "D:\\p q\\normalbox"}):
             popen = self.run_wsl(windows)
         window = self.commands(popen)[1]
@@ -326,17 +330,17 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(popen.call_args_list[1].kwargs["cwd"], os.path.dirname(windows.powershell))
         script = _decode_bridge_script(window)
         self.assertEqual(
-            _decode_bridge_data(script, name="ChromePathBase64").decode(),
+            _decode_bridge_data(script=script, name="ChromePathBase64").decode(),
             "\\\\wsl.localhost\\My Distro" + str(self.chrome).replace("/", "\\"),
         )
         self.assertEqual(
-            _decode_bridge_data(script, name="ChromeArgumentsBase64").decode(),
+            _decode_bridge_data(script=script, name="ChromeArgumentsBase64").decode(),
             '"--user-data-dir=D:\\p q\\normalbox\\my-ws" --no-first-run'
             " --no-default-browser-check --deny-permission-prompts"
             f" --app={APP_URL}",
         )
         self.assertEqual(
-            gzip.decompress(_decode_bridge_data(script, name="BridgeSourceGzipBase64")),
+            gzip.decompress(_decode_bridge_data(script=script, name="BridgeSourceGzipBase64")),
             chrome_bridge.BRIDGE_SOURCE_PATH.read_bytes(),
         )
         self.assertIn("exit ([Normalbox.ChromeBridge]::Run($chromeCommand))", script)
@@ -348,10 +352,10 @@ class BrowserTest(unittest.TestCase):
                 self.subTest(path),
                 mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
             ):
-                popen = self.run_wsl(_FakeWindows(self.base, unc=path))
+                popen = self.run_wsl(_FakeWindows(base=self.base, unc=path))
                 script = _decode_bridge_script(self.commands(popen)[-1])
                 self.assertEqual(
-                    _decode_bridge_data(script, name="ChromePathBase64").decode(), path
+                    _decode_bridge_data(script=script, name="ChromePathBase64").decode(), path
                 )
                 # The only quotes of the line are the 2 of the template.
                 path_line = next(
@@ -366,7 +370,7 @@ class BrowserTest(unittest.TestCase):
         # CreateProcess takes a command line of at most 32767 characters.
         root = "C:\\" + "p" * 200
         with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": root}):
-            popen = self.run_wsl(_FakeWindows(self.base))
+            popen = self.run_wsl(_FakeWindows(base=self.base))
         self.assertLess(len(subprocess.list2cmdline(self.commands(popen)[-1])), 32767)
 
     def test_reports_the_errors_of_the_bridge(self):
@@ -378,7 +382,7 @@ class BrowserTest(unittest.TestCase):
             ),
         ):
             self.run_wsl(
-                _FakeWindows(self.base),
+                _FakeWindows(base=self.base),
                 window_exit_status=status,
                 bridge_errors=b"no handle list\r\n",
             )
@@ -389,10 +393,10 @@ class BrowserTest(unittest.TestCase):
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
             self.assertRaisesRegex(CommandError, f"^[^ ]*chrome exited with status {status}$"),
         ):
-            self.run_wsl(_FakeWindows(self.base), window_exit_status=status)
+            self.run_wsl(_FakeWindows(base=self.base), window_exit_status=status)
 
     def test_wsl_reports_a_missing_powershell(self):
-        windows = _FakeWindows(self.base)
+        windows = _FakeWindows(base=self.base)
         windows.powershell = None
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
@@ -407,12 +411,12 @@ class BrowserTest(unittest.TestCase):
             self.assertRaisesRegex(CommandError, "cannot start .*powershell.exe: denied$"),
         ):
             self.run_wsl(
-                _FakeWindows(self.base), popen_errors={"window": PermissionError("denied")}
+                _FakeWindows(base=self.base), popen_errors={"window": PermissionError("denied")}
             )
         self.assert_page_kept_for_the_cleanup()
 
     def test_wsl_reports_a_chrome_without_a_windows_path(self):
-        windows = _FakeWindows(self.base, unconvertible_paths=(str(self.chrome),))
+        windows = _FakeWindows(base=self.base, unconvertible_paths=(str(self.chrome),))
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
             self.assertRaisesRegex(CommandError, "cannot convert .*chrome to a Windows path"),
@@ -430,7 +434,9 @@ class BrowserTest(unittest.TestCase):
         ):
             self.start_window(launcher)
         chrome_class.assert_called_once_with(
-            piped_chrome, start_link_hook.return_value, warn=self.warnings.append
+            piped_chrome=piped_chrome,
+            send_command=start_link_hook.return_value,
+            warn=self.warnings.append,
         )
 
     def test_ends_chrome_when_the_link_hook_cannot_start(self):
@@ -450,13 +456,16 @@ class BrowserTest(unittest.TestCase):
     def test_the_hook_gets_the_pipe_of_linux_chrome(self):
         with mock.patch.object(browser, "start_link_hook") as start_link_hook:
             self.run_chrome_with_link_hook(wsl=False)
-        reader, writer = start_link_hook.call_args.args
+        reader = start_link_hook.call_args.kwargs["from_chrome"]
+        writer = start_link_hook.call_args.kwargs["to_chrome"]
         self.addCleanup(reader.close)
         self.addCleanup(writer.close)
         self.assertEqual((reader.mode, writer.mode), ("rb", "wb"))
         self.assertEqual(
             start_link_hook.call_args.kwargs,
             {
+                "from_chrome": reader,
+                "to_chrome": writer,
                 "app_url": APP_URL,
                 "before_open": self.before_open,
                 "warn": self.warnings.append,
@@ -468,12 +477,13 @@ class BrowserTest(unittest.TestCase):
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
             mock.patch.object(browser, "start_link_hook") as start_link_hook,
         ):
-            self.run_wsl(_FakeWindows(self.base))
+            self.run_wsl(_FakeWindows(base=self.base))
         bridge = self.processes["window"]
-        self.assertEqual(start_link_hook.call_args.args, (bridge.stdout, bridge.stdin))
         self.assertEqual(
             start_link_hook.call_args.kwargs,
             {
+                "from_chrome": bridge.stdout,
+                "to_chrome": bridge.stdin,
                 "app_url": APP_URL,
                 "before_open": self.before_open,
                 "warn": self.warnings.append,
@@ -530,7 +540,7 @@ class BrowserTest(unittest.TestCase):
         self.assertTrue(self.page.exists())
 
     def test_reports_a_browser_that_cannot_start_and_removes_the_page(self):
-        windows = _FakeWindows(self.base)
+        windows = _FakeWindows(base=self.base)
         for wsl in (True, False):
             with (
                 self.subTest(wsl=wsl),
@@ -566,7 +576,7 @@ class BrowserTest(unittest.TestCase):
         self.assertFalse(self.page.exists())
 
     def test_wsl_puts_the_profile_in_local_app_data(self):
-        windows = _FakeWindows(self.base, variables={"LOCALAPPDATA": "D:\\Users\\坂原\\Local"})
+        windows = _FakeWindows(base=self.base, variables={"LOCALAPPDATA": "D:\\Users\\坂原\\Local"})
         popen = self.run_wsl(windows)
         self.assertIn(
             "--user-data-dir=D:\\Users\\坂原\\Local\\normalbox\\my-ws", self.commands(popen)[0]
@@ -586,7 +596,7 @@ class BrowserTest(unittest.TestCase):
                 chrome.parent.mkdir()
                 chrome.write_text("")
                 windows = _FakeWindows(
-                    self.base,
+                    base=self.base,
                     variables={name: base},
                     linux_paths={f"{base}\\Google\\Chrome\\Application\\chrome.exe": str(chrome)},
                 )
@@ -599,7 +609,7 @@ class BrowserTest(unittest.TestCase):
         os.environ.pop("NORMALBOX_CHROME")
         # wslpath rejects the first path, and the file of the second is missing.
         windows = _FakeWindows(
-            self.base,
+            base=self.base,
             variables={"ProgramFiles": "Z:\\Program Files", "LOCALAPPDATA": "C:\\Local"},
             linux_paths={"C:\\Local\\Google\\Chrome\\Application\\chrome.exe": "/none"},
         )
@@ -620,7 +630,7 @@ class BrowserTest(unittest.TestCase):
         }
         for label, error in cases.items():
             windows = _FakeWindows(
-                self.base, variables={"ProgramFiles": "C:\\P"}, wslpath_cannot_run=error
+                base=self.base, variables={"ProgramFiles": "C:\\P"}, wslpath_cannot_run=error
             )
             with (
                 self.subTest(label),
@@ -636,7 +646,7 @@ class BrowserTest(unittest.TestCase):
         chrome = self.base / "chrome.exe"
         chrome.write_text("")
         windows = _FakeWindows(
-            self.base,
+            base=self.base,
             variables={"LOCALAPPDATA": "C:\\Local"},
             linux_paths={"C:\\Local\\Google\\Chrome\\Application\\chrome.exe": str(chrome)},
         )
@@ -657,7 +667,7 @@ class BrowserTest(unittest.TestCase):
                 self.subTest(label),
                 self.assertRaisesRegex(CommandError, "LOCALAPPDATA.*Set NORMALBOX_PROFILE_ROOT"),
             ):
-                self.run_wsl(_FakeWindows(self.base, **case))
+                self.run_wsl(_FakeWindows(base=self.base, **case))
             self.assertFalse(self.page.exists())
 
     def test_wsl_rejects_a_profile_root_that_is_not_a_windows_path(self):
@@ -675,7 +685,7 @@ class BrowserTest(unittest.TestCase):
                 mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": root}),
                 self.assertRaisesRegex(CommandError, message),
             ):
-                self.run_wsl(_FakeWindows(self.base))
+                self.run_wsl(_FakeWindows(base=self.base))
             self.assertFalse(self.page.exists())
 
     def test_wsl_reports_a_page_without_a_windows_path(self):
@@ -695,7 +705,7 @@ class BrowserTest(unittest.TestCase):
                 mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
                 self.assertRaisesRegex(CommandError, message),
             ):
-                self.run_wsl(_FakeWindows(self.base, **case))
+                self.run_wsl(_FakeWindows(base=self.base, **case))
             self.assertFalse(self.page.exists())
 
     def test_remove_launch_page_deletes_the_page(self):
@@ -716,7 +726,9 @@ class ChromeWithLinkHookTest(unittest.TestCase):
         self.send_command = mock.Mock()
         self.warnings = []
         return browser.ChromeWithLinkHook(
-            self.piped_chrome, self.send_command, warn=self.warnings.append
+            piped_chrome=self.piped_chrome,
+            send_command=self.send_command,
+            warn=self.warnings.append,
         )
 
     def test_close_asks_running_chrome_to_close_and_waits(self):

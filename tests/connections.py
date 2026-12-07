@@ -25,7 +25,7 @@ def free_port():
     return free_ports(1)[0]
 
 
-def assert_port_in_use(test, port):
+def assert_port_in_use(*, test, port):
     """Asserts in `test` that a socket holds `port` on 127.0.0.1 of the host."""
     with test.assertRaises(OSError) as raised:
         socket.create_server(("127.0.0.1", port)).close()
@@ -40,7 +40,7 @@ def receive_all(connection):
     return received
 
 
-def open_connection(test, port):
+def open_connection(*, test, port):
     """Returns a connection to `port` on the host, which `test` closes at its end."""
     connection = socket.create_connection(("127.0.0.1", port), timeout=WAIT_IN_SECONDS)
     test.addCleanup(connection.close)

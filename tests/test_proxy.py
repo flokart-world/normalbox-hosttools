@@ -24,7 +24,7 @@ class ProxyConfigTest(unittest.TestCase):
         os.chmod(path, 0o600)
         return Upstream(name=name, type=UpstreamType.BEARER, url=url, secret_path=path)
 
-    def server_of(self, text, name):
+    def server_of(self, *, text, name):
         match = re.search(
             rf"server {{\n    listen 80;\n    server_name {name};\n.*?\n}}\n", text, re.S
         )
@@ -33,11 +33,11 @@ class ProxyConfigTest(unittest.TestCase):
 
     def test_relays_each_upstream_with_the_secret_from_its_file(self):
         text = build_config(
-            [
+            upstreams=[
                 self.upstream(),
                 self.upstream(name="rxkv", url="https://rxkv.example.com:8443", secret="r/x+="),
             ],
-            "ab12",
+            proxy_token="ab12",
         )
         self.assertIn("js_set $normalbox_authorization bearer.authorization;", text)
         for name, url in (
@@ -45,7 +45,7 @@ class ProxyConfigTest(unittest.TestCase):
             ("rxkv", "https://rxkv.example.com:8443"),
         ):
             with self.subTest(name):
-                server = self.server_of(text, name)
+                server = self.server_of(text=text, name=name)
                 self.assertIn(f"set $normalbox_upstream {name};", server)
                 self.assertIn(f"set $normalbox_secret_file /run/secrets/{name};", server)
                 self.assertIn(f"proxy_pass {url};", server)
@@ -56,7 +56,9 @@ class ProxyConfigTest(unittest.TestCase):
     def test_server_block_in_full(self):
         # The order matters, because the guard reads the variable that the
         # script computes from the variables set before it.
-        server = self.server_of(build_config([self.upstream()], "ab12"), "gitlab")
+        server = self.server_of(
+            text=build_config(upstreams=[self.upstream()], proxy_token="ab12"), name="gitlab"
+        )
         self.assertEqual(
             server,
             "server {\n"
@@ -84,18 +86,22 @@ class ProxyConfigTest(unittest.TestCase):
         )
 
     def test_requires_the_proxy_token(self):
-        server = self.server_of(build_config([self.upstream()], "ab12"), "gitlab")
+        server = self.server_of(
+            text=build_config(upstreams=[self.upstream()], proxy_token="ab12"), name="gitlab"
+        )
         self.assertIn('if ($http_authorization != "Bearer ab12") {\n        return 401', server)
 
     def test_checks_the_certificate_of_the_upstream(self):
-        server = self.server_of(build_config([self.upstream()], "ab12"), "gitlab")
+        server = self.server_of(
+            text=build_config(upstreams=[self.upstream()], proxy_token="ab12"), name="gitlab"
+        )
         self.assertIn("proxy_ssl_verify on;", server)
         self.assertIn("proxy_ssl_server_name on;", server)
 
     def test_rejects_other_host_names(self):
         self.assertIn(
             'listen 80 default_server;\n    return 404 "Not Found\\n";',
-            build_config([self.upstream()], "ab12"),
+            build_config(upstreams=[self.upstream()], proxy_token="ab12"),
         )
 
     def test_rejects_a_url_that_is_not_https_host_and_port(self):
@@ -114,13 +120,17 @@ class ProxyConfigTest(unittest.TestCase):
                 self.subTest(url),
                 self.assertRaisesRegex(CommandError, "url of upstream gitlab .* must have"),
             ):
-                build_config([self.upstream(url=url)], "ab12")
+                build_config(upstreams=[self.upstream(url=url)], proxy_token="ab12")
 
     def test_accepts_a_port_in_range(self):
-        build_config([self.upstream(url="https://gitlab.example.com:65535")], "ab12")
+        build_config(
+            upstreams=[self.upstream(url="https://gitlab.example.com:65535")], proxy_token="ab12"
+        )
 
     def test_answers_an_error_when_the_script_gives_no_secret(self):
-        server = self.server_of(build_config([self.upstream()], "ab12"), "gitlab")
+        server = self.server_of(
+            text=build_config(upstreams=[self.upstream()], proxy_token="ab12"), name="gitlab"
+        )
         self.assertIn(
             'if ($normalbox_authorization = "") {\n'
             '            return 502 "the proxy cannot read the secret of gitlab\\n";',
@@ -133,12 +143,12 @@ class ProxyConfigTest(unittest.TestCase):
                 self.subTest(secret),
                 self.assertRaisesRegex(CommandError, "must hold a secret that has the form"),
             ):
-                build_config([self.upstream(secret=secret)], "ab12")
+                build_config(upstreams=[self.upstream(secret=secret)], proxy_token="ab12")
 
 
 def accepted_at_start(upstream):
     try:
-        build_config([upstream], "ab12")
+        build_config(upstreams=[upstream], proxy_token="ab12")
     except CommandError:
         return False
     return True

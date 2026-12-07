@@ -55,7 +55,7 @@ def _move_output_to(log_path: Path) -> None:
 class StartCompletion:
     """Completes the start of the child, so that start_daemon returns in the parent."""
 
-    def __init__(self, ready_fd: int, *, log_path: Path) -> None:
+    def __init__(self, *, ready_fd: int, log_path: Path) -> None:
         self._ready_fd: int | None = ready_fd
         self._log_path = log_path
 
@@ -98,9 +98,9 @@ def _detach_from_terminal(caller_signal_mask: set[signal.Signals]) -> None:
 
 
 def _run_child(
+    *,
     serve: Callable[[StartCompletion], int],
     ready_fd: int,
-    *,
     caller_signal_mask: set[signal.Signals],
     log_path: Path,
     failure_status: int,
@@ -108,7 +108,7 @@ def _run_child(
     status = failure_status
     try:
         _detach_from_terminal(caller_signal_mask)
-        status = serve(StartCompletion(ready_fd, log_path=log_path))
+        status = serve(StartCompletion(ready_fd=ready_fd, log_path=log_path))
     except BaseException:
         with contextlib.suppress(OSError):
             traceback.print_exc()
@@ -118,7 +118,7 @@ def _run_child(
 
 
 def start_daemon(
-    serve: Callable[[StartCompletion], int], *, log_path: Path, failure_status: int
+    *, serve: Callable[[StartCompletion], int], log_path: Path, failure_status: int
 ) -> int | None:
     """Runs `serve` in a child process, and waits until the child is ready or exits.
 
@@ -169,8 +169,8 @@ def start_daemon(
         if pid == 0:
             os.close(ready_read)
             _run_child(
-                serve,
-                ready_write,
+                serve=serve,
+                ready_fd=ready_write,
                 caller_signal_mask=caller_signal_mask,
                 log_path=log_path,
                 failure_status=failure_status,

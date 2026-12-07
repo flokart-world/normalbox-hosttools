@@ -28,7 +28,7 @@ def _capture_stderr_fd(path: Path):
         os.close(saved)
 
 
-def _write_whole(path: Path, details: dict) -> None:
+def _write_whole(details: dict, *, path: Path) -> None:
     """Writes `details` to `path` so that the file appears whole, because the test polls for it."""
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(details))
@@ -48,7 +48,7 @@ class StartDaemonTest(unittest.TestCase):
 
     def start(self, serve):
         with _capture_stderr_fd(self.errors):
-            return daemon.start_daemon(serve, log_path=self.log, failure_status=1)
+            return daemon.start_daemon(serve=serve, log_path=self.log, failure_status=1)
 
     def wait_for_report(self):
         deadline = time.monotonic() + _TIMEOUT_IN_SEC
@@ -70,7 +70,7 @@ class StartDaemonTest(unittest.TestCase):
                 "sighup_is_default": signal.getsignal(signal.SIGHUP) == signal.SIG_DFL,
                 "sigint_raises": signal.getsignal(signal.SIGINT) is signal.default_int_handler,
             }
-            _write_whole(self.report, child_details)
+            _write_whole(child_details, path=self.report)
             return 0
 
         self.assertIsNone(self.start(serve))
@@ -121,7 +121,7 @@ class StartDaemonTest(unittest.TestCase):
             try:
                 completion.move_output_and_report_ready()
             except RuntimeError as second_call_error:
-                _write_whole(self.report, {"error": str(second_call_error)})
+                _write_whole({"error": str(second_call_error)}, path=self.report)
             return 0
 
         self.assertIsNone(self.start(serve))
@@ -168,7 +168,7 @@ class StartDaemonTest(unittest.TestCase):
         def serve(completion):
             child_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
             completion.move_output_and_report_ready()
-            _write_whole(self.report, {"mask": sorted(int(sig) for sig in child_mask)})
+            _write_whole({"mask": sorted(int(sig) for sig in child_mask)}, path=self.report)
             return 0
 
         self.assertIsNone(self.start(serve))
@@ -186,7 +186,7 @@ class StartDaemonTest(unittest.TestCase):
         def serve(completion):
             stopped = threading.Event()
             signal.signal(signal.SIGTERM, lambda signum, frame: stopped.set())
-            _write_whole(self.report, {})
+            _write_whole({}, path=self.report)
             stopped.wait(_TIMEOUT_IN_SEC)
             return 130 if stopped.is_set() else 2
 
@@ -208,7 +208,7 @@ class StartDaemonTest(unittest.TestCase):
             mock.patch.object(daemon.os, "close", wraps=os.close) as close,
             self.assertRaisesRegex(OSError, "no memory"),
         ):
-            daemon.start_daemon(lambda completion: 0, log_path=self.log, failure_status=1)
+            daemon.start_daemon(serve=lambda completion: 0, log_path=self.log, failure_status=1)
         self.assertEqual(close.call_count, 2)
         self.assertIs(signal.getsignal(signal.SIGTERM), previous)
         self.assertFalse(set(daemon.STOP_SIGNALS) & signal.pthread_sigmask(signal.SIG_BLOCK, []))
@@ -225,7 +225,7 @@ class StartCompletionTest(unittest.TestCase):
             self.addCleanup(os.close, fd)
             self.addCleanup(os.dup2, fd, target)
         daemon.StartCompletion(
-            write_end, log_path=Path(tmp.name) / "daemon.log"
+            ready_fd=write_end, log_path=Path(tmp.name) / "daemon.log"
         ).move_output_and_report_ready()
         with self.assertRaises(OSError):
             os.fstat(write_end)
@@ -240,7 +240,7 @@ class StartCompletionTest(unittest.TestCase):
         self.addCleanup(os.close, write_end)
         with self.assertRaisesRegex(CommandError, "cannot open .*daemon.log"):
             daemon.StartCompletion(
-                write_end, log_path=blocker / "daemon.log"
+                ready_fd=write_end, log_path=blocker / "daemon.log"
             ).move_output_and_report_ready()
 
 

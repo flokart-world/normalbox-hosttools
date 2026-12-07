@@ -41,7 +41,7 @@ def _parse_callback_port(value: str) -> int | None:
     return port
 
 
-def find_callback_port(url: str, *, origins: Set[str]) -> int | None:
+def find_callback_port(*, url: str, origins: Set[str]) -> int | None:
     """Returns the port of the callback that `url` asks for, or None when it asks for none.
 
     `url` asks for a callback when its origin is in `origins`, and the values
@@ -65,7 +65,7 @@ def find_callback_port(url: str, *, origins: Set[str]) -> int | None:
 _LISTEN_STATE = "0A"
 
 
-def _address_as_listed(family: socket.AddressFamily, address: str) -> str:
+def _address_as_listed(*, family: socket.AddressFamily, address: str) -> str:
     """Returns `address` in the form that /proc/net/tcp and tcp6 show."""
     packed = socket.inet_pton(family, address)
     # The kernel prints each 32-bit word of the address as a hexadecimal
@@ -80,17 +80,17 @@ def _address_as_listed(family: socket.AddressFamily, address: str) -> str:
 # had no host.
 _REACHABLE_ADDRESSES = frozenset(
     {
-        _address_as_listed(socket.AF_INET, "127.0.0.1"),
-        _address_as_listed(socket.AF_INET, "0.0.0.0"),
-        _address_as_listed(socket.AF_INET6, "::ffff:127.0.0.1"),
-        _address_as_listed(socket.AF_INET6, "::"),
+        _address_as_listed(family=socket.AF_INET, address="127.0.0.1"),
+        _address_as_listed(family=socket.AF_INET, address="0.0.0.0"),
+        _address_as_listed(family=socket.AF_INET6, address="::ffff:127.0.0.1"),
+        _address_as_listed(family=socket.AF_INET6, address="::"),
     }
 )
 _IPV6_TABLE_NAME = "tcp6"
 _SOCKET_TABLE_NAMES = ("tcp", _IPV6_TABLE_NAME)
 
 
-def _table_has_listener(table: str, port: int) -> bool:
+def _table_has_listener(*, table: str, port: int) -> bool:
     """Returns whether `table` has a socket that the relay can reach on `port`.
 
     `table` is the text of /proc/net/tcp or tcp6.
@@ -197,7 +197,7 @@ class BoxProcess:
                 raise CommandError(
                     f"cannot read /proc/{self._pid}/net/{name}: {read_error}"
                 ) from None
-            if _table_has_listener(table, port):
+            if _table_has_listener(table=table, port=port):
                 return True
         return False
 
@@ -232,8 +232,8 @@ class CallbackRelay:
 
     def __init__(
         self,
-        box: BoxProcess,
         *,
+        box: BoxProcess,
         image: str,
         project: str,
         port: int,
@@ -256,7 +256,7 @@ class CallbackRelay:
         self._close_lock = threading.Lock()
         self._closed = False
         self._sidecar_relay = sidecar_relay.SidecarRelay(
-            sidecar_relay.ListeningPort(port),
+            host_port=sidecar_relay.ListeningPort(port),
             sidecar_command=_build_sidecar_command(
                 box_id=box.container_id, project=project, image=image, port=port
             ),
@@ -344,7 +344,7 @@ class CallbackRelayRegistry:
         self._closed = False
         self._relays: dict[int, CallbackRelay] = {}
 
-    def _forget(self, port: int, relay: CallbackRelay) -> None:
+    def _forget(self, relay: CallbackRelay, *, port: int) -> None:
         with self._lock:
             # A new relay of the port can replace the closed relay before the
             # closed relay reports its close.
@@ -372,12 +372,12 @@ class CallbackRelayRegistry:
                 # A relay that closes during this call waits for the lock in
                 # on_closed, so it is forgotten after it enters the dict.
                 self._relays[port] = CallbackRelay(
-                    box,
+                    box=box,
                     image=self._image,
                     project=self._project,
                     port=port,
                     warn=self._warn,
-                    on_closed=lambda closed: self._forget(port, closed),
+                    on_closed=lambda closed: self._forget(closed, port=port),
                 )
         except BaseException:
             box.close()
@@ -389,7 +389,7 @@ class CallbackRelayRegistry:
         Replaces the relay of the same port. Warns when the relay cannot
         start, such as when the port is in use on the host.
         """
-        port = find_callback_port(url, origins=self._origins)
+        port = find_callback_port(url=url, origins=self._origins)
         if port is None:
             return
         try:

@@ -85,14 +85,14 @@ class LinkHook:
 
     def __init__(
         self,
+        *,
         from_chrome: BufferedReader,
         to_chrome: BufferedWriter,
-        *,
         app_url: str,
         open_url: Callable[[str], None],
         warn: Callable[[str], None],
     ) -> None:
-        self._connection = Connection(from_chrome, to_chrome)
+        self._connection = Connection(from_chrome=from_chrome, to_chrome=to_chrome)
         self.send: CommandSender = self._connection.send
         self._app_origin = _parse_origin(app_url)
         self._open_url = open_url
@@ -134,7 +134,7 @@ class LinkHook:
     def _continue(self, request: _PausedRequest) -> None:
         self._connection.send(
             "Fetch.continueRequest",
-            {"requestId": request.request_id},
+            params={"requestId": request.request_id},
             then=self._build_rejection_handler(f"the command that loads {request.url}"),
         )
 
@@ -145,14 +145,14 @@ class LinkHook:
         # an error page. The server of the aborted URL received no request.
         self._connection.send(
             "Fetch.failRequest",
-            {"requestId": request.request_id, "errorReason": "Aborted"},
+            params={"requestId": request.request_id, "errorReason": "Aborted"},
             then=self._build_rejection_handler(f"the command that stops the load of {request.url}"),
         )
 
     def _close_page(self, request: _PausedRequest) -> None:
         self._connection.send(
             "Target.closeTarget",
-            {"targetId": request.frame_id},
+            params={"targetId": request.frame_id},
             then=self._build_rejection_handler(
                 f"the command that closes the page of {request.url}"
             ),
@@ -178,7 +178,7 @@ class LinkHook:
         self._close_page(request)
         self._open_outside_profile(request.url)
 
-    def _on_frame_identified(self, request: _PausedRequest, target_info_reply: Message) -> None:
+    def _on_frame_identified(self, *, request: _PausedRequest, target_info_reply: Message) -> None:
         if "error" not in target_info_reply:
             # A page that the hook does not know yet has not shown the app.
             if target_info_reply["result"]["targetInfo"]["type"] == "page":
@@ -219,8 +219,10 @@ class LinkHook:
             # order, so Chrome tells whether the frame is a page.
             self._connection.send(
                 "Target.getTargetInfo",
-                {"targetId": request.frame_id},
-                then=lambda reply: self._on_frame_identified(request, reply),
+                params={"targetId": request.frame_id},
+                then=lambda reply: self._on_frame_identified(
+                    request=request, target_info_reply=reply
+                ),
             )
 
     def _on_event(self, message: Message) -> None:
@@ -283,11 +285,11 @@ class LinkHook:
         """Hooks Chrome until the pipe ends."""
         try:
             self._connection.send(
-                "Target.setDiscoverTargets", {"discover": True}, then=self._on_discovery_set
+                "Target.setDiscoverTargets", params={"discover": True}, then=self._on_discovery_set
             )
             self._connection.send(
                 "Fetch.enable",
-                {"patterns": [{"urlPattern": "*", "resourceType": "Document"}]},
+                params={"patterns": [{"urlPattern": "*", "resourceType": "Document"}]},
                 then=self._on_interception_started,
             )
             self._connection.dispatch_until_end(self._on_event)
@@ -304,7 +306,7 @@ class LinkHook:
             self._stop_interception_and_drain()
 
 
-def _wait_for_opener(process: subprocess.Popen, url: str, warn: Callable[[str], None]) -> None:
+def _wait_for_opener(*, process: subprocess.Popen, url: str, warn: Callable[[str], None]) -> None:
     _, start_output = process.communicate()
     start_messages = start_output.strip()
     status = process.returncode
@@ -342,13 +344,17 @@ def open_in_default_browser(url: str, *, warn: Callable[[str], None]) -> None:
         return
     # xdg-open can keep running as long as the browser that it started, so
     # a thread waits for it.
-    threading.Thread(target=_wait_for_opener, args=(process, url, warn), daemon=True).start()
+    threading.Thread(
+        target=_wait_for_opener,
+        kwargs={"process": process, "url": url, "warn": warn},
+        daemon=True,
+    ).start()
 
 
 def start_link_hook(
+    *,
     from_chrome: BufferedReader,
     to_chrome: BufferedWriter,
-    *,
     app_url: str,
     before_open: Callable[[str], None],
     warn: Callable[[str], None],
@@ -364,7 +370,9 @@ def start_link_hook(
         before_open(url)
         open_in_default_browser(url, warn=warn)
 
-    hook = LinkHook(from_chrome, to_chrome, app_url=app_url, open_url=open_url, warn=warn)
+    hook = LinkHook(
+        from_chrome=from_chrome, to_chrome=to_chrome, app_url=app_url, open_url=open_url, warn=warn
+    )
     # The thread is a daemon, so that normalbox can exit while the thread
     # waits for a pipe that another process keeps open.
     threading.Thread(target=hook.run, daemon=True).start()

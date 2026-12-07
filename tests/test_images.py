@@ -39,7 +39,7 @@ class BaseBuildCommandTest(unittest.TestCase):
 
     def command(self, *, no_cache=False):
         return images.base_build_command(
-            self.ws, dockerfile=Path("/c/Dockerfile"), context_dir=Path("/c"), no_cache=no_cache
+            ws=self.ws, dockerfile=Path("/c/Dockerfile"), context_dir=Path("/c"), no_cache=no_cache
         )
 
     def test_builds_the_base_image_from_the_dockerfile(self):
@@ -63,23 +63,27 @@ class FakeImageLayer(ImageLayer):
     The layer returns `layer_build_args`.
     """
 
-    def __init__(self, text, layer_build_args=None):
+    def __init__(self, *, text, layer_build_args=None):
         self.text = text
         self.layer_build_args = layer_build_args or {}
 
     def build_args(self, spec):
         return self.layer_build_args
 
-    def write_context(self, directory, spec):
+    def write_context(self, *, directory, spec):
         (directory / "Dockerfile").write_text(self.text)
         (directory / "spec").write_text(repr(spec))
 
 
 @contextlib.contextmanager
-def layer_command(ws, *, user="dev", no_cache=False):
+def layer_command(*, ws, user="dev", no_cache=False):
     """Gives the command that builds the layer of the host tools for `ws` without features."""
     with images.layer_build_commands(
-        ws, GuestConfig(user=user), global_configurations={}, image_layers=(), no_cache=no_cache
+        ws=ws,
+        config=GuestConfig(user=user),
+        global_configurations={},
+        image_layers=(),
+        no_cache=no_cache,
     ) as commands:
         (command,) = commands
         yield command
@@ -90,19 +94,19 @@ class BuildLayerCommandTest(unittest.TestCase):
         self.ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
 
     def command(self, *, ws=None, no_cache=False):
-        return layer_command(ws or self.ws, no_cache=no_cache)
+        return layer_command(ws=ws or self.ws, no_cache=no_cache)
 
     def test_builds_the_layers_of_the_features_in_order_before_the_layer_of_the_host_tools(self):
         flavor = Flavor(app_name="vscode", configurations={"claude": ClaudeFlavorConfiguration()})
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws"), flavor=flavor))
         layers = (
-            FakeImageLayer("FROM first\n", {"FIRST": "1"}),
-            FakeImageLayer("FROM second\n"),
+            FakeImageLayer(text="FROM first\n", layer_build_args={"FIRST": "1"}),
+            FakeImageLayer(text="FROM second\n"),
         )
         global_configurations = {"dind": DindGlobalConfiguration(root=Path("/run/dind"))}
         with images.layer_build_commands(
-            ws,
-            GuestConfig(user="dev"),
+            ws=ws,
+            config=GuestConfig(user="dev"),
             global_configurations=global_configurations,
             image_layers=layers,
             no_cache=True,
@@ -141,10 +145,12 @@ class BuildLayerCommandTest(unittest.TestCase):
             self.assertEqual(build_args(last)["BASE"], "normalbox-ws-feature-1")
 
     def test_the_host_tools_give_base_and_user_over_the_build_args_of_a_layer(self):
-        layer = FakeImageLayer("FROM first\n", {"BASE": "other", "USER": "other"})
+        layer = FakeImageLayer(
+            text="FROM first\n", layer_build_args={"BASE": "other", "USER": "other"}
+        )
         with images.layer_build_commands(
-            self.ws,
-            GuestConfig(user="dev"),
+            ws=self.ws,
+            config=GuestConfig(user="dev"),
             global_configurations={},
             image_layers=(layer,),
             no_cache=False,
@@ -171,8 +177,8 @@ class BuildLayerCommandTest(unittest.TestCase):
 class DockerfileTest(unittest.TestCase):
     def test_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
-        with layer_command(ws) as command:
-            assert_declares_every_build_arg(self, DOCKERFILE, command)
+        with layer_command(ws=ws) as command:
+            assert_declares_every_build_arg(test=self, dockerfile_text=DOCKERFILE, command=command)
 
     def test_sets_no_environment_variable(self):
         self.assertNotRegex(DOCKERFILE, re.compile(r"^ENV ", re.MULTILINE))
@@ -251,12 +257,12 @@ class BuildLayerTest(unittest.TestCase):
         key = (base_uid, user)
         if key not in cls._builds:
             ws = cls.build_base(base_uid=base_uid)
-            with layer_command(ws, user=user) as command:
+            with layer_command(ws=ws, user=user) as command:
                 result = subprocess.run(command, text=True, capture_output=True)
             cls._builds[key] = LayerBuild(ws, result)
         return cls._builds[key]
 
-    def run_shell(self, ws, script):
+    def run_shell(self, script, *, ws):
         """Returns the output of `script`, which runs in the image of `ws` as its user."""
         return subprocess.run(
             ["docker", "run", "--rm", "--entrypoint", "sh", images.image_name(ws), "-c", script],
@@ -267,8 +273,8 @@ class BuildLayerTest(unittest.TestCase):
 
     def run_entrypoint(
         self,
-        env=ENTRYPOINT_ENV,
         *,
+        env=ENTRYPOINT_ENV,
         command=(STUB_APP_PATH, "--port", "8000"),
         start_script=FAILING_START_SCRIPT,
     ):
@@ -276,8 +282,8 @@ class BuildLayerTest(unittest.TestCase):
         ws, result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)
         return run_container(
-            self,
-            images.image_name(ws),
+            test=self,
+            image_name=images.image_name(ws),
             env=env,
             command=command,
             files={
@@ -290,11 +296,11 @@ class BuildLayerTest(unittest.TestCase):
     def test_runs_as_the_user(self):
         ws, result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.run_shell(ws, "id -u"), f"{os.getuid()}\n")
+        self.assertEqual(self.run_shell("id -u", ws=ws), f"{os.getuid()}\n")
 
     def test_passes_the_build_checks(self):
         ws = self.build_base()
-        with layer_command(ws) as command:
+        with layer_command(ws=ws) as command:
             result = subprocess.run(with_check_call(command), text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -327,25 +333,27 @@ class BuildLayerTest(unittest.TestCase):
 
     def test_entrypoint_creates_the_runtime_dir_before_the_app_starts(self):
         result, read = self.run_entrypoint(
-            {**ENTRYPOINT_ENV, "XDG_RUNTIME_DIR": "/tmp/user/runtime"}
+            env={**ENTRYPOINT_ENV, "XDG_RUNTIME_DIR": "/tmp/user/runtime"}
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(read("/tmp/app-runtime-dir-mode"), "700\n")
 
     def test_entrypoint_reports_a_runtime_dir_that_cannot_be_created(self):
-        result, read = self.run_entrypoint({**ENTRYPOINT_ENV, "XDG_RUNTIME_DIR": "/proc/runtime"})
+        result, read = self.run_entrypoint(
+            env={**ENTRYPOINT_ENV, "XDG_RUNTIME_DIR": "/proc/runtime"}
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         problem = "cannot create the directory /proc/runtime of XDG_RUNTIME_DIR"
         self.assertIn(problem, read("/tmp/normalbox/problems").splitlines())
         self.assertIn(f"normalbox: {problem}", result.stderr)
 
     def test_entrypoint_exits_with_the_status_of_the_app(self):
-        result, _ = self.run_entrypoint({**ENTRYPOINT_ENV, "STUB_APP_STATUS": "3"})
+        result, _ = self.run_entrypoint(env={**ENTRYPOINT_ENV, "STUB_APP_STATUS": "3"})
         self.assertEqual(result.returncode, 3)
 
     def test_entrypoint_stops_with_the_app_while_the_start_script_runs(self):
         env = {**ENTRYPOINT_ENV, "STUB_APP_EXIT_AT_ONCE": "1", "STUB_APP_STATUS": "3"}
-        result, _ = self.run_entrypoint(env, start_script=ENDLESS_START_SCRIPT)
+        result, _ = self.run_entrypoint(env=env, start_script=ENDLESS_START_SCRIPT)
         self.assertEqual(result.returncode, 3)
 
     def test_entrypoint_stops_without_a_command_of_the_app(self):

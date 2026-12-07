@@ -14,9 +14,9 @@ from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
 
 
-def _parse_integrated_names(context, value):
-    with MappingReader(context, value) as reader:
-        return reader.required("features", parse=parse_unchecked_feature_names)
+def _parse_integrated_names(value, *, context):
+    with MappingReader(context=context, value=value) as reader:
+        return reader.required(key="features", parse=parse_unchecked_feature_names)
 
 
 class _HostApp(Feature):
@@ -53,7 +53,9 @@ class _GuestOnlyHostApp(Integration):
     target = _HostApp.name
 
 
-_REGISTRY_WITH_REALMS = FeatureRegistry([_HostApp, _GuestApp, _GuestOnly], [_GuestOnlyHostApp()])
+_REGISTRY_WITH_REALMS = FeatureRegistry(
+    feature_factories=[_HostApp, _GuestApp, _GuestOnly], integrations=[_GuestOnlyHostApp()]
+)
 
 
 def _default_flavor_of(body):
@@ -62,14 +64,14 @@ def _default_flavor_of(body):
     `body` gives the flavor `default`, which such a workspace uses.
     """
     data = b"flavors:\n  default:\n" + body + b"workspaces:\n  ws:\n    path: /a\n"
-    return parse_trust(data, BUILTIN_REGISTRY).workspaces["ws"].flavor
+    return parse_trust(data, feature_registry=BUILTIN_REGISTRY).workspaces["ws"].flavor
 
 
 # The flavors are parsed through trust.yaml, because a flavor can take values
 # of another flavor through aliases.
 class ParseFlavorTest(unittest.TestCase):
     def test_a_flavor_inherits_another_one_with_merge_keys(self):
-        trust = parse_trust(TRUST_YAML_WITH_FLAVORS, BUILTIN_REGISTRY)
+        trust = parse_trust(TRUST_YAML_WITH_FLAVORS, feature_registry=BUILTIN_REGISTRY)
         self.assertEqual(
             trust.workspaces["rx-devcontainer"].flavor,
             Flavor(
@@ -353,7 +355,7 @@ class ParseFlavorTest(unittest.TestCase):
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_trust(data, BUILTIN_REGISTRY)
+                parse_trust(data, feature_registry=BUILTIN_REGISTRY)
 
 
 class FlavorRealmTest(unittest.TestCase):
@@ -379,7 +381,7 @@ class FlavorRealmTest(unittest.TestCase):
                     CommandError, f"feature '[a-z-]+' in {context} cannot be enabled by the host"
                 ),
             ):
-                parse_trust(b"flavors:\n  f:\n" + body, _REGISTRY_WITH_REALMS)
+                parse_trust(b"flavors:\n  f:\n" + body, feature_registry=_REGISTRY_WITH_REALMS)
 
     def test_accepts_a_feature_that_the_host_can_enable_in_each_place(self):
         flavor = _default_flavor_of(

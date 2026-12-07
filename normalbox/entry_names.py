@@ -12,7 +12,7 @@ ENTRY_NAME_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 ENTRY_NAME_RULE = "1 to 63 lowercase letters, digits and '-', and must not start or end with '-'"
 
 
-def check_entry_name(context: str, name: object) -> str:
+def check_entry_name(name: object, *, context: str) -> str:
     """Returns `name`, or raises CommandError unless it is a string of the form of ENTRY_NAME_RE.
 
     The error says that `context` has the name.

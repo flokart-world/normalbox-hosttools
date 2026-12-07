@@ -52,7 +52,7 @@ DEFAULT_GLOBAL_SETTINGS: Mapping[str, object] = MappingProxyType(
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ClaudeFlavorConfiguration:
     # The settings of $CLAUDE_CONFIG_DIR/.claude.json.
     global_settings: Mapping[str, object] = field(default_factory=dict)
@@ -64,15 +64,15 @@ class ClaudeFlavorConfiguration:
         object.__setattr__(self, "user_settings", MappingProxyType(dict(self.user_settings)))
 
 
-def _parse_flavor_configuration(context: str, value: object) -> ClaudeFlavorConfiguration:
+def _parse_flavor_configuration(value: object, *, context: str) -> ClaudeFlavorConfiguration:
     defaults = ClaudeFlavorConfiguration()
-    with MappingReader(context, value) as reader:
+    with MappingReader(context=context, value=value) as reader:
         return ClaudeFlavorConfiguration(
             global_settings=reader.optional(
-                "global", parse=parse_json_object, default=defaults.global_settings
+                key="global", parse=parse_json_object, default=defaults.global_settings
             ),
             user_settings=reader.optional(
-                "user", parse=parse_json_object, default=defaults.user_settings
+                key="user", parse=parse_json_object, default=defaults.user_settings
             ),
         )
 
@@ -93,7 +93,7 @@ def find_claude_flavor_configuration(
     )
 
 
-def _write_json(path: Path, settings: Mapping[str, object]) -> None:
+def _write_json(settings: Mapping[str, object], *, path: Path) -> None:
     content = json.dumps(dict(settings), indent=2, sort_keys=True)
     path.write_text(content + "\n", encoding="utf-8")
 
@@ -101,7 +101,7 @@ def _write_json(path: Path, settings: Mapping[str, object]) -> None:
 class ClaudeImageLayer(ImageLayer):
     """The layer that installs Claude Code, with its initial .claude.json and settings.json."""
 
-    def write_context(self, directory: Path, spec: LayerSpec) -> None:
+    def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
         """Writes the Dockerfile, the initial .claude.json and settings.json into `directory`.
 
         The file .claude.json holds DEFAULT_GLOBAL_SETTINGS with the global
@@ -114,10 +114,10 @@ class ClaudeImageLayer(ImageLayer):
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
         configuration = find_claude_flavor_configuration(spec.flavor_configurations)
         _write_json(
-            directory / GLOBAL_CONFIG_FILE_NAME,
             {**DEFAULT_GLOBAL_SETTINGS, **configuration.global_settings},
+            path=directory / GLOBAL_CONFIG_FILE_NAME,
         )
-        _write_json(directory / USER_SETTINGS_FILE_NAME, configuration.user_settings)
+        _write_json(configuration.user_settings, path=directory / USER_SETTINGS_FILE_NAME)
 
 
 def _workspace_projects_dir_name(container_root: str) -> str:
@@ -165,7 +165,11 @@ class ClaudeContainerRecipe(ContainerRecipe):
             # The file is mounted read-only, because an AI that writes it
             # could give instructions to the AI of every other workspace.
             bind_mounts.append(
-                BindMount(instructions, f"{config_dir}/{_INSTRUCTIONS_FILE_NAME}", read_only=True)
+                BindMount(
+                    source=instructions,
+                    target=f"{config_dir}/{_INSTRUCTIONS_FILE_NAME}",
+                    read_only=True,
+                )
             )
         # Only the directory of this workspace is shared, so that an AI cannot
         # change the transcripts that the AI of another workspace reads. The
@@ -178,8 +182,8 @@ class ClaudeContainerRecipe(ContainerRecipe):
         )
         bind_mounts.append(
             BindMount(
-                shared_projects_dir,
-                f"{config_dir}/{_PROJECTS_DIR_NAME}/{workspace_projects_dir_name}",
+                source=shared_projects_dir,
+                target=f"{config_dir}/{_PROJECTS_DIR_NAME}/{workspace_projects_dir_name}",
             )
         )
         return ContainerContribution(

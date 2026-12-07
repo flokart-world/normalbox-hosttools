@@ -19,33 +19,34 @@ BRIDGE_SOURCE_PATH = HOSTTOOLS_ROOT / "windows" / "chrome-bridge.cs"
 COMMAND_LINE_LIMIT = 32767
 
 
-def _format_base64_assignment(name: str, data: bytes) -> str:
+def _format_base64_assignment(*, name: str, data: bytes) -> str:
     """Returns a PowerShell line that assigns `data` in Base64 to the variable `name`."""
     # The data goes in Base64, because PowerShell reads several characters
     # as quotes, such as U+2019, and no quote can end a Base64 string.
     return f"${name} = '{base64.b64encode(data).decode()}'\n"
 
 
-def compose_script(chrome_path: str, arguments: list[str]) -> str:
+def compose_script(*, chrome_path: str, arguments: list[str]) -> str:
     """Returns the script that relays the pipe of chrome.exe at `chrome_path`.
 
     `chrome_path` is a Windows path, and Chrome receives `arguments` after the
     switches of the pipe.
     """
     return (
-        _format_base64_assignment("ChromePathBase64", chrome_path.encode())
+        _format_base64_assignment(name="ChromePathBase64", data=chrome_path.encode())
         # Chrome on Windows splits its command line with CommandLineToArgvW
         # (base::CommandLine in the Chromium source). list2cmdline follows the
         # rules of the C runtime. For the quotes and the backslashes that
         # list2cmdline writes, the documentation of CommandLineToArgvW gives
         # the same rules.
         + _format_base64_assignment(
-            "ChromeArgumentsBase64", subprocess.list2cmdline(arguments).encode()
+            name="ChromeArgumentsBase64", data=subprocess.list2cmdline(arguments).encode()
         )
         # The compression keeps the command line of powershell.exe below 32767
         # characters, which is the limit of CreateProcess.
         + _format_base64_assignment(
-            "BridgeSourceGzipBase64", gzip.compress(BRIDGE_SOURCE_PATH.read_bytes(), mtime=0)
+            name="BridgeSourceGzipBase64",
+            data=gzip.compress(BRIDGE_SOURCE_PATH.read_bytes(), mtime=0),
         )
         + POWERSHELL_SCRIPT_PATH.read_text()
     )

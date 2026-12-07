@@ -101,7 +101,7 @@ def wait_until_scope_is_gone(ws: Workspace) -> None:
     systemctl fails.
     """
     user_scopes.wait_until_scope_is_gone(
-        _scope_name(ws), timeout_in_seconds=_SCOPE_REMOVAL_TIMEOUT_IN_SECONDS
+        name=_scope_name(ws), timeout_in_seconds=_SCOPE_REMOVAL_TIMEOUT_IN_SECONDS
     )
 
 
@@ -146,9 +146,9 @@ def _install_signal_handlers() -> None:
 
 
 def _build_images(
+    *,
     ws: Workspace,
     config: GuestConfig,
-    *,
     global_configurations: Mapping[str, object],
     image_layers: Sequence[ImageLayer],
     rebuild: bool,
@@ -165,15 +165,15 @@ def _build_images(
         if not dockerfile.is_file():
             raise CommandError(f"{ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME} does not exist")
         with layer_build_commands(
-            ws,
-            config,
+            ws=ws,
+            config=config,
             global_configurations=global_configurations,
             image_layers=image_layers,
             no_cache=rebuild,
         ) as layer_commands:
             run_checked(
                 base_build_command(
-                    ws, dockerfile=dockerfile, context_dir=context_dir, no_cache=rebuild
+                    ws=ws, dockerfile=dockerfile, context_dir=context_dir, no_cache=rebuild
                 )
             )
             for command in layer_commands:
@@ -186,8 +186,8 @@ def _running_box_id(ws: Workspace) -> str | None:
     Raises CommandError when Compose fails.
     """
     output = capture_compose(
-        ws.project,
-        ["ps", "-q", "--status", "running", _BOX_SERVICE],
+        project=ws.project,
+        args=["ps", "-q", "--status", "running", _BOX_SERVICE],
         timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
     return output.strip() or None
@@ -229,8 +229,8 @@ def _save_box_log(ws: Workspace) -> Path:
     Raises CommandError when the log cannot be read or written.
     """
     log = capture_compose(
-        ws.project,
-        ["logs", "--no-color", _BOX_SERVICE],
+        project=ws.project,
+        args=["logs", "--no-color", _BOX_SERVICE],
         timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
     path = ws.state_dir / _BOX_LOG_FILE_NAME
@@ -238,17 +238,17 @@ def _save_box_log(ws: Workspace) -> Path:
         make_private_directory(ws.state_dir)
         # The log holds whatever the box printed, which can include the
         # token.
-        write_atomically(path, log, mode=PRIVATE_FILE_MODE)
+        write_atomically(log, path=path, mode=PRIVATE_FILE_MODE)
     except OSError as write_error:
         raise CommandError(f"cannot write {path}: {write_error}") from None
     return path
 
 
-def _wait_ready(ws: Workspace, *, app: App, port: int, token: str) -> None:
+def _wait_ready(*, ws: Workspace, app: App, port: int, token: str) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_IN_SECONDS
     say("waiting for the app")
     while time.monotonic() < deadline:
-        if app.responds(port, token):
+        if app.responds(port=port, token=token):
             return
         if not _box_running(ws):
             # The cleanup removes the container and its log, so the log is
@@ -283,7 +283,7 @@ def _run_stop_script(ws: Workspace) -> None:
     # are defined by files that the AI can write. Those files are used only
     # inside the container, because the Compose client reads build contexts
     # on the machine that runs it.
-    run_compose(ws.project, args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS)
+    run_compose(project=ws.project, args=args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS)
 
 
 def _remove_build_contexts(ws: Workspace) -> None:
@@ -296,7 +296,7 @@ def _remove_build_contexts(ws: Workspace) -> None:
         shutil.rmtree(context_dir)
 
 
-def _run_cleanup_step(description: str, step: Callable[[], None]) -> bool:
+def _run_cleanup_step(step: Callable[[], None], *, description: str) -> bool:
     """Runs `step`, and returns whether it succeeded.
 
     A failure becomes a warning, so that the later steps still run.
@@ -311,14 +311,14 @@ def _run_cleanup_step(description: str, step: Callable[[], None]) -> bool:
 
 def _remove_sidecars(ws: Workspace) -> None:
     sidecar_ids = sidecar_containers.find_sidecars(
-        ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        project=ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
     )
     sidecar_containers.remove_sidecars(
         sidecar_ids, timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS
     )
 
 
-def _cleanup(ws: Workspace, features: Sequence[Feature], trust: Trust) -> bool:
+def _cleanup(ws: Workspace, *, features: Sequence[Feature], trust: Trust) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded.
 
     The run used `features`, whose cleanup parts run in the order of
@@ -351,13 +351,13 @@ def _cleanup(ws: Workspace, features: Sequence[Feature], trust: Trust) -> bool:
         (
             "remove the containers",
             lambda: run_compose(
-                ws.project,
-                ["down", "--remove-orphans"],
+                project=ws.project,
+                args=["down", "--remove-orphans"],
                 timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
             ),
         )
     )
-    results = [_run_cleanup_step(description, step) for description, step in steps]
+    results = [_run_cleanup_step(step, description=description) for description, step in steps]
     return all(results)
 
 
@@ -367,10 +367,12 @@ def _remove_record(ws: Workspace) -> bool:
     The caller must call it only after every other step of the cleanup
     succeeded.
     """
-    return _run_cleanup_step("remove the record of the features", lambda: remove_feature_record(ws))
+    return _run_cleanup_step(
+        lambda: remove_feature_record(ws), description="remove the record of the features"
+    )
 
 
-def _down_locked(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry) -> int:
+def _down_locked(ws: Workspace, *, trust: Trust, feature_registry: FeatureRegistry) -> int:
     _ignore_stop_signals()
     try:
         feature_names = read_feature_record(ws)
@@ -381,7 +383,7 @@ def _down_locked(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegist
         )
         # The parts of the features were not removed, so the cleanup is not
         # complete, and the record stays for a person to check.
-        _cleanup(ws, (), trust)
+        _cleanup(ws, features=(), trust=trust)
         return exit_statuses.FAILURE
     # A custom feature can be removed from the host after the run. The other
     # features are still cleaned up, but the record stays, because what the
@@ -398,7 +400,7 @@ def _down_locked(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegist
         feature_names=frozenset(feature_names - set(unknown_names)),
     )
     cleaned = (
-        _cleanup(ws, known_dependencies.features, trust)
+        _cleanup(ws, features=known_dependencies.features, trust=trust)
         and not unknown_names
         and _remove_record(ws)
     )
@@ -413,13 +415,15 @@ def find_leftover(ws: Workspace) -> str | None:
     """
     try:
         containers = capture_compose(
-            ws.project, ["ps", "-a", "-q"], timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+            project=ws.project,
+            args=["ps", "-a", "-q"],
+            timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
         )
     except CommandError as list_error:
         return f"the containers cannot be listed: {list_error}"
     try:
         sidecars = sidecar_containers.find_sidecars(
-            ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+            project=ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
         )
     except CommandError as list_error:
         return f"the sidecars cannot be listed: {list_error}"
@@ -439,13 +443,13 @@ def find_leftover(ws: Workspace) -> str | None:
 
 
 def _clean_up_found_leftover_locked(
-    ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry, leftover: str
+    leftover: str, *, ws: Workspace, trust: Trust, feature_registry: FeatureRegistry
 ) -> int:
     # Each step of the cleanup runs even when Docker fails, so the files are
     # removed also when the containers cannot be listed.
     say(f"{ws.name} is not running, but {leftover}")
     warn(browser.build_orphan_window_warning(ws.name))
-    return _down_locked(ws, trust, feature_registry=feature_registry)
+    return _down_locked(ws, trust=trust, feature_registry=feature_registry)
 
 
 def _ignore_link(url: str) -> None:
@@ -457,7 +461,7 @@ def _request_own_stop() -> None:
     os.kill(os.getpid(), signal.SIGTERM)
 
 
-def _watch_box(ws: Workspace, *, report_warning: Callable[[str], None]) -> None:
+def _watch_box(*, ws: Workspace, report_warning: Callable[[str], None]) -> None:
     """Checks the box of `ws` until a stop request ends the call, and warns 1 time when it stops.
 
     A failure of the check becomes a warning too, 1 time for each kind.
@@ -476,7 +480,7 @@ def _watch_box(ws: Workspace, *, report_warning: Callable[[str], None]) -> None:
             report_warning(problem)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class StartSpec:
     """What a start of `ws` runs with."""
 
@@ -496,7 +500,7 @@ class StartSpec:
         return app
 
 
-def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
+def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
     """Starts the workspace, completes the start with `completion`, and serves until a stop.
 
     Returns the exit status. Raises CommandError when the start fails, after
@@ -510,12 +514,12 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
     ready = False
     try:
         context = SupervisorContext(
-            ws, port=port, request_stop=_request_own_stop, print_warning=warn
+            ws=ws, port=port, request_stop=_request_own_stop, print_warning=warn
         )
         token = ws.issue_token()
         draft = build_plan_draft(
-            ws,
-            config,
+            ws=ws,
+            config=config,
             workspace_dependencies=spec.workspace_dependencies,
             app=app,
             trust=trust,
@@ -525,8 +529,8 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         for warning in plan.warnings:
             warn(warning)
         _build_images(
-            ws,
-            config,
+            ws=ws,
+            config=config,
             global_configurations=trust.global_configurations,
             image_layers=spec.workspace_dependencies.image_layers,
             rebuild=spec.rebuild,
@@ -535,10 +539,12 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         # The image must be on the host before a callback arrives. The forwards
         # build it when a person first creates a forward.
         sidecar_image_id = lazy_sidecar_image.get_id() if ws.grant.callback_origins else None
-        write_feature_record(ws, spec.workspace_dependencies.feature_names)
-        compose_file = write_plan(ws, plan)
-        run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
-        _wait_ready(ws, app=app, port=port, token=token)
+        write_feature_record(ws=ws, names=spec.workspace_dependencies.feature_names)
+        compose_file = write_plan(plan, ws=ws)
+        run_compose(
+            project=ws.project, args=["-f", str(compose_file), "up", "-d", "--remove-orphans"]
+        )
+        _wait_ready(ws=ws, app=app, port=port, token=token)
         if browser.is_wsl():
             # The window of the app must stay open after the terminal of
             # the start closes. The search of Chrome also starts programs of
@@ -561,7 +567,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
                 warn=context.warn,
             )
             before_open = relays.start_relay_for
-        browser.set_up_profile(launcher, app=app, port=port, token=token)
+        browser.set_up_profile(launcher=launcher, app=app, port=port, token=token)
         context.enter_running(
             launcher=launcher,
             app=app,
@@ -571,7 +577,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         completion.move_output_and_report_ready()
         ready = True
         say(f"{ws.name} is ready on 127.0.0.1:{port}")
-        _watch_box(ws, report_warning=context.warn)
+        _watch_box(ws=ws, report_warning=context.warn)
     except (_StopRequested, KeyboardInterrupt):
         say("stopping", file=sys.stderr)
     finally:
@@ -584,12 +590,12 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             # sidecar for each forward that it creates, and a relay starts a
             # sidecar for each connection.
             forwards_closed = forward_registry is None or _run_cleanup_step(
-                "close the forwards", forward_registry.close
+                forward_registry.close, description="close the forwards"
             )
             relays_closed = relays is None or _run_cleanup_step(
-                "close the relays of the callbacks", relays.close
+                relays.close, description="close the relays of the callbacks"
             )
-            cleaned = _cleanup(ws, spec.workspace_dependencies.features, trust)
+            cleaned = _cleanup(ws, features=spec.workspace_dependencies.features, trust=trust)
             return cleaned and forwards_closed and relays_closed and _remove_record(ws)
 
         all_steps_succeeded = (
@@ -608,7 +614,7 @@ def _start_locked(spec: StartSpec) -> int:
 
     def serve(completion: StartCompletion) -> int:
         try:
-            return _run_supervisor(spec, completion=completion)
+            return _run_supervisor(spec=spec, completion=completion)
         except CommandError as error:
             say(str(error), file=sys.stderr)
             return exit_statuses.FAILURE
@@ -626,16 +632,13 @@ def _start_locked(spec: StartSpec) -> int:
     leftover = find_leftover(ws)
     if leftover is not None:
         cleanup_status = _clean_up_found_leftover_locked(
-            ws,
-            spec.trust,
-            feature_registry=spec.workspace_dependencies.registry,
-            leftover=leftover,
+            leftover, ws=ws, trust=spec.trust, feature_registry=spec.workspace_dependencies.registry
         )
         if cleanup_status != exit_statuses.SUCCESS:
             return cleanup_status
     user_scopes.enter_scope(_scope_name(ws))
     child_exit_status = start_daemon(
-        serve, log_path=supervisor_log_path(ws), failure_status=exit_statuses.FAILURE
+        serve=serve, log_path=supervisor_log_path(ws), failure_status=exit_statuses.FAILURE
     )
     if child_exit_status is not None:
         return child_exit_status
@@ -644,7 +647,7 @@ def _start_locked(spec: StartSpec) -> int:
     return exit_statuses.SUCCESS
 
 
-def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
+def start(*, spec: StartSpec, if_lock_taken_by_other: Callable[[], int]) -> int:
     """Runs the supervisor of `spec.ws` in a child process, and returns the exit status.
 
     Moves this process into the scope of the run in the systemd user
@@ -659,12 +662,12 @@ def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
     that.
     """
     return workspace_lock.run_as_owner(
-        spec.ws, lambda: _start_locked(spec), if_lock_taken_by_other=if_lock_taken_by_other
+        lambda: _start_locked(spec), ws=spec.ws, if_lock_taken_by_other=if_lock_taken_by_other
     )
 
 
 def _clean_up_leftover_locked(
-    ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry
+    *, ws: Workspace, trust: Trust, feature_registry: FeatureRegistry
 ) -> int:
     _wait_for_or_stop_scope_of_earlier_run_locked(ws)
     leftover = find_leftover(ws)
@@ -672,14 +675,14 @@ def _clean_up_leftover_locked(
         say(f"{ws.name} is not running")
         return exit_statuses.SUCCESS
     return _clean_up_found_leftover_locked(
-        ws, trust, feature_registry=feature_registry, leftover=leftover
+        leftover, ws=ws, trust=trust, feature_registry=feature_registry
     )
 
 
 def clean_up_leftover(
+    *,
     ws: Workspace,
     trust: Trust,
-    *,
     feature_registry: FeatureRegistry,
     if_lock_taken_by_other: Callable[[], int],
 ) -> int:
@@ -692,7 +695,7 @@ def clean_up_leftover(
     holds the lock of `ws`, and returns the status that it returns.
     """
     return workspace_lock.run_as_owner(
-        ws,
-        lambda: _clean_up_leftover_locked(ws, trust, feature_registry=feature_registry),
+        lambda: _clean_up_leftover_locked(ws=ws, trust=trust, feature_registry=feature_registry),
+        ws=ws,
         if_lock_taken_by_other=if_lock_taken_by_other,
     )

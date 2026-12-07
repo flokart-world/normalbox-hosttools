@@ -29,7 +29,7 @@ def image_name(ws: Workspace) -> str:
     return f"normalbox-{ws.name}"
 
 
-def _build_command_prefix(name: str, build_args: dict[str, str], *, no_cache: bool) -> list[str]:
+def _build_command_prefix(*, name: str, build_args: dict[str, str], no_cache: bool) -> list[str]:
     command = ["docker", "build", *(["--no-cache"] if no_cache else []), "-t", name]
     for arg_name, value in build_args.items():
         command += ["--build-arg", f"{arg_name}={value}"]
@@ -37,7 +37,7 @@ def _build_command_prefix(name: str, build_args: dict[str, str], *, no_cache: bo
 
 
 def base_build_command(
-    ws: Workspace, *, dockerfile: Path, context_dir: Path, no_cache: bool
+    *, ws: Workspace, dockerfile: Path, context_dir: Path, no_cache: bool
 ) -> list[str]:
     """Returns the command that builds the base image of `ws` from `dockerfile`.
 
@@ -48,20 +48,22 @@ def base_build_command(
     # Not UID, because bash sets UID itself and ignores a value from the
     # environment.
     build_args = {"HOST_UID": str(os.getuid()), "HOST_GID": str(os.getgid())}
-    command = _build_command_prefix(base_image_name(ws), build_args, no_cache=no_cache)
+    command = _build_command_prefix(
+        name=base_image_name(ws), build_args=build_args, no_cache=no_cache
+    )
     return [*command, "-f", str(dockerfile), str(context_dir)]
 
 
-def feature_image_name(ws: Workspace, index: int) -> str:
+def feature_image_name(*, ws: Workspace, index: int) -> str:
     """Returns the name of the image of the layer at `index` among the layers of the features."""
     return f"normalbox-{ws.name}-feature-{index}"
 
 
 @contextmanager
 def layer_build_commands(
+    *,
     ws: Workspace,
     config: GuestConfig,
-    *,
     global_configurations: Mapping[str, object],
     image_layers: Sequence[ImageLayer],
     no_cache: bool,
@@ -92,16 +94,18 @@ def layer_build_commands(
         for index, layer in enumerate(image_layers):
             context_dir = build_dir / f"feature-{index}"
             context_dir.mkdir()
-            layer.write_context(context_dir, spec)
+            layer.write_context(directory=context_dir, spec=spec)
             build_args = {
                 **layer.build_args(spec),
                 "BASE": image_below,
                 "USER": config.user,
             }
-            layer_image = feature_image_name(ws, index)
+            layer_image = feature_image_name(ws=ws, index=index)
             commands.append(
                 [
-                    *_build_command_prefix(layer_image, build_args, no_cache=no_cache),
+                    *_build_command_prefix(
+                        name=layer_image, build_args=build_args, no_cache=no_cache
+                    ),
                     str(context_dir),
                 ]
             )
@@ -113,7 +117,9 @@ def layer_build_commands(
         }
         commands.append(
             [
-                *_build_command_prefix(image_name(ws), hosttools_build_args, no_cache=no_cache),
+                *_build_command_prefix(
+                    name=image_name(ws), build_args=hosttools_build_args, no_cache=no_cache
+                ),
                 str(LAYER_CONTEXT),
             ]
         )

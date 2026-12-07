@@ -75,7 +75,7 @@ def build_connect_command(*, port: int) -> list[str]:
     return ["ncat", "127.0.0.1", str(port)]
 
 
-def _copy_to_sidecar(connection: socket.socket, sidecar_input: BinaryIO) -> None:
+def _copy_to_sidecar(*, connection: socket.socket, sidecar_input: BinaryIO) -> None:
     try:
         while data := connection.recv(_COPY_BUFFER_SIZE):
             # The input is not buffered, and such a write can write a part of
@@ -91,14 +91,14 @@ def _copy_to_sidecar(connection: socket.socket, sidecar_input: BinaryIO) -> None
             sidecar_input.close()
 
 
-def _keep_errors(sidecar_errors: BinaryIO, kept: bytearray) -> None:
+def _keep_errors(*, sidecar_errors: BinaryIO, kept: bytearray) -> None:
     """Reads `sidecar_errors` to its end, and keeps the first bytes in `kept`."""
     # The sidecar would wait to write an error when nothing reads the pipe.
     while data := sidecar_errors.read(_COPY_BUFFER_SIZE):
         kept += data[: _KEPT_ERROR_SIZE - len(kept)]
 
 
-def _copy_from_sidecar(sidecar_output: BinaryIO, connection: socket.socket) -> None:
+def _copy_from_sidecar(*, sidecar_output: BinaryIO, connection: socket.socket) -> None:
     try:
         while data := sidecar_output.read(_COPY_BUFFER_SIZE):
             connection.sendall(data)
@@ -131,7 +131,7 @@ class ListeningPort:
         self._socket: socket.socket | None = listener
 
     @classmethod
-    def _wrap(cls, number: int, listener: socket.socket) -> "ListeningPort":
+    def _wrap(cls, listener: socket.socket, *, number: int) -> "ListeningPort":
         """Returns an object that holds `listener`, which listens on the port of `number`."""
         # The port is bound already, so the object skips __init__.
         wrapped = cls.__new__(cls)
@@ -153,10 +153,10 @@ class ListeningPort:
         if self._socket is None:
             raise ValueError(f"port {self.number} has moved to another owner")
         listener, self._socket = self._socket, None
-        return ListeningPort._wrap(self.number, listener)
+        return ListeningPort._wrap(listener, number=self.number)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Acceptor:
     """The thread that accepts the connections of a relay, and the sockets that wake it."""
 
@@ -186,8 +186,8 @@ class SidecarRelay:
 
     def __init__(
         self,
-        host_port: ListeningPort,
         *,
+        host_port: ListeningPort,
         sidecar_command: Sequence[str],
         name: str,
         warn: Callable[[str], None],
@@ -312,14 +312,18 @@ class SidecarRelay:
             try:
                 with sidecar:
                     upload = threading.Thread(
-                        target=_copy_to_sidecar, args=(connection, sidecar.stdin), daemon=True
+                        target=_copy_to_sidecar,
+                        kwargs={"connection": connection, "sidecar_input": sidecar.stdin},
+                        daemon=True,
                     )
                     error_reader = threading.Thread(
-                        target=_keep_errors, args=(sidecar.stderr, errors), daemon=True
+                        target=_keep_errors,
+                        kwargs={"sidecar_errors": sidecar.stderr, "kept": errors},
+                        daemon=True,
                     )
                     upload.start()
                     error_reader.start()
-                    _copy_from_sidecar(sidecar.stdout, connection)
+                    _copy_from_sidecar(sidecar_output=sidecar.stdout, connection=connection)
                     # A close alone does not wake the thread that waits in
                     # recv.
                     with contextlib.suppress(OSError):

@@ -3,6 +3,6 @@
 import subprocess
 
 
-def completed(returncode=0, stdout="", stderr=""):
+def completed(*, returncode=0, stdout="", stderr=""):
     """Returns the result of a command that has ended with `returncode`."""
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
