@@ -17,7 +17,7 @@ The subcommands follow `systemctl`:
 | `open <dir>` | Opens a window of the app of a running workspace. Returns after Chrome has started, and does not wait for the window to close. |
 | `stop <dir>` | Closes the windows and cleans up, and returns when the cleanup ends. |
 | `restart <dir>` | Stops the workspace if it runs, and starts it. |
-| `status <dir>` | Shows whether the workspace runs. |
+| `status <dir>` | Shows whether the workspace runs. See "Exit statuses". |
 | `forward <dir>` | Creates and deletes the forwards of ports from the host to a running workspace. See "Forwards of ports". |
 
 `start` does the following steps:
@@ -104,10 +104,9 @@ its start. The cleanup of what a failed run left reads `trust.yaml` again.
 [features/dind.md](features/dind.md) states what this means for the
 setting `root` of the feature `dind`.
 
-`status` exits with 0 while the workspace starts, runs or stops, and with
-3 when the workspace does not run. For a running workspace, it also shows
-whether the app responds, and 1 line for each forward of a port. The
-supervisor checks the box every 30 seconds, and warns when it has stopped.
+For a running workspace, `status` also shows whether the app responds,
+and 1 line for each forward of a port. The supervisor checks the box
+every 30 seconds, and warns when it has stopped.
 
 Options:
 
@@ -195,6 +194,15 @@ The relay closes when no program in the container listens on the port,
 when a later link asks for the same port, or when the workspace stops.
 normalbox warns when the relay cannot start, such as when another program
 on the host uses the port.
+
+## Exit statuses
+
+| Status | Meaning |
+|---|---|
+| 0 | The command succeeded. `status` also exits with 0 while the workspace starts, runs or stops. |
+| 1 | The command failed. The command writes the error to the standard error. |
+| 3 | `status` found that the workspace does not run. `systemctl status` returns the same exit status for a unit that does not run. |
+| 130 | An interrupt, such as `Ctrl+C`, stopped the command. 130 is 128 plus 2, the signal number of `SIGINT`. A shell reports this status for a command that `SIGINT` stopped. |
 
 ## Environment variables
 
