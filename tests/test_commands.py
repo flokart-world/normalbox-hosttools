@@ -1,5 +1,8 @@
 import os
+import re
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from normalbox import commands
@@ -15,8 +18,9 @@ class CommandsTest(unittest.TestCase):
             commands.capture_checked(["sh", "-c", "echo bad >&2; exit 3"])
 
     def test_reports_a_command_that_cannot_start(self):
-        with self.assertRaisesRegex(CommandError, "cannot run /nonexistent"):
-            commands.run_checked(["/nonexistent"])
+        missing = Path(self.enterContext(tempfile.TemporaryDirectory())) / "missing"
+        with self.assertRaisesRegex(CommandError, f"cannot run {re.escape(str(missing))}"):
+            commands.run_checked([str(missing)])
 
     def test_ends_a_command_at_its_deadline(self):
         with self.assertRaisesRegex(CommandError, "sleep 5 did not finish in 0.1 seconds"):

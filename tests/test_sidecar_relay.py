@@ -393,7 +393,8 @@ class SidecarRelayTest(unittest.TestCase):
         )
 
     def test_warns_when_the_sidecar_cannot_start(self):
-        self.start_relay(sidecar_command=["/nonexistent/docker"])
+        missing = Path(self.enterContext(tempfile.TemporaryDirectory())) / "docker"
+        self.start_relay(sidecar_command=[str(missing)])
         connection = self.connect()
         # The relay warns before it closes the connection.
         self.assertEqual(receive_all(connection), b"")

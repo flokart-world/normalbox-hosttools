@@ -96,6 +96,8 @@ class _Toolset:
     program_runner: list[str]
     powershell: str
     work_dir: Path
+    # The absolute path of work_dir that the programs of Windows read.
+    windows_work_dir: str
     env: dict[str, str] = field(default_factory=lambda: dict(os.environ))
 
 
@@ -118,28 +120,38 @@ def _find_native_tools(test: unittest.TestCase) -> _Toolset:
     # A program of Windows may not support a working directory on the UNC
     # path of a directory of WSL, as start_directory_of of wsl_interop.py says.
     temp = browser._read_windows_variable("TEMP")
-    work_dir = browser._convert_to_linux_path(
-        f"{temp}\\normalbox-bridge-test-{uuid.uuid4().hex[:12]}"
-    )
+    windows_work_dir = f"{temp}\\normalbox-bridge-test-{uuid.uuid4().hex[:12]}"
     return _Toolset(
         compiler=compiler,
         program_runner=[],
         powershell=shutil.which("powershell.exe"),
-        work_dir=Path(work_dir),
+        work_dir=Path(browser._convert_to_linux_path(windows_work_dir)),
+        windows_work_dir=windows_work_dir,
     )
 
 
 def _find_compat_tools(test: unittest.TestCase) -> _Toolset:
-    _fail_without("mcs", "wine", "pwsh", test=test, mode=COMPAT_MODE)
+    _fail_without("mcs", "wine", "winepath", "pwsh", test=test, mode=COMPAT_MODE)
     prefix = os.environ.get("WINEPREFIX") or str(Path.home() / ".wine")
     if not (Path(prefix) / "drive_c/windows/mono").is_dir():
         test.fail(f"{MODE_VAR}={COMPAT_MODE} needs Wine Mono in the prefix {prefix}")
+    env = {**os.environ, "WINEPREFIX": prefix, "WINEDEBUG": "-all"}
+    work_dir = tempfile.mkdtemp()
+    windows_work_dir = subprocess.run(
+        ["winepath", "-w", work_dir],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=_TIMEOUT_IN_SEC,
+    ).stdout.strip()
     return _Toolset(
         compiler="mcs",
         program_runner=["wine"],
         powershell="pwsh",
-        work_dir=Path(tempfile.mkdtemp()),
-        env={**os.environ, "WINEPREFIX": prefix, "WINEDEBUG": "-all"},
+        work_dir=Path(work_dir),
+        windows_work_dir=windows_work_dir,
+        env=env,
     )
 
 
@@ -359,9 +371,9 @@ class ChromeBridgeTest(unittest.TestCase):
         )
 
     def test_the_bridge_reports_a_chrome_that_cannot_start(self):
-        # Chrome gets an absolute path, as from normalbox, in a directory that
-        # exists on Windows and in Wine.
-        started = self.start_bridge("C:\\Windows\\normalbox-missing.exe")
+        # Chrome gets an absolute path, as from normalbox. Each test gets a new
+        # work directory, and setUp copies no file of this name into it.
+        started = self.start_bridge(f"{self.tools.windows_work_dir}\\missing-chrome.exe")
         started.process.stdin.close()
         self.assertEqual(started.process.wait(timeout=_TIMEOUT_IN_SEC), BRIDGE_FAILURE_STATUS)
         # ERROR_FILE_NOT_FOUND of Windows.
