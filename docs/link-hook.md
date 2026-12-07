@@ -1,11 +1,26 @@
-# Ways out of the app
+# The link hook
 
-The link hook of `normalbox/link_hook.py` keeps the pages of the profile
-of the workspace on the app. It gives the URL of some pages to `xdg-open`,
-and so to the default browser of the user. This file lists the ways in
-which a page can reach another site, and how each one is handled. Check a
-new feature of browsers against this list. Then add the feature to the
-list with the result of the check.
+The link hook keeps the pages of the profile of the workspace on the app.
+It gives the URL of some pages to `xdg-open`, and so to the default
+browser of the user. This file lists the ways in which a page can reach
+another site, and how each one is handled. Check a new feature of
+browsers against this list. Then add the feature to the list with the
+result of the check.
+
+## Why the hook exists
+
+Without the hook, a link that the app opens in a new window would open in
+the profile of the workspace. That profile is not suitable for opening
+the sites of such links, for the following reasons:
+
+- An attacker in the box can change the code of the app. When the user
+  signs in to a site in the profile, such as for the authentication of
+  Claude Code, a page of the app could send requests that carry the
+  cookies of the session, and act on the site as the user.
+- The profile has none of the sign-ins, the saved passwords and the
+  extensions of the user, such as a password manager.
+- The profile asks sites for English pages, because normalbox sets the
+  languages of the profile so that the app is in English.
 
 ## What the hook relies on
 
@@ -26,7 +41,7 @@ Chrome:
 2. **A new page opens only right after an action of the user.** The hook
    gives the http or https URL of a new page to `xdg-open`, and does not
    check that the user chose the URL. The popup blocker of Chrome limits
-   these URLs to 1 for each click or key press of the user ("user
+   these URLs to 1 URL for each click or key press of the user ("user
    activation" in the HTML standard). A way that opens a new page without
    an action breaks this limit.
 
@@ -36,7 +51,7 @@ These ways are outside rule 1.
 
 | Way | Handling | Checked with |
 |---|---|---|
-| A link of a scheme other than http and https, such as mailto | Chrome gives it to the handler of the scheme on the host. A page can do this 1 time without an action, and then 1 time for each input. The first one is accepted. | Chrome 158 on Linux, and the first one on Windows |
+| A link of a scheme other than http and https, such as mailto | Chrome gives it to the handler of the scheme on the host. A page can do this once without an action, and then once for each input. The first one is accepted. | Chrome 158 on Linux, and the first one on Windows |
 | `<link rel=prefetch>`, `fetch()` and other requests that are not documents | The request reaches the site from the profile. See "Responses that a page might show later". | Chrome 158 on Linux |
 | Speculation rules (prerender and prefetch) | Chrome made no request. | Chrome 158 on Linux |
 
@@ -54,7 +69,7 @@ to `xdg-open`.
 | A new page that a URL of the app redirects to another site | The redirected request is paused too, and 1 URL opens. | Chrome 158 on Linux |
 | A new tab, such as one that the user opens with Ctrl+T in a browser window of the profile | The hook closes the tab, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Target.createTarget`, and on Windows with Ctrl+T |
 | A URL typed in the address bar of a browser window that the user opens with "Open in browser window" in the menu of the title bar of the window of the app | The hook closes the window, and gives the URL to `xdg-open` without a warning. The window of the app stays. | Chrome 158 on Windows |
-| A page that Chrome announces after the request of the page | The hook asks Chrome whether the frame is a page. | Tests only |
+| A new page whose event `Target.targetCreated` arrives after the paused request of the page | The hook asks Chrome with `Target.getTargetInfo` whether the frame of the request is a page. | The unit tests only |
 
 A URL of a new page can also start a relay of a callback, before
 `xdg-open` opens the URL. "Callbacks of sign-ins" in
@@ -84,9 +99,13 @@ changed nothing that the user saw.
 
 A frame inside a page, such as a webview of VS Code, loads a document of
 any site. Such a frame is not a page, so its URL is not given to
-`xdg-open`. With Chrome 158 on Linux, an iframe of another origin loaded.
-With Chrome 158 on Windows, the preview of Markdown and the page of an
-extension loaded.
+`xdg-open`. The following frames loaded:
+
+| Frame | Checked with |
+|---|---|
+| An iframe of another origin in a test page in app mode | Chrome 158 on Linux |
+| The preview of Markdown in VS Code | Chrome 158 on Windows |
+| The page of an extension in VS Code | Chrome 158 on Windows |
 
 ## Documents that Chrome loads in advance
 

@@ -1,8 +1,14 @@
 # The program that connects a sidecar to the box
 
-A sidecar copies the data of 1 connection between its input and output and
-a port on `127.0.0.1` of the box. The relay on the host needs the program in
-the sidecar to do all of the following:
+A sidecar is a container of the `normalbox-sidecar` image that joins the
+network namespace of the box. The relays on the host, which
+[commands.md](commands.md) describes, reach a port on `127.0.0.1` of the
+box through a sidecar.
+
+The program in a sidecar carries the data of 1 connection. It sends what
+it reads from its standard input to the port of the box, and writes what
+the box answers to its standard output. The relays need the program to do
+all of the following:
 
 - When its input ends, it shuts down its side of the connection to the box,
   and still copies the answer of the box. A client can end its request and
