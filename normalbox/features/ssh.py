@@ -9,18 +9,18 @@ from .. import HOSTTOOLS_ROOT
 from ..errors import CommandError
 from ..names import check_name
 from ..parsing import MappingReader, check_mapping, entry_context, parse_path
-from ..realms import Realm
+from ..realm import Realm
 from .base import (
     BindMount,
     ConfigurationParser,
     ContainerContribution,
     ContainerRecipe,
-    EnvMark,
+    EnvHandle,
     EnvReservation,
     Feature,
     ImageLayer,
-    LayerInputs,
-    RecipeInputs,
+    LayerSpec,
+    RecipeSpec,
 )
 
 _NAME = "ssh"
@@ -87,50 +87,50 @@ def _check_across_scopes(
 class SshImageLayer(ImageLayer):
     """The layer that creates the directory ~/.ssh of the user for the volume of the feature."""
 
-    def write_context(self, directory: Path, inputs: LayerInputs) -> None:
+    def write_context(self, directory: Path, spec: LayerSpec) -> None:
         """Writes the Dockerfile of the layer into `directory`."""
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
 
 
-def _find_agent_socket(inputs: RecipeInputs) -> Path:
-    """Returns the socket of the agent that the flavor of the run of `inputs` names.
+def _find_agent_socket(spec: RecipeSpec) -> Path:
+    """Returns the socket of the agent that the flavor of the run of `spec` names.
 
     Raises CommandError when the flavor has no configuration of ssh.
     """
     flavor_configuration = cast(
-        SshFlavorConfiguration | None, inputs.flavor_configurations.get(_NAME)
+        SshFlavorConfiguration | None, spec.flavor_configurations.get(_NAME)
     )
     if flavor_configuration is None:
         raise CommandError(
-            f"workspace {inputs.workspace_name} has the feature {_NAME}, but its flavor names no"
+            f"workspace {spec.workspace_name} has the feature {_NAME}, but its flavor names no"
             f" agent of {_NAME}"
         )
-    global_configuration = cast(SshGlobalConfiguration, inputs.global_configurations[_NAME])
+    global_configuration = cast(SshGlobalConfiguration, spec.global_configurations[_NAME])
     return global_configuration.agents[flavor_configuration.agent]
 
 
 class SshContainerRecipe(ContainerRecipe):
     """The recipe that gives the container the ssh-agent that the flavor names."""
 
-    def __init__(self, auth_sock_mark: EnvMark) -> None:
-        self._auth_sock_mark = auth_sock_mark
+    def __init__(self, auth_sock_handle: EnvHandle) -> None:
+        self._auth_sock_handle = auth_sock_handle
 
-    def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
+    def contribute(self, spec: RecipeSpec) -> ContainerContribution:
         """Returns the mount of the agent, SSH_AUTH_SOCK and the volume of ~/.ssh.
 
         The global scope must define the agent that the flavor names. Raises
         CommandError when the flavor names no agent, or when the path of the
         agent is not a socket.
         """
-        agent_socket = _find_agent_socket(inputs)
+        agent_socket = _find_agent_socket(spec)
         if not agent_socket.is_socket():
             raise CommandError(f"the agent {agent_socket} of {_NAME} is not a socket")
         return ContainerContribution(
-            env={self._auth_sock_mark: _AGENT_TARGET},
+            env={self._auth_sock_handle: _AGENT_TARGET},
             # The volume lets the AI write known_hosts and config. Each
             # workspace has its own volume, so what the AI writes does not
             # reach another workspace.
-            volumes={_VOLUME_NAME: f"{inputs.container_home}/.ssh"},
+            volumes={_VOLUME_NAME: f"{spec.container_home}/.ssh"},
             bind_mounts=(BindMount(agent_socket, _AGENT_TARGET),),
         )
 
@@ -144,7 +144,7 @@ class SshFeature(Feature):
     allowed_initiators = frozenset({Realm.HOST})
 
     def __init__(self, reservation: EnvReservation) -> None:
-        self._auth_sock_mark = reservation.reserve(_AUTH_SOCK_VAR)
+        self._auth_sock_handle = reservation.reserve(_AUTH_SOCK_VAR)
 
     def flavor_configuration_parser(self) -> ConfigurationParser:
         return _parse_flavor_configuration
@@ -166,4 +166,4 @@ class SshFeature(Feature):
         return SshImageLayer()
 
     def container_recipe(self) -> ContainerRecipe:
-        return SshContainerRecipe(self._auth_sock_mark)
+        return SshContainerRecipe(self._auth_sock_handle)

@@ -1,18 +1,18 @@
-# Compiles chrome-relay.cs and runs its relay with the standard input and
+# Compiles chrome-bridge.cs and runs its bridge with the standard input and
 # output of this script. The script exits with the status of Chrome, or
-# with $RelayFailureStatus when the relay fails.
+# with $BridgeFailureStatus when the bridge fails.
 #
 # The caller defines these variables before this script, each as Base64:
 # - $ChromePathBase64: the path of chrome.exe in UTF-8.
 # - $ChromeArgumentsBase64: a Windows command line without the program, in
 #   UTF-8.
-# - $RelaySourceGzipBase64: chrome-relay.cs in UTF-8, compressed with gzip.
+# - $BridgeSourceGzipBase64: chrome-bridge.cs in UTF-8, compressed with gzip.
 #
 # chrome.exe takes the DevTools pipe as handles of Windows, and a pipe of WSL
-# has no such handle, so the relay creates the pipes in Windows.
+# has no such handle, so the bridge creates the pipes in Windows.
 
 $ErrorActionPreference = 'Stop'
-$RelayFailureStatus = 1
+$BridgeFailureStatus = 1
 # Add-Type reports progress. In a probe with PowerShell 5.1, the progress
 # reached the standard error, which was a pipe, as CLIXML.
 $ProgressPreference = 'SilentlyContinue'
@@ -33,12 +33,12 @@ try {
     # assembly, so that the compile does not depend on the default
     # references of Add-Type.
     Add-Type -AssemblyName System.Core
-    Add-Type -TypeDefinition (ConvertFrom-GzipBase64 $RelaySourceGzipBase64) -ReferencedAssemblies (
+    Add-Type -TypeDefinition (ConvertFrom-GzipBase64 $BridgeSourceGzipBase64) -ReferencedAssemblies (
         [System.IO.Pipes.AnonymousPipeServerStream].Assembly.Location)
     $chromeCommand = New-Object Normalbox.ChromeCommand
     $chromeCommand.ExecutablePath = ConvertFrom-Utf8Base64 $ChromePathBase64
     $chromeCommand.Arguments = ConvertFrom-Utf8Base64 $ChromeArgumentsBase64
-    exit ([Normalbox.ChromeRelay]::Run($chromeCommand))
+    exit ([Normalbox.ChromeBridge]::Run($chromeCommand))
 } catch {
     # The message goes to the standard error as UTF-8 bytes. In a probe with
     # PowerShell 5.1, text on the standard error came as CLIXML in the code
@@ -47,5 +47,5 @@ try {
     $errorOutput = [Console]::OpenStandardError()
     $errorOutput.Write($message, 0, $message.Length)
     $errorOutput.Flush()
-    exit $RelayFailureStatus
+    exit $BridgeFailureStatus
 }

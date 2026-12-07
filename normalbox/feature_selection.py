@@ -1,11 +1,11 @@
-"""Parses the names of features in the configuration files."""
+"""Parses and checks the features that the configuration files select by name."""
 
 from collections.abc import Collection, Iterable
 
 from .errors import CommandError
 from .features.base import FeatureRegistry
 from .parsing import parse_unique_strings
-from .realms import Realm
+from .realm import Realm
 
 
 def parse_unchecked_feature_names(context: str, value: object) -> frozenset[str]:

@@ -10,7 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from normalbox import user_scope, workspace_lock
+from normalbox import user_scopes, workspace_lock
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
 
@@ -21,7 +21,7 @@ class WorkspaceTestCase(unittest.TestCase):
     The test keeps the standard output and the standard error in
     self.stdout and self.stderr. It replaces signal.signal with a mock for
     the whole process during the test. It also replaces the functions of
-    user_scope with the mocks self.enter_scope,
+    user_scopes with the mocks self.enter_scope,
     self.wait_until_scope_is_gone and self.stop_scope.
     """
 
@@ -44,11 +44,11 @@ class WorkspaceTestCase(unittest.TestCase):
         self.enterContext(mock.patch.object(signal, "signal"))
         # A start would move the process of the tests into a scope of the
         # user manager of the host.
-        self.enter_scope = self.enterContext(mock.patch.object(user_scope, "enter_scope"))
+        self.enter_scope = self.enterContext(mock.patch.object(user_scopes, "enter_scope"))
         self.wait_until_scope_is_gone = self.enterContext(
-            mock.patch.object(user_scope, "wait_until_scope_is_gone")
+            mock.patch.object(user_scopes, "wait_until_scope_is_gone")
         )
-        self.stop_scope = self.enterContext(mock.patch.object(user_scope, "stop_scope"))
+        self.stop_scope = self.enterContext(mock.patch.object(user_scopes, "stop_scope"))
 
     def hold_lock(self):
         """Takes the lock of the workspace until the end of the test."""

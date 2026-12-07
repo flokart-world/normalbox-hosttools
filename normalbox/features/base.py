@@ -5,7 +5,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ..errors import CommandError
-from ..realms import Realm
+from ..realm import Realm
 
 
 class Integration(ABC):
@@ -27,7 +27,7 @@ ConfigurationParser = Callable[[str, object], object]
 
 
 @dataclass(frozen=True)
-class LayerInputs:
+class LayerSpec:
     """What the layers of the features get for the build of the image of a run."""
 
     # The configuration of each feature in the flavor, by the name of the
@@ -53,7 +53,7 @@ class ImageLayer(ABC):
     with the user that the layer ends with.
     """
 
-    def build_args(self, inputs: LayerInputs) -> Mapping[str, str]:
+    def build_args(self, spec: LayerSpec) -> Mapping[str, str]:
         """Returns the values of the build args of the layer other than BASE and USER, by name.
 
         A layer may read the network to select a release. Raises CommandError
@@ -62,25 +62,25 @@ class ImageLayer(ABC):
         return {}
 
     @abstractmethod
-    def write_context(self, directory: Path, inputs: LayerInputs) -> None:
+    def write_context(self, directory: Path, spec: LayerSpec) -> None:
         """Writes the build context of the layer into the empty `directory`.
 
         The context must hold the file Dockerfile. Raises CommandError when
-        `inputs` do not give what the context needs.
+        `spec` does not give what the context needs.
         """
 
 
-class EnvMark:
-    """A mark of an environment variable that a feature reserved.
+class EnvHandle:
+    """A handle of an environment variable that a feature reserved.
 
-    The mark holds no name. The ledger of the registry gives the feature and
-    the name of each mark that it issued, so a mark that the registry did not
-    issue names no variable.
+    The handle holds no name. The ledger of the registry gives the feature
+    and the name of each handle that it issued, so a handle that the
+    registry did not issue names no variable.
 
-    A recipe names a variable by a mark and not by a string, so that a
+    A recipe names a variable by a handle and not by a string, so that a
     feature cannot set a variable that it forgot to reserve. A recipe that
-    sets a mark that its feature did not reserve, such as an EnvMark()
-    created directly or a mark of another feature, is rejected when the plan
+    sets a handle that its feature did not reserve, such as an EnvHandle()
+    created directly or a handle of another feature, is rejected when the plan
     of a run with the feature is built.
     """
 
@@ -89,7 +89,7 @@ class EnvMark:
 
 @dataclass(frozen=True)
 class EnvEntry:
-    """What the ledger of a registry records for 1 mark of an environment variable."""
+    """What the ledger of a registry records for 1 handle of an environment variable."""
 
     feature_name: str
     env_name: str
@@ -99,22 +99,22 @@ class EnvReservation:
     """Reserves environment variables for 1 feature while a registry creates the feature."""
 
     def __init__(self) -> None:
-        self._marks: dict[EnvMark, str] = {}
+        self._handles: dict[EnvHandle, str] = {}
 
     @property
-    def marks(self) -> Mapping[EnvMark, str]:
-        """Returns the name of each mark that the feature reserved."""
-        return MappingProxyType(self._marks)
+    def handles(self) -> Mapping[EnvHandle, str]:
+        """Returns the name of each handle that the feature reserved."""
+        return MappingProxyType(self._handles)
 
-    def reserve(self, name: str) -> EnvMark:
-        """Returns a new mark of the variable `name`, reserved for the feature."""
-        mark = EnvMark()
-        self._marks[mark] = name
-        return mark
+    def reserve(self, name: str) -> EnvHandle:
+        """Returns a new handle of the variable `name`, reserved for the feature."""
+        handle = EnvHandle()
+        self._handles[handle] = name
+        return handle
 
 
 @dataclass(frozen=True)
-class RecipeInputs:
+class RecipeSpec:
     """What the container recipes get from a run."""
 
     workspace_name: str
@@ -144,7 +144,7 @@ class BindMount:
 class ContainerContribution:
     """What a feature adds to the container in a run."""
 
-    env: Mapping[EnvMark, str] = field(default_factory=dict)
+    env: Mapping[EnvHandle, str] = field(default_factory=dict)
     # The paths in the container of named volumes, by the name of the volume within
     # the workspace.
     volumes: Mapping[str, str] = field(default_factory=dict)
@@ -167,8 +167,8 @@ class ContainerRecipe(ABC):
     """
 
     @abstractmethod
-    def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
-        """Returns what the recipe adds to the container of the run of `inputs`.
+    def contribute(self, spec: RecipeSpec) -> ContainerContribution:
+        """Returns what the recipe adds to the container of the run of `spec`.
 
         Raises CommandError when the run cannot have the feature, for example
         when the host lacks what the feature needs.
@@ -176,7 +176,7 @@ class ContainerRecipe(ABC):
 
 
 @dataclass(frozen=True)
-class CleanupInputs:
+class CleanupSpec:
     """What the cleanup parts get from the cleanup of a run."""
 
     workspace_name: str
@@ -198,8 +198,8 @@ class Cleanup(ABC):
     """
 
     @abstractmethod
-    def run(self, inputs: CleanupInputs) -> None:
-        """Stops what the feature left after the run of the workspace of `inputs`.
+    def run(self, spec: CleanupSpec) -> None:
+        """Stops what the feature left after the run of the workspace of `spec`.
 
         Raises CommandError when it fails. The part can run again for the
         same run after a failure, so it must also succeed when an earlier
@@ -346,18 +346,18 @@ class FeatureRegistry(Mapping[str, Feature]):
         """
         features_by_name: dict[str, Feature] = {}
         env_owners: dict[str, str] = {}
-        env_ledger: dict[EnvMark, EnvEntry] = {}
+        env_ledger: dict[EnvHandle, EnvEntry] = {}
         for factory in feature_factories:
             reservation = EnvReservation()
             feature = factory(reservation)
-            for mark, env_name in reservation.marks.items():
+            for handle, env_name in reservation.handles.items():
                 owner = env_owners.setdefault(env_name, feature.name)
                 if owner != feature.name:
                     raise ValueError(
                         f"feature {feature.name} reserves {env_name}, which feature {owner}"
                         " reserved"
                     )
-                env_ledger[mark] = EnvEntry(feature_name=feature.name, env_name=env_name)
+                env_ledger[handle] = EnvEntry(feature_name=feature.name, env_name=env_name)
             features_by_name[feature.name] = feature
         self._by_name = MappingProxyType(features_by_name)
         self._env_ledger = MappingProxyType(env_ledger)
@@ -390,8 +390,8 @@ class FeatureRegistry(Mapping[str, Feature]):
         return self._integrations.get((source, target))
 
     @property
-    def env_ledger(self) -> Mapping[EnvMark, EnvEntry]:
-        """Returns the entry of each mark of an environment variable that the registry issued."""
+    def env_ledger(self) -> Mapping[EnvHandle, EnvEntry]:
+        """Returns the entry of each handle of an environment variable that the registry issued."""
         return self._env_ledger
 
     def find_app(self, name: str) -> App | None:
@@ -426,7 +426,7 @@ class DependencySet:
     The names of the features must be in `registry`.
     """
 
-    # The ledger of the registry holds the marks of every feature of the
+    # The ledger of the registry holds the handles of every feature of the
     # registry, also of a feature outside the set, because the names of all of
     # them are reserved against config.yaml in every run.
     registry: FeatureRegistry

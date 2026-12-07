@@ -26,7 +26,7 @@ public sealed class ChromeCommand
     public string Arguments { get; set; }
 }
 
-public static class ChromeRelay
+public static class ChromeBridge
 {
     // The values of the Windows SDK, under their names in the SDK.
     const uint CREATE_SUSPENDED = 0x00000004;
@@ -300,7 +300,7 @@ public static class ChromeRelay
     // caller. Enqueue must be called from 1 thread, because each call
     // replaces lastWrite. The data of a write that waits stays in memory
     // until Chrome reads it or the write fails. The writer sets no limit,
-    // because a limit would stop the read of the input, and the relay would
+    // because a limit would stop the read of the input, and the bridge would
     // then not see the end of the input while Chrome does not read.
     sealed class ChromeWriter
     {
@@ -382,7 +382,7 @@ public static class ChromeRelay
         return new ChromeProcess(process.hProcess, job);
     }
 
-    // Writes `message` to the standard error as UTF-8, as chrome-relay.ps1
+    // Writes `message` to the standard error as UTF-8, as chrome-bridge.ps1
     // writes its errors.
     static void ReportError(string message)
     {
@@ -407,7 +407,7 @@ public static class ChromeRelay
             }
             catch (IOException readError)
             {
-                // Nothing more can come from the input, so the relay handles
+                // Nothing more can come from the input, so the bridge handles
                 // the error as the end of the input. The report distinguishes
                 // this case from the end of the input.
                 ReportError("cannot read the standard input: " + readError.Message);

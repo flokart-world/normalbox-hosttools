@@ -1,9 +1,9 @@
-"""Checks the relay of windows/ with the tools that NORMALBOX_WINDOWS_TEST selects.
+"""Checks the bridge of windows/ with the tools that NORMALBOX_WINDOWS_TEST selects.
 
-No test runs the branches of chrome-relay.cs for a failure of
+No test runs the branches of chrome-bridge.cs for a failure of
 CreateJobObjectW, SetInformationJobObject, AssignProcessToJobObject,
 ResumeThread and TerminateJobObject, and for an IOException of a read of the
-standard input. The relay calls these functions with valid arguments, so a
+standard input. The bridge calls these functions with valid arguments, so a
 test would need to make Windows refuse a call, or a layer that replaces the
 functions. Either would cost more to maintain than the test would find in
 these short branches. When a cheap way to make these fail is found, this note
@@ -22,55 +22,55 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
-from normalbox import browser, windows_relay
+from normalbox import browser, chrome_bridge
 
 MODE_VAR = "NORMALBOX_WINDOWS_TEST"
 NATIVE_MODE = "native"
 COMPAT_MODE = "compat"
 SKIP_MODE = "skip"
 
-RELAY_TEST_DIR = Path(__file__).resolve().parent / "relay"
-# The status of a relay that fails itself, as $RelayFailureStatus of
-# chrome-relay.ps1 and RelayFailureStatus of relay/relay-host.cs.
-RELAY_FAILURE_STATUS = 1
-# ExitStatus and CloseStatus of relay/fake-chrome.cs.
+BRIDGE_TEST_DIR = Path(__file__).resolve().parent / "chrome_bridge"
+# The status of a bridge that fails itself, as $BridgeFailureStatus of
+# chrome-bridge.ps1 and BridgeFailureStatus of chrome_bridge/bridge-host.cs.
+BRIDGE_FAILURE_STATUS = 1
+# ExitStatus and CloseStatus of chrome_bridge/fake-chrome.cs.
 FAKE_CHROME_EXIT_STATUS = 42
 FAKE_CHROME_CLOSE_STATUS = 43
-# TerminationStatus of chrome-relay.cs, the status of a Chrome that the relay
+# TerminationStatus of chrome-bridge.cs, the status of a Chrome that the bridge
 # ends.
 TERMINATED_CHROME_STATUS = 2
-# AbortStatus of relay/relay-host.cs.
+# AbortStatus of chrome_bridge/bridge-host.cs.
 ABORTED_HOST_STATUS = 3
-RELAY_SOURCE_NAME = windows_relay.RELAY_SOURCE_PATH.name
-RELAY_LIBRARY = "relay.dll"
-RELAY_HOST_SOURCE = "relay-host.cs"
-RELAY_HOST_PROGRAM = "relay-host.exe"
+BRIDGE_SOURCE_NAME = chrome_bridge.BRIDGE_SOURCE_PATH.name
+BRIDGE_LIBRARY = "bridge.dll"
+BRIDGE_HOST_SOURCE = "bridge-host.cs"
+BRIDGE_HOST_PROGRAM = "bridge-host.exe"
 FAKE_CHROME_SOURCE = "fake-chrome.cs"
 FAKE_CHROME_PROGRAM = "fake-chrome.exe"
 LAYOUT_SOURCE = "layout.cs"
 LAYOUT_PROGRAM = "layout.exe"
 WAIT_PROCESS_SOURCE = "wait-process.cs"
 WAIT_PROCESS_PROGRAM = "wait-process.exe"
-# The file whose creation makes relay/relay-host.cs end its own process.
+# The file whose creation makes chrome_bridge/bridge-host.cs end its own process.
 HOST_ABORT_FILE = "abort-host"
-# More than the buffer of a pipe of Windows, so that a write of the relay to
+# More than the buffer of a pipe of Windows, so that a write of the bridge to
 # a fake Chrome that stalls waits.
 STALLED_INPUT_SIZE = 1 << 20
-# The wait of relay/wait-process.cs for the end of the fake Chrome.
+# The wait of chrome_bridge/wait-process.cs for the end of the fake Chrome.
 PROCESS_END_TIMEOUT_IN_MS = 10000
-# StillRunningStatus of relay/wait-process.cs.
+# StillRunningStatus of chrome_bridge/wait-process.cs.
 STILL_RUNNING_STATUS = 1
-FAKE_RELAY_FILE = "fake-relay.ps1"
-# Runs FAKE_RELAY_FILE as a script block, because the execution policy can
-# block a script file (windows_relay.py). setUp copies the file from relay/
+FAKE_BRIDGE_FILE = "fake-bridge.ps1"
+# Runs FAKE_BRIDGE_FILE as a script block, because the execution policy can
+# block a script file (chrome_bridge.py). setUp copies the file from chrome_bridge/
 # into the work directory, where PowerShell starts. The fake stays out of the
 # command line, so that the command line of a test differs from the command
 # line of normalbox only by this line.
-FAKE_RELAY_SCRIPT = (
-    f". ([scriptblock]::Create([System.IO.File]::ReadAllText('{FAKE_RELAY_FILE}')))\n"
+FAKE_BRIDGE_SCRIPT = (
+    f". ([scriptblock]::Create([System.IO.File]::ReadAllText('{FAKE_BRIDGE_FILE}')))\n"
 )
-# The fake relay of relay/fake-relay.ps1 returns this status.
-FAKE_RELAY_STATUS = 7
+# The fake bridge of chrome_bridge/fake-bridge.ps1 returns this status.
+FAKE_BRIDGE_STATUS = 7
 # The arguments have a space, a quote and backslashes before a quote and at
 # the end, so that the tests check how CommandLineToArgvW reads the quoting
 # of list2cmdline.
@@ -107,7 +107,7 @@ def _fail_without(test: unittest.TestCase, mode: str, *tools: str) -> None:
 def _find_native_tools(test: unittest.TestCase) -> _Toolset:
     _fail_without(test, NATIVE_MODE, "powershell.exe", "cmd.exe", "wslpath")
     # Add-Type of PowerShell 5.1 compiles with csc.exe of .NET Framework 4, so
-    # the tests compile the relay with the same compiler.
+    # the tests compile the bridge with the same compiler.
     windows_dir = browser._read_windows_variable("WINDIR")
     compiler = browser._convert_to_linux_path(
         f"{windows_dir}\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"
@@ -118,7 +118,7 @@ def _find_native_tools(test: unittest.TestCase) -> _Toolset:
     # path of a directory of WSL, as start_directory_of of wsl_interop.py says.
     temp = browser._read_windows_variable("TEMP")
     work_dir = browser._convert_to_linux_path(
-        f"{temp}\\normalbox-relay-test-{uuid.uuid4().hex[:12]}"
+        f"{temp}\\normalbox-bridge-test-{uuid.uuid4().hex[:12]}"
     )
     return _Toolset(
         compiler=compiler,
@@ -143,8 +143,8 @@ def _find_compat_tools(test: unittest.TestCase) -> _Toolset:
 
 
 @dataclass
-class _StartedRelay:
-    """The process of relay/relay-host.cs and the file of its standard error."""
+class _StartedBridge:
+    """The process of chrome_bridge/bridge-host.cs and the file of its standard error."""
 
     process: subprocess.Popen
     errors: IO[bytes]
@@ -155,11 +155,11 @@ class _StartedRelay:
 
 
 def _parse_report(data: bytes) -> dict[str, str]:
-    """Returns the fields of a report of the fake Chrome or of relay/layout.cs."""
+    """Returns the fields of a report of the fake Chrome or of chrome_bridge/layout.cs."""
     return dict(line.split("=", 1) for line in data.rstrip(b"\0").decode().splitlines())
 
 
-class RelayTest(unittest.TestCase):
+class ChromeBridgeTest(unittest.TestCase):
     def setUp(self):
         mode = os.environ.get(MODE_VAR)
         if mode == SKIP_MODE:
@@ -176,7 +176,7 @@ class RelayTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tools.work_dir, ignore_errors=True)
         # The programs and the scripts run in the work directory with relative
         # paths, so that no path needs a conversion between WSL and Windows.
-        for source in [*RELAY_TEST_DIR.iterdir(), windows_relay.RELAY_SOURCE_PATH]:
+        for source in [*BRIDGE_TEST_DIR.iterdir(), chrome_bridge.BRIDGE_SOURCE_PATH]:
             shutil.copyfile(source, self.tools.work_dir / source.name)
 
     def run_tool(self, command: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -213,25 +213,25 @@ class RelayTest(unittest.TestCase):
 
     def run_script(self, script: str, *, text: bool = True) -> subprocess.CompletedProcess:
         return self.run_tool(
-            windows_relay.build_powershell_command(powershell=self.tools.powershell, script=script),
+            chrome_bridge.build_powershell_command(powershell=self.tools.powershell, script=script),
             stdin=subprocess.DEVNULL,
             text=text,
         )
 
-    def start_relay(self, chrome_path: str, *host_args: str) -> _StartedRelay:
-        """Starts the relay of relay/relay-host.cs with `chrome_path` as Chrome.
+    def start_bridge(self, chrome_path: str, *host_args: str) -> _StartedBridge:
+        """Starts the bridge of chrome_bridge/bridge-host.cs with `chrome_path` as Chrome.
 
         `host_args` follow the arguments of Chrome on the command line of the
         host.
         """
-        self.compile(RELAY_SOURCE_NAME, output=RELAY_LIBRARY)
-        self.compile(RELAY_HOST_SOURCE, output=RELAY_HOST_PROGRAM, references=(RELAY_LIBRARY,))
+        self.compile(BRIDGE_SOURCE_NAME, output=BRIDGE_LIBRARY)
+        self.compile(BRIDGE_HOST_SOURCE, output=BRIDGE_HOST_PROGRAM, references=(BRIDGE_LIBRARY,))
         errors = tempfile.TemporaryFile()  # noqa: SIM115 (the cleanup of the test closes it)
         self.addCleanup(errors.close)
-        relay = subprocess.Popen(
+        bridge = subprocess.Popen(
             [
                 *self.tools.program_runner,
-                f"./{RELAY_HOST_PROGRAM}",
+                f"./{BRIDGE_HOST_PROGRAM}",
                 chrome_path,
                 subprocess.list2cmdline(CHROME_ARGUMENTS),
                 *host_args,
@@ -242,15 +242,15 @@ class RelayTest(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=errors,
         )
-        self.addCleanup(relay.stdout.close)
-        self.addCleanup(relay.stdin.close)
-        # A failed test can leave the relay running. The cleanups run in the
-        # reverse order, so the relay ends before its pipes close.
-        self.addCleanup(relay.kill)
-        return _StartedRelay(process=relay, errors=errors)
+        self.addCleanup(bridge.stdout.close)
+        self.addCleanup(bridge.stdin.close)
+        # A failed test can leave the bridge running. The cleanups run in the
+        # reverse order, so the bridge ends before its pipes close.
+        self.addCleanup(bridge.kill)
+        return _StartedBridge(process=bridge, errors=errors)
 
-    def start_fake_chrome(self, *host_args: str) -> _StartedRelay:
-        """Starts the fake Chrome through the relay, with `host_args` for the host."""
+    def start_fake_chrome(self, *host_args: str) -> _StartedBridge:
+        """Starts the fake Chrome through the bridge, with `host_args` for the host."""
         # The fake Chrome moves to its directory after the compile, so that the
         # compiler receives no path with quotes.
         self.compile(FAKE_CHROME_SOURCE, output=FAKE_CHROME_PROGRAM)
@@ -258,27 +258,27 @@ class RelayTest(unittest.TestCase):
         (self.tools.work_dir / FAKE_CHROME_PROGRAM).rename(
             self.tools.work_dir / FAKE_CHROME_DIR_NAME / FAKE_CHROME_PROGRAM
         )
-        return self.start_relay(f"{FAKE_CHROME_DIR_NAME}\\{FAKE_CHROME_PROGRAM}", *host_args)
+        return self.start_bridge(f"{FAKE_CHROME_DIR_NAME}\\{FAKE_CHROME_PROGRAM}", *host_args)
 
-    def ask(self, started: _StartedRelay, text: str) -> dict[str, str]:
+    def ask(self, started: _StartedBridge, text: str) -> dict[str, str]:
         """Sends `text` to the fake Chrome as a message, and returns its report."""
-        relay = started.process
-        relay.stdin.write(text.encode() + b"\0")
-        relay.stdin.flush()
+        bridge = started.process
+        bridge.stdin.write(text.encode() + b"\0")
+        bridge.stdin.flush()
         data = b""
         while not data.endswith(b"\0"):
-            chunk = relay.stdout.read1(READ_SIZE)
+            chunk = bridge.stdout.read1(READ_SIZE)
             if not chunk:
                 errors = started.read_errors()
-                self.fail(f"the pipe ended after {data!r}. Errors of the relay: {errors}")
+                self.fail(f"the pipe ended after {data!r}. Errors of the bridge: {errors}")
             data += chunk
         return _parse_report(data)
 
-    def wait_for_relay(self, started: _StartedRelay) -> int:
+    def wait_for_bridge(self, started: _StartedBridge) -> int:
         return started.process.wait(timeout=_TIMEOUT_IN_SEC)
 
     def assert_process_runs(self, pid: str) -> None:
-        """Checks that relay/wait-process.cs finds the process `pid` running.
+        """Checks that chrome_bridge/wait-process.cs finds the process `pid` running.
 
         The check makes sure that a later assert_process_ends of `pid` can
         fail.
@@ -291,23 +291,23 @@ class RelayTest(unittest.TestCase):
         self.check_status(result, WAIT_PROCESS_PROGRAM)
 
     def run_fake_chrome(self) -> dict[str, str]:
-        """Runs the fake Chrome through the relay, and returns its first report."""
+        """Runs the fake Chrome through the bridge, and returns its first report."""
         started = self.start_fake_chrome()
         report = self.ask(started, "hello")
         self.assertEqual(self.ask(started, "exit")["got"], "exit")
         started.process.stdin.close()
         self.assertEqual(
-            self.wait_for_relay(started), FAKE_CHROME_EXIT_STATUS, started.read_errors()
+            self.wait_for_bridge(started), FAKE_CHROME_EXIT_STATUS, started.read_errors()
         )
         return report
 
-    def test_the_relay_compiles_as_csharp_5(self):
-        self.compile(RELAY_SOURCE_NAME, output=RELAY_LIBRARY)
+    def test_the_bridge_compiles_as_csharp_5(self):
+        self.compile(BRIDGE_SOURCE_NAME, output=BRIDGE_LIBRARY)
 
     def test_the_structs_have_the_layout_of_the_windows_sdk(self):
-        self.compile(RELAY_SOURCE_NAME, output=RELAY_LIBRARY)
-        self.compile(LAYOUT_SOURCE, output=LAYOUT_PROGRAM, references=(RELAY_LIBRARY,))
-        result = self.run_program(f"./{LAYOUT_PROGRAM}", RELAY_LIBRARY)
+        self.compile(BRIDGE_SOURCE_NAME, output=BRIDGE_LIBRARY)
+        self.compile(LAYOUT_SOURCE, output=LAYOUT_PROGRAM, references=(BRIDGE_LIBRARY,))
+        result = self.run_program(f"./{LAYOUT_PROGRAM}", BRIDGE_LIBRARY)
         self.check_status(result, LAYOUT_PROGRAM)
         # The values of STARTUPINFOW, STARTUPINFOEXW, PROCESS_INFORMATION,
         # JOBOBJECT_BASIC_LIMIT_INFORMATION and
@@ -331,71 +331,71 @@ class RelayTest(unittest.TestCase):
             },
         )
 
-    def test_the_script_gives_the_chrome_command_to_the_relay(self):
+    def test_the_script_gives_the_chrome_command_to_the_bridge(self):
         path = "C:\\Users\\O\u2019Ne'il\\chrome.exe"
-        script = FAKE_RELAY_SCRIPT + windows_relay.compose_script(path, CHROME_ARGUMENTS)
+        script = FAKE_BRIDGE_SCRIPT + chrome_bridge.compose_script(path, CHROME_ARGUMENTS)
         result = self.run_script(script)
         self.assertEqual(result.stderr, "")
         self.assertEqual(
             result.stdout.splitlines(),
             [f"path={path}", f"arguments={subprocess.list2cmdline(CHROME_ARGUMENTS)}"],
         )
-        self.assertEqual(result.returncode, FAKE_RELAY_STATUS)
+        self.assertEqual(result.returncode, FAKE_BRIDGE_STATUS)
 
-    def test_the_relay_starts_chrome_with_the_pipe(self):
+    def test_the_bridge_starts_chrome_with_the_pipe(self):
         report = self.run_fake_chrome()
         self.assertEqual(report["got"], "hello")
         args = report["args"].split("|")
         self.assertEqual(args[0], "--remote-debugging-pipe")
         self.assertRegex(args[1], r"^--remote-debugging-io-pipes=\d+,\d+$")
         self.assertEqual(args[2:], CHROME_ARGUMENTS)
-        # The fake Chrome has no standard handles of the relay.
+        # The fake Chrome has no standard handles of the bridge.
         self.assertEqual(report["stdout"], "0")
         self.assertTrue(
             report["cwd"].rstrip("\\").endswith(f"\\{FAKE_CHROME_DIR_NAME}"), report["cwd"]
         )
 
-    def test_the_relay_reports_a_chrome_that_cannot_start(self):
+    def test_the_bridge_reports_a_chrome_that_cannot_start(self):
         # Chrome gets an absolute path, as from normalbox, in a directory that
         # exists on Windows and in Wine.
-        started = self.start_relay("C:\\Windows\\normalbox-missing.exe")
+        started = self.start_bridge("C:\\Windows\\normalbox-missing.exe")
         started.process.stdin.close()
-        self.assertEqual(started.process.wait(timeout=_TIMEOUT_IN_SEC), RELAY_FAILURE_STATUS)
+        self.assertEqual(started.process.wait(timeout=_TIMEOUT_IN_SEC), BRIDGE_FAILURE_STATUS)
         # ERROR_FILE_NOT_FOUND of Windows.
         self.assertEqual(started.read_errors(), "CreateProcessW failed with the Windows error 2")
 
-    def test_the_script_reports_a_failure_of_the_relay_in_utf_8(self):
+    def test_the_script_reports_a_failure_of_the_bridge_in_utf_8(self):
         path = "C:\\日本\\fail.exe"
-        script = FAKE_RELAY_SCRIPT + windows_relay.compose_script(path, CHROME_ARGUMENTS)
+        script = FAKE_BRIDGE_SCRIPT + chrome_bridge.compose_script(path, CHROME_ARGUMENTS)
         result = self.run_script(script, text=False)
-        self.assertEqual(result.returncode, RELAY_FAILURE_STATUS)
-        self.assertIn(f"the fake relay failed for {path}".encode(), result.stderr)
+        self.assertEqual(result.returncode, BRIDGE_FAILURE_STATUS)
+        self.assertIn(f"the fake bridge failed for {path}".encode(), result.stderr)
 
-    def test_the_relay_closes_chrome_when_the_input_ends(self):
+    def test_the_bridge_closes_chrome_when_the_input_ends(self):
         started = self.start_fake_chrome()
         self.ask(started, "hello")
-        # The input ends inside a message, so the relay must end the message
+        # The input ends inside a message, so the bridge must end the message
         # before the command that closes Chrome.
         started.process.stdin.write(b"partial")
         started.process.stdin.close()
         self.assertEqual(
-            self.wait_for_relay(started), FAKE_CHROME_CLOSE_STATUS, started.read_errors()
+            self.wait_for_bridge(started), FAKE_CHROME_CLOSE_STATUS, started.read_errors()
         )
 
-    def test_the_relay_ends_a_chrome_that_does_not_close(self):
+    def test_the_bridge_ends_a_chrome_that_does_not_close(self):
         started = self.start_fake_chrome()
         self.ask(started, "hold")
         started.process.stdin.close()
         self.assertEqual(
-            self.wait_for_relay(started), TERMINATED_CHROME_STATUS, started.read_errors()
+            self.wait_for_bridge(started), TERMINATED_CHROME_STATUS, started.read_errors()
         )
 
-    def test_the_relay_ends_a_chrome_that_stops_reading(self):
+    def test_the_bridge_ends_a_chrome_that_stops_reading(self):
         started = self.start_fake_chrome()
         self.ask(started, "stall")
-        # The relay must see the end of the input also while its write to
+        # The bridge must see the end of the input also while its write to
         # Chrome waits. The input goes from another thread, because the write
-        # of the test waits too when the relay does not read.
+        # of the test waits too when the bridge does not read.
 
         def write_input() -> None:
             with contextlib.suppress(BrokenPipeError):
@@ -404,10 +404,10 @@ class RelayTest(unittest.TestCase):
 
         threading.Thread(target=write_input, daemon=True).start()
         self.assertEqual(
-            self.wait_for_relay(started), TERMINATED_CHROME_STATUS, started.read_errors()
+            self.wait_for_bridge(started), TERMINATED_CHROME_STATUS, started.read_errors()
         )
 
-    def test_chrome_ends_with_the_relay(self):
+    def test_chrome_ends_with_the_bridge(self):
         self.compile(WAIT_PROCESS_SOURCE, output=WAIT_PROCESS_PROGRAM)
         started = self.start_fake_chrome(HOST_ABORT_FILE)
         # The fake Chrome stays also after the end of its pipe, so only the
@@ -415,7 +415,7 @@ class RelayTest(unittest.TestCase):
         pid = self.ask(started, "hold")["pid"]
         self.assert_process_runs(pid)
         (self.tools.work_dir / HOST_ABORT_FILE).touch()
-        self.assertEqual(self.wait_for_relay(started), ABORTED_HOST_STATUS, started.read_errors())
+        self.assertEqual(self.wait_for_bridge(started), ABORTED_HOST_STATUS, started.read_errors())
         self.assert_process_ends(pid)
 
     def test_a_process_of_chrome_ends_after_chrome(self):
@@ -426,7 +426,7 @@ class RelayTest(unittest.TestCase):
         self.ask(started, "exit")
         started.process.stdin.close()
         self.assertEqual(
-            self.wait_for_relay(started), FAKE_CHROME_EXIT_STATUS, started.read_errors()
+            self.wait_for_bridge(started), FAKE_CHROME_EXIT_STATUS, started.read_errors()
         )
         self.assert_process_ends(child_pid)
 

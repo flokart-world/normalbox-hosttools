@@ -49,7 +49,7 @@ class _ObservedLock:
         self._lock.release()
 
 
-class OnDemandImageTest(unittest.TestCase):
+class LazySidecarImageTest(unittest.TestCase):
     def setUp(self):
         self.results = []
         self.commands = []
@@ -64,20 +64,20 @@ class OnDemandImageTest(unittest.TestCase):
     def test_builds_at_the_first_call_only(self):
         self.results = [completed()]
         with mock.patch("subprocess.run", side_effect=self.run_build):
-            on_demand_image = sidecar_image.OnDemandImage(no_cache=True)
+            lazy_image = sidecar_image.LazySidecarImage(no_cache=True)
             self.assertEqual(self.commands, [])
-            self.assertEqual(on_demand_image.get_id(), "sha256:1")
-            self.assertEqual(on_demand_image.get_id(), "sha256:1")
+            self.assertEqual(lazy_image.get_id(), "sha256:1")
+            self.assertEqual(lazy_image.get_id(), "sha256:1")
         self.assertEqual(len(self.commands), 1)
         self.assertIn("--no-cache", self.commands[0])
 
     def test_builds_again_after_a_failed_build(self):
         self.results = [completed(returncode=1), completed()]
-        on_demand_image = sidecar_image.OnDemandImage(no_cache=False)
+        lazy_image = sidecar_image.LazySidecarImage(no_cache=False)
         with mock.patch("subprocess.run", side_effect=self.run_build):
             with self.assertRaises(CommandError):
-                on_demand_image.get_id()
-            self.assertEqual(on_demand_image.get_id(), "sha256:2")
+                lazy_image.get_id()
+            self.assertEqual(lazy_image.get_id(), "sha256:2")
         self.assertEqual(len(self.commands), 2)
 
     def test_a_call_during_a_build_uses_that_build(self):
@@ -96,11 +96,11 @@ class OnDemandImageTest(unittest.TestCase):
 
         lock = _ObservedLock()
         with mock.patch.object(sidecar_image.threading, "Lock", return_value=lock):
-            on_demand_image = sidecar_image.OnDemandImage(no_cache=False)
+            lazy_image = sidecar_image.LazySidecarImage(no_cache=False)
         image_ids = []
         with mock.patch("subprocess.run", side_effect=run_blocked_build):
             threads = [
-                threading.Thread(target=lambda: image_ids.append(on_demand_image.get_id()))
+                threading.Thread(target=lambda: image_ids.append(lazy_image.get_id()))
                 for _ in range(2)
             ]
             threads[0].start()

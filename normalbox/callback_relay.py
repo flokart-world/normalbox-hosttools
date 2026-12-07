@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Set
 from urllib.parse import parse_qsl, urlsplit
 
-from . import sidecar_container, sidecar_relay
+from . import sidecar_containers, sidecar_relay
 from .commands import capture_checked
 from .errors import CommandError
 from .origins import extract_https_origin
@@ -215,7 +215,7 @@ def _build_sidecar_command(*, box_id: str, project: str, image: str, port: int) 
         "run",
         "-i",
         "--rm",
-        *sidecar_container.build_sidecar_options(box_id=box_id, project=project),
+        *sidecar_containers.build_sidecar_options(box_id=box_id, project=project),
         image,
         *sidecar_relay.build_connect_command(port=port),
     ]

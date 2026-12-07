@@ -48,7 +48,7 @@ contains_line() {
 }
 
 # Prints the ids of the configured extensions in lower case, 1 per line.
-print_configured_ids() {
+print_configured_extension_ids() {
     local configured_extension configured_ids=
     for configured_extension in $extensions; do
         configured_ids+=${configured_extension%@*}$'\n'
@@ -58,10 +58,10 @@ print_configured_ids() {
 
 # Prints the ids of the installed extensions in lower case, 1 per line.
 # Fails when the CLI cannot list them.
-print_installed_ids() {
-    local installed_text
-    installed_text=$("$server_cli" --list-extensions) || return 1
-    print_lowercase_lines "$installed_text"
+print_installed_extension_ids() {
+    local list_output
+    list_output=$("$server_cli" --list-extensions) || return 1
+    print_lowercase_lines "$list_output"
 }
 
 # Prints the record, which write_record wrote in lower case. Fails when the
@@ -76,7 +76,7 @@ read_record() {
 # and no longer lists. The recorded ids $1 of the last start list the
 # extensions that the configuration was responsible for.
 remove_dropped_extensions() {
-    local recorded_ids=$1 kept_ids installed_text installed_id
+    local recorded_ids=$1 kept_ids installed_id_lines installed_id
     local lowercase_harness_id publisher
     local -a installed_ids
     lowercase_harness_id=$(print_lowercase_lines "$harness_id")
@@ -84,12 +84,12 @@ remove_dropped_extensions() {
     kept_ids=$lowercase_harness_id
     # A configured extension is kept, because a failed install would leave
     # it uninstalled.
-    kept_ids+=$'\n'$(print_configured_ids)
-    if ! installed_text=$(print_installed_ids); then
+    kept_ids+=$'\n'$(print_configured_extension_ids)
+    if ! installed_id_lines=$(print_installed_extension_ids); then
         report_problem "cannot list the installed extensions, so no dropped extension was removed"
         return 0
     fi
-    mapfile -t installed_ids <<<"$installed_text"
+    mapfile -t installed_ids <<<"$installed_id_lines"
     for installed_id in "${installed_ids[@]}"; do
         if [ -z "$installed_id" ] || contains_line "$kept_ids" "$installed_id"; then
             continue
@@ -110,9 +110,9 @@ remove_dropped_extensions() {
 # Prints each of the recorded ids $1 whose extension is still installed, 1
 # per line. Prints all the recorded ids when the installed extensions cannot
 # be listed.
-print_installed_recorded_ids() {
+print_installed_recorded_extension_ids() {
     local recorded_ids=$1 installed_ids installed_id
-    if ! installed_ids=$(print_installed_ids); then
+    if ! installed_ids=$(print_installed_extension_ids); then
         # Keeping all the ids is safe, because a later start drops each id
         # whose extension is not installed.
         report_problem "cannot list the installed extensions, so the record keeps every recorded extension"
@@ -196,8 +196,8 @@ else
         # The extensions are listed again, so that the record follows what is
         # installed after the removal. A recorded extension that could not be
         # uninstalled thus stays in the record, and the next start removes it.
-        write_record "$(print_configured_ids)"$'\n'"$(
-            print_installed_recorded_ids "$recorded_ids")"
+        write_record "$(print_configured_extension_ids)"$'\n'"$(
+            print_installed_recorded_extension_ids "$recorded_ids")"
     fi
     for extension in $extensions; do
         "$server_cli" --install-extension "$extension" \

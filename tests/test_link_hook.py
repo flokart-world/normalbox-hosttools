@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
-from normalbox import links, user_scope
+from normalbox import link_hook, user_scopes
 from tests.scopes import SYSTEMD_TIMEOUT_IN_SECONDS, ScopeTestCase, needs_systemd
 
 APP_URL = "http://localhost:47100/"
@@ -42,7 +42,7 @@ class _FakeChrome:
         self._writer = os.fdopen(from_hook_write, "wb")
         self.opened: list[str] = []
         self.warnings: list[str] = []
-        self._hook = links.LinkHook(
+        self._hook = link_hook.LinkHook(
             self._reader,
             self._writer,
             app_url=APP_URL,
@@ -145,7 +145,7 @@ class _WiredFakeChrome(_FakeChrome):
     def _run_hook(self) -> None:
         # start_link_hook starts a thread of its own, so this thread ends
         # immediately, and the hook keeps running.
-        links.start_link_hook(
+        link_hook.start_link_hook(
             self._reader,
             self._writer,
             app_url=APP_URL,
@@ -426,7 +426,7 @@ class LinkHookProblemTest(unittest.TestCase):
         reader = mock.Mock(**{"read1.side_effect": OSError("read failed")})
         writer = mock.Mock()
         warnings = []
-        hook = links.LinkHook(
+        hook = link_hook.LinkHook(
             reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
@@ -447,7 +447,7 @@ class LinkHookProblemTest(unittest.TestCase):
         reader = mock.Mock(**{"read1.side_effect": [b"{\0", b""]})
         writer = mock.Mock(**{"flush.side_effect": [None, None, BrokenPipeError()]})
         warnings = []
-        hook = links.LinkHook(
+        hook = link_hook.LinkHook(
             reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
@@ -460,7 +460,7 @@ class LinkHookProblemTest(unittest.TestCase):
         reader = mock.Mock(**{"read1.return_value": b""})
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
         warnings = []
-        hook = links.LinkHook(
+        hook = link_hook.LinkHook(
             reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
@@ -474,7 +474,7 @@ class LinkHookProblemTest(unittest.TestCase):
         reader = mock.Mock(**{"read1.side_effect": [b'{"id": 99}\0', b""]})
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
         warnings = []
-        hook = links.LinkHook(
+        hook = link_hook.LinkHook(
             reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
@@ -484,7 +484,7 @@ class LinkHookProblemTest(unittest.TestCase):
         reader = mock.Mock(**{"read1.side_effect": OSError("read failed")})
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
         warnings = []
-        hook = links.LinkHook(
+        hook = link_hook.LinkHook(
             reader, writer, app_url=APP_URL, open_url=mock.Mock(), warn=warnings.append
         )
         hook.run()
@@ -509,17 +509,17 @@ class LinkHookProblemTest(unittest.TestCase):
 class StartLinkHookTest(unittest.TestCase):
     def test_returns_the_send_of_the_hook(self):
         with (
-            mock.patch.object(links, "LinkHook") as link_hook,
-            mock.patch.object(links.threading, "Thread"),
+            mock.patch.object(link_hook, "LinkHook") as link_hook_class,
+            mock.patch.object(link_hook.threading, "Thread"),
         ):
-            send = links.start_link_hook(
+            send = link_hook.start_link_hook(
                 mock.Mock(),
                 mock.Mock(),
                 app_url=APP_URL,
                 before_open=mock.Mock(),
                 warn=mock.Mock(),
             )
-        self.assertIs(send, link_hook.return_value.send)
+        self.assertIs(send, link_hook_class.return_value.send)
 
     def test_opens_a_page_of_another_origin_with_xdg_open_after_before_open(self):
         events = []
@@ -531,7 +531,7 @@ class StartLinkHookTest(unittest.TestCase):
 
         chrome = _WiredFakeChrome(self, before_open=lambda url: events.append(("before", url)))
         with mock.patch.object(
-            links, "open_in_default_browser", side_effect=record_open
+            link_hook, "open_in_default_browser", side_effect=record_open
         ) as open_in_default_browser:
             chrome.start()
             chrome.finish_hook()
@@ -569,10 +569,10 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
 
     def test_starts_xdg_open_in_its_own_session_and_scope(self):
         with (
-            mock.patch.object(links.subprocess, "Popen") as popen,
-            mock.patch.object(links.threading, "Thread") as thread,
+            mock.patch.object(link_hook.subprocess, "Popen") as popen,
+            mock.patch.object(link_hook.threading, "Thread") as thread,
         ):
-            links.open_in_default_browser("https://example.com/", warn=self.warnings.append)
+            link_hook.open_in_default_browser("https://example.com/", warn=self.warnings.append)
         popen.assert_called_once_with(
             [
                 "systemd-run",
@@ -583,7 +583,7 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
                 "--",
                 "sh",
                 "-c",
-                links._OPENER_SCRIPT,
+                link_hook._OPENER_SCRIPT,
                 "sh",
                 "https://example.com/",
             ],
@@ -601,7 +601,7 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
         opener_dir = _install_fake_opener(self, '#!/bin/sh\necho "noise for $1" >&2\n')
         search_path = _prepend_to_path(opener_dir)
         result = subprocess.run(
-            ["sh", "-c", links._OPENER_SCRIPT, "sh", "https://e/"],
+            ["sh", "-c", link_hook._OPENER_SCRIPT, "sh", "https://e/"],
             capture_output=True,
             text=True,
             env={**os.environ, "PATH": search_path},
@@ -612,21 +612,21 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
     def test_the_opener_script_reports_a_missing_xdg_open(self):
         empty_dir = self.enterContext(tempfile.TemporaryDirectory())
         process = subprocess.Popen(
-            ["/bin/sh", "-c", links._OPENER_SCRIPT, "sh", "https://e/"],
+            ["/bin/sh", "-c", link_hook._OPENER_SCRIPT, "sh", "https://e/"],
             stderr=subprocess.PIPE,
             text=True,
             env={**os.environ, "PATH": empty_dir},
         )
-        links._wait_for_opener(process, "https://e/", self.warnings.append)
+        link_hook._wait_for_opener(process, "https://e/", self.warnings.append)
         self.assertEqual(
             self.warnings, ["cannot start xdg-open for https://e/: xdg-open is not found"]
         )
 
     def test_reports_a_systemd_run_that_cannot_start(self):
         with mock.patch.object(
-            links.subprocess, "Popen", side_effect=FileNotFoundError("no systemd-run")
+            link_hook.subprocess, "Popen", side_effect=FileNotFoundError("no systemd-run")
         ):
-            links.open_in_default_browser("https://example.com/", warn=self.warnings.append)
+            link_hook.open_in_default_browser("https://example.com/", warn=self.warnings.append)
         self.assertEqual(
             self.warnings, ["cannot start xdg-open for https://example.com/: no systemd-run"]
         )
@@ -643,7 +643,7 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
             with self.subTest(script=script):
                 warnings = []
                 process = subprocess.Popen(["sh", "-c", script], stderr=subprocess.PIPE, text=True)
-                links._wait_for_opener(process, "https://e/", warnings.append)
+                link_hook._wait_for_opener(process, "https://e/", warnings.append)
                 self.assertEqual(warnings, expected)
 
 
@@ -669,7 +669,7 @@ class OpenInDefaultBrowserSystemdTest(ScopeTestCase):
         def open_link():
             # The child ends without a flush of its buffers, so a warning goes
             # out at once.
-            links.open_in_default_browser(
+            link_hook.open_in_default_browser(
                 "https://example.com/",
                 warn=lambda message: print(message, file=sys.stderr, flush=True),
             )
@@ -685,7 +685,7 @@ class OpenInDefaultBrowserSystemdTest(ScopeTestCase):
         self.assertNotIn(f"/{self.name}", browser_cgroup)
         child.end()
         # The scope is gone only when no process of it remains.
-        user_scope.wait_until_scope_is_gone(
+        user_scopes.wait_until_scope_is_gone(
             self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
         )
 

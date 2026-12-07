@@ -3,10 +3,10 @@
 from collections.abc import Iterable
 
 from .config import CONFIG_FILE_NAME
-from .feature_names import check_feature_names, check_initiator
+from .feature_selection import check_feature_names, check_initiator
 from .features.base import DependencySet, FeatureRegistry
-from .flavors import Flavor
-from .realms import Realm
+from .flavor import Flavor
+from .realm import Realm
 
 
 def resolve_dependencies(

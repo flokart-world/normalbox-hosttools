@@ -1,4 +1,4 @@
-// Replaces chrome.exe in the tests of chrome-relay.cs. The fake reads
+// Replaces chrome.exe in the tests of chrome-bridge.cs. The fake reads
 // the NUL-ended messages of the pipe of --remote-debugging-io-pipes, and
 // answers each with a report of the start of the fake. After the message
 // "exit", the fake exits with ExitStatus. After the command Browser.close,
@@ -19,7 +19,7 @@ static class FakeChrome
 {
     const int ExitStatus = 42;
     const string ChildArgument = "--child";
-    // Longer than the timeout of a test in test_relay.py.
+    // Longer than the timeout of a test in test_chrome_bridge_on_windows.py.
     const int HoldTimeoutInMs = 300000;
     const int HoldEndStatus = 44;
     // MAX_PATH of the Windows SDK, enough for the directory of the tests.
@@ -113,7 +113,7 @@ static class FakeChrome
     }
 
     // Counts the pipes of this process other than `ends`. A pipe that the
-    // relay did not put in the handle list is counted here.
+    // bridge did not put in the handle list is counted here.
     static int CountOtherPipes(long[] ends)
     {
         int count = 0;
@@ -148,7 +148,7 @@ static class FakeChrome
         if (!CreateProcessW(
             path.ToString(), new StringBuilder("\"" + path + "\" " + ChildArgument),
             IntPtr.Zero, IntPtr.Zero,
-            // The child inherits no handle, so that the relay sees the end of
+            // The child inherits no handle, so that the bridge sees the end of
             // the pipe when the fake exits.
             false,
             0, IntPtr.Zero, null, ref startupInfo, out process))

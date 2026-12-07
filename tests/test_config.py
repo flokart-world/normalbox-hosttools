@@ -2,22 +2,22 @@ import sys
 import unittest
 from dataclasses import fields
 
-from normalbox.config import Config, GeneratedSource, parse_config
+from normalbox.config import GeneratedSource, GuestConfig, parse_config
 from normalbox.errors import CommandError
 
 
 class ParseConfigTest(unittest.TestCase):
     def test_empty_file_gives_defaults(self):
-        self.assertEqual(parse_config(b""), Config())
+        self.assertEqual(parse_config(b""), GuestConfig())
 
     def test_null_values_give_defaults(self):
-        document = "".join(f"{config_field.name}:\n" for config_field in fields(Config))
-        self.assertEqual(parse_config(document.encode()), Config())
+        document = "".join(f"{config_field.name}:\n" for config_field in fields(GuestConfig))
+        self.assertEqual(parse_config(document.encode()), GuestConfig())
 
     def test_missing_keys_give_defaults(self):
         self.assertEqual(
             parse_config(b"features: [dind]\n"),
-            Config(features=frozenset({"dind"})),
+            GuestConfig(features=frozenset({"dind"})),
         )
 
     def test_parses_every_key(self):
@@ -43,13 +43,13 @@ class ParseConfigTest(unittest.TestCase):
         self.assertEqual(config.upstreams, ("gitlab", "rxkv"))
 
     def test_env_is_read_only(self):
-        for config in (parse_config(b"env:\n  A: 'x'\n"), Config(env={"A": "x"})):
+        for config in (parse_config(b"env:\n  A: 'x'\n"), GuestConfig(env={"A": "x"})):
             with self.subTest(config), self.assertRaises(TypeError):
                 config.env["A"] = "y"
 
     def test_env_is_copied(self):
         source = {"A": "x"}
-        config = Config(env=source)
+        config = GuestConfig(env=source)
         source["A"] = "y"
         self.assertEqual(config.env["A"], "x")
 

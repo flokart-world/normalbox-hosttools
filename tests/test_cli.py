@@ -10,7 +10,7 @@ from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.control import StatusReply
 from normalbox.errors import CommandError
 from normalbox.feature_record import feature_record_path, write_feature_record
-from normalbox.flavors import Flavor
+from normalbox.flavor import Flavor
 from normalbox.forward import Forward, ForwardChange
 from normalbox.trust import Trust
 from normalbox.workspace import Workspace

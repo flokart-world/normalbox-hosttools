@@ -1,4 +1,4 @@
-"""Defines the flavors that `trust.yaml` holds, and parses them."""
+"""Defines a flavor that `trust.yaml` holds, and parses it."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -6,10 +6,10 @@ from types import MappingProxyType
 
 from .errors import CommandError
 from .feature_configurations import ConfigurationScope, parse_feature_configurations
-from .feature_names import check_initiator, check_integrated_feature_names, parse_feature_names
+from .feature_selection import check_initiator, check_integrated_feature_names, parse_feature_names
 from .features.base import FeatureRegistry
 from .parsing import MappingReader, entry_context
-from .realms import Realm
+from .realm import Realm
 
 DEFAULT_FLAVOR_NAME = "default"
 

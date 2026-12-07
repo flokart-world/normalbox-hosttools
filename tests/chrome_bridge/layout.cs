@@ -1,4 +1,4 @@
-// Prints the marshaled size of each struct of chrome-relay.cs, and the
+// Prints the marshaled size of each struct of chrome-bridge.cs, and the
 // offsets that Windows reads, so that the tests compare them with the
 // structs of the Windows SDK.
 using System;
@@ -7,16 +7,16 @@ using System.Runtime.InteropServices;
 
 static class Layout
 {
-    static Type Nested(Type relay, string name)
+    static Type Nested(Type bridge, string name)
     {
-        return relay.GetNestedType(name, BindingFlags.NonPublic);
+        return bridge.GetNestedType(name, BindingFlags.NonPublic);
     }
 
     static int Main(string[] args)
     {
-        Type relay = Assembly.LoadFrom(args[0]).GetType("Normalbox.ChromeRelay");
-        Type startupInfo = Nested(relay, "StartupInfo");
-        Type startupInfoEx = Nested(relay, "StartupInfoEx");
+        Type bridge = Assembly.LoadFrom(args[0]).GetType("Normalbox.ChromeBridge");
+        Type startupInfo = Nested(bridge, "StartupInfo");
+        Type startupInfoEx = Nested(bridge, "StartupInfoEx");
         Console.WriteLine("StartupInfo=" + Marshal.SizeOf(startupInfo));
         Console.WriteLine("StartupInfo.dwFlags=" + Marshal.OffsetOf(startupInfo, "dwFlags"));
         Console.WriteLine("StartupInfo.wShowWindow=" + Marshal.OffsetOf(startupInfo, "wShowWindow"));
@@ -26,9 +26,9 @@ static class Layout
         Console.WriteLine("StartupInfoEx=" + Marshal.SizeOf(startupInfoEx));
         Console.WriteLine(
             "StartupInfoEx.lpAttributeList=" + Marshal.OffsetOf(startupInfoEx, "lpAttributeList"));
-        Console.WriteLine("ProcessInformation=" + Marshal.SizeOf(Nested(relay, "ProcessInformation")));
-        Type basicLimit = Nested(relay, "JobObjectBasicLimitInformation");
-        Type extendedLimit = Nested(relay, "JobObjectExtendedLimitInformation");
+        Console.WriteLine("ProcessInformation=" + Marshal.SizeOf(Nested(bridge, "ProcessInformation")));
+        Type basicLimit = Nested(bridge, "JobObjectBasicLimitInformation");
+        Type extendedLimit = Nested(bridge, "JobObjectExtendedLimitInformation");
         Console.WriteLine("JobObjectBasicLimitInformation=" + Marshal.SizeOf(basicLimit));
         Console.WriteLine(
             "JobObjectBasicLimitInformation.LimitFlags="

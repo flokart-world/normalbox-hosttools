@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import browser, exit_status, lifecycle, workspace_lock
+from . import browser, exit_statuses, lifecycle, workspace_lock
 from .builtin_registry import BUILTIN_REGISTRY
 from .control import (
     ControlCommand,
@@ -32,7 +32,7 @@ from .control import (
 from .errors import CommandError
 from .features.base import FeatureRegistry
 from .forward import Forward, ForwardChange
-from .messages import say
+from .log import say
 from .trust import Trust, load_trust
 from .workspace import Workspace
 from .workspace_dependencies import resolve_dependencies
@@ -130,7 +130,7 @@ def _report_already_running(ws: Workspace) -> int:
         raise CommandError(f"{ws.name} is {status.state}. Try again later.")
     say(f"{ws.name} is already running")
     _say_warnings(ws, status.warnings)
-    return exit_status.SUCCESS
+    return exit_statuses.SUCCESS
 
 
 def _start(
@@ -161,7 +161,7 @@ def _start(
         ws,
         lambda: lifecycle.start(spec, if_lock_taken_by_other=lambda: _report_already_running(ws)),
     )
-    if status != exit_status.SUCCESS or not open_window:
+    if status != exit_statuses.SUCCESS or not open_window:
         return status
     try:
         return _open(ws)
@@ -212,7 +212,7 @@ def _stop_supervisor(ws: Workspace) -> int:
     # of the run.
     lifecycle.wait_until_scope_is_gone(ws)
     say(f"{ws.name} stopped")
-    return exit_status.SUCCESS
+    return exit_statuses.SUCCESS
 
 
 def _stop(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegistry) -> int:
@@ -236,7 +236,7 @@ def _restart(
     open_window: bool,
 ) -> int:
     status = _stop(ws, trust, feature_registry=feature_registry)
-    if status != exit_status.SUCCESS:
+    if status != exit_statuses.SUCCESS:
         return status
     return _start(
         ws, trust, feature_registry=feature_registry, rebuild=rebuild, open_window=open_window
@@ -285,7 +285,7 @@ def _print_status(ws: Workspace, feature_registry: FeatureRegistry) -> int:
     else:
         print(f"  warnings: {status.warnings.count}. The last one: {status.warnings.last}")
     print(f"  log: {lifecycle.supervisor_log_path(ws)}")
-    return exit_status.SUCCESS
+    return exit_statuses.SUCCESS
 
 
 def _status(ws: Workspace, *, feature_registry: FeatureRegistry) -> int:
@@ -295,10 +295,10 @@ def _status(ws: Workspace, *, feature_registry: FeatureRegistry) -> int:
         return _print_status(ws, feature_registry)
     except _NotRunningError:
         print(_describe_stopped(ws))
-        return exit_status.NOT_RUNNING
+        return exit_statuses.NOT_RUNNING
     except _SilentSupervisorError:
         print(f"{ws.name}: starting or stopping")
-        return exit_status.SUCCESS
+        return exit_statuses.SUCCESS
 
 
 def _open(ws: Workspace) -> int:
@@ -310,7 +310,7 @@ def _open(ws: Workspace) -> int:
         )
     )
     _say_warnings(ws, reply.warnings)
-    return exit_status.SUCCESS
+    return exit_statuses.SUCCESS
 
 
 def _forward(ws: Workspace, change: ForwardChange, *, list_forwards: bool) -> int:
@@ -330,7 +330,7 @@ def _forward(ws: Workspace, change: ForwardChange, *, list_forwards: bool) -> in
     if list_forwards:
         for forward in ForwardReply.from_message(reply).forwards:
             print(forward)
-    return exit_status.SUCCESS
+    return exit_statuses.SUCCESS
 
 
 def _parse_port(text: str) -> int:
@@ -452,7 +452,7 @@ _SUBCOMMANDS = {
     ),
     "status": _Subcommand(
         help="shows whether the workspace runs. The status is"
-        f" {exit_status.NOT_RUNNING} when it does not run",
+        f" {exit_statuses.NOT_RUNNING} when it does not run",
         run=lambda invocation: _status(invocation.ws, feature_registry=invocation.feature_registry),
     ),
     "open": _Subcommand(
@@ -504,9 +504,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     except CommandError as error:
         say(str(error), file=sys.stderr)
-        return exit_status.FAILURE
+        return exit_statuses.FAILURE
     except KeyboardInterrupt:
         # A command that changes the workspace ignores interrupts in its
         # cleanup, and the start passes them to the supervisor. An interrupt
         # here therefore leaves no partial cleanup.
-        return exit_status.INTERRUPTED
+        return exit_statuses.INTERRUPTED

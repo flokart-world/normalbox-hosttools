@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from normalbox import user_scope
+from normalbox import user_scopes
 from normalbox.errors import CommandError
 
 SYSTEMD_TIMEOUT_IN_SECONDS = 30
@@ -36,7 +36,7 @@ class ChildInScope:
             try:
                 os.close(result_read)
                 try:
-                    user_scope.enter_scope(name)
+                    user_scopes.enter_scope(name)
                     message = b"entered"
                 except CommandError as enter_error:
                     message = str(enter_error).encode()

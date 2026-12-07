@@ -8,12 +8,12 @@ from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from normalbox import image
-from normalbox.config import Config
-from normalbox.features.base import ImageLayer, LayerInputs
+from normalbox import images
+from normalbox.config import GuestConfig
+from normalbox.features.base import ImageLayer, LayerSpec
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.dind import DindGlobalConfiguration
-from normalbox.flavors import Flavor
+from normalbox.flavor import Flavor
 from normalbox.workspace import Workspace
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import (
@@ -24,7 +24,7 @@ from tests.docker_build_fixtures import (
 from tests.docker_run_fixtures import STARTUP_MARGIN_IN_SEC, run_container
 from tests.grant_fixtures import make_grant
 
-DOCKERFILE = (image.LAYER_CONTEXT / "Dockerfile").read_text()
+DOCKERFILE = (images.LAYER_CONTEXT / "Dockerfile").read_text()
 BASE_DOCKERFILE = dev_user_dockerfile()
 
 
@@ -38,7 +38,7 @@ class BaseBuildCommandTest(unittest.TestCase):
         self.ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
 
     def command(self, *, no_cache=False):
-        return image.base_build_command(
+        return images.base_build_command(
             self.ws, dockerfile=Path("/c/Dockerfile"), context_dir=Path("/c"), no_cache=no_cache
         )
 
@@ -58,7 +58,7 @@ class BaseBuildCommandTest(unittest.TestCase):
 
 
 class FakeImageLayer(ImageLayer):
-    """A layer whose context holds a Dockerfile with `text`, and the inputs it got.
+    """A layer whose context holds a Dockerfile with `text`, and the spec it got.
 
     The layer returns `layer_build_args`.
     """
@@ -67,19 +67,19 @@ class FakeImageLayer(ImageLayer):
         self.text = text
         self.layer_build_args = layer_build_args or {}
 
-    def build_args(self, inputs):
+    def build_args(self, spec):
         return self.layer_build_args
 
-    def write_context(self, directory, inputs):
+    def write_context(self, directory, spec):
         (directory / "Dockerfile").write_text(self.text)
-        (directory / "inputs").write_text(repr(inputs))
+        (directory / "spec").write_text(repr(spec))
 
 
 @contextlib.contextmanager
 def layer_command(ws, *, user="dev", no_cache=False):
     """Gives the command that builds the layer of the host tools for `ws` without features."""
-    with image.layer_build_commands(
-        ws, Config(user=user), global_configurations={}, image_layers=(), no_cache=no_cache
+    with images.layer_build_commands(
+        ws, GuestConfig(user=user), global_configurations={}, image_layers=(), no_cache=no_cache
     ) as commands:
         (command,) = commands
         yield command
@@ -100,9 +100,9 @@ class BuildLayerCommandTest(unittest.TestCase):
             FakeImageLayer("FROM second\n"),
         )
         global_configurations = {"dind": DindGlobalConfiguration(root=Path("/run/dind"))}
-        with image.layer_build_commands(
+        with images.layer_build_commands(
             ws,
-            Config(user="dev"),
+            GuestConfig(user="dev"),
             global_configurations=global_configurations,
             image_layers=layers,
             no_cache=True,
@@ -129,9 +129,9 @@ class BuildLayerCommandTest(unittest.TestCase):
                     context_dir = Path(command[-1])
                     self.assertEqual((context_dir / "Dockerfile").read_text(), text)
                     self.assertEqual(
-                        (context_dir / "inputs").read_text(),
+                        (context_dir / "spec").read_text(),
                         repr(
-                            LayerInputs(
+                            LayerSpec(
                                 flavor_configurations=flavor.configurations,
                                 global_configurations=global_configurations,
                             )
@@ -142,9 +142,9 @@ class BuildLayerCommandTest(unittest.TestCase):
 
     def test_the_host_tools_give_base_and_user_over_the_build_args_of_a_layer(self):
         layer = FakeImageLayer("FROM first\n", {"BASE": "other", "USER": "other"})
-        with image.layer_build_commands(
+        with images.layer_build_commands(
             self.ws,
-            Config(user="dev"),
+            GuestConfig(user="dev"),
             global_configurations={},
             image_layers=(layer,),
             no_cache=False,
@@ -155,7 +155,7 @@ class BuildLayerCommandTest(unittest.TestCase):
         with self.command() as command:
             self.assertEqual(command[:2], ["docker", "build"])
             self.assertEqual(command[command.index("-t") + 1], "normalbox-ws")
-            self.assertEqual(command[-1], str(image.LAYER_CONTEXT))
+            self.assertEqual(command[-1], str(images.LAYER_CONTEXT))
             self.assertEqual(build_args(command)["BASE"], "normalbox-ws-base")
             self.assertNotIn("--no-cache", command)
         with self.command(no_cache=True) as no_cache_command:
@@ -234,10 +234,10 @@ class BuildLayerTest(unittest.TestCase):
         are removed after the tests of the class.
         """
         ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
-        for name in (image.image_name(ws), image.base_image_name(ws)):
+        for name in (images.image_name(ws), images.base_image_name(ws)):
             cls.addClassCleanup(subprocess.run, ["docker", "rmi", "-f", name], capture_output=True)
         build_dev_user_image(
-            image.base_image_name(ws), dockerfile=BASE_DOCKERFILE, base_uid=base_uid
+            images.base_image_name(ws), dockerfile=BASE_DOCKERFILE, base_uid=base_uid
         )
         return ws
 
@@ -259,7 +259,7 @@ class BuildLayerTest(unittest.TestCase):
     def run_shell(self, ws, script):
         """Returns the output of `script`, which runs in the image of `ws` as its user."""
         return subprocess.run(
-            ["docker", "run", "--rm", "--entrypoint", "sh", image.image_name(ws), "-c", script],
+            ["docker", "run", "--rm", "--entrypoint", "sh", images.image_name(ws), "-c", script],
             text=True,
             capture_output=True,
             check=True,
@@ -277,7 +277,7 @@ class BuildLayerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return run_container(
             self,
-            image.image_name(ws),
+            images.image_name(ws),
             env=env,
             command=command,
             files={

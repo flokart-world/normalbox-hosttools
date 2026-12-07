@@ -1,4 +1,4 @@
-"""Prints the messages of normalbox."""
+"""Prints the messages of normalbox to the standard output and the standard error."""
 
 import contextlib
 import sys

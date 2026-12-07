@@ -94,7 +94,7 @@ def read_regular_file(
 
 
 @dataclass(frozen=True, kw_only=True)
-class CopyLimits:
+class CopyQuota:
     """The largest tree that copy_directory copies."""
 
     max_bytes: int
@@ -146,7 +146,7 @@ def _copy_file(directory: _OpenDirectory, name: str, *, remaining_byte_count: in
     return size
 
 
-def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, limits: CopyLimits) -> None:
+def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQuota) -> None:
     copied_byte_count = 0
     copied_entry_count = 0
     # The stack holds 1 open directory for each level, so the depth limit
@@ -171,8 +171,8 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, limits: Copy
                 continue
             entry_path = current.source_path / name
             copied_entry_count += 1
-            if copied_entry_count > limits.max_entries:
-                raise CommandError(f"{source_path} has more than {limits.max_entries} entries")
+            if copied_entry_count > quota.max_entries:
+                raise CommandError(f"{source_path} has more than {quota.max_entries} entries")
             try:
                 # The lstat selects the type in the normal case, so that a
                 # device or a FIFO is not opened. The opens below check the
@@ -182,16 +182,16 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, limits: Copy
                 raise CommandError(f"cannot read {entry_path}: {stat_error}") from None
             if stat.S_ISREG(entry_mode):
                 size = _copy_file(
-                    current, name, remaining_byte_count=limits.max_bytes - copied_byte_count
+                    current, name, remaining_byte_count=quota.max_bytes - copied_byte_count
                 )
                 if size is None:
                     raise CommandError(
-                        f"{entry_path} makes the copy larger than {limits.max_bytes} bytes"
+                        f"{entry_path} makes the copy larger than {quota.max_bytes} bytes"
                     )
                 copied_byte_count += size
             elif stat.S_ISDIR(entry_mode):
-                if len(stack) > limits.max_depth:
-                    raise CommandError(f"{entry_path} is deeper than {limits.max_depth} levels")
+                if len(stack) > quota.max_depth:
+                    raise CommandError(f"{entry_path} is deeper than {quota.max_depth} levels")
                 # O_DIRECTORY makes the open fail when the entry has become
                 # another type after the lstat.
                 entry_fd = _open_entry(
@@ -219,7 +219,7 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, limits: Copy
             os.close(pending.fd)
 
 
-def copy_directory(dir_fd: int, *, source_path: Path, target_dir: Path, limits: CopyLimits) -> None:
+def copy_directory(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQuota) -> None:
     """Copies the content of the directory `dir_fd` into the empty directory `target_dir`.
 
     `source_path` names the directory `dir_fd` in errors. The copy keeps the permission bits
@@ -228,11 +228,11 @@ def copy_directory(dir_fd: int, *, source_path: Path, target_dir: Path, limits: 
 
     Raises CommandError in the following cases:
     - An entry cannot be read, or is not a regular file or a directory.
-    - The tree is larger than `limits`.
+    - The tree is larger than `quota`.
     - The copy cannot be written.
     """
     try:
-        _copy_tree(dir_fd, source_path=source_path, target_dir=target_dir, limits=limits)
+        _copy_tree(dir_fd, source_path=source_path, target_dir=target_dir, quota=quota)
     except OSError as copy_error:
         raise CommandError(f"cannot copy {source_path}: {copy_error}") from None
 

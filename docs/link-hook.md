@@ -1,6 +1,6 @@
 # Ways out of the app
 
-The link hook of `normalbox/links.py` keeps the pages of the profile of the
+The link hook of `normalbox/link_hook.py` keeps the pages of the profile of the
 workspace on the app. It gives the URL of some pages to `xdg-open`, and
 so to the default browser of the person. This file lists the ways in which
 a page can reach another site, and how each one is handled. Check a new

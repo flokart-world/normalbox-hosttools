@@ -1,7 +1,7 @@
 """Holds the features and the integration that the tests of the features share."""
 
 from normalbox.features.base import Feature, FeatureFactory, FeatureRegistry, Integration
-from normalbox.realms import Realm
+from normalbox.realm import Realm
 
 
 class Plain(Feature):

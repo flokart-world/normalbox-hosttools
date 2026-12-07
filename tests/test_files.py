@@ -6,7 +6,7 @@ from unittest import mock
 
 from normalbox.errors import CommandError
 from normalbox.files import (
-    CopyLimits,
+    CopyQuota,
     copy_directory,
     differs_from_real_path,
     make_private_directory,
@@ -15,7 +15,7 @@ from normalbox.files import (
     write_atomically,
 )
 
-_LIMITS = CopyLimits(max_bytes=1024, max_entries=10, max_depth=4)
+_QUOTA = CopyQuota(max_bytes=1024, max_entries=10, max_depth=4)
 
 
 class FilesTest(unittest.TestCase):
@@ -80,10 +80,10 @@ class FilesTest(unittest.TestCase):
         source = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.base)))
         return source
 
-    def copy(self, source, limits=_LIMITS):
+    def copy(self, source, quota=_QUOTA):
         target = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.base)))
         with open_directory(source) as dir_fd:
-            copy_directory(dir_fd, source_path=source, target_dir=target, limits=limits)
+            copy_directory(dir_fd, source_path=source, target_dir=target, quota=quota)
         return target
 
     def test_copies_files_and_directories_with_their_modes(self):
@@ -120,7 +120,7 @@ class FilesTest(unittest.TestCase):
         (source / "a" / "b").mkdir(parents=True)
         (source / "a" / "b" / "file").write_bytes(b"12")
         (source / "file").write_bytes(b"345")
-        target = self.copy(source, CopyLimits(max_bytes=5, max_entries=4, max_depth=2))
+        target = self.copy(source, CopyQuota(max_bytes=5, max_entries=4, max_depth=2))
         self.assertEqual((target / "a" / "b" / "file").read_bytes(), b"12")
 
     def test_copy_rejects_a_tree_beyond_its_limits(self):
@@ -129,13 +129,13 @@ class FilesTest(unittest.TestCase):
         (source / "a" / "b" / "file").write_bytes(b"12")
         (source / "file").write_bytes(b"345")
         cases = {
-            "bytes": (CopyLimits(max_bytes=4, max_entries=4, max_depth=2), "larger than 4 bytes"),
-            "entries": (CopyLimits(max_bytes=5, max_entries=3, max_depth=2), "more than 3"),
-            "depth": (CopyLimits(max_bytes=5, max_entries=4, max_depth=1), "deeper than 1"),
+            "bytes": (CopyQuota(max_bytes=4, max_entries=4, max_depth=2), "larger than 4 bytes"),
+            "entries": (CopyQuota(max_bytes=5, max_entries=3, max_depth=2), "more than 3"),
+            "depth": (CopyQuota(max_bytes=5, max_entries=4, max_depth=1), "deeper than 1"),
         }
-        for label, (limits, message) in cases.items():
+        for label, (quota, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                self.copy(source, limits)
+                self.copy(source, quota)
 
     def test_copy_reports_a_failed_write(self):
         source = self.make_source()
@@ -146,7 +146,7 @@ class FilesTest(unittest.TestCase):
             open_directory(source) as dir_fd,
             self.assertRaisesRegex(CommandError, f"cannot copy {source}: "),
         ):
-            copy_directory(dir_fd, source_path=source, target_dir=target, limits=_LIMITS)
+            copy_directory(dir_fd, source_path=source, target_dir=target, quota=_QUOTA)
         self.assertEqual((target / "file").read_bytes(), b"old")
 
     def copy_with_a_swap_after_the_lstat(self, make, reported):

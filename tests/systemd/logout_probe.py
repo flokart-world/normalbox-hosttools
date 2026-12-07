@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 from typing import NoReturn
 
-from normalbox import user_scope
+from normalbox import user_scopes
 
 _SCOPE = "normalbox-logout-probe.scope"
 _READY_MESSAGE = b"R"
@@ -66,7 +66,7 @@ def _run_child(*, report: Path, runtime_dir: Path, ready_fd: int) -> NoReturn:
 def main() -> None:
     report = Path(sys.argv[1])
     runtime_dir = Path(os.environ["XDG_RUNTIME_DIR"])
-    user_scope.enter_scope(_SCOPE)
+    user_scopes.enter_scope(_SCOPE)
     ready_read, ready_write = os.pipe()
     if os.fork() == 0:
         try:

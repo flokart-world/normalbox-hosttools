@@ -1,4 +1,8 @@
-"""Parses the values of loaded YAML data."""
+"""Parses the values of loaded data, such as a document that yaml.safe_load returns.
+
+The functions check values of the types that a loader of YAML or JSON
+returns, so they do not depend on the format of the file.
+"""
 
 import os
 import re

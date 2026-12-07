@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from normalbox import browser, windows_relay
+from normalbox import browser, chrome_bridge
 from normalbox.errors import CommandError
 from normalbox.workspace import Workspace
 from tests.app_fixtures import FakeApp
@@ -28,12 +28,12 @@ PROFILE_SETUP_ARGS = [
 ]
 
 
-def _decode_relay_script(command: list[str]) -> str:
+def _decode_bridge_script(command: list[str]) -> str:
     """Returns the script that `command` gives to powershell.exe."""
     return base64.b64decode(command[-1]).decode("utf-16-le")
 
 
-def _decode_relay_data(script: str, *, name: str) -> bytes:
+def _decode_bridge_data(script: str, *, name: str) -> bytes:
     """Returns the data that the line of `script` for the variable `name` assigns in Base64."""
     encoded = re.search(
         "^" + re.escape(f"${name} = '") + "([A-Za-z0-9+/=]*)'$", script, re.MULTILINE
@@ -118,7 +118,7 @@ class _FakeProcess:
         self.wait_results = list(wait_results)
         self.timeouts = []
         self.running = True
-        # The pipe of the relay on WSL, which ends immediately.
+        # The pipe of the bridge on WSL, which ends immediately.
         self.stdin = io.BytesIO()
         self.stdout = io.BytesIO()
 
@@ -191,14 +191,14 @@ class BrowserTest(unittest.TestCase):
         popen_errors=None,
         headless_waits=(0,),
         window_waits=(0,),
-        relay_errors=b"",
+        bridge_errors=b"",
     ):
         """Returns a mock of Popen that starts a _FakeProcess for each command.
 
         The starts and the waits are recorded in self.events, and the
         processes in self.processes by the names "headless" and "window".
         `popen_errors` maps a name to the error that its start raises. A
-        window writes `relay_errors` to a standard error that is a file.
+        window writes `bridge_errors` to a standard error that is a file.
         """
         self.events = []
         self.processes = {}
@@ -209,7 +209,7 @@ class BrowserTest(unittest.TestCase):
                 raise popen_errors[name]
             self.events.append(f"start {name}")
             if name == "window" and hasattr(kwargs.get("stderr"), "write"):
-                kwargs["stderr"].write(relay_errors)
+                kwargs["stderr"].write(bridge_errors)
             waits = headless_waits if name == "headless" else window_waits
             self.processes[name] = _FakeProcess(name, self.events, waits)
             return self.processes[name]
@@ -221,25 +221,25 @@ class BrowserTest(unittest.TestCase):
         self.assertTrue(self.page.exists())
 
     def start_window(self, launcher):
-        return browser.start_hooked_chrome(
+        return browser.start_chrome_with_link_hook(
             launcher, app=APP, port=PORT, before_open=self.before_open, warn=self.warnings.append
         )
 
-    def run_hooked_chrome(
+    def run_chrome_with_link_hook(
         self,
         *,
         wsl: bool,
         popen_errors=None,
         window_exit_status=0,
         headless_waits=(0,),
-        relay_errors=b"",
+        bridge_errors=b"",
     ):
         """Sets up the profile, starts a window and waits for it, and returns the mock of Popen."""
         popen = self.fake_popen(
             popen_errors=popen_errors,
             headless_waits=headless_waits,
             window_waits=(window_exit_status,),
-            relay_errors=relay_errors,
+            bridge_errors=bridge_errors,
         )
         with (
             mock.patch.object(browser, "is_wsl", return_value=wsl),
@@ -254,15 +254,15 @@ class BrowserTest(unittest.TestCase):
         return [call.args[0] for call in popen.call_args_list]
 
     def run_wsl(self, windows, **kwargs):
-        """Runs run_hooked_chrome for WSL, with `windows` in place of Windows."""
+        """Runs run_chrome_with_link_hook for WSL, with `windows` in place of Windows."""
         with (
             mock.patch.object(browser.shutil, "which", side_effect=windows.which),
             mock.patch.object(browser.subprocess, "run", side_effect=windows.run),
         ):
-            return self.run_hooked_chrome(wsl=True, **kwargs)
+            return self.run_chrome_with_link_hook(wsl=True, **kwargs)
 
     def test_the_page_navigates_the_browser_to_the_url(self):
-        self.run_hooked_chrome(wsl=False)
+        self.run_chrome_with_link_hook(wsl=False)
         self.assertEqual(self.page.read_text(), _page(f'"{TOKEN_URL}"'))
         self.assertEqual(os.stat(self.page).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(self.page.parent).st_mode & 0o777, 0o700)
@@ -274,7 +274,7 @@ class BrowserTest(unittest.TestCase):
     def test_linux_chrome_sets_up_the_profile_with_the_page_and_opens_the_app_without_the_token(
         self,
     ):
-        popen = self.run_hooked_chrome(wsl=False)
+        popen = self.run_chrome_with_link_hook(wsl=False)
         profile = self.base / "data" / "normalbox" / "my-ws" / "chrome"
         common = [
             str(self.chrome),
@@ -315,7 +315,7 @@ class BrowserTest(unittest.TestCase):
         )
         self.assertEqual(popen.call_args_list[0].kwargs["cwd"], str(self.base))
 
-    def test_the_window_of_windows_chrome_starts_through_the_relay(self):
+    def test_the_window_of_windows_chrome_starts_through_the_bridge(self):
         windows = _FakeWindows(self.base)
         with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "D:\\p q\\normalbox"}):
             popen = self.run_wsl(windows)
@@ -324,24 +324,24 @@ class BrowserTest(unittest.TestCase):
             window[:-1], [windows.powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand"]
         )
         self.assertEqual(popen.call_args_list[1].kwargs["cwd"], os.path.dirname(windows.powershell))
-        script = _decode_relay_script(window)
+        script = _decode_bridge_script(window)
         self.assertEqual(
-            _decode_relay_data(script, name="ChromePathBase64").decode(),
+            _decode_bridge_data(script, name="ChromePathBase64").decode(),
             "\\\\wsl.localhost\\My Distro" + str(self.chrome).replace("/", "\\"),
         )
         self.assertEqual(
-            _decode_relay_data(script, name="ChromeArgumentsBase64").decode(),
+            _decode_bridge_data(script, name="ChromeArgumentsBase64").decode(),
             '"--user-data-dir=D:\\p q\\normalbox\\my-ws" --no-first-run'
             " --no-default-browser-check --deny-permission-prompts"
             f" --app={APP_URL}",
         )
         self.assertEqual(
-            gzip.decompress(_decode_relay_data(script, name="RelaySourceGzipBase64")),
-            windows_relay.RELAY_SOURCE_PATH.read_bytes(),
+            gzip.decompress(_decode_bridge_data(script, name="BridgeSourceGzipBase64")),
+            chrome_bridge.BRIDGE_SOURCE_PATH.read_bytes(),
         )
-        self.assertIn("exit ([Normalbox.ChromeRelay]::Run($chromeCommand))", script)
+        self.assertIn("exit ([Normalbox.ChromeBridge]::Run($chromeCommand))", script)
 
-    def test_the_relay_keeps_quotes_in_the_path_of_chrome(self):
+    def test_the_bridge_keeps_quotes_in_the_path_of_chrome(self):
         # PowerShell reads U+2018 to U+201B as single quotes too.
         for path in ("C:\\Users\\O'Neil\\chrome.exe", "C:\\Users\\O\u2019Neil\\chrome.exe"):
             with (
@@ -349,8 +349,10 @@ class BrowserTest(unittest.TestCase):
                 mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
             ):
                 popen = self.run_wsl(_FakeWindows(self.base, unc=path))
-                script = _decode_relay_script(self.commands(popen)[-1])
-                self.assertEqual(_decode_relay_data(script, name="ChromePathBase64").decode(), path)
+                script = _decode_bridge_script(self.commands(popen)[-1])
+                self.assertEqual(
+                    _decode_bridge_data(script, name="ChromePathBase64").decode(), path
+                )
                 # The only quotes of the line are the 2 of the template.
                 path_line = next(
                     candidate
@@ -360,28 +362,28 @@ class BrowserTest(unittest.TestCase):
                 self.assertEqual(path_line.count("'"), 2)
                 self.assertFalse(set("\u2018\u2019\u201a\u201b") & set(path_line))
 
-    def test_the_relay_fits_in_a_command_line_of_windows(self):
+    def test_the_bridge_fits_in_a_command_line_of_windows(self):
         # CreateProcess takes a command line of at most 32767 characters.
         root = "C:\\" + "p" * 200
         with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": root}):
             popen = self.run_wsl(_FakeWindows(self.base))
         self.assertLess(len(subprocess.list2cmdline(self.commands(popen)[-1])), 32767)
 
-    def test_reports_the_errors_of_the_relay(self):
+    def test_reports_the_errors_of_the_bridge(self):
         status = 3
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
             self.assertRaisesRegex(
-                CommandError, f"the relay of .*chrome exited with status {status}: no handle list$"
+                CommandError, f"the bridge of .*chrome exited with status {status}: no handle list$"
             ),
         ):
             self.run_wsl(
                 _FakeWindows(self.base),
                 window_exit_status=status,
-                relay_errors=b"no handle list\r\n",
+                bridge_errors=b"no handle list\r\n",
             )
 
-    def test_reports_windows_chrome_that_fails_without_errors_of_the_relay(self):
+    def test_reports_windows_chrome_that_fails_without_errors_of_the_bridge(self):
         status = 21
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
@@ -399,7 +401,7 @@ class BrowserTest(unittest.TestCase):
             self.run_wsl(windows)
         self.assert_page_kept_for_the_cleanup()
 
-    def test_wsl_reports_a_relay_that_cannot_start(self):
+    def test_wsl_reports_a_bridge_that_cannot_start(self):
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
             self.assertRaisesRegex(CommandError, "cannot start .*powershell.exe: denied$"),
@@ -421,20 +423,20 @@ class BrowserTest(unittest.TestCase):
     def test_the_window_sends_through_its_link_hook(self):
         piped_chrome = mock.MagicMock()
         launcher = mock.Mock()
-        launcher.start_with_devtools_pipe.return_value = piped_chrome
+        launcher.start_with_pipe.return_value = piped_chrome
         with (
             mock.patch.object(browser, "start_link_hook") as start_link_hook,
-            mock.patch.object(browser, "HookedChrome") as hooked_chrome,
+            mock.patch.object(browser, "ChromeWithLinkHook") as chrome_class,
         ):
             self.start_window(launcher)
-        hooked_chrome.assert_called_once_with(
+        chrome_class.assert_called_once_with(
             piped_chrome, start_link_hook.return_value, warn=self.warnings.append
         )
 
     def test_ends_chrome_when_the_link_hook_cannot_start(self):
         piped_chrome = mock.MagicMock()
         launcher = mock.Mock()
-        launcher.start_with_devtools_pipe.return_value = piped_chrome
+        launcher.start_with_pipe.return_value = piped_chrome
         with (
             mock.patch.object(browser, "start_link_hook", side_effect=RuntimeError("no thread")),
             self.assertRaisesRegex(RuntimeError, "no thread"),
@@ -447,7 +449,7 @@ class BrowserTest(unittest.TestCase):
 
     def test_the_hook_gets_the_pipe_of_linux_chrome(self):
         with mock.patch.object(browser, "start_link_hook") as start_link_hook:
-            self.run_hooked_chrome(wsl=False)
+            self.run_chrome_with_link_hook(wsl=False)
         reader, writer = start_link_hook.call_args.args
         self.addCleanup(reader.close)
         self.addCleanup(writer.close)
@@ -461,14 +463,14 @@ class BrowserTest(unittest.TestCase):
             },
         )
 
-    def test_the_hook_gets_the_pipe_of_the_relay(self):
+    def test_the_hook_gets_the_pipe_of_the_bridge(self):
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
             mock.patch.object(browser, "start_link_hook") as start_link_hook,
         ):
             self.run_wsl(_FakeWindows(self.base))
-        relay = self.processes["window"]
-        self.assertEqual(start_link_hook.call_args.args, (relay.stdout, relay.stdin))
+        bridge = self.processes["window"]
+        self.assertEqual(start_link_hook.call_args.args, (bridge.stdout, bridge.stdin))
         self.assertEqual(
             start_link_hook.call_args.kwargs,
             {
@@ -493,7 +495,7 @@ class BrowserTest(unittest.TestCase):
         self.assertFalse(self.page.exists())
 
     def test_the_window_opens_after_headless_chrome_exits(self):
-        self.run_hooked_chrome(wsl=False)
+        self.run_chrome_with_link_hook(wsl=False)
         self.assertEqual(
             self.events, ["start headless", "wait headless", "start window", "wait window"]
         )
@@ -501,7 +503,7 @@ class BrowserTest(unittest.TestCase):
 
     def test_reports_headless_chrome_that_fails_and_removes_the_page(self):
         with self.assertRaisesRegex(CommandError, "headless .*chrome exited with status 3"):
-            self.run_hooked_chrome(wsl=False, headless_waits=(3,))
+            self.run_chrome_with_link_hook(wsl=False, headless_waits=(3,))
         self.assertEqual(self.events, ["start headless", "wait headless"])
         self.assertFalse(self.page.exists())
 
@@ -516,7 +518,7 @@ class BrowserTest(unittest.TestCase):
         }
         for label, (error, raised, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(raised, message):
-                self.run_hooked_chrome(wsl=False, headless_waits=(error, KILLED_STATUS))
+                self.run_chrome_with_link_hook(wsl=False, headless_waits=(error, KILLED_STATUS))
             self.assertEqual(
                 self.events,
                 ["start headless", "wait headless", "kill headless", "wait headless"],
@@ -524,7 +526,7 @@ class BrowserTest(unittest.TestCase):
             self.assertFalse(self.page.exists())
 
     def test_the_page_stays_for_the_browser_that_opens_it_later(self):
-        self.run_hooked_chrome(wsl=False)
+        self.run_chrome_with_link_hook(wsl=False)
         self.assertTrue(self.page.exists())
 
     def test_reports_a_browser_that_cannot_start_and_removes_the_page(self):
@@ -538,20 +540,20 @@ class BrowserTest(unittest.TestCase):
                     CommandError, "cannot start .*chrome: no file. Set NORMALBOX_CHROME"
                 ),
             ):
-                self.run_hooked_chrome(
+                self.run_chrome_with_link_hook(
                     wsl=wsl, popen_errors={"headless": FileNotFoundError("no file")}
                 )
             self.assertFalse(self.page.exists())
 
     def test_reports_a_browser_that_fails(self):
         with self.assertRaisesRegex(CommandError, "chrome exited with status 21"):
-            self.run_hooked_chrome(wsl=False, window_exit_status=21)
+            self.run_chrome_with_link_hook(wsl=False, window_exit_status=21)
 
     def test_linux_finds_chrome_on_the_path(self):
         os.environ.pop("NORMALBOX_CHROME")
         found = {"chromium": "/usr/bin/chromium"}
         with mock.patch.object(browser.shutil, "which", side_effect=found.get):
-            popen = self.run_hooked_chrome(wsl=False)
+            popen = self.run_chrome_with_link_hook(wsl=False)
         self.assertEqual({command[0] for command in self.commands(popen)}, {"/usr/bin/chromium"})
 
     def test_linux_reports_that_no_chrome_is_found(self):
@@ -560,7 +562,7 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser.shutil, "which", return_value=None),
             self.assertRaisesRegex(CommandError, "no Chrome or Chromium is found"),
         ):
-            self.run_hooked_chrome(wsl=False)
+            self.run_chrome_with_link_hook(wsl=False)
         self.assertFalse(self.page.exists())
 
     def test_wsl_puts_the_profile_in_local_app_data(self):
@@ -697,7 +699,7 @@ class BrowserTest(unittest.TestCase):
             self.assertFalse(self.page.exists())
 
     def test_remove_launch_page_deletes_the_page(self):
-        self.run_hooked_chrome(wsl=False)
+        self.run_chrome_with_link_hook(wsl=False)
         browser.remove_launch_page(self.ws)
         self.assertFalse(self.page.exists())
 
@@ -705,61 +707,63 @@ class BrowserTest(unittest.TestCase):
         browser.remove_launch_page(self.ws)
 
 
-class HookedChromeTest(unittest.TestCase):
-    def make_hooked_chrome(self, *, exits_in_time=True):
+class ChromeWithLinkHookTest(unittest.TestCase):
+    def make_chrome_with_link_hook(self, *, exits_in_time=True):
         self.process = mock.Mock()
         if not exits_in_time:
             self.process.wait.side_effect = subprocess.TimeoutExpired("chrome", 10)
         self.piped_chrome = mock.MagicMock(process=self.process)
         self.send_command = mock.Mock()
         self.warnings = []
-        return browser.HookedChrome(self.piped_chrome, self.send_command, warn=self.warnings.append)
+        return browser.ChromeWithLinkHook(
+            self.piped_chrome, self.send_command, warn=self.warnings.append
+        )
 
     def test_close_asks_running_chrome_to_close_and_waits(self):
-        hooked_chrome = self.make_hooked_chrome()
-        self.assertTrue(hooked_chrome.close(timeout_in_seconds=10))
+        chrome = self.make_chrome_with_link_hook()
+        self.assertTrue(chrome.close(timeout_in_seconds=10))
         self.assertEqual(self.send_command.call_args.args, ("Browser.close",))
         self.process.wait.assert_called_once_with(timeout=10)
         self.process.kill.assert_not_called()
 
     def test_close_warns_when_chrome_rejects_the_request(self):
-        self.make_hooked_chrome().close(timeout_in_seconds=10)
+        self.make_chrome_with_link_hook().close(timeout_in_seconds=10)
         report = self.send_command.call_args.kwargs["then"]
         report({"id": 1, "error": {"message": "no"}})
         self.assertEqual(self.warnings, ["Chrome rejected the command that closes it: no"])
 
     def test_close_ends_chrome_that_does_not_exit_in_time(self):
-        hooked_chrome = self.make_hooked_chrome(exits_in_time=False)
-        self.assertFalse(hooked_chrome.close(timeout_in_seconds=10))
+        chrome = self.make_chrome_with_link_hook(exits_in_time=False)
+        self.assertFalse(chrome.close(timeout_in_seconds=10))
         self.process.kill.assert_called_once_with()
 
     def test_close_waits_when_the_pipe_is_broken(self):
-        hooked_chrome = self.make_hooked_chrome()
+        chrome = self.make_chrome_with_link_hook()
         self.send_command.side_effect = BrokenPipeError()
-        self.assertTrue(hooked_chrome.close(timeout_in_seconds=10))
+        self.assertTrue(chrome.close(timeout_in_seconds=10))
         self.process.wait.assert_called_once_with(timeout=10)
         self.assertEqual(self.warnings, [])
 
     def test_close_warns_about_a_request_that_cannot_be_sent(self):
-        hooked_chrome = self.make_hooked_chrome(exits_in_time=False)
+        chrome = self.make_chrome_with_link_hook(exits_in_time=False)
         self.send_command.side_effect = OSError("write failed")
-        self.assertFalse(hooked_chrome.close(timeout_in_seconds=10))
+        self.assertFalse(chrome.close(timeout_in_seconds=10))
         self.assertEqual(self.warnings, ["cannot ask Chrome to close: write failed"])
         self.process.kill.assert_called_once_with()
 
     def test_close_ends_chrome_when_the_request_fails_unexpectedly(self):
-        hooked_chrome = self.make_hooked_chrome()
+        chrome = self.make_chrome_with_link_hook()
         self.send_command.side_effect = ValueError("bad state")
         with self.assertRaisesRegex(ValueError, "bad state"):
-            hooked_chrome.close(timeout_in_seconds=10)
+            chrome.close(timeout_in_seconds=10)
         self.process.kill.assert_called_once_with()
 
     def test_wait_reports_chrome_that_fails_and_releases_the_start(self):
-        hooked_chrome = self.make_hooked_chrome()
+        chrome = self.make_chrome_with_link_hook()
         self.process.wait.return_value = 21
         self.piped_chrome.describe_exit.return_value = "chrome exited with status 21"
         with self.assertRaisesRegex(CommandError, "chrome exited with status 21"):
-            hooked_chrome.wait()
+            chrome.wait()
         self.piped_chrome.__exit__.assert_called_once()
 
 

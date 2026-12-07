@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import APP_DIR_NAME, tokens
-from .config import CONFIG_FILE_NAME, MAX_CONFIG_BYTES, Config, parse_config
+from .config import CONFIG_FILE_NAME, MAX_CONFIG_BYTES, GuestConfig, parse_config
 from .errors import CommandError
 from .files import (
-    CopyLimits,
+    CopyQuota,
     copy_directory,
     differs_from_real_path,
     open_directory,
@@ -26,7 +26,7 @@ NORMALBOX_DIR_NAME = ".normalbox"
 # The copy is written in the runtime directory, which is often a small
 # tmpfs that the session of the user shares. The definition of an image
 # needs little more than a few scripts and configuration files.
-NORMALBOX_COPY_LIMITS = CopyLimits(max_bytes=64 * 1024 * 1024, max_entries=10_000, max_depth=16)
+NORMALBOX_COPY_QUOTA = CopyQuota(max_bytes=64 * 1024 * 1024, max_entries=10_000, max_depth=16)
 
 
 @dataclass(frozen=True)
@@ -83,22 +83,22 @@ class Workspace:
     def copy_normalbox_dir(self, target: Path) -> None:
         """Copies the content of `.normalbox/` of the workspace into the empty directory `target`.
 
-        The copy follows no symbolic link, and is limited by NORMALBOX_COPY_LIMITS.
+        The copy follows no symbolic link, and is limited by NORMALBOX_COPY_QUOTA.
 
         Raises CommandError in the following cases:
         - `.normalbox` cannot be opened, is a symbolic link or is not a
           directory.
         - An entry cannot be read, or is not a regular file or a directory.
-        - The tree is larger than NORMALBOX_COPY_LIMITS.
+        - The tree is larger than NORMALBOX_COPY_QUOTA.
         - The copy cannot be written.
         """
         normalbox_dir = self.root / NORMALBOX_DIR_NAME
         with open_directory(normalbox_dir) as dir_fd:
             copy_directory(
-                dir_fd, source_path=normalbox_dir, target_dir=target, limits=NORMALBOX_COPY_LIMITS
+                dir_fd, source_path=normalbox_dir, target_dir=target, quota=NORMALBOX_COPY_QUOTA
             )
 
-    def load_config(self) -> Config:
+    def load_config(self) -> GuestConfig:
         """Returns the configuration of the workspace.
 
         Raises CommandError in the following cases:

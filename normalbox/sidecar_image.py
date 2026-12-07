@@ -48,7 +48,7 @@ def build(*, no_cache: bool) -> str:
         return image_id_file.read_text()
 
 
-class OnDemandImage:
+class LazySidecarImage:
     """The sidecar image of a run, which is built when its ID is requested for the first time."""
 
     def __init__(self, *, no_cache: bool) -> None:

@@ -15,14 +15,14 @@ from normalbox.compose import (
     remove_plan_files,
     write_plan,
 )
-from normalbox.config import Config, GeneratedSource
+from normalbox.config import GeneratedSource, GuestConfig
 from normalbox.errors import CommandError
 from normalbox.features.base import (
     BindMount,
     ContainerContribution,
     ContainerRecipe,
     DependencySet,
-    EnvMark,
+    EnvHandle,
     Feature,
     FeatureRegistry,
 )
@@ -30,9 +30,9 @@ from normalbox.features.claude import ClaudeFeature
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.ssh import SshFlavorConfiguration, SshGlobalConfiguration
 from normalbox.features.vscode.feature import VscodeFeature, VscodeFlavorConfiguration
-from normalbox.flavors import Flavor
+from normalbox.flavor import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
-from normalbox.realms import Realm
+from normalbox.realm import Realm
 from normalbox.seccomp import build_profile
 from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
@@ -48,32 +48,32 @@ BUILTIN_ENV_NAMES = frozenset(entry.env_name for entry in BUILTIN_REGISTRY.env_l
 APP = FakeApp()
 
 
-def _fake_contribution(inputs, env_mark):
-    if inputs.host_home is None:
+def _fake_contribution(spec, env_handle):
+    if spec.host_home is None:
         return ContainerContribution(warnings=("fake.conf is not shared",))
     return ContainerContribution(
-        env={env_mark: f"{inputs.container_root} {inputs.container_home}"},
-        volumes={"fake": f"{inputs.container_home}/.fake"},
-        bind_mounts=(BindMount(inputs.host_home / "fake", "/fake", read_only=True),),
-        host_directories=(inputs.host_home / "fake",),
+        env={env_handle: f"{spec.container_root} {spec.container_home}"},
+        volumes={"fake": f"{spec.container_home}/.fake"},
+        bind_mounts=(BindMount(spec.host_home / "fake", "/fake", read_only=True),),
+        host_directories=(spec.host_home / "fake",),
     )
 
 
 class FakeContainerRecipe(ContainerRecipe):
-    """A recipe that returns what `make_contribution` makes of the inputs and `env_mark`."""
+    """A recipe that returns what `make_contribution` makes of the spec and `env_handle`."""
 
-    def __init__(self, make_contribution, env_mark):
+    def __init__(self, make_contribution, env_handle):
         self.make_contribution = make_contribution
-        self.env_mark = env_mark
+        self.env_handle = env_handle
 
-    def contribute(self, inputs):
-        return self.make_contribution(inputs, self.env_mark)
+    def contribute(self, spec):
+        return self.make_contribution(spec, self.env_handle)
 
 
 class FakeFeature(Feature):
     """A feature that is not built in, and reserves the environment variable `env_name`.
 
-    Its recipe returns what `make_contribution` makes of the inputs and the
+    Its recipe returns what `make_contribution` makes of the spec and the
     variable.
     """
 
@@ -82,10 +82,10 @@ class FakeFeature(Feature):
 
     def __init__(self, reservation, make_contribution=_fake_contribution, env_name="FAKE_VAR"):
         self.make_contribution = make_contribution
-        self.env_mark = reservation.reserve(env_name)
+        self.env_handle = reservation.reserve(env_name)
 
     def container_recipe(self):
-        return FakeContainerRecipe(self.make_contribution, self.env_mark)
+        return FakeContainerRecipe(self.make_contribution, self.env_handle)
 
 
 class FakeNginxImageSelection:
@@ -138,7 +138,7 @@ class BuildPlanTest(unittest.TestCase):
         """
         return build_plan_draft(
             ws or self.workspace(),
-            config or Config(),
+            config or GuestConfig(),
             workspace_dependencies=workspace_dependencies,
             app=APP,
             trust=Trust(
@@ -158,7 +158,7 @@ class BuildPlanTest(unittest.TestCase):
         return draft.finish(select_nginx_image=select_nginx_image or self.select_nginx_image)
 
     def test_box_runs_the_image_of_the_workspace_as_the_user(self):
-        box = self.build(Config(user="dev")).document["services"]["box"]
+        box = self.build(GuestConfig(user="dev")).document["services"]["box"]
         self.assertEqual(box["image"], "normalbox-ws")
         self.assertEqual(box["user"], "dev")
         self.assertEqual(box["working_dir"], "/workspaces/ws")
@@ -272,7 +272,7 @@ class BuildPlanTest(unittest.TestCase):
         )
 
     def test_config_env_reaches_the_box(self):
-        plan = self.build(Config(env={"A": "1"}))
+        plan = self.build(GuestConfig(env={"A": "1"}))
         env = plan.document["services"]["box"]["environment"]
         self.assertEqual(env["A"], "1")
         self.assertEqual(env["NORMALBOX_WORKSPACE"], "/workspaces/ws")
@@ -315,7 +315,7 @@ class BuildPlanTest(unittest.TestCase):
                 self.subTest(name),
                 self.assertRaisesRegex(CommandError, f"must not set .*: {name}"),
             ):
-                self.build(Config(env={name: "x"}))
+                self.build(GuestConfig(env={name: "x"}))
 
     def test_reserved_names_cover_every_name_that_the_compose_file_sets(self):
         agent = self.base / "agent.sock"
@@ -344,7 +344,7 @@ class BuildPlanTest(unittest.TestCase):
         registry = FeatureRegistry([VscodeFeature, factory], [])
         return build_plan_draft(
             self.workspace(),
-            Config(user="dev"),
+            GuestConfig(user="dev"),
             workspace_dependencies=DependencySet(
                 registry=registry, feature_names=frozenset(registry)
             ),
@@ -379,7 +379,7 @@ class BuildPlanTest(unittest.TestCase):
         def factory(reservation):
             return FakeFeature(
                 reservation,
-                lambda inputs, env_mark: ContainerContribution(env={env_mark: "x"}),
+                lambda spec, env_handle: ContainerContribution(env={env_handle: "x"}),
                 env_name="NORMALBOX_WORKSPACE",
             )
 
@@ -388,10 +388,10 @@ class BuildPlanTest(unittest.TestCase):
         ):
             self.draft_with_fake_feature(factory)
 
-    def test_rejects_a_recipe_that_sets_a_variable_without_a_mark_of_the_ledger(self):
+    def test_rejects_a_recipe_that_sets_a_variable_without_a_handle_of_the_ledger(self):
         def factory(reservation):
             return FakeFeature(
-                reservation, lambda inputs, env_mark: ContainerContribution(env={EnvMark(): "x"})
+                reservation, lambda spec, env_handle: ContainerContribution(env={EnvHandle(): "x"})
             )
 
         with self.assertRaisesRegex(
@@ -400,17 +400,17 @@ class BuildPlanTest(unittest.TestCase):
             self.draft_with_fake_feature(factory)
 
     def test_rejects_a_recipe_that_sets_a_variable_of_another_feature(self):
-        def claude_mark():
+        def claude_handle():
             return next(
-                mark
-                for mark, entry in registry.env_ledger.items()
+                handle
+                for handle, entry in registry.env_ledger.items()
                 if entry.feature_name == "claude"
             )
 
         def factory(reservation):
             return FakeFeature(
                 reservation,
-                lambda inputs, env_mark: ContainerContribution(env={claude_mark(): "x"}),
+                lambda spec, env_handle: ContainerContribution(env={claude_handle(): "x"}),
             )
 
         registry = FeatureRegistry([VscodeFeature, ClaudeFeature, factory], [])
@@ -426,7 +426,7 @@ class BuildPlanTest(unittest.TestCase):
         def factory(reservation):
             return FakeFeature(
                 reservation,
-                lambda inputs, env_mark: ContainerContribution(volumes={"vscode-cli": "/x"}),
+                lambda spec, env_handle: ContainerContribution(volumes={"vscode-cli": "/x"}),
             )
 
         # The recipes contribute in the order of the names of their features.
@@ -473,7 +473,7 @@ class BuildPlanTest(unittest.TestCase):
     def test_a_workspace_without_dind_needs_no_configuration_of_dind(self):
         draft = build_plan_draft(
             self.workspace(),
-            Config(),
+            GuestConfig(),
             workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
             app=APP,
             trust=Trust(),
@@ -498,7 +498,7 @@ class BuildPlanTest(unittest.TestCase):
         )
 
     def test_proxy_relays_only_the_requested_upstreams(self):
-        config = Config(
+        config = GuestConfig(
             env={"NGINX_TOKEN": GeneratedSource.PROXY_TOKEN, "A": "1"}, upstreams=("rxkv",)
         )
         plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
@@ -541,17 +541,21 @@ class BuildPlanTest(unittest.TestCase):
         with mock.patch(
             "urllib.request.urlopen", side_effect=AssertionError("the draft used the network")
         ):
-            self.draft(Config(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams))
+            self.draft(
+                GuestConfig(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams)
+            )
 
     def test_finish_leaves_the_draft_unchanged(self):
-        draft = self.draft(Config(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams))
+        draft = self.draft(
+            GuestConfig(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams)
+        )
         images = ["nginx:alpine@sha256:" + digit * 64 for digit in "12"]
         plans = [self.finish(draft, FakeNginxImageSelection(image)) for image in images]
         for plan, image in zip(plans, images, strict=True):
             self.assertEqual(plan.document["services"]["proxy"]["image"], image)
 
     def test_proxy_uses_the_selected_image(self):
-        config = Config(upstreams=("rxkv",))
+        config = GuestConfig(upstreams=("rxkv",))
         services = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
             "services"
         ]
@@ -566,7 +570,7 @@ class BuildPlanTest(unittest.TestCase):
         self.assertNotIn("NORMALBOX_VSCODE_COMMIT", environment)
 
     def test_proxy_runs_as_the_host_user(self):
-        config = Config(upstreams=("rxkv",))
+        config = GuestConfig(upstreams=("rxkv",))
         proxy = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
             "services"
         ]["proxy"]
@@ -577,14 +581,14 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_rejects_an_upstream_that_is_not_granted(self):
         with self.assertRaisesRegex(CommandError, "does not grant workspace ws the upstreams"):
-            self.build(Config(upstreams=("gitlab",)))
+            self.build(GuestConfig(upstreams=("gitlab",)))
 
     def test_rejects_an_upstream_with_the_name_of_a_service(self):
         ws = self.workspace(upstreams={"box": self.upstream("box")})
         with self.assertRaisesRegex(
             CommandError, "must not have the name of a service of normalbox: box"
         ):
-            self.build(Config(upstreams=("box",)), ws=ws)
+            self.build(GuestConfig(upstreams=("box",)), ws=ws)
 
 
 class WritePlanTest(unittest.TestCase):

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from normalbox.config import Config
+from normalbox.config import GuestConfig
 from normalbox.errors import CommandError
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
@@ -51,7 +51,7 @@ class WorkspaceTest(unittest.TestCase):
     def test_size_limit_of_the_config_is_64_kib(self):
         path = self.root / ".normalbox" / "config.yaml"
         path.write_bytes(b"#" * (64 * 1024))
-        self.assertEqual(self.ws.load_config(), Config())
+        self.assertEqual(self.ws.load_config(), GuestConfig())
         path.write_bytes(b"#" * (64 * 1024 + 1))
         with self.assertRaisesRegex(CommandError, "larger than 65536 bytes"):
             self.ws.load_config()

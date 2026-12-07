@@ -10,7 +10,7 @@ from normalbox.features.base import (
 )
 from normalbox.features.claude import ClaudeFeature, ClaudeImageLayer
 from normalbox.features.vscode.feature import VscodeApp, VscodeFeature
-from normalbox.realms import Realm
+from normalbox.realm import Realm
 from tests.feature_fixtures import Other, Plain, PlainOther, create_feature
 
 
@@ -100,21 +100,21 @@ class FeatureRegistryTest(unittest.TestCase):
                 [],
             )
 
-    def test_the_ledger_gives_the_feature_and_the_name_of_each_mark(self):
+    def test_the_ledger_gives_the_feature_and_the_name_of_each_handle(self):
         class Reserving(Feature):
             name = "reserving"
             allowed_initiators = frozenset(Realm)
 
             def __init__(self, reservation):
-                self.marks = (reservation.reserve("A_VAR"), reservation.reserve("B_VAR"))
+                self.handles = (reservation.reserve("A_VAR"), reservation.reserve("B_VAR"))
 
         registry = FeatureRegistry([Reserving], [])
-        a_mark, b_mark = registry["reserving"].marks
+        a_handle, b_handle = registry["reserving"].handles
         self.assertEqual(
             dict(registry.env_ledger),
             {
-                a_mark: EnvEntry(feature_name="reserving", env_name="A_VAR"),
-                b_mark: EnvEntry(feature_name="reserving", env_name="B_VAR"),
+                a_handle: EnvEntry(feature_name="reserving", env_name="A_VAR"),
+                b_handle: EnvEntry(feature_name="reserving", env_name="B_VAR"),
             },
         )
 

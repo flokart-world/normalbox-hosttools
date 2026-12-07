@@ -3,7 +3,7 @@
 from unittest import mock
 
 from normalbox.features.base import App, Feature, FeatureRegistry
-from normalbox.realms import Realm
+from normalbox.realm import Realm
 
 
 class FakeApp(App):

@@ -126,13 +126,13 @@ leave the windows of the app open after the supervisor ends. Close such
 a window. The link hook runs in the supervisor, so no hook handles the
 links of that window.
 
-On WSL, a relay in Windows starts Chrome of Windows, and Windows ends that
-Chrome when the relay ends. When the standard input of the relay ends, the
-relay asks Chrome to close, and ends Chrome when it does not exit within
+On WSL, a bridge in Windows starts Chrome of Windows, and Windows ends that
+Chrome when the bridge ends. When the standard input of the bridge ends, the
+bridge asks Chrome to close, and ends Chrome when it does not exit within
 10 seconds. For `wsl --shutdown`, the page "Basic commands for WSL" of the
 documentation of WSL states only that the command terminates the
 distributions and the virtual machine. The page does not state whether
-the relay or its standard input ends. So the windows of Chrome of Windows
+the bridge or its standard input ends. So the windows of Chrome of Windows
 can stay open after such a stop.
 
 `open` asks the supervisor to start Chrome with a window in app mode that
@@ -472,11 +472,11 @@ of the last session of a user sends SIGTERM to a process in such a scope.
 The script needs a Docker daemon that can run a privileged container.
 
 ```
-env NORMALBOX_SYSTEMD_TESTS=1 python3 -m unittest tests.test_user_scope tests.test_links
+env NORMALBOX_SYSTEMD_TESTS=1 python3 -m unittest tests.test_user_scopes tests.test_link_hook
 tests/systemd/run.sh
 ```
 
-The tests of the relay in `windows/` need `NORMALBOX_WINDOWS_TEST`. The
+The tests of the bridge in `windows/` need `NORMALBOX_WINDOWS_TEST`. The
 tests do the same steps in each mode. The mode selects the commands of
 the steps, the directory where they run, and whether the test of the
 handle list runs. The tests fail when the variable is not set or when a tool
@@ -487,9 +487,9 @@ of the mode is missing.
 | `native` (WSL) | `csc.exe` of .NET Framework 4 | Windows | `powershell.exe` |
 | `compat` | `mcs` | `wine` with Wine Mono | `pwsh` |
 
-`skip` skips the tests of the relay. Wine 10.0 ignored the handle list, so
+`skip` skips the tests of the bridge. Wine 10.0 ignored the handle list, so
 `compat` skips the test of the list.
 
 ```
-env NORMALBOX_WINDOWS_TEST=native python3 -m unittest tests.test_relay
+env NORMALBOX_WINDOWS_TEST=native python3 -m unittest tests.test_chrome_bridge_on_windows
 ```

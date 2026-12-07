@@ -8,18 +8,18 @@ from typing import cast
 from ..commands import capture_checked, run_checked
 from ..errors import CommandError
 from ..parsing import MappingReader, parse_path
-from ..realms import Realm
+from ..realm import Realm
 from .base import (
     BindMount,
     Cleanup,
-    CleanupInputs,
+    CleanupSpec,
     ConfigurationParser,
     ContainerContribution,
     ContainerRecipe,
-    EnvMark,
+    EnvHandle,
     EnvReservation,
     Feature,
-    RecipeInputs,
+    RecipeSpec,
 )
 
 _NAME = "dind"
@@ -60,24 +60,24 @@ def _find_dind_dir(global_configurations: Mapping[str, object], workspace_name: 
 class DindContainerRecipe(ContainerRecipe):
     """The mount of the directory of the dind of the workspace, with DOCKER_HOST."""
 
-    def __init__(self, docker_host_mark: EnvMark) -> None:
-        self._docker_host_mark = docker_host_mark
+    def __init__(self, docker_host_handle: EnvHandle) -> None:
+        self._docker_host_handle = docker_host_handle
 
-    def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
+    def contribute(self, spec: RecipeSpec) -> ContainerContribution:
         """Returns the mount of the directory of the dind at /run/dind, and DOCKER_HOST.
 
         Raises CommandError when the global configurations have no
         configuration of dind, or when the directory of the dind of the
         workspace does not exist.
         """
-        dind_dir = _find_dind_dir(inputs.global_configurations, inputs.workspace_name)
+        dind_dir = _find_dind_dir(spec.global_configurations, spec.workspace_name)
         if not dind_dir.is_dir():
             raise CommandError(
                 f"{dind_dir} does not exist. Start the dind of workspace"
-                f" {inputs.workspace_name} on the host first."
+                f" {spec.workspace_name} on the host first."
             )
         return ContainerContribution(
-            env={self._docker_host_mark: f"unix://{_TARGET}/{_SOCKET_NAME}"},
+            env={self._docker_host_handle: f"unix://{_TARGET}/{_SOCKET_NAME}"},
             bind_mounts=(BindMount(dind_dir, _TARGET),),
         )
 
@@ -136,15 +136,15 @@ def stop_dind_containers(
 class DindCleanup(Cleanup):
     """Stops the containers that remain on the dind of the workspace."""
 
-    def run(self, inputs: CleanupInputs) -> None:
-        """Stops every container on the dind of the workspace of `inputs`.
+    def run(self, spec: CleanupSpec) -> None:
+        """Stops every container on the dind of the workspace of `spec`.
 
         Raises CommandError when stop_dind_containers fails.
         """
         stop_dind_containers(
-            inputs.global_configurations,
-            inputs.workspace_name,
-            timeout_in_seconds=inputs.timeout_in_seconds,
+            spec.global_configurations,
+            spec.workspace_name,
+            timeout_in_seconds=spec.timeout_in_seconds,
         )
 
 
@@ -157,13 +157,13 @@ class DindFeature(Feature):
     allowed_initiators = frozenset({Realm.HOST, Realm.GUEST})
 
     def __init__(self, reservation: EnvReservation) -> None:
-        self._docker_host_mark = reservation.reserve(_DOCKER_HOST_VAR)
+        self._docker_host_handle = reservation.reserve(_DOCKER_HOST_VAR)
 
     def global_configuration_parser(self) -> ConfigurationParser:
         return _parse_global_configuration
 
     def container_recipe(self) -> ContainerRecipe:
-        return DindContainerRecipe(self._docker_host_mark)
+        return DindContainerRecipe(self._docker_host_handle)
 
     def cleanup(self) -> Cleanup:
         return DindCleanup()

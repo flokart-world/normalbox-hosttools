@@ -4,9 +4,9 @@ from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import Feature, FeatureRegistry
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration
-from normalbox.flavors import Flavor
+from normalbox.flavor import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
-from normalbox.realms import Realm
+from normalbox.realm import Realm
 from normalbox.workspace_dependencies import resolve_dependencies
 from tests.app_fixtures import FakeApp
 from tests.feature_fixtures import Plain

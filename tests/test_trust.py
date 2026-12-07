@@ -10,7 +10,7 @@ from normalbox.features.base import Feature, FeatureRegistry
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.git import GitGlobalConfiguration, GitName
 from normalbox.features.ssh import SshGlobalConfiguration
-from normalbox.realms import Realm
+from normalbox.realm import Realm
 from normalbox.trust import Trust, Upstream, UpstreamType, load_trust, parse_trust
 from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS

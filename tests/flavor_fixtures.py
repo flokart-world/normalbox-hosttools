@@ -2,7 +2,7 @@
 
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration
-from normalbox.flavors import Flavor
+from normalbox.flavor import Flavor
 
 TRUST_YAML_WITH_FLAVORS = b"""\
 flavors:

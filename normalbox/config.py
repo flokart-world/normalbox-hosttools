@@ -15,7 +15,7 @@ from types import MappingProxyType
 import yaml
 
 from .errors import CommandError
-from .feature_names import parse_unchecked_feature_names
+from .feature_selection import parse_unchecked_feature_names
 from .names import NAME_RE, NAME_RULE
 from .parsing import check_keys, parse_matching_strings, parse_member
 
@@ -75,10 +75,10 @@ def _parse_features(value: object) -> frozenset[str]:
     return parse_unchecked_feature_names("features", value)
 
 
-# TODO: Rename the class to WorkspaceConfig, so that its name differs from
-# the configurations of the features in a flavor.
 @dataclass(frozen=True)
-class Config:
+class GuestConfig:
+    """The settings that the guest writes in `.normalbox/config.yaml` of a workspace."""
+
     user: str = field(default="vscode", metadata={"parser": _parse_user})
     env: Mapping[str, str | GeneratedSource] = field(
         default_factory=dict, metadata={"parser": _parse_env}
@@ -90,10 +90,12 @@ class Config:
         object.__setattr__(self, "env", MappingProxyType(dict(self.env)))
 
 
-_PARSERS = {config_field.name: config_field.metadata["parser"] for config_field in fields(Config)}
+_PARSERS = {
+    config_field.name: config_field.metadata["parser"] for config_field in fields(GuestConfig)
+}
 
 
-def _check_proxy_token(config: Config) -> None:
+def _check_proxy_token(config: GuestConfig) -> None:
     uses_token = any(item is GeneratedSource.PROXY_TOKEN for item in config.env.values())
     # Without an upstream, no proxy runs, so there is no token to give.
     if uses_token and not config.upstreams:
@@ -102,10 +104,10 @@ def _check_proxy_token(config: Config) -> None:
         )
 
 
-def parse_config(data: bytes) -> Config:
+def parse_config(data: bytes) -> GuestConfig:
     """Returns the configuration that `data` describes.
 
-    A key that is missing or set to null takes the default of Config. The
+    A key that is missing or set to null takes the default of GuestConfig. The
     names in `features` are not checked against a registry.
 
     Raises CommandError when the data is not a valid configuration.
@@ -120,10 +122,10 @@ def parse_config(data: bytes) -> Config:
         raise CommandError(f"{CONFIG_FILE_NAME} is not valid YAML: {load_error}") from None
 
     if document is None:
-        return Config()
+        return GuestConfig()
     check_keys(CONFIG_FILE_NAME, document, required=set(), optional=set(_PARSERS))
 
     values = {key: _PARSERS[key](value) for key, value in document.items() if value is not None}
-    config = Config(**values)
+    config = GuestConfig(**values)
     _check_proxy_token(config)
     return config

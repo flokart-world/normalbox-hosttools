@@ -14,11 +14,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import callback_relay, proxy, seccomp, tokens
-from .config import CONFIG_FILE_NAME, Config, GeneratedSource
+from .config import CONFIG_FILE_NAME, GeneratedSource, GuestConfig
 from .errors import CommandError
-from .features.base import App, DependencySet, EnvEntry, EnvMark, RecipeInputs
+from .features.base import App, DependencySet, EnvEntry, EnvHandle, RecipeSpec
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
-from .image import image_name
+from .images import image_name
 from .trust import Trust, Upstream
 from .workspace import Workspace
 
@@ -121,17 +121,17 @@ def _build_volume_mount(*, name: str, target: str) -> dict:
 
 
 def _resolve_env(
-    feature_name: str, env: Mapping[EnvMark, str], env_ledger: Mapping[EnvMark, EnvEntry]
+    feature_name: str, env: Mapping[EnvHandle, str], env_ledger: Mapping[EnvHandle, EnvEntry]
 ) -> dict[str, str]:
     """Returns `env` of the feature `feature_name` by the names that `env_ledger` gives.
 
-    Raises CommandError when a mark in `env` is not in `env_ledger`, or is a
-    mark of another feature, because the feature did not reserve the
+    Raises CommandError when a handle in `env` is not in `env_ledger`, or is a
+    handle of another feature, because the feature did not reserve the
     variable then.
     """
     resolved = {}
-    for mark, value in env.items():
-        entry = env_ledger.get(mark)
+    for handle, value in env.items():
+        entry = env_ledger.get(handle)
         if entry is None or entry.feature_name != feature_name:
             raise CommandError(
                 f"feature {feature_name} sets an environment variable that it did not reserve"
@@ -151,7 +151,7 @@ def _check_not_already_set(
         )
 
 
-def _check_env_names(config: Config, feature_env_names: Set[str]) -> None:
+def _check_env_names(config: GuestConfig, feature_env_names: Set[str]) -> None:
     """Raises CommandError when env of `config` sets a name that the host tools set.
 
     The host tools set the names in RESERVED_ENV_NAMES, and the features
@@ -165,7 +165,7 @@ def _check_env_names(config: Config, feature_env_names: Set[str]) -> None:
         )
 
 
-def _build_workspace_env(config: Config, proxy_token: str | None) -> dict[str, str]:
+def _build_workspace_env(config: GuestConfig, proxy_token: str | None) -> dict[str, str]:
     env = {}
     for name, value in config.env.items():
         if value is GeneratedSource.PROXY_TOKEN:
@@ -207,7 +207,7 @@ def _build_proxy_service(ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict
 
 def build_plan_draft(
     ws: Workspace,
-    config: Config,
+    config: GuestConfig,
     *,
     workspace_dependencies: DependencySet,
     app: App,
@@ -244,7 +244,7 @@ def build_plan_draft(
         config, {entry.env_name for entry in workspace_dependencies.registry.env_ledger.values()}
     )
     warnings: list[str] = []
-    recipe_inputs = RecipeInputs(
+    recipe_spec = RecipeSpec(
         workspace_name=ws.name,
         container_root=ws.container_root,
         container_home=f"/home/{config.user}",
@@ -264,7 +264,7 @@ def build_plan_draft(
         recipe = feature.container_recipe()
         if recipe is None:
             continue
-        contribution = recipe.contribute(recipe_inputs)
+        contribution = recipe.contribute(recipe_spec)
         feature_env = _resolve_env(
             feature.name, contribution.env, workspace_dependencies.registry.env_ledger
         )

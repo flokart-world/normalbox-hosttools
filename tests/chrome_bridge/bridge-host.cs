@@ -1,4 +1,4 @@
-// Runs Normalbox.ChromeRelay.Run instead of chrome-relay.ps1, because
+// Runs Normalbox.ChromeBridge.Run instead of chrome-bridge.ps1, because
 // PowerShell 5.1 is a part of Windows, and Wine 10.0 with Wine Mono 9.4.0
 // does not include it. The arguments are the path of chrome.exe and the
 // Windows command line of its arguments. An optional third argument is the
@@ -9,11 +9,11 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-static class RelayHost
+static class BridgeHost
 {
-    // The status of a relay that failed before Chrome exited, as in
-    // chrome-relay.ps1.
-    const int RelayFailureStatus = 1;
+    // The status of a bridge that failed before Chrome exited, as in
+    // chrome-bridge.ps1.
+    const int BridgeFailureStatus = 1;
     const uint AbortStatus = 3;
     const int AbortPollIntervalInMs = 50;
 
@@ -27,7 +27,7 @@ static class RelayHost
     {
         if (args.Length > 2)
         {
-            // TerminateProcess runs no finally block, so the relay cannot
+            // TerminateProcess runs no finally block, so the bridge cannot
             // close its handles itself.
             new Thread(() =>
             {
@@ -43,12 +43,12 @@ static class RelayHost
         chromeCommand.Arguments = args[1];
         try
         {
-            return Normalbox.ChromeRelay.Run(chromeCommand);
+            return Normalbox.ChromeBridge.Run(chromeCommand);
         }
         catch (Exception error)
         {
             Console.Error.WriteLine(error.Message);
-            return RelayFailureStatus;
+            return BridgeFailureStatus;
         }
     }
 }

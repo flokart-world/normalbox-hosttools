@@ -10,7 +10,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass
 
-from . import sidecar_container, sidecar_relay
+from . import sidecar_containers, sidecar_relay
 from .commands import capture_checked
 from .errors import CommandError
 
@@ -94,7 +94,7 @@ def _build_exec_command(*, sidecar_id: str, box_port: int) -> list[str]:
         # the command when the option is absent:
         # https://docs.docker.com/reference/cli/docker/container/exec/
         "--user",
-        sidecar_container.SIDECAR_USER,
+        sidecar_containers.SIDECAR_USER,
         sidecar_id,
         *sidecar_relay.build_connect_command(port=box_port),
     ]
@@ -110,7 +110,7 @@ def _start_sidecar(*, box_id: str, project: str, image: str) -> str:
             "docker",
             "run",
             "-d",
-            *sidecar_container.build_sidecar_options(box_id=box_id, project=project),
+            *sidecar_containers.build_sidecar_options(box_id=box_id, project=project),
             image,
             *_IDLE_COMMAND,
         ],
@@ -243,7 +243,7 @@ class ForwardRegistry:
         `description` names the forwards of the sidecars in the warning.
         """
         try:
-            sidecar_container.remove_sidecars(
+            sidecar_containers.remove_sidecars(
                 sidecar_ids, timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS
             )
         except CommandError as remove_error:
@@ -386,7 +386,7 @@ class ForwardRegistry:
         _end_forwards(
             entries,
             host_ports_to_keep=set(),
-            remove_sidecars=lambda sidecar_ids: sidecar_container.remove_sidecars(
+            remove_sidecars=lambda sidecar_ids: sidecar_containers.remove_sidecars(
                 sidecar_ids, timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS
             ),
         )

@@ -6,7 +6,7 @@ from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import CleanupInputs, RecipeInputs
+from normalbox.features.base import CleanupSpec, RecipeSpec
 from normalbox.features.dind import DindGlobalConfiguration, stop_dind_containers
 from tests.process_results import completed
 
@@ -47,7 +47,7 @@ class DindGlobalConfigurationTest(unittest.TestCase):
 class DindContainerRecipeTest(DindTestCase):
     def contribute(self, *, workspace_name="my-ws", global_configurations=None):
         return _DIND.container_recipe().contribute(
-            RecipeInputs(
+            RecipeSpec(
                 workspace_name=workspace_name,
                 container_root=f"/workspaces/{workspace_name}",
                 container_home="/home/dev",
@@ -70,8 +70,8 @@ class DindContainerRecipeTest(DindTestCase):
         )
         self.assertEqual(
             {
-                BUILTIN_REGISTRY.env_ledger[mark].env_name: value
-                for mark, value in contribution.env.items()
+                BUILTIN_REGISTRY.env_ledger[handle].env_name: value
+                for handle, value in contribution.env.items()
             },
             {"DOCKER_HOST": "unix:///run/dind/docker.sock"},
         )
@@ -95,7 +95,7 @@ class DindContainerRecipeTest(DindTestCase):
 class DindCleanupTest(DindTestCase):
     def run_cleanup(self, *, global_configurations=None):
         _DIND.cleanup().run(
-            CleanupInputs(
+            CleanupSpec(
                 workspace_name="my-ws",
                 global_configurations=(
                     self.global_configurations

@@ -1,7 +1,7 @@
 import unittest
 
 from normalbox.errors import CommandError
-from normalbox.feature_names import check_integrated_feature_names, parse_feature_names
+from normalbox.feature_selection import check_integrated_feature_names, parse_feature_names
 from normalbox.features.base import FeatureRegistry
 from tests.feature_fixtures import Other, Plain, PlainOther
 

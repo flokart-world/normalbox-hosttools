@@ -12,8 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import HOSTTOOLS_ROOT
-from .config import Config
-from .features.base import ImageLayer, LayerInputs
+from .config import GuestConfig
+from .features.base import ImageLayer, LayerSpec
 from .workspace import Workspace
 
 LAYER_CONTEXT = HOSTTOOLS_ROOT / "image"
@@ -60,7 +60,7 @@ def feature_image_name(ws: Workspace, index: int) -> str:
 @contextmanager
 def layer_build_commands(
     ws: Workspace,
-    config: Config,
+    config: GuestConfig,
     *,
     global_configurations: Mapping[str, object],
     image_layers: Sequence[ImageLayer],
@@ -81,7 +81,7 @@ def layer_build_commands(
     Raises CommandError when a layer cannot write its build context, or when
     the build args of a layer cannot be determined.
     """
-    inputs = LayerInputs(
+    spec = LayerSpec(
         flavor_configurations=ws.grant.flavor.configurations,
         global_configurations=global_configurations,
     )
@@ -92,9 +92,9 @@ def layer_build_commands(
         for index, layer in enumerate(image_layers):
             context_dir = build_dir / f"feature-{index}"
             context_dir.mkdir()
-            layer.write_context(context_dir, inputs)
+            layer.write_context(context_dir, spec)
             build_args = {
-                **layer.build_args(inputs),
+                **layer.build_args(spec),
                 "BASE": image_below,
                 "USER": config.user,
             }

@@ -1,10 +1,10 @@
-"""Checks the command of windows_relay without Windows."""
+"""Checks the command of chrome_bridge without Windows."""
 
 import tempfile
 import unittest
 from pathlib import Path
 
-from normalbox import browser, windows_relay
+from normalbox import browser, chrome_bridge
 from normalbox.errors import CommandError
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
@@ -32,7 +32,7 @@ class CommandLengthTest(unittest.TestCase):
         """Checks the command of the window of the app with long paths.
 
         build_powershell_command raises CommandError over the limit, so the
-        test fails when the relay grows too large for this command.
+        test fails when the bridge grows too large for this command.
         """
         with tempfile.TemporaryDirectory() as base:
             launcher = browser.ChromeLauncher(
@@ -43,19 +43,19 @@ class CommandLengthTest(unittest.TestCase):
                 to_file_url=Path.as_uri,
                 chrome_class=_CommandRecorder,
             )
-            launcher.start_with_devtools_pipe(browser._build_app_switch(FIVE_DIGIT_PORT))
+            launcher.start_with_pipe(browser._build_app_switch(FIVE_DIGIT_PORT))
         chrome_path, *chrome_arguments = _CommandRecorder.command
-        windows_relay.build_powershell_command(
+        chrome_bridge.build_powershell_command(
             powershell=LONG_PATH,
-            script=windows_relay.compose_script(chrome_path, chrome_arguments),
+            script=chrome_bridge.compose_script(chrome_path, chrome_arguments),
         )
 
     def test_a_command_over_the_limit_raises(self):
         # Each character of the script takes more than 1 character of the
         # command line, so the script alone exceeds the limit.
         with self.assertRaisesRegex(CommandError, "Windows accepts fewer than 32767"):
-            windows_relay.build_powershell_command(
-                powershell="powershell.exe", script="x" * windows_relay.COMMAND_LINE_LIMIT
+            chrome_bridge.build_powershell_command(
+                powershell="powershell.exe", script="x" * chrome_bridge.COMMAND_LINE_LIMIT
             )
 
 

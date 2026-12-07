@@ -6,11 +6,11 @@ import unittest
 import uuid
 from pathlib import Path
 
-from normalbox import HOSTTOOLS_ROOT, image
+from normalbox import HOSTTOOLS_ROOT, images
 from normalbox.builtin_registry import BUILTIN_REGISTRY
-from normalbox.config import Config
+from normalbox.config import GuestConfig
 from normalbox.errors import CommandError
-from normalbox.features.base import LayerInputs
+from normalbox.features.base import LayerSpec
 from normalbox.features.git import (
     GitGlobalConfiguration,
     GitImageLayer,
@@ -30,8 +30,8 @@ _USER_EMAIL = GitName(section="user", subsection=None, variable="email")
 _SYSTEM = {_USER_NAME: "AI of Example", _USER_EMAIL: "ai@example.com"}
 
 
-def _layer_inputs(global_configurations):
-    return LayerInputs(flavor_configurations={}, global_configurations=global_configurations)
+def _layer_spec(global_configurations):
+    return LayerSpec(flavor_configurations={}, global_configurations=global_configurations)
 
 
 class GitConfigurationTest(unittest.TestCase):
@@ -222,7 +222,7 @@ class GitImageLayerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
             GitImageLayer().write_context(
-                directory, _layer_inputs({"git": GitGlobalConfiguration(system=_SYSTEM)})
+                directory, _layer_spec({"git": GitGlobalConfiguration(system=_SYSTEM)})
             )
             self.assertEqual(
                 sorted(path.name for path in directory.iterdir()), ["Dockerfile", "gitconfig"]
@@ -238,13 +238,13 @@ class GitImageLayerTest(unittest.TestCase):
                 "^the feature git is enabled, but the global scope has no configuration of git$",
             ),
         ):
-            GitImageLayer().write_context(Path(directory_name), _layer_inputs({}))
+            GitImageLayer().write_context(Path(directory_name), _layer_spec({}))
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
-        with image.layer_build_commands(
+        with images.layer_build_commands(
             ws,
-            Config(),
+            GuestConfig(),
             global_configurations={"git": GitGlobalConfiguration(system=_SYSTEM)},
             image_layers=(GitImageLayer(),),
             no_cache=False,
@@ -261,9 +261,9 @@ class BuildGitLayerTest(unittest.TestCase):
     @contextlib.contextmanager
     def layer_command(cls):
         """Gives the command that builds the layer of git."""
-        with image.layer_build_commands(
+        with images.layer_build_commands(
             cls.ws,
-            Config(user="dev"),
+            GuestConfig(user="dev"),
             global_configurations={"git": GitGlobalConfiguration(system=_SYSTEM)},
             image_layers=(GitImageLayer(),),
             no_cache=False,
@@ -273,13 +273,13 @@ class BuildGitLayerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
-        cls.layer_image = image.feature_image_name(cls.ws, 0)
-        for image_name in (image.base_image_name(cls.ws), cls.layer_image):
+        cls.layer_image = images.feature_image_name(cls.ws, 0)
+        for image_name in (images.base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
             )
         build_dev_user_image(
-            image.base_image_name(cls.ws), dockerfile=dev_user_dockerfile("USER dev")
+            images.base_image_name(cls.ws), dockerfile=dev_user_dockerfile("USER dev")
         )
         with cls.layer_command() as command:
             cls.result = subprocess.run(command, text=True, capture_output=True)

@@ -6,22 +6,22 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
-from ...feature_names import parse_unchecked_feature_names
+from ...feature_selection import parse_unchecked_feature_names
 from ...json_values import parse_json_object
 from ...parsing import MappingReader
-from ...realms import Realm
+from ...realm import Realm
 from ..base import (
     App,
     ConfigurationParser,
     ContainerContribution,
     ContainerRecipe,
-    EnvMark,
+    EnvHandle,
     EnvReservation,
     Feature,
     ImageLayer,
     Integration,
-    LayerInputs,
-    RecipeInputs,
+    LayerSpec,
+    RecipeSpec,
 )
 from . import LAYER_SOURCE_DIR, harness, serve_web
 from .extensions import parse_extension_ids
@@ -86,7 +86,7 @@ def find_vscode_flavor_configuration(
 class VscodeImageLayer(ImageLayer):
     """The layer that installs the CLI of VS Code, the harness and the script of the app."""
 
-    def build_args(self, inputs: LayerInputs) -> Mapping[str, str]:
+    def build_args(self, spec: LayerSpec) -> Mapping[str, str]:
         """Returns the build args of the CLI of a release and of the id of the harness.
 
         The release is the newest stable release, which the call selects from
@@ -102,7 +102,7 @@ class VscodeImageLayer(ImageLayer):
             "HARNESS_ID": harness.extension_id(),
         }
 
-    def write_context(self, directory: Path, inputs: LayerInputs) -> None:
+    def write_context(self, directory: Path, spec: LayerSpec) -> None:
         """Writes the Dockerfile, the script of the app and the harness into `directory`.
 
         The harness gives the settings of the configuration of vscode as
@@ -112,29 +112,29 @@ class VscodeImageLayer(ImageLayer):
             shutil.copyfile(LAYER_SOURCE_DIR / name, directory / name)
         harness.write_vsix(
             directory,
-            settings=find_vscode_flavor_configuration(inputs.flavor_configurations).settings,
+            settings=find_vscode_flavor_configuration(spec.flavor_configurations).settings,
         )
 
 
 class VscodeContainerRecipe(ContainerRecipe):
     """The volumes of the CLI and the server of VS Code, and the extensions that it installs."""
 
-    def __init__(self, extensions_mark: EnvMark) -> None:
-        self._extensions_mark = extensions_mark
+    def __init__(self, extensions_handle: EnvHandle) -> None:
+        self._extensions_handle = extensions_handle
 
-    def contribute(self, inputs: RecipeInputs) -> ContainerContribution:
+    def contribute(self, spec: RecipeSpec) -> ContainerContribution:
         """Returns the volumes of the CLI and the server, and NORMALBOX_VSCODE_EXTENSIONS.
 
         The volumes are ~/.vscode/cli and ~/.vscode-server.
         """
-        extensions = collect_vscode_extensions(inputs.integrations, inputs.flavor_configurations)
+        extensions = collect_vscode_extensions(spec.integrations, spec.flavor_configurations)
         # FIXME: Remove old servers from the volume of the server. A run with a
         # new commit makes the box download a new server, and the old ones stay.
         return ContainerContribution(
-            env={self._extensions_mark: " ".join(extensions)},
+            env={self._extensions_handle: " ".join(extensions)},
             volumes={
-                "vscode-cli": f"{inputs.container_home}/.vscode/cli",
-                "vscode-server": f"{inputs.container_home}/.vscode-server",
+                "vscode-cli": f"{spec.container_home}/.vscode/cli",
+                "vscode-server": f"{spec.container_home}/.vscode-server",
             },
         )
 
@@ -164,7 +164,7 @@ class VscodeFeature(Feature):
     allowed_initiators = frozenset({Realm.HOST})
 
     def __init__(self, reservation: EnvReservation) -> None:
-        self._extensions_mark = reservation.reserve(_EXTENSIONS_VAR)
+        self._extensions_handle = reservation.reserve(_EXTENSIONS_VAR)
         for env_name in _IMAGE_ENV_NAMES:
             reservation.reserve(env_name)
 
@@ -175,7 +175,7 @@ class VscodeFeature(Feature):
         return VscodeImageLayer()
 
     def container_recipe(self) -> ContainerRecipe:
-        return VscodeContainerRecipe(self._extensions_mark)
+        return VscodeContainerRecipe(self._extensions_handle)
 
     def app(self) -> App:
         return VscodeApp()

@@ -20,17 +20,17 @@ from pathlib import Path
 
 from . import (
     browser,
-    exit_status,
-    sidecar_container,
+    exit_statuses,
+    sidecar_containers,
     sidecar_image,
-    user_scope,
+    user_scopes,
     workspace_lock,
     wsl_interop,
 )
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import capture_compose, run_checked, run_compose
 from .compose import build_plan_draft, remove_plan_files, write_plan
-from .config import Config
+from .config import GuestConfig
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .errors import CommandError
 from .feature_record import (
@@ -41,7 +41,7 @@ from .feature_record import (
 )
 from .features.base import (
     App,
-    CleanupInputs,
+    CleanupSpec,
     DependencySet,
     Feature,
     FeatureRegistry,
@@ -49,8 +49,8 @@ from .features.base import (
 )
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
-from .image import base_build_command, layer_build_commands
-from .messages import say, warn
+from .images import base_build_command, layer_build_commands
+from .log import say, warn
 from .nginx_release import select_nginx_image
 from .supervisor import SupervisorContext
 from .trust import Trust
@@ -101,7 +101,7 @@ def wait_until_scope_is_gone(ws: Workspace) -> None:
     Raises CommandError when the scope remains after the timeout, or when
     systemctl fails.
     """
-    user_scope.wait_until_scope_is_gone(
+    user_scopes.wait_until_scope_is_gone(
         _scope_name(ws), timeout_in_seconds=_SCOPE_REMOVAL_TIMEOUT_IN_SECONDS
     )
 
@@ -114,7 +114,7 @@ def _wait_for_or_stop_scope_of_earlier_run_locked(ws: Workspace) -> None:
     """
     try:
         wait_until_scope_is_gone(ws)
-    except user_scope.ScopeRemainsError:
+    except user_scopes.ScopeRemainsError:
         scope_name = _scope_name(ws)
         # A run keeps the lock until its cleanup ends, and the caller holds
         # the lock. So what a run left comes from a run that ended without its
@@ -122,7 +122,7 @@ def _wait_for_or_stop_scope_of_earlier_run_locked(ws: Workspace) -> None:
         say(
             f"A process of an earlier run of {ws.name} remains in {scope_name}. Stopping the scope."
         )
-        user_scope.stop_scope(scope_name)
+        user_scopes.stop_scope(scope_name)
         # stop_scope returns when the scope has stopped, and the user manager
         # removes the scope after that.
         wait_until_scope_is_gone(ws)
@@ -148,7 +148,7 @@ def _install_signal_handlers() -> None:
 
 def _build_images(
     ws: Workspace,
-    config: Config,
+    config: GuestConfig,
     *,
     global_configurations: Mapping[str, object],
     image_layers: Sequence[ImageLayer],
@@ -311,10 +311,10 @@ def _run_cleanup_step(description: str, step: Callable[[], None]) -> bool:
 
 
 def _remove_sidecars(ws: Workspace) -> None:
-    sidecar_ids = sidecar_container.find_sidecars(
+    sidecar_ids = sidecar_containers.find_sidecars(
         ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
     )
-    sidecar_container.remove_sidecars(
+    sidecar_containers.remove_sidecars(
         sidecar_ids, timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS
     )
 
@@ -336,7 +336,7 @@ def _cleanup(ws: Workspace, features: Sequence[Feature], trust: Trust) -> bool:
         ("remove the copies of the build context", lambda: _remove_build_contexts(ws)),
     ]
     steps.append((f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws)))
-    cleanup_inputs = CleanupInputs(
+    cleanup_spec = CleanupSpec(
         workspace_name=ws.name,
         global_configurations=trust.global_configurations,
         timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
@@ -344,7 +344,7 @@ def _cleanup(ws: Workspace, features: Sequence[Feature], trust: Trust) -> bool:
     for feature in features:
         cleanup = feature.cleanup()
         if cleanup is not None:
-            steps.append((f"clean up feature {feature.name}", partial(cleanup.run, cleanup_inputs)))
+            steps.append((f"clean up feature {feature.name}", partial(cleanup.run, cleanup_spec)))
     # Compose does not manage the sidecars, and a supervisor that was killed
     # leaves them.
     steps.append(("remove the sidecars", lambda: _remove_sidecars(ws)))
@@ -383,7 +383,7 @@ def _down_locked(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegist
         # The parts of the features were not removed, so the cleanup is not
         # complete, and the record stays for a person to check.
         _cleanup(ws, (), trust)
-        return exit_status.FAILURE
+        return exit_statuses.FAILURE
     # A custom feature can be removed from the host after the run. The other
     # features are still cleaned up, but the record stays, because what the
     # removed feature left is not stopped.
@@ -403,7 +403,7 @@ def _down_locked(ws: Workspace, trust: Trust, *, feature_registry: FeatureRegist
         and not unknown_names
         and _remove_record(ws)
     )
-    return exit_status.SUCCESS if cleaned else exit_status.FAILURE
+    return exit_statuses.SUCCESS if cleaned else exit_statuses.FAILURE
 
 
 def find_leftover(ws: Workspace) -> str | None:
@@ -419,7 +419,7 @@ def find_leftover(ws: Workspace) -> str | None:
     except CommandError as list_error:
         return f"the containers cannot be listed: {list_error}"
     try:
-        sidecars = sidecar_container.find_sidecars(
+        sidecars = sidecar_containers.find_sidecars(
             ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
         )
     except CommandError as list_error:
@@ -483,7 +483,7 @@ class StartSpec:
 
     ws: Workspace
     trust: Trust
-    config: Config
+    config: GuestConfig
     workspace_dependencies: DependencySet
     port: int
     rebuild: bool
@@ -532,10 +532,10 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             image_layers=spec.workspace_dependencies.image_layers,
             rebuild=spec.rebuild,
         )
-        on_demand_sidecar_image = sidecar_image.OnDemandImage(no_cache=spec.rebuild)
+        lazy_sidecar_image = sidecar_image.LazySidecarImage(no_cache=spec.rebuild)
         # The image must be on the host before a callback arrives. The forwards
         # build it when a person first creates a forward.
-        sidecar_image_id = on_demand_sidecar_image.get_id() if ws.grant.callback_origins else None
+        sidecar_image_id = lazy_sidecar_image.get_id() if ws.grant.callback_origins else None
         write_feature_record(ws, spec.workspace_dependencies.feature_names)
         compose_file = write_plan(ws, plan)
         run_compose(ws.project, ["-f", str(compose_file), "up", "-d", "--remove-orphans"])
@@ -549,7 +549,7 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
         forward_registry = ForwardRegistry(
             project=ws.project,
             find_box_id=lambda: _require_box_id(ws),
-            provide_image=on_demand_sidecar_image.get_id,
+            provide_image=lazy_sidecar_image.get_id,
             warn=context.warn,
         )
         before_open = _ignore_link
@@ -599,9 +599,9 @@ def _run_supervisor(spec: StartSpec, *, completion: StartCompletion) -> int:
             else context.stop(close_connections_and_clean_up)
         )
     if not all_steps_succeeded:
-        return exit_status.FAILURE
+        return exit_statuses.FAILURE
     # A start that a stop request ended did not start the workspace.
-    return exit_status.SUCCESS if ready else exit_status.INTERRUPTED
+    return exit_statuses.SUCCESS if ready else exit_statuses.INTERRUPTED
 
 
 def _start_locked(spec: StartSpec) -> int:
@@ -612,7 +612,7 @@ def _start_locked(spec: StartSpec) -> int:
             return _run_supervisor(spec, completion=completion)
         except CommandError as error:
             say(str(error), file=sys.stderr)
-            return exit_status.FAILURE
+            return exit_statuses.FAILURE
 
     # The name of the scope stays taken until the user manager has removed
     # the scope of an earlier run.
@@ -632,17 +632,17 @@ def _start_locked(spec: StartSpec) -> int:
             feature_registry=spec.workspace_dependencies.registry,
             leftover=leftover,
         )
-        if cleanup_status != exit_status.SUCCESS:
+        if cleanup_status != exit_statuses.SUCCESS:
             return cleanup_status
-    user_scope.enter_scope(_scope_name(ws))
+    user_scopes.enter_scope(_scope_name(ws))
     child_exit_status = start_daemon(
-        serve, log_path=supervisor_log_path(ws), failure_status=exit_status.FAILURE
+        serve, log_path=supervisor_log_path(ws), failure_status=exit_statuses.FAILURE
     )
     if child_exit_status is not None:
         return child_exit_status
     say(f"{ws.name} is ready. Open a window with `normalbox open`.")
     say(f"The log of the supervisor is in {supervisor_log_path(ws)}")
-    return exit_status.SUCCESS
+    return exit_statuses.SUCCESS
 
 
 def start(spec: StartSpec, *, if_lock_taken_by_other: Callable[[], int]) -> int:
@@ -671,7 +671,7 @@ def _clean_up_leftover_locked(
     leftover = find_leftover(ws)
     if leftover is None:
         say(f"{ws.name} is not running")
-        return exit_status.SUCCESS
+        return exit_statuses.SUCCESS
     return _clean_up_found_leftover_locked(
         ws, trust, feature_registry=feature_registry, leftover=leftover
     )

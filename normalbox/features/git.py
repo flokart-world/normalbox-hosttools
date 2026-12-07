@@ -9,8 +9,8 @@ from typing import cast
 from .. import HOSTTOOLS_ROOT
 from ..errors import CommandError
 from ..parsing import MappingReader, check_mapping, entry_context
-from ..realms import Realm
-from .base import ConfigurationParser, Feature, ImageLayer, LayerInputs
+from ..realm import Realm
+from .base import ConfigurationParser, Feature, ImageLayer, LayerSpec
 
 _NAME = "git"
 _LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "git"
@@ -148,7 +148,7 @@ def format_gitconfig(system: Mapping[GitName, GitValue]) -> str:
 class GitImageLayer(ImageLayer):
     """The layer that puts the values of the global configuration of git in /etc/gitconfig."""
 
-    def write_context(self, directory: Path, inputs: LayerInputs) -> None:
+    def write_context(self, directory: Path, spec: LayerSpec) -> None:
         """Writes the Dockerfile and the file gitconfig into `directory`.
 
         Raises CommandError when the global configurations have no
@@ -156,7 +156,7 @@ class GitImageLayer(ImageLayer):
         """
         # The registry holds 1 feature for each name, and the parser of git
         # gives each configuration under its name.
-        configuration = cast(GitGlobalConfiguration | None, inputs.global_configurations.get(_NAME))
+        configuration = cast(GitGlobalConfiguration | None, spec.global_configurations.get(_NAME))
         if configuration is None:
             raise CommandError(
                 f"the feature {_NAME} is enabled, but the global scope has no configuration of"

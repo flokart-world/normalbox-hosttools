@@ -126,7 +126,7 @@ class ForwardRegistryTest(unittest.TestCase):
         self.box_request_count = 0
         self.enterContext(mock.patch.object(forward, "_start_sidecar", self.start_sidecar))
         self.enterContext(
-            mock.patch.object(forward.sidecar_container, "remove_sidecars", self.remove_sidecars)
+            mock.patch.object(forward.sidecar_containers, "remove_sidecars", self.remove_sidecars)
         )
         # The command answers with the sidecar and the box port, and keeps
         # the connection open until its end.
@@ -570,7 +570,7 @@ class ForwardOnDockerTest(unittest.TestCase):
         self.addCleanup(self.registry.close)
 
     def sidecar_ids(self):
-        return forward.sidecar_container.find_sidecars(
+        return forward.sidecar_containers.find_sidecars(
             self.project, timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS
         )
 

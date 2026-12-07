@@ -2,13 +2,13 @@ import unittest
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.feature_names import parse_unchecked_feature_names
+from normalbox.feature_selection import parse_unchecked_feature_names
 from normalbox.features.base import Feature, FeatureRegistry, Integration
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration
-from normalbox.flavors import Flavor
+from normalbox.flavor import Flavor
 from normalbox.parsing import MappingReader
-from normalbox.realms import Realm
+from normalbox.realm import Realm
 from normalbox.trust import parse_trust
 from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS

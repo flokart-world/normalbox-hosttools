@@ -41,38 +41,38 @@ def _build_stopping_text(ws: Workspace) -> str:
     return f"{ws.name} is stopping"
 
 
-class _HookedChromeRegistry:
+class _ChromeRegistry:
     """Holds each Chrome that the supervisor started until it exits, so that a stop can close it."""
 
     def __init__(self, ws: Workspace, *, warn: Callable[[str], None]) -> None:
         self._ws = ws
         self._warn = warn
         self._chromes_lock = threading.Lock()
-        self._chromes: set[browser.HookedChrome] = set()
-        self._start_window: Callable[[], browser.HookedChrome] | None = None
+        self._chromes: set[browser.ChromeWithLinkHook] = set()
+        self._start_window: Callable[[], browser.ChromeWithLinkHook] | None = None
         self._closed = False
 
     def any_running(self) -> bool:
         with self._chromes_lock:
             return bool(self._chromes)
 
-    def _wait_for(self, hooked_chrome: browser.HookedChrome) -> None:
+    def _wait_for(self, chrome: browser.ChromeWithLinkHook) -> None:
         try:
-            hooked_chrome.wait()
+            chrome.wait()
         except CommandError as exit_error:
             self._warn(str(exit_error))
         finally:
             with self._chromes_lock:
-                self._chromes.discard(hooked_chrome)
+                self._chromes.discard(chrome)
 
-    def _close(self, hooked_chrome: browser.HookedChrome) -> bool:
-        """Closes `hooked_chrome`, and returns whether it exited in time.
+    def _close(self, chrome: browser.ChromeWithLinkHook) -> bool:
+        """Closes `chrome`, and returns whether it exited in time.
 
         A failure becomes a warning.
         """
         orphan_window_warning = browser.build_orphan_window_warning(self._ws.name)
         try:
-            if hooked_chrome.close(timeout_in_seconds=_CHROME_CLOSE_TIMEOUT_IN_SECONDS):
+            if chrome.close(timeout_in_seconds=_CHROME_CLOSE_TIMEOUT_IN_SECONDS):
                 return True
         except Exception as close_error:
             self._warn(
@@ -95,8 +95,8 @@ class _HookedChromeRegistry:
     ) -> None:
         """Lets open start Chrome with `launcher` and a window of `app` on `port`."""
 
-        def start_window() -> browser.HookedChrome:
-            return browser.start_hooked_chrome(
+        def start_window() -> browser.ChromeWithLinkHook:
+            return browser.start_chrome_with_link_hook(
                 launcher, app=app, port=port, before_open=before_open, warn=self._warn
             )
 
@@ -117,18 +117,18 @@ class _HookedChromeRegistry:
             raise CommandError(_build_starting_text(self._ws))
         # The start can take a long time, and the lock would delay a status
         # and a stop for that time.
-        hooked_chrome = start_window()
+        chrome = start_window()
         with self._chromes_lock:
             closed_during_start = self._closed
             if not closed_during_start:
-                self._chromes.add(hooked_chrome)
+                self._chromes.add(chrome)
         if closed_during_start:
             # close_all has run without this Chrome. The wait releases what
             # the start of the Chrome holds.
-            self._close(hooked_chrome)
-            self._wait_for(hooked_chrome)
+            self._close(chrome)
+            self._wait_for(chrome)
             raise CommandError(_build_stopping_text(self._ws))
-        threading.Thread(target=self._wait_for, args=(hooked_chrome,), daemon=True).start()
+        threading.Thread(target=self._wait_for, args=(chrome,), daemon=True).start()
 
     def close_all(self) -> bool:
         """Closes each Chrome, and makes open fail from then on.
@@ -138,8 +138,8 @@ class _HookedChromeRegistry:
         """
         with self._chromes_lock:
             self._closed = True
-            hooked_chromes = list(self._chromes)
-        results = [self._close(hooked_chrome) for hooked_chrome in hooked_chromes]
+            chromes = list(self._chromes)
+        results = [self._close(chrome) for chrome in chromes]
         return all(results)
 
 
@@ -176,7 +176,7 @@ class SupervisorContext:
         self._state = WorkspaceState.STARTING
         self._started_at: datetime | None = None
         self._forward_registry: ForwardRegistry | None = None
-        self._hooked_chromes = _HookedChromeRegistry(ws, warn=self.warn)
+        self._chrome_registry = _ChromeRegistry(ws, warn=self.warn)
         self._stop_requested = False
         self._stopped = threading.Event()
         self._all_steps_succeeded = False
@@ -229,14 +229,14 @@ class SupervisorContext:
             app_name=self._ws.grant.flavor.app_name,
             port=self._port,
             started_at=started_at,
-            chrome_running=self._hooked_chromes.any_running(),
+            chrome_running=self._chrome_registry.any_running(),
             warnings=warnings,
             forwards=() if forward_registry is None else forward_registry.snapshot(),
         ).to_message()
 
     def _open(self) -> ControlMessage:
         try:
-            self._hooked_chromes.open()
+            self._chrome_registry.open()
         except CommandError as open_error:
             return build_error_reply(str(open_error))
         return OpenReply(warnings=self._read_warning_summary()).to_message()
@@ -306,7 +306,7 @@ class SupervisorContext:
         status request lists the forwards of `forward_registry`. The profile of
         `launcher` must hold the token that `app` accepts.
         """
-        self._hooked_chromes.accept_windows(
+        self._chrome_registry.accept_windows(
             launcher, app=app, port=self._port, before_open=before_open
         )
         with self._state_lock:
@@ -326,7 +326,7 @@ class SupervisorContext:
         with self._state_lock:
             self._state = WorkspaceState.STOPPING
         try:
-            chromes_closed = self._hooked_chromes.close_all()
+            chromes_closed = self._chrome_registry.close_all()
             self._all_steps_succeeded = clean_up() and chromes_closed
         finally:
             self._stopped.set()

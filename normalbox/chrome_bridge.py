@@ -1,4 +1,9 @@
-"""Builds the script of chrome-relay.ps1, which gives Chrome of Windows a DevTools pipe."""
+"""Builds the script of chrome-bridge.ps1, which gives Chrome of Windows a DevTools pipe.
+
+The bridge is a process in Windows. It starts Chrome with the pipe, and
+connects the pipe to its standard input and output, which a process of WSL
+can use.
+"""
 
 import base64
 import gzip
@@ -7,8 +12,8 @@ import subprocess
 from . import HOSTTOOLS_ROOT
 from .errors import CommandError
 
-POWERSHELL_SCRIPT_PATH = HOSTTOOLS_ROOT / "windows" / "chrome-relay.ps1"
-RELAY_SOURCE_PATH = HOSTTOOLS_ROOT / "windows" / "chrome-relay.cs"
+POWERSHELL_SCRIPT_PATH = HOSTTOOLS_ROOT / "windows" / "chrome-bridge.ps1"
+BRIDGE_SOURCE_PATH = HOSTTOOLS_ROOT / "windows" / "chrome-bridge.cs"
 # The limit of the command line of CreateProcessW, with its terminating NUL
 # character ("CreateProcessW" in the documentation of Windows).
 COMMAND_LINE_LIMIT = 32767
@@ -40,7 +45,7 @@ def compose_script(chrome_path: str, arguments: list[str]) -> str:
         # The compression keeps the command line of powershell.exe below 32767
         # characters, which is the limit of CreateProcess.
         + _format_base64_assignment(
-            "RelaySourceGzipBase64", gzip.compress(RELAY_SOURCE_PATH.read_bytes(), mtime=0)
+            "BridgeSourceGzipBase64", gzip.compress(BRIDGE_SOURCE_PATH.read_bytes(), mtime=0)
         )
         + POWERSHELL_SCRIPT_PATH.read_text()
     )

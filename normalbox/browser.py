@@ -35,12 +35,12 @@ from io import BufferedReader, BufferedWriter
 from pathlib import Path, PureWindowsPath
 from typing import IO, Self
 
-from . import APP_DIR_NAME, windows_relay, wsl_interop
+from . import APP_DIR_NAME, chrome_bridge, wsl_interop
 from .devtools_pipe import CommandSender, Message
 from .errors import CommandError
 from .features.base import App
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
-from .links import start_link_hook
+from .link_hook import start_link_hook
 from .workspace import Workspace
 from .xdg import data_home
 
@@ -310,18 +310,18 @@ class _FdPipedChrome(_ChromeWithDevToolsPipe):
 
 
 @dataclass(frozen=True)
-class _RelayedChrome(_ChromeWithDevToolsPipe):
-    """A Chrome of Windows that the relay of windows_relay started.
+class _BridgedChrome(_ChromeWithDevToolsPipe):
+    """A Chrome of Windows that the bridge of chrome_bridge started.
 
-    `process` is the relay, and `relay_errors` holds the standard error of the
-    relay.
+    `process` is the bridge, and `bridge_errors` holds the standard error of
+    the bridge.
     """
 
-    relay_errors: IO[bytes]
+    bridge_errors: IO[bytes]
 
     @classmethod
     def start(cls, command: list[str]) -> Self:
-        """Starts `command` of Chrome of Windows through the relay.
+        """Starts `command` of Chrome of Windows through the bridge.
 
         Raises CommandError when powershell.exe cannot start, when its command
         line is too long for Windows, or when the path of Chrome cannot be
@@ -332,38 +332,38 @@ class _RelayedChrome(_ChromeWithDevToolsPipe):
             raise CommandError(
                 "powershell.exe is not found, so Chrome cannot start with the link hook"
             )
-        script = windows_relay.compose_script(_convert_to_windows_path(command[0]), command[1:])
-        relay_errors = tempfile.TemporaryFile()  # noqa: SIM115 (the with block of the result closes it)
+        script = chrome_bridge.compose_script(_convert_to_windows_path(command[0]), command[1:])
+        bridge_errors = tempfile.TemporaryFile()  # noqa: SIM115 (the with block of the result closes it)
         try:
             process = subprocess.Popen(
-                windows_relay.build_powershell_command(powershell=powershell, script=script),
+                chrome_bridge.build_powershell_command(powershell=powershell, script=script),
                 cwd=wsl_interop.start_directory_of(powershell),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=relay_errors,
+                stderr=bridge_errors,
             )
         except OSError as start_error:
-            relay_errors.close()
+            bridge_errors.close()
             raise CommandError(f"cannot start {powershell}: {start_error}") from None
         return cls(
             executable=command[0],
             process=process,
             from_chrome=process.stdout,
             to_chrome=process.stdin,
-            relay_errors=relay_errors,
+            bridge_errors=bridge_errors,
         )
 
     def describe_exit(self, status: int) -> str:
-        # Chrome has no standard error, so a text means that the relay itself
-        # failed, and that the status is the status of the relay.
-        self.relay_errors.seek(0)
-        text = self.relay_errors.read().decode(errors="replace").strip()
+        # Chrome has no standard error, so a text means that the bridge itself
+        # failed, and that the status is the status of the bridge.
+        self.bridge_errors.seek(0)
+        text = self.bridge_errors.read().decode(errors="replace").strip()
         if text:
-            return f"the relay of {self.executable} exited with status {status}: {text}"
+            return f"the bridge of {self.executable} exited with status {status}: {text}"
         return super().describe_exit(status)
 
     def __exit__(self, *exception: object) -> None:
-        self.relay_errors.close()
+        self.bridge_errors.close()
 
 
 @dataclass(frozen=True)
@@ -394,10 +394,12 @@ class ChromeLauncher:
             *args,
         ]
 
-    def start(self, *args: str) -> subprocess.Popen:
-        """Starts Chrome with the profile and `args`.
+    def start_without_pipe(self, *args: str) -> subprocess.Popen:
+        """Starts Chrome with the profile and `args`, without a DevTools pipe.
 
-        Raises CommandError when Chrome cannot start.
+        On WSL, Chrome of Windows starts directly through the interop of WSL,
+        because only a pipe needs the bridge in Windows. Raises CommandError
+        when Chrome cannot start.
         """
         command = self._build_command(args)
         try:
@@ -414,7 +416,7 @@ class ChromeLauncher:
         except OSError as start_error:
             raise _build_chrome_start_error(self.executable, start_error) from None
 
-    def start_with_devtools_pipe(self, *args: str) -> _ChromeWithDevToolsPipe:
+    def start_with_pipe(self, *args: str) -> _ChromeWithDevToolsPipe:
         """Starts Chrome with the profile, `args` and a DevTools pipe.
 
         Raises CommandError when Chrome cannot start.
@@ -459,11 +461,12 @@ def _prepare_wsl_launcher(ws: Workspace) -> ChromeLauncher:
         user_data_dir=f"{root}\\{ws.name}",
         cwd=wsl_interop.start_directory_of(executable),
         to_file_url=_convert_to_windows_file_url,
-        chrome_class=_RelayedChrome,
+        chrome_class=_BridgedChrome,
     )
 
 
-def _prepare_linux_launcher(ws: Workspace) -> ChromeLauncher:
+def _prepare_native_launcher(ws: Workspace) -> ChromeLauncher:
+    """Returns the launcher of a Chrome that runs on the same system as the host tools."""
     executable = os.environ.get(_CHROME_VAR) or next(
         (path for path in map(shutil.which, _LINUX_CHROMES) if path), None
     )
@@ -493,7 +496,7 @@ def prepare_launcher(ws: Workspace) -> ChromeLauncher:
     - On WSL, the profile root cannot be found or is not valid.
     - On WSL, cmd.exe or wslpath cannot run when it is needed.
     """
-    return _prepare_wsl_launcher(ws) if is_wsl() else _prepare_linux_launcher(ws)
+    return _prepare_wsl_launcher(ws) if is_wsl() else _prepare_native_launcher(ws)
 
 
 def _run_headless_chrome(launcher: ChromeLauncher, page_url: str) -> None:
@@ -501,7 +504,7 @@ def _run_headless_chrome(launcher: ChromeLauncher, page_url: str) -> None:
 
     Raises CommandError when Chrome fails or does not exit in time.
     """
-    process = launcher.start(
+    process = launcher.start_without_pipe(
         "--headless",
         # The switch sets the languages of the profile when this step creates
         # the profile, and the window then asks the app for English. On
@@ -539,7 +542,7 @@ def _build_app_switch(url: str) -> str:
     return f"--app={url}"
 
 
-class HookedChrome:
+class ChromeWithLinkHook:
     """A Chrome process with a link hook on its pipe, and the sending side of the pipe.
 
     The process opens a window of the app. The process can be the Chrome
@@ -583,7 +586,7 @@ class HookedChrome:
         thread waits in wait.
 
         NOTE: On WSL, the process that the method waits for and ends is the
-        relay, not Chrome of Windows.
+        bridge, not Chrome of Windows.
         """
         process = self._piped_chrome.process
         try:
@@ -609,7 +612,7 @@ def set_up_profile(launcher: ChromeLauncher, *, app: App, port: int, token: str)
     """Gives `token` to `app` on `port` in the profile of `launcher`, through headless Chrome.
 
     `token` must be the token that `app` on `port` accepts. The function
-    returns when headless Chrome exits with 0, and start_hooked_chrome then
+    returns when headless Chrome exits with 0, and start_chrome_with_link_hook then
     opens the app without the token. Headless Chrome 158 on Linux also
     exited with 0 when the page was missing and when the app did not
     respond, so the return does not prove that the profile stored the token.
@@ -636,14 +639,14 @@ def set_up_profile(launcher: ChromeLauncher, *, app: App, port: int, token: str)
         raise
 
 
-def start_hooked_chrome(
+def start_chrome_with_link_hook(
     launcher: ChromeLauncher,
     *,
     app: App,
     port: int,
     before_open: Callable[[str], None],
     warn: Callable[[str], None],
-) -> HookedChrome:
+) -> ChromeWithLinkHook:
     """Starts Chrome with `launcher` and a window that shows `app` on `port`, and hooks its links.
 
     set_up_profile must have run with `launcher`, `app` and `port`. The link hook
@@ -670,7 +673,7 @@ def start_hooked_chrome(
     - On WSL, the command line of powershell.exe is too long for Windows.
     """
     window_url = app.window_url(port)
-    piped_chrome = launcher.start_with_devtools_pipe(_build_app_switch(window_url))
+    piped_chrome = launcher.start_with_pipe(_build_app_switch(window_url))
     try:
         send_command = start_link_hook(
             piped_chrome.from_chrome,
@@ -686,4 +689,4 @@ def start_hooked_chrome(
             piped_chrome.from_chrome.close()
             piped_chrome.to_chrome.close()
         raise
-    return HookedChrome(piped_chrome, send_command, warn=warn)
+    return ChromeWithLinkHook(piped_chrome, send_command, warn=warn)

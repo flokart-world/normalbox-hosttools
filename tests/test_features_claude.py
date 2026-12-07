@@ -7,15 +7,15 @@ import unittest
 import uuid
 from pathlib import Path
 
-from normalbox import HOSTTOOLS_ROOT, image
+from normalbox import HOSTTOOLS_ROOT, images
 from normalbox.builtin_registry import BUILTIN_REGISTRY
-from normalbox.config import Config
-from normalbox.features.base import LayerInputs, RecipeInputs
+from normalbox.config import GuestConfig
+from normalbox.features.base import LayerSpec, RecipeSpec
 from normalbox.features.claude import (
     ClaudeFlavorConfiguration,
     ClaudeImageLayer,
 )
-from normalbox.flavors import Flavor
+from normalbox.flavor import Flavor
 from normalbox.workspace import Workspace
 from tests.docker_build_fixtures import (
     assert_declares_every_build_arg,
@@ -31,7 +31,7 @@ def context_files(configurations):
     with tempfile.TemporaryDirectory() as directory_name:
         directory = Path(directory_name)
         ClaudeImageLayer().write_context(
-            directory, LayerInputs(flavor_configurations=configurations, global_configurations={})
+            directory, LayerSpec(flavor_configurations=configurations, global_configurations={})
         )
         return {path.name: path.read_text() for path in directory.iterdir()}
 
@@ -42,7 +42,7 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
             BUILTIN_REGISTRY["claude"]
             .container_recipe()
             .contribute(
-                RecipeInputs(
+                RecipeSpec(
                     workspace_name="ws",
                     container_root="/workspaces/ws",
                     container_home="/home/dev",
@@ -55,8 +55,8 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
         )
         self.assertEqual(
             {
-                BUILTIN_REGISTRY.env_ledger[mark].env_name: value
-                for mark, value in contribution.env.items()
+                BUILTIN_REGISTRY.env_ledger[handle].env_name: value
+                for handle, value in contribution.env.items()
             },
             {"CLAUDE_CONFIG_DIR": "/home/dev/.claude"},
         )
@@ -69,7 +69,7 @@ class ClaudeImageLayerTest(unittest.TestCase):
     def test_the_layer_has_no_build_args_of_its_own(self):
         self.assertEqual(
             ClaudeImageLayer().build_args(
-                LayerInputs(flavor_configurations={}, global_configurations={})
+                LayerSpec(flavor_configurations={}, global_configurations={})
             ),
             {},
         )
@@ -118,9 +118,9 @@ class ClaudeImageLayerTest(unittest.TestCase):
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
-        with image.layer_build_commands(
+        with images.layer_build_commands(
             ws,
-            Config(),
+            GuestConfig(),
             global_configurations={},
             image_layers=(ClaudeImageLayer(),),
             no_cache=False,
@@ -175,9 +175,9 @@ class BuildClaudeLayerTest(unittest.TestCase):
     @contextlib.contextmanager
     def layer_command(cls):
         """Gives the command that builds the layer of claude."""
-        with image.layer_build_commands(
+        with images.layer_build_commands(
             cls.ws,
-            Config(user="dev"),
+            GuestConfig(user="dev"),
             global_configurations={},
             image_layers=(ClaudeImageLayer(),),
             no_cache=False,
@@ -197,8 +197,8 @@ class BuildClaudeLayerTest(unittest.TestCase):
         cls.ws = Workspace(
             make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w"), flavor=flavor)
         )
-        cls.layer_image = image.feature_image_name(cls.ws, 0)
-        for image_name in (image.base_image_name(cls.ws), cls.layer_image):
+        cls.layer_image = images.feature_image_name(cls.ws, 0)
+        for image_name in (images.base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
             )
@@ -208,7 +208,7 @@ class BuildClaudeLayerTest(unittest.TestCase):
             (context_dir / "curl").write_text(FAKE_CURL)
             (context_dir / "install.sh").write_text(FAKE_INSTALLER)
             subprocess.run(
-                ["docker", "build", "-q", "-t", image.base_image_name(cls.ws)]
+                ["docker", "build", "-q", "-t", images.base_image_name(cls.ws)]
                 + ["--build-arg", f"BASE_UID={os.getuid()}", str(context_dir)],
                 capture_output=True,
                 check=True,
