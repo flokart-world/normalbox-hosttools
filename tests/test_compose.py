@@ -520,7 +520,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_an_error_of_a_recipe_stops_the_plan(self):
         with self.assertRaisesRegex(
-            CommandError, "Start the dind of workspace ws on the host first"
+            CommandError, "Start the DinD of workspace ws on the host first"
         ):
             self.build(workspace_dependency_set=dind_dependency_set(self.base / "dockerbot"))
 

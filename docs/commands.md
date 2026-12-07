@@ -151,14 +151,15 @@ the warnings of the supervisor. `status` and `supervisor.log` show them.
 Each forward keeps a container of the `normalbox-sidecar` image in the
 network of the workspace container. For each connection, the forward runs
 `ncat` in that container with `docker exec`. When that container ends,
-each connection of the forward fails with a warning. Then delete the
-forward with `-d`, and create it again with another `forward`.
+each connection of the forward fails with a warning. The forward then
+works again only after it is deleted with `-d` and created again with
+another `forward`.
 
-Open a forwarded port in the default browser, and not in the window of the
-app. Section 8.5 of RFC 6265 states that cookies do not provide
+A forwarded port must be opened in the default browser, and not in the
+window of the app. Section 8.5 of RFC 6265 states that cookies do not provide
 isolation by port. So a page of the forwarded port can read the cookies of
-the other ports of `127.0.0.1` in that browser. Forward a port only when
-you accept this.
+the other ports of `127.0.0.1` in that browser. A port must be forwarded
+only when the user accepts this.
 
 ## Callbacks of sign-ins
 

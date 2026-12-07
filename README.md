@@ -84,8 +84,8 @@ containers share the kernel of the host.
    RUN useradd -m -u "${HOST_UID}" dev
    ```
 
-4. Write `.normalbox/config.yaml` in the workspace, which names that Unix
-   user:
+4. Write `.normalbox/config.yaml` in the workspace, which chooses that
+   Unix user:
 
    ```yaml
    user: dev
@@ -105,6 +105,8 @@ containers share the kernel of the host.
   and the settings of the features.
 - [docs/workspace.md](docs/workspace.md): the files that a workspace keeps
   in `.normalbox/`.
+- [docs/dind-host.md](docs/dind-host.md): 1 way to set up the host for
+  the feature `dind`.
 - [docs/design.md](docs/design.md): the threat model, the risks that
   normalbox accepts, and the alternatives that it did not take.
 - [docs/development.md](docs/development.md): the tests and the checks.

@@ -276,7 +276,7 @@ def _run_stop_script(ws: Workspace) -> None:
         stop_script,
         ws.container_root,
     ]
-    # The services that the workspace starts, such as the services on dind, are
+    # The services that the workspace starts, such as the services on the DinD, are
     # defined by files that an attacker in the box can write. Those files are
     # used only inside the container, because the Compose client reads build
     # contexts on the machine that runs it.

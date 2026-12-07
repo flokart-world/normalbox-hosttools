@@ -1,6 +1,6 @@
 # The feature ssh
 
-The ssh-agent that the flavor names.
+The ssh-agent that the flavor chooses.
 
 Only `trust.yaml` can enable this feature, because the agent gives the
 container the use of keys of the host. This feature cannot be the `app`
@@ -8,13 +8,13 @@ of a flavor.
 
 ## Requirements on the host
 
-Run each agent as a service on the host. Put in an agent only the keys
-that the programs in the box may use.
+The host must run each agent as a service. An agent must hold only the
+keys that the programs in the box may use.
 
 ## What the container gets
 
 - The socket of the agent at `/run/normalbox/ssh-agent.sock`.
-- `SSH_AUTH_SOCK`, which names the socket.
+- `SSH_AUTH_SOCK`, which is set to the path of the socket.
 - The volume `~/.ssh`, so the programs in the box can write `known_hosts`
   and `config` there.
 

@@ -9,7 +9,7 @@ other user can write it.
 home: /home/me/normalbox-home   # shared files of the user
 configurations:                 # settings of the features for the whole host
   dind:
-    root: /run/dockerbot        # parent of the per-workspace dind directories
+    root: /run/dockerbot        # parent of the per-workspace DinD directories
   git:
     system:                     # /etc/gitconfig of the container
       user.name: AI of Example
@@ -32,7 +32,7 @@ upstreams:
     url: https://gitlab.example.com
     secret: ~/.config/normalbox/secrets/gitlab
 callback_sites:
-  # The sign-in pages that Claude Code 2.1.332 opens
+  # The sign-in pages that Claude Code 2.1.337 opens
   claude-code: [https://claude.com, https://platform.claude.com]
 workspaces:
   my-project:
@@ -48,7 +48,7 @@ workspaces:
 | `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See "Flavors". |
 | `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
 | `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins" in [commands.md](commands.md). |
-| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` name the entries above that the workspace may use. `flavor` names the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
+| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
 
 A name in the file must be a lowercase RFC 1123 label: 1 to 63 lowercase
 letters, digits and `-`, with no `-` at the start or the end. A path must
@@ -70,7 +70,7 @@ what the container gets, and the settings of the feature.
 | [`vscode`](features/vscode.md) | VS Code as `code serve-web`. |
 | [`claude`](features/claude.md) | Claude Code. |
 | [`dind`](features/dind.md) | The Docker daemon that the host runs for the workspace. |
-| [`ssh`](features/ssh.md) | The ssh-agent that the flavor names. |
+| [`ssh`](features/ssh.md) | The ssh-agent that the flavor chooses. |
 | [`git`](features/git.md) | The system configuration of git. |
 
 Each workspace has volumes of its own.

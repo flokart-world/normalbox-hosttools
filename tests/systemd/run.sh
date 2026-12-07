@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the tests that need the systemd user manager in a container that
 # runs systemd. The script needs only the Docker CLI and a daemon, so it
-# also runs with the per-workspace dind.
+# also runs with the per-workspace DinD.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -37,7 +37,7 @@ until state=$(docker exec "$container" systemctl is-system-running --wait 2> /de
 done
 
 # A bind mount resolves on the host of the daemon, which does not have
-# this tree when the daemon is dind.
+# this tree when the daemon is a DinD.
 tar -C "$root" --exclude=__pycache__ -cf - normalbox tests |
     docker exec -i -u tester "$container" \
         sh -c 'mkdir /home/tester/hosttools && tar -C /home/tester/hosttools -xf -'

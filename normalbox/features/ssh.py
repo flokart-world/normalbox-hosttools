@@ -89,10 +89,10 @@ def _find_agent_socket(
     global_configuration: SshGlobalConfiguration,
     context: str,
 ) -> Path | MissingKey:
-    """Returns the socket of the agent that `flavor_configuration` names.
+    """Returns the socket of the agent that `flavor_configuration` chooses.
 
     `flavor_configuration` is the configuration of ssh in a flavor, at the
-    place `context`. Returns its MissingKey when it names no agent. Raises
+    place `context`. Returns its MissingKey when it chooses no agent. Raises
     CommandError when `global_configuration` has no agents, or does not
     define the agent.
     """
@@ -118,7 +118,7 @@ class SshImageLayer(ImageLayer):
 
 
 class SshContainerRecipe(ContainerRecipe):
-    """The recipe that gives the container the ssh-agent that the flavor names."""
+    """The recipe that gives the container the ssh-agent that the flavor chooses."""
 
     def __init__(self, *, agent_socket: Path | MissingKey, auth_sock_handle: EnvHandle) -> None:
         self._agent_socket = agent_socket
@@ -127,7 +127,7 @@ class SshContainerRecipe(ContainerRecipe):
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
         """Returns the mount of the agent, SSH_AUTH_SOCK and the volume of ~/.ssh.
 
-        Raises CommandError when the flavor names no agent, or when the path
+        Raises CommandError when the flavor chooses no agent, or when the path
         of the agent is not a socket.
         """
         agent_socket = require(self._agent_socket)
@@ -148,7 +148,7 @@ class SshFlavorScopedFeature(FlavorScopedFeature):
     """The feature ssh with its configuration in a flavor."""
 
     global_scoped_feature: "SshGlobalScopedFeature"
-    # The socket of the agent that the flavor names.
+    # The socket of the agent that the flavor chooses.
     agent_socket: Path | MissingKey
 
     def image_layer(self) -> ImageLayer:
@@ -169,9 +169,9 @@ class SshGlobalScopedFeature(GlobalScopedFeature):
     auth_sock_handle: EnvHandle
 
     def scope_to_flavor(self, *, config: object, context: str) -> SshFlavorScopedFeature:
-        """Returns the feature with the socket of the agent that `config` names.
+        """Returns the feature with the socket of the agent that `config` chooses.
 
-        Raises CommandError when `config` names an agent, and the
+        Raises CommandError when `config` chooses an agent, and the
         configuration in the global scope has no agents or does not define
         the agent.
         """

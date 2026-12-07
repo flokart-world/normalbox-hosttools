@@ -30,7 +30,7 @@ _SOCKET_NAME = "docker.sock"
 
 @dataclass(frozen=True)
 class DindGlobalConfiguration:
-    # The directory on the host that holds 1 directory of dind for each
+    # The directory on the host that holds 1 directory of DinD for each
     # workspace, with the name of the workspace.
     root: Path | MissingKey
 
@@ -41,7 +41,7 @@ def _parse_global_configuration(value: object, *, context: str) -> DindGlobalCon
 
 
 def _find_dind_dir(*, configuration: DindGlobalConfiguration, workspace_name: str) -> Path:
-    """Returns the directory of the dind of the workspace `workspace_name`.
+    """Returns the directory of the DinD of the workspace `workspace_name`.
 
     `configuration` is the configuration of dind in the global scope.
     Raises CommandError when `configuration` has no root.
@@ -50,7 +50,7 @@ def _find_dind_dir(*, configuration: DindGlobalConfiguration, workspace_name: st
 
 
 class DindContainerRecipe(ContainerRecipe):
-    """The mount of the directory of the dind of the workspace, with DOCKER_HOST."""
+    """The mount of the directory of the DinD of the workspace, with DOCKER_HOST."""
 
     def __init__(
         self, *, configuration: DindGlobalConfiguration, docker_host_handle: EnvHandle
@@ -59,10 +59,10 @@ class DindContainerRecipe(ContainerRecipe):
         self._docker_host_handle = docker_host_handle
 
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
-        """Returns the mount of the directory of the dind at /run/dind, and DOCKER_HOST.
+        """Returns the mount of the directory of the DinD at /run/dind, and DOCKER_HOST.
 
         Raises CommandError when the configuration of dind in the global
-        scope has no root, or when the directory of the dind of the
+        scope has no root, or when the directory of the DinD of the
         workspace does not exist.
         """
         dind_dir = _find_dind_dir(
@@ -70,7 +70,7 @@ class DindContainerRecipe(ContainerRecipe):
         )
         if not dind_dir.is_dir():
             raise CommandError(
-                f"{dind_dir} does not exist. Start the dind of workspace"
+                f"{dind_dir} does not exist. Start the DinD of workspace"
                 f" {spec.workspace_name} on the host first."
             )
         return ContainerContribution(
@@ -85,23 +85,23 @@ def stop_dind_containers(
     workspace_name: str,
     timeout_in_seconds: float,
 ) -> None:
-    """Stops every container on the dind of the workspace `workspace_name`.
+    """Stops every container on the DinD of the workspace `workspace_name`.
 
     `configuration` is the configuration of dind in the global scope, which
-    gives the directory of the dind. Raises CommandError in the following
+    gives the directory of the DinD. Raises CommandError in the following
     cases:
     - `configuration` has no root.
-    - The socket of the dind cannot be opened, or is not a socket.
+    - The socket of the DinD cannot be opened, or is not a socket.
     - Docker fails, or does not finish in `timeout_in_seconds` seconds.
     """
     dind_socket = (
         _find_dind_dir(configuration=configuration, workspace_name=workspace_name) / _SOCKET_NAME
     )
-    # An attacker in the box can remove the socket from the box, where the
-    # directory is mounted, or through its own dind. A missing socket therefore
-    # does not show that dind has stopped, so the hint also names a restart,
-    # which creates the socket again.
-    hint = f"Start the dind of workspace {workspace_name}, or restart it if it runs."
+    # An attacker in the box can remove the socket, because the box mounts the
+    # directory of the socket with write access. A missing socket therefore
+    # does not show that the DinD has stopped, so the hint also names a
+    # restart, which creates the socket again.
+    hint = f"Start the DinD of workspace {workspace_name}, or restart it if it runs."
     # An attacker can also replace the socket with a link to another daemon,
     # such as the daemon of the host, so the open does not follow a link.
     try:
@@ -134,13 +134,13 @@ def stop_dind_containers(
 
 
 class DindCleanup(Cleanup):
-    """Stops the containers that remain on the dind of the workspace."""
+    """Stops the containers that remain on the DinD of the workspace."""
 
     def __init__(self, configuration: DindGlobalConfiguration) -> None:
         self._configuration = configuration
 
     def run(self, spec: CleanupSpec) -> None:
-        """Stops every container on the dind of the workspace of `spec`.
+        """Stops every container on the DinD of the workspace of `spec`.
 
         Raises CommandError when stop_dind_containers fails.
         """
@@ -191,7 +191,7 @@ class DindUnscopedFeature(UnscopedFeature):
 
     name = _NAME
     # The guest may request the feature, because the host decides whether
-    # the dind of the workspace runs.
+    # the DinD of the workspace runs.
     allowed_initiators = frozenset({Realm.HOST, Realm.GUEST})
 
     def __init__(self, reservation: EnvReservation) -> None:

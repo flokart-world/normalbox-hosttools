@@ -105,7 +105,7 @@ class DindContainerRecipeTest(DindTestCase):
     def test_the_recipe_requires_the_directory_of_the_dind_of_the_workspace(self):
         with self.assertRaisesRegex(
             CommandError,
-            r"other does not exist\. Start the dind of workspace other on the host first\.",
+            r"other does not exist\. Start the DinD of workspace other on the host first\.",
         ):
             self.contribute(workspace_name="other")
 
@@ -185,7 +185,7 @@ class StopDindContainersTest(DindTestCase):
             mock.patch("subprocess.run") as run,
             self.assertRaisesRegex(
                 CommandError,
-                "cannot open .*docker.sock.*Start the dind of workspace my-ws, or restart it",
+                "cannot open .*docker.sock.*Start the DinD of workspace my-ws, or restart it",
             ),
         ):
             stop_dind_containers(

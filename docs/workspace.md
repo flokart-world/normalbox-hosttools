@@ -12,7 +12,7 @@ run exceeds. `config.yaml` must not be a symbolic link either.
 | `Dockerfile` | The image of the workspace. The copy of `.normalbox/` is the build context. The image must contain `bash`, `curl`, `sha256sum`, `tar`, `id` and `install`, and the Unix user of the container that `config.yaml` names. That Unix user must have the uid of the Unix user of the host. The build gets the uid and the gid of the Unix user of the host as the build args `HOST_UID` and `HOST_GID`. |
 | `config.yaml` | The settings that the workspace requests. |
 | `start.sh` | Optional. Runs in the container after the app starts. |
-| `stop.sh` | Optional. Runs in the container during the cleanup, when the container still runs, before the tools stop what the features leave, such as the containers that remain on the dind. Use it to stop the services that the workspace started, such as the services on the dind. |
+| `stop.sh` | Optional. Runs in the container during the cleanup, when the container still runs, before the tools stop what the features leave, such as the containers that remain on the DinD. It can stop the services that the workspace started, such as the services on the DinD. |
 
 `config.yaml` accepts only these keys:
 

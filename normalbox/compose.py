@@ -320,7 +320,7 @@ def build_plan_draft(
         "volumes": volumes,
         "tmpfs": [_BOX_TMPFS],
         # A program in the box that waits for a callback on port 0 gets a port
-        # in the range of the callback ports. Claude Code 2.1.332 calls
+        # in the range of the callback ports. Claude Code 2.1.337 calls
         # `listen(0, "127.0.0.1")` for the callback of its sign-in. The range
         # also limits the source ports of the connections that the box opens.
         # When the box closes a connection first, the port stays in TIME_WAIT

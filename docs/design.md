@@ -67,8 +67,9 @@ following:
   `127.0.0.1` in the default browser. The user opens such a port
   explicitly.
 - An attacker can do on a Git hosting service, such as GitLab, whatever
-  the keys in the ssh-agent that the flavor names allow. Put in the agent
-  only the keys of the services that the programs in the box may use.
+  the keys in the ssh-agent that the flavor chooses allow. So the agent
+  must hold only the keys of the services that the programs in the box
+  may use.
 - An attacker can write the files of the workspace, because the box
   mounts the directory of the workspace from the host. git on the host
   runs the command of `core.fsmonitor` in `.git/config` of the workspace,
@@ -108,11 +109,11 @@ following:
   the host that a compose file names.
 - A name of a workspace from the name of its directory. An attacker could
   create a directory with the name of another workspace elsewhere and
-  receive its grants, such as its upstreams, its dind and its directory in
+  receive its grants, such as its upstreams, its DinD and its directory in
   `projects/`.
-- A grant of dind to each workspace in `trust.yaml`. The user who starts
-  the dind of a workspace in `configurations.dind.root` grants dind
-  already.
+- A grant of the feature `dind` to each workspace in `trust.yaml`. The
+  user who starts the DinD of a workspace in `configurations.dind.root`
+  grants the feature already.
 - Syntax of substitution in a string of `env`. A generated value is a
   mapping, such as `{from: proxy_token}`, so no value needs an escape.
 - The names of the variables of the proxy token in `trust.yaml`.

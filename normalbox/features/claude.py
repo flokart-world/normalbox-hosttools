@@ -35,7 +35,7 @@ _VOLUME_NAME = "claude"
 
 DEFAULT_GLOBAL_SETTINGS: Mapping[str, object] = MappingProxyType(
     {
-        # With copyOnSelect on, Claude Code 2.1.335 copies when the mouse
+        # With copyOnSelect on, Claude Code 2.1.337 copies when the mouse
         # button is released. Chromium refuses that write when the button was
         # pressed more than 5 seconds before (kActivationLifespan,
         # https://chromium.googlesource.com/chromium/src/+/34405967ec5e88b04d0374c76af145717674aabc/third_party/blink/public/common/frame/user_activation_state.h#23).
@@ -107,7 +107,7 @@ class ClaudeImageLayer(ImageLayer):
 
 
 def _workspace_projects_dir_name(container_root: str) -> str:
-    # Claude Code 2.1.332 names the directory after the working directory,
+    # Claude Code 2.1.337 names the directory after the working directory,
     # with each character other than a letter or a digit replaced by '-'. It
     # shortens a name that is longer than 200 characters. The path of the
     # workspace in the container is at most 75 characters long, because
@@ -130,7 +130,7 @@ class ClaudeContainerRecipe(ContainerRecipe):
         """
         config_dir = f"{spec.container_home}/.claude"
         env = {
-            # Claude Code 2.1.332 keeps .claude.json in this directory instead
+            # Claude Code 2.1.337 keeps .claude.json in this directory instead
             # of the home directory. The home directory is not a volume, so
             # its content is lost when the container is removed.
             self._config_dir_handle: config_dir

@@ -3,9 +3,9 @@
 The link hook keeps the pages of the profile of the workspace on the app.
 It gives the URL of some pages to `xdg-open`, and so to the default
 browser of the user. This file lists the ways in which a page can reach
-another site, and how each one is handled. Check a new feature of
-browsers against this list. Then add the feature to the list with the
-result of the check.
+another site, and how each one is handled. When browsers get a new
+feature, the feature must be checked against this list and added to the
+list with the result of the check.
 
 ## Why the hook exists
 
