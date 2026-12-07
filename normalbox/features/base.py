@@ -5,7 +5,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ..errors import CommandError
-from ..parsing import Parser, entry_context
+from ..parsing import entry_context
 from ..realm import Realm
 
 
@@ -19,21 +19,6 @@ class Integration(ABC):
     @property
     @abstractmethod
     def target(self) -> str: ...
-
-
-# Returns the configuration of a feature that the value describes, and takes
-# the context of the value for the errors. Raises CommandError when the value
-# is not valid. A parser does not check the names of features in the value.
-ConfigurationParser = Parser[object]
-
-
-@dataclass(frozen=True, kw_only=True)
-class LayerSpec:
-    """What the layers of the features get for the build of the image of a run."""
-
-    # The configuration of each feature in the flavor, by the name of the
-    # feature.
-    flavor_configurations: Mapping[str, object]
 
 
 class ImageLayer(ABC):
@@ -51,7 +36,7 @@ class ImageLayer(ABC):
     with the user that the layer ends with.
     """
 
-    def build_args(self, spec: LayerSpec) -> Mapping[str, str]:
+    def build_args(self) -> Mapping[str, str]:
         """Returns the values of the build args of the layer other than BASE and USER, by name.
 
         A layer may read the network to select a release. Raises CommandError
@@ -60,11 +45,11 @@ class ImageLayer(ABC):
         return {}
 
     @abstractmethod
-    def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
+    def write_context(self, *, directory: Path) -> None:
         """Writes the build context of the layer into the empty `directory`.
 
         The context must hold the file Dockerfile. Raises CommandError when
-        `spec` does not give what the context needs.
+        the configurations of the feature do not give what the context needs.
         """
 
 
@@ -120,9 +105,6 @@ class RecipeSpec:
     container_home: str
     # The directory on the host that holds the shared files of the person.
     host_home: Path | None
-    # The configuration of each feature in the flavor, by the name of the
-    # feature.
-    flavor_configurations: Mapping[str, object]
     integrations: tuple[Integration, ...]
 
 
@@ -240,13 +222,48 @@ class App(ABC):
 
 
 @dataclass(frozen=True, kw_only=True)
-class GlobalScopedFeature:
-    """A feature with its configuration in the global scope.
+class FlavorScopedFeature:
+    """A feature with its configurations in the global scope and in a flavor.
 
     The host tools do not merge the configuration in the global scope with
     the configuration in a flavor. A feature that takes both defines how
-    they relate.
+    they relate. A subclass narrows the type of `global_scoped_feature` to
+    the class of its feature in the global scope, so that it reads the
+    configuration in the global scope without a cast.
     """
+
+    global_scoped_feature: "GlobalScopedFeature"
+
+    @property
+    def name(self) -> str:
+        return self.global_scoped_feature.name
+
+    @property
+    def allowed_initiators(self) -> frozenset[Realm]:
+        """Returns the realms whose settings can enable the global scoped feature."""
+        return self.global_scoped_feature.allowed_initiators
+
+    def image_layer(self) -> ImageLayer | None:
+        """Returns the layer that the feature adds to the image, or None when it adds none."""
+        return None
+
+    def container_recipe(self) -> ContainerRecipe | None:
+        """Returns the container recipe of the feature, or None when the feature has none."""
+        return None
+
+    def integrated_feature_names_by_key(self) -> Mapping[str, frozenset[str]]:
+        """Returns the names of the integrated features, by the key of the configuration.
+
+        An integrated feature is a feature whose integration with this
+        feature applies. The names come from the configuration of this
+        feature in the flavor.
+        """
+        return {}
+
+
+@dataclass(frozen=True, kw_only=True)
+class GlobalScopedFeature(ABC):
+    """A feature with its configuration in the global scope."""
 
     unscoped_feature: "UnscopedFeature"
 
@@ -263,28 +280,6 @@ class GlobalScopedFeature:
         """Returns the app of the unscoped feature, or None when it cannot be the app."""
         return self.unscoped_feature.app()
 
-    def flavor_configuration_parser(self) -> ConfigurationParser | None:
-        """Returns the parser of the configuration in a flavor, or None when there is none."""
-        return None
-
-    def check_across_scopes(self, *, context: str, flavor_configuration: object) -> None:
-        """Raises CommandError when `flavor_configuration` does not fit the global scope.
-
-        The check exists because the parser of the configuration in a flavor
-        cannot see the global scope. `flavor_configuration` is the
-        configuration of the feature in 1 flavor, at the place `context`.
-        Checks nothing by default.
-        """
-        return None
-
-    def image_layer(self) -> ImageLayer | None:
-        """Returns the layer that the feature adds to the image, or None when it adds none."""
-        return None
-
-    def container_recipe(self) -> ContainerRecipe | None:
-        """Returns the container recipe of the feature, or None when the feature has none."""
-        return None
-
     def cleanup(self) -> Cleanup | None:
         """Returns the cleanup part of the feature, or None when the feature has none.
 
@@ -294,17 +289,20 @@ class GlobalScopedFeature:
         """
         return None
 
-    def integrated_feature_names_by_key(
-        self, flavor_configurations: Mapping[str, object]
-    ) -> Mapping[str, frozenset[str]]:
-        """Returns the names of the integrated features, by the key of the configuration.
+    @abstractmethod
+    def scope_to_flavor(self, *, config: object, context: str) -> FlavorScopedFeature:
+        """Returns the feature with its configuration in a flavor.
 
-        An integrated feature is a feature whose integration with this
-        feature applies. `flavor_configurations` maps the name of a feature
-        to its configuration in a flavor. The names come from the
-        configuration of this feature.
+        `config` is the value that `trust.yaml` gives to the feature in the
+        flavor, at the place `context`, or an empty mapping when it gives
+        none. The result has this feature as its global scoped feature. A
+        required key that `config` lacks is recorded in the result, and the
+        error is raised when the value of the key is used. Raises
+        CommandError when `config` is not a valid configuration of the
+        feature, when it does not fit the configuration in the global scope,
+        or when the feature takes no configuration in a flavor and `config`
+        is not an empty mapping.
         """
-        return {}
 
 
 class UnscopedFeature(ABC):
@@ -359,7 +357,7 @@ class DependencySet:
     same name.
     """
 
-    features: tuple[GlobalScopedFeature, ...]
+    features: tuple[FlavorScopedFeature, ...]
     integrations: tuple[Integration, ...] = ()
 
     def __post_init__(self) -> None:
@@ -378,6 +376,11 @@ class DependencySet:
     def feature_names(self) -> frozenset[str]:
         """Returns the names of the features."""
         return frozenset(feature.name for feature in self.features)
+
+    @property
+    def global_scoped_features(self) -> tuple[GlobalScopedFeature, ...]:
+        """Returns the features without their configurations in a flavor, in the same order."""
+        return tuple(feature.global_scoped_feature for feature in self.features)
 
     @property
     def image_layers(self) -> tuple[ImageLayer, ...]:
@@ -516,19 +519,6 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
     def __len__(self) -> int:
         return len(self._by_name)
 
-    def select(
-        self, feature_names: Iterable[str], *, integrations: Iterable[Integration] = ()
-    ) -> DependencySet:
-        """Returns the set of the features `feature_names` and of `integrations`.
-
-        Raises KeyError when the registry has no feature of a name in
-        `feature_names`.
-        """
-        return DependencySet(
-            features=tuple(self[name] for name in set(feature_names)),
-            integrations=tuple(integrations),
-        )
-
     def find_integration(self, *, source: str, target: str) -> Integration | None:
         """Returns the integration of `source` with `target`, or None when there is none."""
         return self._feature_registry.find_integration(source=source, target=target)
@@ -553,3 +543,66 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
     def find_name_without_integration(self, *, names: Iterable[str], target: str) -> str | None:
         """Returns the first of the sorted `names` without an integration with `target`, or None."""
         return self._feature_registry.find_name_without_integration(names=names, target=target)
+
+
+class FlavorScopedFeatureRegistry(Mapping[str, FlavorScopedFeature]):
+    """Each feature of a GlobalScopedFeatureRegistry with its configuration in a flavor.
+
+    It also gives the integrations of the GlobalScopedFeatureRegistry, so
+    that a caller needs no GlobalScopedFeatureRegistry.
+    """
+
+    def __init__(
+        self,
+        *,
+        global_scoped_feature_registry: GlobalScopedFeatureRegistry,
+        configs: Mapping[str, object],
+        context: str,
+    ) -> None:
+        """Scopes each feature of `global_scoped_feature_registry` to a flavor.
+
+        `configs` maps the name of a feature to its configuration in a
+        flavor, as trust.yaml gives it at the place `context`. A missing key
+        or a null value gives an empty mapping. A key that is not the name of
+        a feature in `global_scoped_feature_registry` is ignored. Raises
+        CommandError when a feature rejects its configuration.
+        """
+        self._global_scoped_feature_registry = global_scoped_feature_registry
+        # A flavor holds the configuration of each feature, also of a
+        # feature that it does not add, because config.yaml can add the
+        # feature.
+        self._by_name = MappingProxyType(
+            {
+                name: feature.scope_to_flavor(
+                    config=_replace_null_with_empty_mapping(configs.get(name)),
+                    context=entry_context(context=context, key=name),
+                )
+                for name, feature in global_scoped_feature_registry.items()
+            }
+        )
+
+    def __getitem__(self, name: str) -> FlavorScopedFeature:
+        return self._by_name[name]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._by_name)
+
+    def __len__(self) -> int:
+        return len(self._by_name)
+
+    def select(
+        self, feature_names: Iterable[str], *, integrations: Iterable[Integration] = ()
+    ) -> DependencySet:
+        """Returns the set of the features `feature_names` and of `integrations`.
+
+        Raises KeyError when the registry has no feature of a name in
+        `feature_names`.
+        """
+        return DependencySet(
+            features=tuple(self[name] for name in set(feature_names)),
+            integrations=tuple(integrations),
+        )
+
+    def find_integration(self, *, source: str, target: str) -> Integration | None:
+        """Returns the integration of `source` with `target`, or None when there is none."""
+        return self._global_scoped_feature_registry.find_integration(source=source, target=target)

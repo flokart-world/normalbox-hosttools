@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import cast
 
 from .. import HOSTTOOLS_ROOT
 from ..configuration_scope import ConfigurationScope, check_no_configuration
@@ -14,14 +13,13 @@ from ..parsing import MappingReader
 from ..realm import Realm
 from .base import (
     BindMount,
-    ConfigurationParser,
     ContainerContribution,
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
+    FlavorScopedFeature,
     GlobalScopedFeature,
     ImageLayer,
-    LayerSpec,
     RecipeSpec,
     UnscopedFeature,
 )
@@ -79,22 +77,6 @@ def _parse_flavor_configuration(value: object, *, context: str) -> ClaudeFlavorC
         )
 
 
-def find_claude_flavor_configuration(
-    flavor_configurations: Mapping[str, object],
-) -> ClaudeFlavorConfiguration:
-    """Returns the configuration of claude in `flavor_configurations`.
-
-    `flavor_configurations` maps the name of a feature to its configuration
-    in a flavor. Returns the default configuration when
-    `flavor_configurations` has none for claude.
-    """
-    # The registry holds 1 feature for each name, and the parser of claude
-    # gives each configuration under its name.
-    return cast(
-        ClaudeFlavorConfiguration, flavor_configurations.get(_NAME, ClaudeFlavorConfiguration())
-    )
-
-
 def _write_json(settings: Mapping[str, object], *, path: Path) -> None:
     content = json.dumps(dict(settings), indent=2, sort_keys=True)
     path.write_text(content + "\n", encoding="utf-8")
@@ -103,7 +85,10 @@ def _write_json(settings: Mapping[str, object], *, path: Path) -> None:
 class ClaudeImageLayer(ImageLayer):
     """The layer that installs Claude Code, with its initial .claude.json and settings.json."""
 
-    def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
+    def __init__(self, configuration: ClaudeFlavorConfiguration) -> None:
+        self._configuration = configuration
+
+    def write_context(self, *, directory: Path) -> None:
         """Writes the Dockerfile, the initial .claude.json and settings.json into `directory`.
 
         The file .claude.json holds DEFAULT_GLOBAL_SETTINGS with the global
@@ -114,12 +99,11 @@ class ClaudeImageLayer(ImageLayer):
         Docker stays until a setting changes.
         """
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
-        configuration = find_claude_flavor_configuration(spec.flavor_configurations)
         _write_json(
-            {**DEFAULT_GLOBAL_SETTINGS, **configuration.global_settings},
+            {**DEFAULT_GLOBAL_SETTINGS, **self._configuration.global_settings},
             path=directory / GLOBAL_CONFIG_FILE_NAME,
         )
-        _write_json(configuration.user_settings, path=directory / USER_SETTINGS_FILE_NAME)
+        _write_json(self._configuration.user_settings, path=directory / USER_SETTINGS_FILE_NAME)
 
 
 def _workspace_projects_dir_name(container_root: str) -> str:
@@ -197,19 +181,30 @@ class ClaudeContainerRecipe(ContainerRecipe):
 
 
 @dataclass(frozen=True, kw_only=True)
+class ClaudeFlavorScopedFeature(FlavorScopedFeature):
+    """The feature claude with its configuration in a flavor."""
+
+    global_scoped_feature: "ClaudeGlobalScopedFeature"
+    configuration: ClaudeFlavorConfiguration
+
+    def image_layer(self) -> ImageLayer:
+        return ClaudeImageLayer(self.configuration)
+
+    def container_recipe(self) -> ContainerRecipe:
+        return ClaudeContainerRecipe(self.global_scoped_feature.config_dir_handle)
+
+
+@dataclass(frozen=True, kw_only=True)
 class ClaudeGlobalScopedFeature(GlobalScopedFeature):
     """The feature claude in the global scope, where it takes no configuration."""
 
     config_dir_handle: EnvHandle
 
-    def flavor_configuration_parser(self) -> ConfigurationParser:
-        return _parse_flavor_configuration
-
-    def image_layer(self) -> ImageLayer:
-        return ClaudeImageLayer()
-
-    def container_recipe(self) -> ContainerRecipe:
-        return ClaudeContainerRecipe(self.config_dir_handle)
+    def scope_to_flavor(self, *, config: object, context: str) -> ClaudeFlavorScopedFeature:
+        return ClaudeFlavorScopedFeature(
+            global_scoped_feature=self,
+            configuration=_parse_flavor_configuration(config, context=context),
+        )
 
 
 class ClaudeUnscopedFeature(UnscopedFeature):

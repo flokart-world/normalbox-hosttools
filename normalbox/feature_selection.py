@@ -3,9 +3,11 @@
 from collections.abc import Collection, Iterable
 
 from .errors import CommandError
-from .features.base import GlobalScopedFeatureRegistry
+from .features.base import FlavorScopedFeatureRegistry, GlobalScopedFeatureRegistry
 from .parsing import parse_unique_strings
 from .realm import Realm
+
+ScopedFeatureRegistry = GlobalScopedFeatureRegistry | FlavorScopedFeatureRegistry
 
 
 def parse_unchecked_feature_names(value: object, *, context: str) -> frozenset[str]:
@@ -20,18 +22,18 @@ def check_feature_names(
     names: Iterable[str],
     *,
     context: str,
-    global_scoped_feature_registry: GlobalScopedFeatureRegistry,
+    scoped_feature_registry: ScopedFeatureRegistry,
 ) -> None:
     """Raises CommandError unless each of `names` is the name of a feature.
 
-    The features are those of `global_scoped_feature_registry`.
+    The features are those of `scoped_feature_registry`.
 
     The error names the first of the sorted `names` that is not in the
     registry.
     """
     for name in sorted(names):
-        if name not in global_scoped_feature_registry:
-            values_text = ", ".join(sorted(global_scoped_feature_registry))
+        if name not in scoped_feature_registry:
+            values_text = ", ".join(sorted(scoped_feature_registry))
             raise CommandError(f"feature {name!r} in {context} must be one of: {values_text}")
 
 
@@ -40,16 +42,16 @@ def check_initiator(
     *,
     context: str,
     names: Iterable[str],
-    global_scoped_feature_registry: GlobalScopedFeatureRegistry,
+    scoped_feature_registry: ScopedFeatureRegistry,
 ) -> None:
     """Raises CommandError unless each feature of `names` allows `initiator` to enable it.
 
-    Each of `names` must be the name of a feature in `global_scoped_feature_registry`. The
-    error names the first of the sorted `names` that does not allow
+    Each of `names` must be the name of a feature in `scoped_feature_registry`.
+    The error names the first of the sorted `names` that does not allow
     `initiator`.
     """
     for name in sorted(names):
-        if initiator not in global_scoped_feature_registry[name].allowed_initiators:
+        if initiator not in scoped_feature_registry[name].allowed_initiators:
             raise CommandError(
                 f"feature {name!r} in {context} cannot be enabled by {initiator.value}"
             )
@@ -65,7 +67,7 @@ def parse_feature_names(
     """
     names = parse_unchecked_feature_names(value, context=context)
     check_feature_names(
-        names, context=context, global_scoped_feature_registry=global_scoped_feature_registry
+        names, context=context, scoped_feature_registry=global_scoped_feature_registry
     )
     return names
 
@@ -82,7 +84,7 @@ def check_integrated_feature_names(
     A name that is not in `global_scoped_feature_registry` also raises CommandError.
     """
     check_feature_names(
-        names, context=context, global_scoped_feature_registry=global_scoped_feature_registry
+        names, context=context, scoped_feature_registry=global_scoped_feature_registry
     )
     unintegrated = global_scoped_feature_registry.find_name_without_integration(
         names=names, target=target

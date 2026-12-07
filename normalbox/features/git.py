@@ -6,10 +6,11 @@ from pathlib import Path
 from types import MappingProxyType
 
 from .. import HOSTTOOLS_ROOT
+from ..configuration_scope import ConfigurationScope, check_no_configuration
 from ..errors import CommandError
 from ..parsing import MappingReader, MissingKey, check_mapping, entry_context, require
 from ..realm import Realm
-from .base import GlobalScopedFeature, ImageLayer, LayerSpec, UnscopedFeature
+from .base import FlavorScopedFeature, GlobalScopedFeature, ImageLayer, UnscopedFeature
 
 _NAME = "git"
 _LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "git"
@@ -153,7 +154,7 @@ class GitImageLayer(ImageLayer):
     def __init__(self, configuration: GitGlobalConfiguration) -> None:
         self._configuration = configuration
 
-    def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
+    def write_context(self, *, directory: Path) -> None:
         """Writes the Dockerfile and the file gitconfig into `directory`.
 
         Raises CommandError when the configuration of git in the global scope
@@ -165,13 +166,31 @@ class GitImageLayer(ImageLayer):
 
 
 @dataclass(frozen=True, kw_only=True)
+class GitFlavorScopedFeature(FlavorScopedFeature):
+    """The feature git in a flavor, where it takes no configuration."""
+
+    global_scoped_feature: "GitGlobalScopedFeature"
+
+    def image_layer(self) -> ImageLayer:
+        return GitImageLayer(self.global_scoped_feature.configuration)
+
+
+@dataclass(frozen=True, kw_only=True)
 class GitGlobalScopedFeature(GlobalScopedFeature):
     """The feature git with its configuration in the global scope."""
 
     configuration: GitGlobalConfiguration
 
-    def image_layer(self) -> ImageLayer:
-        return GitImageLayer(self.configuration)
+    def scope_to_flavor(self, *, config: object, context: str) -> GitFlavorScopedFeature:
+        """Returns the feature in a flavor.
+
+        Raises CommandError when `config` is not an empty mapping, because
+        the feature takes no configuration in a flavor.
+        """
+        check_no_configuration(
+            config, context=context, feature_name=_NAME, scope=ConfigurationScope.FLAVOR
+        )
+        return GitFlavorScopedFeature(global_scoped_feature=self)
 
 
 class GitUnscopedFeature(UnscopedFeature):

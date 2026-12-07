@@ -17,7 +17,7 @@ from normalbox.feature_record import (
     read_feature_record,
     write_feature_record,
 )
-from normalbox.features.base import Cleanup, GlobalScopedFeature
+from normalbox.features.base import Cleanup
 from normalbox.features.claude import ClaudeImageLayer
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.vscode.feature import VscodeApp, VscodeImageLayer
@@ -26,7 +26,7 @@ from normalbox.realm import Realm
 from normalbox.trust import parse_trust
 from normalbox.workspace import Workspace
 from tests.app_fixtures import mock_app
-from tests.feature_fixtures import BareUnscopedFeature, create_feature
+from tests.feature_fixtures import BareGlobalScopedFeature, BareUnscopedFeature, create_feature
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
 from tests.trust_fixtures import BUILTIN_TRUST
@@ -89,7 +89,7 @@ def _feature_with_cleanup(*, feature_name, calls, error=None):
         name = feature_name
         allowed_initiators = frozenset(Realm)
 
-    class _GlobalScopedFeature(GlobalScopedFeature):
+    class _GlobalScopedFeature(BareGlobalScopedFeature):
         def cleanup(self):
             return _RecordingCleanup(name=feature_name, calls=calls, error=error)
 
@@ -123,7 +123,7 @@ class LifecycleTest(WorkspaceTestCase):
         dind_dir.mkdir(parents=True)
         server = self.enterContext(socket.socket(socket.AF_UNIX))
         server.bind(str(dind_dir / "docker.sock"))
-        return dind_dependency_set(self.base / "dind").features
+        return dind_dependency_set(self.base / "dind").global_scoped_features
 
     def start_spec(
         self,
@@ -375,7 +375,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_cleanup_removes_the_files_when_docker_fails(self):
         self.write_run_files()
         with mock.patch("subprocess.run", return_value=completed(returncode=1)):
-            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features)
         self.assertFalse(self.ws.token_path.exists())
         self.assertFalse(browser.launch_page_path(self.ws).exists())
         self.assertFalse(compose_file_path(self.ws).exists())
@@ -390,7 +390,7 @@ class LifecycleTest(WorkspaceTestCase):
             ),
             mock.patch("subprocess.run", return_value=completed()) as run,
         ):
-            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features)
         self.assertFalse(self.ws.token_path.exists())
         self.assertIn("cannot remove the files of the run: denied", self.stderr.getvalue())
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
@@ -398,7 +398,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_cleanup_continues_when_docker_cannot_start(self):
         self.write_run_files()
         with mock.patch("subprocess.run", side_effect=FileNotFoundError("docker")):
-            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features)
         self.assertFalse(self.ws.token_path.exists())
         self.assertIn("cannot run docker", self.stderr.getvalue())
 
@@ -542,7 +542,9 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", return_value=completed(returncode=1)) as run,
         ):
             self.assertFalse(
-                lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
+                )
             )
         self.assertFalse(self.ws.token_path.exists())
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
@@ -551,7 +553,9 @@ class LifecycleTest(WorkspaceTestCase):
         hung = subprocess.TimeoutExpired(cmd="docker", timeout=300)
         with mock.patch("subprocess.run", side_effect=hung) as run:
             self.assertFalse(
-                lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
+                )
             )
         self.assertEqual(run.call_args.kwargs["timeout"], 300)
         self.assertIn("did not finish in 300 seconds", self.stderr.getvalue())
@@ -563,7 +567,9 @@ class LifecycleTest(WorkspaceTestCase):
         os.chmod(copy_dir / "sub", 0o555)
         with mock.patch("subprocess.run", return_value=completed()):
             self.assertTrue(
-                lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
+                )
             )
         self.assertFalse(copy_dir.exists())
 
@@ -952,7 +958,9 @@ class LifecycleTest(WorkspaceTestCase):
         results = [completed(stdout="box-id\n"), completed(), completed(stdout=""), completed()]
         with mock.patch("subprocess.run", side_effect=results) as run:
             self.assertTrue(
-                lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
+                )
             )
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[1][4:6], ["exec", "-T"])
@@ -963,7 +971,9 @@ class LifecycleTest(WorkspaceTestCase):
         results = [completed(stdout=""), completed(stdout=""), completed()]
         with mock.patch("subprocess.run", side_effect=results) as run:
             self.assertTrue(
-                lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
+                )
             )
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[1][:2], ["docker", "ps"])
@@ -977,7 +987,7 @@ class LifecycleTest(WorkspaceTestCase):
             completed(),
         ]
         with mock.patch("subprocess.run", side_effect=results):
-            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features)
         self.assertRegex(
             self.stderr.getvalue(), r"cannot run stop\.sh: .*stop\.sh .* failed with status 3"
         )
@@ -990,7 +1000,7 @@ class LifecycleTest(WorkspaceTestCase):
             completed(),
         ]
         with mock.patch("subprocess.run", side_effect=results):
-            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features)
         self.assertRegex(self.stderr.getvalue(), r"stop\.sh .* did not finish in 120 seconds")
 
     def test_cleanup_warns_when_dind_cannot_list_its_containers(self):
@@ -1010,7 +1020,9 @@ class LifecycleTest(WorkspaceTestCase):
         results = [completed(stdout=""), completed(stdout="s1\ns2\n"), completed(), completed()]
         with mock.patch("subprocess.run", side_effect=results) as run:
             self.assertTrue(
-                lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
+                )
             )
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(
@@ -1098,7 +1110,9 @@ class LifecycleTest(WorkspaceTestCase):
         ]
         with mock.patch("subprocess.run", side_effect=results) as run:
             self.assertFalse(
-                lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.features)
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
+                )
             )
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
         self.assertIn("cannot remove the sidecars: docker ps", self.stderr.getvalue())

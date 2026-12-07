@@ -165,7 +165,6 @@ def _start(
         workspace_dependency_set=resolve_workspace_dependency_set(
             flavor=ws.grant.flavor,
             requested_names=config.features,
-            global_scoped_feature_registry=trust.global_scoped_feature_registry,
         ),
         port=ws.reserve_port(),
         rebuild=rebuild,

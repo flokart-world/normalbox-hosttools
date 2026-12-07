@@ -223,8 +223,7 @@ def build_plan_draft(
 
     `workspace_dependency_set` holds the features and the integrations of the
     run. The container gets the contributions of the container recipes of
-    these features. The recipes get these integrations and the
-    configurations in the flavor of `ws`. The box runs `app`.
+    these features. The recipes get these integrations. The box runs `app`.
 
     `trust` gives `home`, the directory on the host that holds the shared
     files of the person. The recipes also get `home`. The ledger of the
@@ -259,7 +258,6 @@ def build_plan_draft(
         container_root=ws.container_root,
         container_home=f"/home/{config.user}",
         host_home=trust.home,
-        flavor_configurations=ws.grant.flavor.configurations,
         integrations=workspace_dependency_set.integrations,
     )
     host_env = {

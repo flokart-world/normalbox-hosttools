@@ -9,35 +9,36 @@ from pathlib import Path
 
 from normalbox import HOSTTOOLS_ROOT, images
 from normalbox.builtin_registry import BUILTIN_REGISTRY
-from normalbox.features.base import LayerSpec, RecipeSpec
+from normalbox.features.base import RecipeSpec
 from normalbox.features.claude import (
     ClaudeFlavorConfiguration,
     ClaudeImageLayer,
 )
-from normalbox.flavor import Flavor
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
 from tests.docker_build_fixtures import (
     assert_declares_every_build_arg,
     with_check_call,
 )
+from tests.flavor_fixtures import scope_registry_to_flavor
 from tests.grant_fixtures import make_grant
-from tests.trust_fixtures import BUILTIN_TRUST
 
-_CLAUDE = BUILTIN_TRUST.global_scoped_feature_registry["claude"]
+_CLAUDE = scope_registry_to_flavor()["claude"]
 
 LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "claude" / "Dockerfile"
 
 
-def context_files(configurations):
-    """Returns the files of the context of the layer for `configurations`, by name."""
+def context_files(layer):
+    """Returns the files of the context of `layer`, by name."""
     with tempfile.TemporaryDirectory() as directory_name:
         directory = Path(directory_name)
-        ClaudeImageLayer().write_context(
-            directory=directory,
-            spec=LayerSpec(flavor_configurations=configurations),
-        )
+        layer.write_context(directory=directory)
         return {path.name: path.read_text() for path in directory.iterdir()}
+
+
+def configured_context_files(configuration):
+    """Returns the files of the context of the layer with `configuration`, by name."""
+    return context_files(ClaudeImageLayer(configuration))
 
 
 class ClaudeContainerRecipeTest(unittest.TestCase):
@@ -48,7 +49,6 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
                 container_root="/workspaces/ws",
                 container_home="/home/dev",
                 host_home=None,
-                flavor_configurations={},
                 integrations=(),
             )
         )
@@ -62,17 +62,17 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
 
 
 class ClaudeImageLayerTest(unittest.TestCase):
-    def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(_CLAUDE.image_layer(), ClaudeImageLayer)
-
-    def test_the_layer_has_no_build_args_of_its_own(self):
+    def test_the_feature_has_the_layer_with_its_configuration_in_the_flavor(self):
+        claude = scope_registry_to_flavor(configs={"claude": {"user": {"model": "opus"}}})["claude"]
         self.assertEqual(
-            ClaudeImageLayer().build_args(LayerSpec(flavor_configurations={})),
-            {},
+            json.loads(context_files(claude.image_layer())["settings.json"]), {"model": "opus"}
         )
 
+    def test_the_layer_has_no_build_args_of_its_own(self):
+        self.assertEqual(ClaudeImageLayer(ClaudeFlavorConfiguration()).build_args(), {})
+
     def test_the_context_holds_the_dockerfile_of_the_layer(self):
-        files = context_files({})
+        files = configured_context_files(ClaudeFlavorConfiguration())
         self.assertEqual(sorted(files), [".claude.json", "Dockerfile", "settings.json"])
         self.assertEqual(files["Dockerfile"], LAYER_DOCKERFILE.read_text())
 
@@ -81,25 +81,27 @@ class ClaudeImageLayerTest(unittest.TestCase):
             global_settings={"leftArrowOpensAgents": False, "copyOnSelect": True}
         )
         self.assertEqual(
-            json.loads(context_files({"claude": configuration})[".claude.json"]),
+            json.loads(configured_context_files(configuration)[".claude.json"]),
             {"copyOnSelect": True, "installMethod": "native", "leftArrowOpensAgents": False},
         )
 
-    def test_claude_json_has_only_the_defaults_without_a_configuration_of_claude(self):
+    def test_claude_json_has_only_the_defaults_without_global_settings(self):
         self.assertEqual(
-            json.loads(context_files({})[".claude.json"]),
+            json.loads(configured_context_files(ClaudeFlavorConfiguration())[".claude.json"]),
             {"copyOnSelect": False, "installMethod": "native"},
         )
 
     def test_settings_json_has_the_user_settings(self):
         configuration = ClaudeFlavorConfiguration(user_settings={"model": "opus"})
         self.assertEqual(
-            json.loads(context_files({"claude": configuration})["settings.json"]),
+            json.loads(configured_context_files(configuration)["settings.json"]),
             {"model": "opus"},
         )
 
     def test_settings_json_is_empty_without_user_settings(self):
-        self.assertEqual(json.loads(context_files({})["settings.json"]), {})
+        self.assertEqual(
+            json.loads(configured_context_files(ClaudeFlavorConfiguration())["settings.json"]), {}
+        )
 
     def test_the_files_do_not_depend_on_the_order_of_the_settings(self):
         settings = {"a": 1, "b": 2}
@@ -107,9 +109,9 @@ class ClaudeImageLayerTest(unittest.TestCase):
         for name in ("global_settings", "user_settings"):
             with self.subTest(name):
                 self.assertEqual(
-                    context_files({"claude": ClaudeFlavorConfiguration(**{name: settings})}),
-                    context_files(
-                        {"claude": ClaudeFlavorConfiguration(**{name: reversed_settings})}
+                    configured_context_files(ClaudeFlavorConfiguration(**{name: settings})),
+                    configured_context_files(
+                        ClaudeFlavorConfiguration(**{name: reversed_settings})
                     ),
                 )
 
@@ -118,7 +120,7 @@ class ClaudeImageLayerTest(unittest.TestCase):
         with images.layer_build_commands(
             ws=ws,
             config=GuestConfig(),
-            image_layers=(ClaudeImageLayer(),),
+            image_layers=(ClaudeImageLayer(ClaudeFlavorConfiguration()),),
             no_cache=False,
         ) as commands:
             assert_declares_every_build_arg(
@@ -176,24 +178,18 @@ class BuildClaudeLayerTest(unittest.TestCase):
         with images.layer_build_commands(
             ws=cls.ws,
             config=GuestConfig(user="dev"),
-            image_layers=(ClaudeImageLayer(),),
+            image_layers=(
+                ClaudeImageLayer(
+                    ClaudeFlavorConfiguration(global_settings={"a": 1}, user_settings={"b": 2})
+                ),
+            ),
             no_cache=False,
         ) as commands:
             yield commands[0]
 
     @classmethod
     def setUpClass(cls):
-        flavor = Flavor(
-            app_name="vscode",
-            configurations={
-                "claude": ClaudeFlavorConfiguration(
-                    global_settings={"a": 1}, user_settings={"b": 2}
-                )
-            },
-        )
-        cls.ws = Workspace(
-            make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w"), flavor=flavor)
-        )
+        cls.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
         cls.layer_image = images.feature_image_name(ws=cls.ws, index=0)
         for image_name in (images.base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(

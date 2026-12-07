@@ -4,6 +4,7 @@ from normalbox.configuration_scope import ConfigurationScope, check_no_configura
 from normalbox.features.base import (
     FeatureFactory,
     FeatureRegistry,
+    FlavorScopedFeature,
     GlobalScopedFeature,
     Integration,
     UnscopedFeature,
@@ -11,8 +12,18 @@ from normalbox.features.base import (
 from normalbox.realm import Realm
 
 
+class BareGlobalScopedFeature(GlobalScopedFeature):
+    """A feature in the global scope that takes no configuration in a flavor."""
+
+    def scope_to_flavor(self, *, config: object, context: str) -> FlavorScopedFeature:
+        check_no_configuration(
+            config, context=context, feature_name=self.name, scope=ConfigurationScope.FLAVOR
+        )
+        return FlavorScopedFeature(global_scoped_feature=self)
+
+
 class BareUnscopedFeature(UnscopedFeature):
-    """A feature that takes no configuration in the global scope, and adds nothing to a run.
+    """A feature that takes no configuration in any scope, and adds nothing to a run.
 
     A subclass gives the name and the allowed initiators.
     """
@@ -21,7 +32,7 @@ class BareUnscopedFeature(UnscopedFeature):
         check_no_configuration(
             config, context=context, feature_name=self.name, scope=ConfigurationScope.GLOBAL
         )
-        return GlobalScopedFeature(unscoped_feature=self)
+        return BareGlobalScopedFeature(unscoped_feature=self)
 
 
 class Plain(BareUnscopedFeature):

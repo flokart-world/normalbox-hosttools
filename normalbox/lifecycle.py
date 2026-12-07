@@ -393,12 +393,10 @@ def _down_locked(ws: Workspace, *, trust: Trust) -> int:
             + ", ".join(unknown_names)
             + f". Remove {feature_record_path(ws)} after you stop what they left."
         )
-    known_dependency_set = global_scoped_feature_registry.select(feature_names - set(unknown_names))
-    cleaned = (
-        _cleanup(ws, features=known_dependency_set.features)
-        and not unknown_names
-        and _remove_record(ws)
+    known_features = tuple(
+        global_scoped_feature_registry[name] for name in sorted(feature_names - set(unknown_names))
     )
+    cleaned = _cleanup(ws, features=known_features) and not unknown_names and _remove_record(ws)
     return exit_statuses.SUCCESS if cleaned else exit_statuses.FAILURE
 
 
@@ -587,7 +585,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             relays_closed = relays is None or _run_cleanup_step(
                 relays.close, description="close the relays of the callbacks"
             )
-            cleaned = _cleanup(ws, features=spec.workspace_dependency_set.features)
+            cleaned = _cleanup(ws, features=spec.workspace_dependency_set.global_scoped_features)
             return cleaned and forwards_closed and relays_closed and _remove_record(ws)
 
         all_steps_succeeded = (

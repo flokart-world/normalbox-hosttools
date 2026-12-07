@@ -9,7 +9,6 @@ from pathlib import Path
 from normalbox import HOSTTOOLS_ROOT, images
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import LayerSpec
 from normalbox.features.git import (
     GitGlobalConfiguration,
     GitImageLayer,
@@ -31,11 +30,15 @@ _USER_EMAIL = GitName(section="user", subsection=None, variable="email")
 _SYSTEM = {_USER_NAME: "AI of Example", _USER_EMAIL: "ai@example.com"}
 
 
-_LAYER_SPEC = LayerSpec(flavor_configurations={})
-
-
 def _scope_globally(config):
     return scope_builtin_feature_globally("git", config=config)
+
+
+def _scope_to_flavor(global_config, *, config=None):
+    """Returns git with `global_config` in the global scope, and `config` in the flavor f."""
+    return _scope_globally(global_config).scope_to_flavor(
+        config={} if config is None else config, context="flavors.f.configurations.git"
+    )
 
 
 class GitConfigurationTest(unittest.TestCase):
@@ -74,7 +77,12 @@ class GitConfigurationTest(unittest.TestCase):
         )
 
     def test_the_feature_takes_no_configuration_in_a_flavor(self):
-        self.assertIsNone(_scope_globally({}).flavor_configuration_parser())
+        with self.assertRaisesRegex(
+            CommandError,
+            r"^flavors\.f\.configurations\.git is not allowed, because feature git has no"
+            " settings in a flavor$",
+        ):
+            _scope_to_flavor({}, config={"system": {}})
 
     def test_the_values_are_read_only(self):
         configuration = GitGlobalConfiguration(system=_SYSTEM)
@@ -221,15 +229,15 @@ class FormatGitconfigTest(unittest.TestCase):
 
 class GitImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(_scope_globally({}).image_layer(), GitImageLayer)
+        self.assertIsInstance(_scope_to_flavor({}).image_layer(), GitImageLayer)
 
     def test_the_context_holds_the_dockerfile_and_the_values_of_the_global_scope(self):
-        layer = _scope_globally(
+        layer = _scope_to_flavor(
             {"system": {"user.name": "AI of Example", "user.email": "ai@example.com"}}
         ).image_layer()
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
-            layer.write_context(directory=directory, spec=_LAYER_SPEC)
+            layer.write_context(directory=directory)
             self.assertEqual(
                 sorted(path.name for path in directory.iterdir()), ["Dockerfile", "gitconfig"]
             )
@@ -244,9 +252,7 @@ class GitImageLayerTest(unittest.TestCase):
                 r"^configurations\.git must have the keys: system$",
             ),
         ):
-            _scope_globally({}).image_layer().write_context(
-                directory=Path(directory_name), spec=_LAYER_SPEC
-            )
+            _scope_to_flavor({}).image_layer().write_context(directory=Path(directory_name))
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))

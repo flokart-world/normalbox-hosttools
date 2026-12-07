@@ -17,6 +17,7 @@ from tests.feature_fixtures import (
     PlainOther,
     create_feature,
 )
+from tests.flavor_fixtures import scope_registry_to_flavor
 from tests.trust_fixtures import scope_registry_globally
 
 
@@ -24,11 +25,15 @@ def _scope_plain_globally():
     return create_feature(Plain).scope_globally(config={}, context="configurations.plain")
 
 
+def _scope_plain_to_flavor():
+    return _scope_plain_globally().scope_to_flavor(
+        config={}, context="flavors.f.configurations.plain"
+    )
+
+
 class FeatureTest(unittest.TestCase):
     def test_a_feature_takes_no_integration_by_default(self):
-        self.assertEqual(
-            _scope_plain_globally().integrated_feature_names_by_key({"plain": object()}), {}
-        )
+        self.assertEqual(_scope_plain_to_flavor().integrated_feature_names_by_key(), {})
 
     def test_a_feature_must_define_its_allowed_initiators(self):
         class Unrealmed(BareUnscopedFeature):
@@ -51,25 +56,19 @@ class FeatureTest(unittest.TestCase):
 
     def test_a_feature_has_no_part_by_default(self):
         self.assertIsNone(create_feature(Plain).app())
-        plain = _scope_plain_globally()
-        self.assertIsNone(plain.flavor_configuration_parser())
+        self.assertIsNone(_scope_plain_globally().cleanup())
+        plain = _scope_plain_to_flavor()
         self.assertIsNone(plain.image_layer())
         self.assertIsNone(plain.container_recipe())
-        self.assertIsNone(plain.cleanup())
-
-    def test_a_feature_checks_nothing_across_the_scopes_by_default(self):
-        self.assertIsNone(
-            _scope_plain_globally().check_across_scopes(
-                context="flavors.f", flavor_configuration=object()
-            )
-        )
 
 
 class DependencySetTest(unittest.TestCase):
     def setUp(self):
-        self.features = scope_registry_globally(
-            FeatureRegistry(
-                feature_factories=[Plain, ClaudeUnscopedFeature, Other], integrations=[]
+        self.features = scope_registry_to_flavor(
+            scope_registry_globally(
+                FeatureRegistry(
+                    feature_factories=[Plain, ClaudeUnscopedFeature, Other], integrations=[]
+                )
             )
         )
 
@@ -84,11 +83,21 @@ class DependencySetTest(unittest.TestCase):
 
     def test_rejects_2_features_of_the_same_name(self):
         with self.assertRaisesRegex(ValueError, "2 features of the same name"):
-            DependencySet(features=(self.features["plain"], _scope_plain_globally()))
+            DependencySet(features=(self.features["plain"], _scope_plain_to_flavor()))
 
     def test_gives_the_layers_of_only_the_features_that_have_them(self):
         dependency_set = DependencySet(features=(self.features["plain"], self.features["claude"]))
         self.assertEqual([type(layer) for layer in dependency_set.image_layers], [ClaudeImageLayer])
+
+    def test_gives_the_global_scoped_features_in_the_order_of_the_features(self):
+        dependency_set = DependencySet(features=(self.features["plain"], self.features["claude"]))
+        self.assertEqual(
+            dependency_set.global_scoped_features,
+            (
+                self.features["claude"].global_scoped_feature,
+                self.features["plain"].global_scoped_feature,
+            ),
+        )
 
 
 class GlobalScopedFeatureRegistryTest(unittest.TestCase):
@@ -98,10 +107,6 @@ class GlobalScopedFeatureRegistryTest(unittest.TestCase):
     def test_the_scope_gives_each_feature_of_the_registry(self):
         global_scoped = scope_registry_globally(self.registry)
         self.assertEqual(set(global_scoped), {"plain", "other"})
-
-    def test_select_rejects_a_name_outside_the_registry(self):
-        with self.assertRaises(KeyError):
-            scope_registry_globally(self.registry).select({"plain", "gpu"})
 
     def test_finds_the_app_of_a_feature_by_its_name(self):
         registry = scope_registry_globally(
@@ -124,6 +129,50 @@ class GlobalScopedFeatureRegistryTest(unittest.TestCase):
                 ),
             ):
                 registry.require_app(name)
+
+
+class FlavorScopedFeatureRegistryTest(unittest.TestCase):
+    def setUp(self):
+        self.integration = PlainOther()
+        self.global_scoped = scope_registry_globally(
+            FeatureRegistry(feature_factories=[Plain, Other], integrations=[self.integration])
+        )
+
+    def test_the_scope_gives_each_feature_of_the_registry(self):
+        flavor_scoped = scope_registry_to_flavor(self.global_scoped, configs={"gpu": {"count": 1}})
+        self.assertEqual(set(flavor_scoped), {"plain", "other"})
+        self.assertIs(flavor_scoped["plain"].global_scoped_feature, self.global_scoped["plain"])
+
+    def test_a_null_configuration_gives_an_empty_mapping(self):
+        self.assertEqual(
+            scope_registry_to_flavor(self.global_scoped, configs={"plain": None}),
+            scope_registry_to_flavor(self.global_scoped, configs={"plain": {}}),
+        )
+
+    def test_rejects_a_configuration_that_a_feature_rejects(self):
+        with self.assertRaisesRegex(
+            CommandError,
+            r"^flavors\.default\.configurations\.plain is not allowed, because feature plain"
+            " has no settings in a flavor$",
+        ):
+            scope_registry_to_flavor(self.global_scoped, configs={"plain": {"a": 1}})
+
+    def test_select_rejects_a_name_outside_the_registry(self):
+        with self.assertRaises(KeyError):
+            scope_registry_to_flavor(self.global_scoped).select({"plain", "gpu"})
+
+    def test_gives_the_integrations_of_the_global_scoped_registry(self):
+        flavor_scoped = scope_registry_to_flavor(self.global_scoped)
+        self.assertIs(
+            flavor_scoped.find_integration(source="plain", target="other"), self.integration
+        )
+        self.assertIsNone(flavor_scoped.find_integration(source="other", target="plain"))
+
+    def test_a_feature_gives_the_realms_of_its_global_scoped_feature(self):
+        self.assertEqual(
+            scope_registry_to_flavor(self.global_scoped)["plain"].allowed_initiators,
+            Plain.allowed_initiators,
+        )
 
 
 class FeatureRegistryTest(unittest.TestCase):

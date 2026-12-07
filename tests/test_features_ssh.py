@@ -10,9 +10,8 @@ from pathlib import Path
 from normalbox import HOSTTOOLS_ROOT, images
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import LayerSpec, RecipeSpec
+from normalbox.features.base import RecipeSpec
 from normalbox.features.ssh import (
-    SshFlavorConfiguration,
     SshGlobalConfiguration,
     SshImageLayer,
 )
@@ -30,6 +29,16 @@ LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "image" / "features" / "ssh" / "Dockerfile"
 
 def _scope_globally(config):
     return scope_builtin_feature_globally("ssh", config=config)
+
+
+def _scope_to_flavor(config, *, agents=None):
+    """Returns ssh with `config` in the flavor f, and with `agents` in the global scope.
+
+    Without `agents`, the global scope gives no configuration of ssh.
+    """
+    return _scope_globally({} if agents is None else {"agents": agents}).scope_to_flavor(
+        config=config, context="flavors.f.configurations.ssh"
+    )
 
 
 def _trust_with_ssh(configurations):
@@ -53,11 +62,18 @@ class SshConfigurationTest(unittest.TestCase):
             SshGlobalConfiguration(agents={"ai": Path("/run/ai.sock"), "ci": Path("/run/ci.sock")}),
         )
 
-    def test_the_flavor_configuration_gives_the_name_of_the_agent(self):
-        parse = _scope_globally({}).flavor_configuration_parser()
+    def test_the_flavor_configuration_gives_the_socket_of_the_agent(self):
         self.assertEqual(
-            parse({"agent": "ai"}, context="flavors.f.configurations.ssh"),
-            SshFlavorConfiguration(agent="ai"),
+            _scope_to_flavor(
+                {"agent": "ai"}, agents={"ai": "/run/ai.sock", "ci": "/run/ci.sock"}
+            ).agent_socket,
+            Path("/run/ai.sock"),
+        )
+
+    def test_a_flavor_configuration_without_the_agent_records_the_missing_key(self):
+        self.assertEqual(
+            _scope_to_flavor({}).agent_socket,
+            MissingKey(context="flavors.f.configurations.ssh", key="agent"),
         )
 
     def test_a_configuration_without_the_agents_records_the_missing_key(self):
@@ -93,13 +109,11 @@ class SshConfigurationTest(unittest.TestCase):
         for label, (value, message) in global_cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
                 _scope_globally(value)
-        parse_flavor = _scope_globally({}).flavor_configuration_parser()
         flavor_cases = {
             "agent not a string": (
                 {"agent": ["ai"]},
                 r"^flavors\.f\.configurations\.ssh\.agent must be a string",
             ),
-            "flavor without agent": ({}, "must have the keys: agent"),
             "unknown key in a flavor": (
                 {"agent": "ai", "agents": {}},
                 "has unknown keys: 'agents'",
@@ -107,10 +121,10 @@ class SshConfigurationTest(unittest.TestCase):
         }
         for label, (value, message) in flavor_cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_flavor(value, context="flavors.f.configurations.ssh")
+                _scope_to_flavor(value, agents={"ai": "/run/ai.sock"})
 
 
-class SshCheckAcrossScopesTest(unittest.TestCase):
+class SshScopeToFlavorTest(unittest.TestCase):
     def test_accepts_an_agent_that_the_global_scope_defines(self):
         trust = parse_trust(
             _trust_with_ssh(b"configurations:\n  ssh:\n    agents:\n      ai: /run/ai.sock\n"),
@@ -138,14 +152,16 @@ class SshCheckAcrossScopesTest(unittest.TestCase):
         ):
             parse_trust(_trust_with_ssh(b""), feature_registry=BUILTIN_REGISTRY)
 
-    def test_rejects_a_flavor_that_names_no_agent(self):
-        with self.assertRaisesRegex(
-            CommandError, r"^flavors\.f\.configurations\.ssh must have the keys: agent$"
-        ):
-            parse_trust(
-                b"flavors:\n  f:\n    app: vscode\n    configurations:\n      ssh: {}\n",
-                feature_registry=BUILTIN_REGISTRY,
-            )
+    def test_accepts_a_flavor_that_names_no_agent(self):
+        trust = parse_trust(
+            b"flavors:\n  f:\n    app: vscode\n    configurations:\n      ssh: {}\n"
+            b"workspaces:\n  ws:\n    path: /a\n    flavor: f\n",
+            feature_registry=BUILTIN_REGISTRY,
+        )
+        self.assertEqual(
+            trust.workspaces["ws"].flavor.flavor_scoped_feature_registry["ssh"].agent_socket,
+            MissingKey(context="flavors.f.configurations.ssh", key="agent"),
+        )
 
 
 class SshContainerRecipeTest(unittest.TestCase):
@@ -159,19 +175,17 @@ class SshContainerRecipeTest(unittest.TestCase):
         listener = self.enterContext(socket.socket(socket.AF_UNIX))
         listener.bind(os.fspath(self.agent))
 
-    def contribute(self, *, flavor_configurations=None):
-        feature = _scope_globally({"agents": {"ai": str(self.agent)}})
+    def contribute(self, *, config=None):
+        """Returns the contribution of ssh with `config`, or with the agent ai by default."""
+        feature = _scope_to_flavor(
+            {"agent": "ai"} if config is None else config, agents={"ai": str(self.agent)}
+        )
         return feature.container_recipe().contribute(
             RecipeSpec(
                 workspace_name="my-ws",
                 container_root="/workspaces/my-ws",
                 container_home="/home/dev",
                 host_home=None,
-                flavor_configurations=(
-                    {"ssh": SshFlavorConfiguration(agent="ai")}
-                    if flavor_configurations is None
-                    else flavor_configurations
-                ),
                 integrations=(),
             )
         )
@@ -193,12 +207,11 @@ class SshContainerRecipeTest(unittest.TestCase):
         self.assertEqual(dict(contribution.volumes), {"ssh": "/home/dev/.ssh"})
         self.assertEqual(contribution.warnings, ())
 
-    def test_the_recipe_requires_a_configuration_of_ssh_in_the_flavor(self):
+    def test_the_recipe_requires_the_agent(self):
         with self.assertRaisesRegex(
-            CommandError,
-            "workspace my-ws has the feature ssh, but its flavor names no agent of ssh",
+            CommandError, r"^flavors\.f\.configurations\.ssh must have the keys: agent$"
         ):
-            self.contribute(flavor_configurations={})
+            self.contribute(config={})
 
     def test_the_recipe_requires_a_socket(self):
         cases = {"missing file": lambda: None, "regular file": lambda: self.agent.write_text("")}
@@ -214,15 +227,12 @@ class SshContainerRecipeTest(unittest.TestCase):
 
 class SshImageLayerTest(unittest.TestCase):
     def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(_scope_globally({}).image_layer(), SshImageLayer)
+        self.assertIsInstance(_scope_to_flavor({}).image_layer(), SshImageLayer)
 
     def test_the_context_holds_only_the_dockerfile_of_the_layer(self):
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
-            SshImageLayer().write_context(
-                directory=directory,
-                spec=LayerSpec(flavor_configurations={}),
-            )
+            SshImageLayer().write_context(directory=directory)
             self.assertEqual([path.name for path in directory.iterdir()], ["Dockerfile"])
             self.assertEqual((directory / "Dockerfile").read_text(), LAYER_DOCKERFILE.read_text())
 

@@ -8,11 +8,11 @@ from unittest import mock
 from normalbox import cli, lifecycle, workspace_lock
 from normalbox.errors import CommandError
 from normalbox.feature_record import feature_record_path, write_feature_record
-from normalbox.flavor import Flavor
 from normalbox.forward import Forward, ForwardChange
 from normalbox.supervisor_control import StatusReply
 from normalbox.workspace import Workspace
 from tests.app_fixtures import mock_app, registry_with_app
+from tests.flavor_fixtures import make_flavor
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
 from tests.trust_fixtures import BUILTIN_TRUST, make_trust
@@ -699,7 +699,7 @@ class CliTest(WorkspaceTestCase):
 
     def test_start_runs_with_the_features_of_the_flavor_and_of_the_guest_config(self):
         (self.root / ".normalbox" / "config.yaml").write_text("features: [dind]\n")
-        flavor = Flavor(app_name="vscode", features=frozenset({"claude"}))
+        flavor = make_flavor(app_name="vscode", features=frozenset({"claude"}))
         ws = Workspace(make_grant(name="my-ws", path=self.root, flavor=flavor))
         spec = self.start_with_mocked_lifecycle(ws).call_args.kwargs["spec"]
         self.assertEqual(

@@ -17,6 +17,13 @@ def _scope_globally(config):
     return scope_builtin_feature_globally("dind", config=config)
 
 
+def _scope_to_flavor(global_config, *, config=None):
+    """Returns dind with `global_config` in the global scope, and `config` in the flavor f."""
+    return _scope_globally(global_config).scope_to_flavor(
+        config={} if config is None else config, context="flavors.f.configurations.dind"
+    )
+
+
 class DindTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -49,7 +56,12 @@ class DindGlobalConfigurationTest(unittest.TestCase):
         )
 
     def test_the_feature_takes_no_configuration_in_a_flavor(self):
-        self.assertIsNone(_scope_globally({}).flavor_configuration_parser())
+        with self.assertRaisesRegex(
+            CommandError,
+            r"^flavors\.f\.configurations\.dind is not allowed, because feature dind has no"
+            " settings in a flavor$",
+        ):
+            _scope_to_flavor({}, config={"root": "/run"})
 
     def test_rejects_an_unknown_key(self):
         with self.assertRaisesRegex(CommandError, r"configurations\.dind has unknown keys: 'sock'"):
@@ -59,14 +71,13 @@ class DindGlobalConfigurationTest(unittest.TestCase):
 class DindContainerRecipeTest(DindTestCase):
     def contribute(self, *, workspace_name="my-ws", config=None):
         """Returns the contribution of dind with `config`, or with self.configuration by default."""
-        feature = _scope_globally(self.config_value() if config is None else config)
+        feature = _scope_to_flavor(self.config_value() if config is None else config)
         return feature.container_recipe().contribute(
             RecipeSpec(
                 workspace_name=workspace_name,
                 container_root=f"/workspaces/{workspace_name}",
                 container_home="/home/dev",
                 host_home=None,
-                flavor_configurations={},
                 integrations=(),
             )
         )

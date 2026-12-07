@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import HOSTTOOLS_ROOT
-from .features.base import ImageLayer, LayerSpec
+from .features.base import ImageLayer
 from .guest_config import GuestConfig
 from .workspace import Workspace
 
@@ -71,9 +71,8 @@ def layer_build_commands(
 
     The commands build each of `image_layers` in order, on the base image or
     on the layer before it, and then the layer of the host tools on the last
-    one. The layers get the configurations in the flavor of `ws`. The layer
-    of the host tools requires that the user of `config` has the uid of the
-    current process.
+    one. The layer of the host tools requires that the user of `config` has
+    the uid of the current process.
 
     The commands must run inside the `with` block, because they read the
     files of the builds from a temporary directory that the block removes.
@@ -81,7 +80,6 @@ def layer_build_commands(
     Raises CommandError when a layer cannot write its build context, or when
     the build args of a layer cannot be determined.
     """
-    spec = LayerSpec(flavor_configurations=ws.grant.flavor.configurations)
     commands = []
     image_below = base_image_name(ws)
     with tempfile.TemporaryDirectory() as build_dir_name:
@@ -89,9 +87,9 @@ def layer_build_commands(
         for index, layer in enumerate(image_layers):
             context_dir = build_dir / f"feature-{index}"
             context_dir.mkdir()
-            layer.write_context(directory=context_dir, spec=spec)
+            layer.write_context(directory=context_dir)
             build_args = {
-                **layer.build_args(spec),
+                **layer.build_args(),
                 "BASE": image_below,
                 "USER": config.user,
             }

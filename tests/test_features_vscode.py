@@ -12,19 +12,15 @@ from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT, images
 from normalbox.builtin_registry import BUILTIN_REGISTRY
-from normalbox.features.base import LayerSpec, RecipeSpec
-from normalbox.features.claude import ClaudeFlavorConfiguration
+from normalbox.features.base import RecipeSpec
 from normalbox.features.vscode import feature, harness, serve_web
 from normalbox.features.vscode.feature import (
     VscodeApp,
-    VscodeFlavorConfiguration,
     VscodeImageLayer,
     VscodeIntegration,
     collect_vscode_extensions,
-    find_vscode_flavor_configuration,
 )
 from normalbox.features.vscode.release import VscodeRelease
-from normalbox.flavor import Flavor
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
 from tests.docker_build_fixtures import (
@@ -33,10 +29,10 @@ from tests.docker_build_fixtures import (
     with_check_call,
 )
 from tests.feature_fixtures import PlainOther
+from tests.flavor_fixtures import scope_registry_to_flavor
 from tests.grant_fixtures import make_grant
-from tests.trust_fixtures import BUILTIN_TRUST
 
-_VSCODE = BUILTIN_TRUST.global_scoped_feature_registry["vscode"]
+_VSCODE = scope_registry_to_flavor()["vscode"]
 
 LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "vscode"
 LAYER_DOCKERFILE = LAYER_SOURCE_DIR / "Dockerfile"
@@ -60,30 +56,13 @@ class SecondVscodeIntegration(VscodeIntegration):
     extensions = ("second.one",)
 
 
-class FindVscodeConfigurationTest(unittest.TestCase):
-    def test_returns_the_configuration_of_vscode(self):
-        vscode = VscodeFlavorConfiguration(settings={"editor.fontSize": 14})
-        configurations = {"vscode": vscode, "claude": ClaudeFlavorConfiguration()}
-        self.assertIs(find_vscode_flavor_configuration(configurations), vscode)
-
-    def test_returns_the_default_configuration_without_one_of_vscode(self):
-        configurations = {"claude": ClaudeFlavorConfiguration()}
-        self.assertEqual(
-            find_vscode_flavor_configuration(configurations), VscodeFlavorConfiguration()
-        )
-
-
 class VscodeFeatureTest(unittest.TestCase):
     def test_integrated_features_come_from_the_configuration_of_vscode(self):
-        configurations = {"vscode": VscodeFlavorConfiguration(features=frozenset({"claude"}))}
+        vscode = scope_registry_to_flavor(configs={"vscode": {"features": ["claude"]}})["vscode"]
         self.assertEqual(
-            _VSCODE.integrated_feature_names_by_key(configurations),
-            {"features": frozenset({"claude"})},
+            vscode.integrated_feature_names_by_key(), {"features": frozenset({"claude"})}
         )
-        self.assertEqual(
-            _VSCODE.integrated_feature_names_by_key({}),
-            {"features": frozenset()},
-        )
+        self.assertEqual(_VSCODE.integrated_feature_names_by_key(), {"features": frozenset()})
 
 
 @contextlib.contextmanager
@@ -93,17 +72,17 @@ def selecting(release):
         yield select
 
 
-def context_files(spec):
-    """Returns the files of the context of the layer for `spec`, by name."""
+def context_files(layer):
+    """Returns the files of the context of `layer`, by name."""
     with tempfile.TemporaryDirectory() as directory_name:
         directory = Path(directory_name)
-        VscodeImageLayer().write_context(directory=directory, spec=spec)
+        layer.write_context(directory=directory)
         return {path.name: path.read_bytes() for path in directory.iterdir()}
 
 
-def configuration_defaults(configurations):
-    """Returns the defaults of the settings in the harness of the context for `configurations`."""
-    files = context_files(LayerSpec(flavor_configurations=configurations))
+def configuration_defaults(layer):
+    """Returns the defaults of the settings in the harness of the context of `layer`."""
+    files = context_files(layer)
     with tempfile.TemporaryDirectory() as directory_name:
         vsix = Path(directory_name) / harness.VSIX_FILE_NAME
         vsix.write_bytes(files[harness.VSIX_FILE_NAME])
@@ -113,18 +92,15 @@ def configuration_defaults(configurations):
 
 
 class VscodeImageLayerTest(unittest.TestCase):
-    def test_the_feature_has_the_layer(self):
-        self.assertIsInstance(_VSCODE.image_layer(), VscodeImageLayer)
-
     def test_the_context_holds_the_dockerfile_the_script_of_the_app_and_the_harness(self):
-        files = context_files(LayerSpec(flavor_configurations={}))
+        files = context_files(VscodeImageLayer({}))
         self.assertEqual(set(files), {"Dockerfile", harness.VSIX_FILE_NAME, APP_SCRIPT_NAME})
         self.assertEqual(files["Dockerfile"], LAYER_DOCKERFILE.read_bytes())
         self.assertEqual(files[APP_SCRIPT_NAME], (LAYER_SOURCE_DIR / APP_SCRIPT_NAME).read_bytes())
 
     def test_the_build_args_give_the_selected_release(self):
         with selecting(RELEASE) as select:
-            args = VscodeImageLayer().build_args(LayerSpec(flavor_configurations={}))
+            args = VscodeImageLayer({}).build_args()
         select.assert_called_once_with()
         self.assertEqual(
             args,
@@ -137,11 +113,11 @@ class VscodeImageLayerTest(unittest.TestCase):
         )
 
     def test_the_harness_gives_the_settings_of_vscode_in_the_flavor(self):
-        configurations = {
-            "vscode": VscodeFlavorConfiguration(settings={"claudeCode.useTerminal": True})
-        }
+        vscode = scope_registry_to_flavor(
+            configs={"vscode": {"settings": {"claudeCode.useTerminal": True}}}
+        )["vscode"]
         self.assertEqual(
-            configuration_defaults(configurations),
+            configuration_defaults(vscode.image_layer()),
             {
                 "terminal.integrated.enableKittyKeyboardProtocol": False,
                 "terminal.integrated.rightClickBehavior": "nothing",
@@ -149,9 +125,9 @@ class VscodeImageLayerTest(unittest.TestCase):
             },
         )
 
-    def test_the_harness_gives_only_its_defaults_without_a_configuration_of_vscode(self):
+    def test_the_harness_gives_only_its_defaults_without_settings(self):
         self.assertEqual(
-            configuration_defaults({}),
+            configuration_defaults(_VSCODE.image_layer()),
             {
                 "terminal.integrated.enableKittyKeyboardProtocol": False,
                 "terminal.integrated.rightClickBehavior": "nothing",
@@ -165,7 +141,7 @@ class VscodeImageLayerTest(unittest.TestCase):
             images.layer_build_commands(
                 ws=ws,
                 config=GuestConfig(),
-                image_layers=(VscodeImageLayer(),),
+                image_layers=(VscodeImageLayer({}),),
                 no_cache=False,
             ) as commands,
         ):
@@ -208,14 +184,15 @@ class VscodeAppTest(unittest.TestCase):
 
 
 class VscodeContainerRecipeTest(unittest.TestCase):
-    def contribute(self, *, configurations=None, integrations=()):
-        return _VSCODE.container_recipe().contribute(
+    def contribute(self, *, config=None, integrations=()):
+        """Returns the contribution of vscode with `config`, its configuration in the flavor."""
+        vscode = scope_registry_to_flavor(configs={"vscode": config})["vscode"]
+        return vscode.container_recipe().contribute(
             RecipeSpec(
                 workspace_name="ws",
                 container_root="/workspaces/ws",
                 container_home="/home/dev",
                 host_home=None,
-                flavor_configurations=configurations or {},
                 integrations=integrations,
             )
         )
@@ -228,7 +205,7 @@ class VscodeContainerRecipeTest(unittest.TestCase):
 
     def test_the_recipe_sets_the_extensions_of_the_integrations_and_of_the_configuration(self):
         contribution = self.contribute(
-            configurations={"vscode": VscodeFlavorConfiguration(extensions=("configured.one",))},
+            config={"extensions": ["configured.one"]},
             integrations=(FirstVscodeIntegration(), PlainOther()),
         )
         self.assertEqual(
@@ -242,20 +219,17 @@ class VscodeContainerRecipeTest(unittest.TestCase):
 
 class CollectVscodeExtensionsTest(unittest.TestCase):
     def test_lists_the_extensions_of_the_integrations_and_then_of_the_configuration(self):
-        configurations = {
-            "vscode": VscodeFlavorConfiguration(extensions=("configured.one", "shared.one"))
-        }
         self.assertEqual(
             collect_vscode_extensions(
                 integrations=[FirstVscodeIntegration(), SecondVscodeIntegration()],
-                flavor_configurations=configurations,
+                configured_extensions=("configured.one", "shared.one"),
             ),
             ("first.one", "shared.one", "second.one", "configured.one", "shared.one"),
         )
 
     def test_ignores_an_integration_with_another_feature(self):
         self.assertEqual(
-            collect_vscode_extensions(integrations=[PlainOther()], flavor_configurations={}), ()
+            collect_vscode_extensions(integrations=[PlainOther()], configured_extensions=()), ()
         )
 
 
@@ -286,7 +260,7 @@ class BuildVscodeLayerTest(unittest.TestCase):
             images.layer_build_commands(
                 ws=cls.ws,
                 config=GuestConfig(user="dev"),
-                image_layers=(VscodeImageLayer(),),
+                image_layers=(VscodeImageLayer({"a": 1}),),
                 no_cache=False,
             ) as commands,
         ):
@@ -295,13 +269,7 @@ class BuildVscodeLayerTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        flavor = Flavor(
-            app_name="vscode",
-            configurations={"vscode": VscodeFlavorConfiguration(settings={"a": 1})},
-        )
-        cls.ws = Workspace(
-            make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w"), flavor=flavor)
-        )
+        cls.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
         cls.layer_image = images.feature_image_name(ws=cls.ws, index=0)
         for image_name in (images.base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(

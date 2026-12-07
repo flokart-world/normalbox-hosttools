@@ -24,13 +24,12 @@ from normalbox.features.base import (
     ContainerRecipe,
     EnvHandle,
     FeatureRegistry,
+    FlavorScopedFeature,
     GlobalScopedFeature,
     UnscopedFeature,
 )
 from normalbox.features.claude import ClaudeUnscopedFeature
-from normalbox.features.ssh import SshFlavorConfiguration
-from normalbox.features.vscode.feature import VscodeFlavorConfiguration, VscodeUnscopedFeature
-from normalbox.flavor import Flavor
+from normalbox.features.vscode.feature import VscodeUnscopedFeature
 from normalbox.guest_config import GeneratedSource, GuestConfig
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
@@ -74,8 +73,8 @@ class FakeContainerRecipe(ContainerRecipe):
 
 
 @dataclass(frozen=True, kw_only=True)
-class FakeGlobalScopedFeature(GlobalScopedFeature):
-    """The feature fake in the global scope, whose recipe is a FakeContainerRecipe."""
+class FakeFlavorScopedFeature(FlavorScopedFeature):
+    """The feature fake in a flavor, whose recipe is a FakeContainerRecipe."""
 
     make_contribution: Callable[..., ContainerContribution]
     env_handle: EnvHandle
@@ -83,6 +82,21 @@ class FakeGlobalScopedFeature(GlobalScopedFeature):
     def container_recipe(self):
         return FakeContainerRecipe(
             make_contribution=self.make_contribution, env_handle=self.env_handle
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class FakeGlobalScopedFeature(GlobalScopedFeature):
+    """The feature fake in the global scope."""
+
+    make_contribution: Callable[..., ContainerContribution]
+    env_handle: EnvHandle
+
+    def scope_to_flavor(self, *, config, context):
+        return FakeFlavorScopedFeature(
+            global_scoped_feature=self,
+            make_contribution=self.make_contribution,
+            env_handle=self.env_handle,
         )
 
 
@@ -291,22 +305,17 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(env["NORMALBOX_WORKSPACE"], "/workspaces/ws")
 
     def test_box_installs_the_extensions_of_the_integrations_and_of_the_flavor(self):
-        flavor = Flavor(
-            app_name="vscode",
-            configurations={
-                "vscode": VscodeFlavorConfiguration(
-                    features=frozenset({"claude"}), extensions=("rust-lang.rust-analyzer",)
-                )
-            },
-        )
         workspace_dependency_set = select_dependency_set(
             BUILTIN_REGISTRY,
             feature_names=CLAUDE_DEPENDENCY_SET.feature_names,
+            flavor_configs={
+                "vscode": {"features": ["claude"], "extensions": ["rust-lang.rust-analyzer"]}
+            },
             integrations=(ClaudeVscodeIntegration(),),
         )
-        box = self.build(
-            workspace_dependency_set=workspace_dependency_set, ws=self.workspace(flavor=flavor)
-        ).document["services"]["box"]
+        box = self.build(workspace_dependency_set=workspace_dependency_set).document["services"][
+            "box"
+        ]
         self.assertEqual(
             box["environment"]["NORMALBOX_VSCODE_EXTENSIONS"],
             "anthropic.claude-code rust-lang.rust-analyzer",
@@ -332,9 +341,6 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_reserved_names_cover_every_name_that_the_compose_file_sets(self):
         agent = self.base / "agent.sock"
-        flavor = Flavor(
-            app_name="vscode", configurations={"ssh": SshFlavorConfiguration(agent="ai")}
-        )
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(os.fspath(agent))
             (self.base / "dockerbot" / "ws").mkdir(parents=True)
@@ -346,8 +352,8 @@ class BuildPlanTest(unittest.TestCase):
                         "dind": {"root": str(self.base / "dockerbot")},
                         "ssh": {"agents": {"ai": str(agent)}},
                     },
+                    flavor_configs={"ssh": {"agent": "ai"}},
                 ),
-                ws=self.workspace(flavor=flavor),
             )
         # The layer of vscode sets the other names in the image.
         self.assertEqual(

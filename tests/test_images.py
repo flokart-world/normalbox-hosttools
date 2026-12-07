@@ -9,9 +9,7 @@ from typing import NamedTuple
 from unittest import mock
 
 from normalbox import images
-from normalbox.features.base import ImageLayer, LayerSpec
-from normalbox.features.claude import ClaudeFlavorConfiguration
-from normalbox.flavor import Flavor
+from normalbox.features.base import ImageLayer
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
@@ -57,7 +55,7 @@ class BaseBuildCommandTest(unittest.TestCase):
 
 
 class FakeImageLayer(ImageLayer):
-    """A layer whose context holds a Dockerfile with `text`, and the spec it got.
+    """A layer whose context holds a Dockerfile with `text`.
 
     The layer returns `layer_build_args`.
     """
@@ -66,12 +64,11 @@ class FakeImageLayer(ImageLayer):
         self.text = text
         self.layer_build_args = layer_build_args or {}
 
-    def build_args(self, spec):
+    def build_args(self):
         return self.layer_build_args
 
-    def write_context(self, *, directory, spec):
+    def write_context(self, *, directory):
         (directory / "Dockerfile").write_text(self.text)
-        (directory / "spec").write_text(repr(spec))
 
 
 @contextlib.contextmanager
@@ -95,14 +92,12 @@ class BuildLayerCommandTest(unittest.TestCase):
         return layer_command(ws=ws or self.ws, no_cache=no_cache)
 
     def test_builds_the_layers_of_the_features_in_order_before_the_layer_of_the_host_tools(self):
-        flavor = Flavor(app_name="vscode", configurations={"claude": ClaudeFlavorConfiguration()})
-        ws = Workspace(make_grant(name="ws", path=Path("/w/ws"), flavor=flavor))
         layers = (
             FakeImageLayer(text="FROM first\n", layer_build_args={"FIRST": "1"}),
             FakeImageLayer(text="FROM second\n"),
         )
         with images.layer_build_commands(
-            ws=ws,
+            ws=self.ws,
             config=GuestConfig(user="dev"),
             image_layers=layers,
             no_cache=True,
@@ -128,10 +123,6 @@ class BuildLayerCommandTest(unittest.TestCase):
                     self.assertEqual(build_args(command), args)
                     context_dir = Path(command[-1])
                     self.assertEqual((context_dir / "Dockerfile").read_text(), text)
-                    self.assertEqual(
-                        (context_dir / "spec").read_text(),
-                        repr(LayerSpec(flavor_configurations=flavor.configurations)),
-                    )
             self.assertEqual(last[last.index("-t") + 1], "normalbox-ws")
             self.assertEqual(build_args(last)["BASE"], "normalbox-ws-feature-1")
 

@@ -1,9 +1,7 @@
 """Builds the grants of the tests, with a flavor that each test can replace."""
 
-from normalbox.flavor import Flavor
 from normalbox.trust import WorkspaceGrant
-
-VSCODE_ONLY_FLAVOR = Flavor(app_name="vscode")
+from tests.flavor_fixtures import VSCODE_ONLY_FLAVOR
 
 
 def make_grant(**fields) -> WorkspaceGrant:

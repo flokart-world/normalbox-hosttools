@@ -7,7 +7,12 @@ from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import FeatureRegistry, GlobalScopedFeature, UnscopedFeature
+from normalbox.features.base import (
+    FeatureRegistry,
+    FlavorScopedFeature,
+    GlobalScopedFeature,
+    UnscopedFeature,
+)
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.git import GitGlobalConfiguration, GitName
 from normalbox.features.ssh import SshGlobalConfiguration
@@ -55,32 +60,26 @@ workspaces:
 )
 
 
-def _parse_as_is(value, *, context):
-    return value
-
-
 @dataclass(frozen=True, kw_only=True)
 class _CheckedAppGlobalScoped(GlobalScopedFeature):
     """The app checked-app with `configuration`, its configuration in the global scope.
 
-    The feature appends each check across the scopes to `checks`, and rejects
-    the value 'bad'.
+    The feature appends each scope to a flavor to `checks`, and rejects the
+    configuration 'bad' in a flavor.
     """
 
     configuration: object
     checks: list
 
-    def flavor_configuration_parser(self):
-        return _parse_as_is
-
-    def check_across_scopes(self, *, context, flavor_configuration):
-        self.checks.append((context, flavor_configuration, self.configuration))
-        if flavor_configuration == "bad":
+    def scope_to_flavor(self, *, config, context):
+        self.checks.append((context, config, self.configuration))
+        if config == "bad":
             raise CommandError(f"{context} is bad")
+        return FlavorScopedFeature(global_scoped_feature=self)
 
 
 class _CheckedApp(UnscopedFeature):
-    """An app that records each check across the scopes in `checks`."""
+    """An app that records each scope to a flavor in `checks`."""
 
     name = "checked-app"
     allowed_initiators = frozenset({Realm.HOST})
@@ -527,11 +526,11 @@ class ReadSecretTest(TempDirTest):
                 self.upstream(path).read_secret()
 
 
-class CheckAcrossScopesTest(unittest.TestCase):
+class ScopeToFlavorTest(unittest.TestCase):
     def setUp(self):
         self.registry = FeatureRegistry(feature_factories=[_CheckedApp], integrations=[])
 
-    def test_checks_each_configuration_of_each_flavor_with_the_global_configuration(self):
+    def test_scopes_the_feature_to_each_flavor_with_the_global_configuration(self):
         parse_trust(
             b"""\
 configurations:
@@ -559,6 +558,7 @@ workspaces:
             [
                 ("flavors.used.configurations.checked-app", "used", "global"),
                 ("flavors.unused.configurations.checked-app", "unused", "global"),
+                ("flavors.unconfigured.configurations.checked-app", {}, "global"),
             ],
         )
 
@@ -572,7 +572,7 @@ workspaces:
             [("flavors.f.configurations.checked-app", "a", {})],
         )
 
-    def test_a_failed_check_names_the_configuration_in_the_flavor(self):
+    def test_an_error_of_the_feature_names_the_configuration_in_the_flavor(self):
         with self.assertRaisesRegex(
             CommandError, r"^flavors\.f\.configurations\.checked-app is bad$"
         ):

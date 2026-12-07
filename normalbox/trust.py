@@ -19,7 +19,7 @@ from .entry_names import check_entry_name
 from .errors import CommandError
 from .features.base import FeatureRegistry, GlobalScopedFeatureRegistry
 from .files import read_regular_file
-from .flavor import DEFAULT_FLAVOR_NAME, Flavor, check_flavor_across_scopes, parse_flavor
+from .flavor import DEFAULT_FLAVOR_NAME, Flavor, parse_flavor
 from .hosttools_dirs import hosttools_config_dir
 from .origins import extract_https_origin
 from .parsing import check_keys, check_mapping, parse_member, parse_path
@@ -321,12 +321,6 @@ def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
         )
         for name, value in _named_entries(context="flavors", value=document.get("flavors"))
     }
-    # A flavor that no workspace uses is checked too, so that a mistake does
-    # not wait until a workspace uses the flavor.
-    for name, flavor in flavors.items():
-        check_flavor_across_scopes(
-            flavor, name=name, global_scoped_feature_registry=global_scoped_feature_registry
-        )
     grantable = _GrantableEntries(
         upstreams={
             name: _parse_upstream(value, name=name)

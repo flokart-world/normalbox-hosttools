@@ -4,7 +4,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import cast
 
 from ...configuration_scope import ConfigurationScope, check_no_configuration
 from ...feature_selection import parse_unchecked_feature_names
@@ -13,15 +12,14 @@ from ...parsing import MappingReader
 from ...realm import Realm
 from ..base import (
     App,
-    ConfigurationParser,
     ContainerContribution,
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
+    FlavorScopedFeature,
     GlobalScopedFeature,
     ImageLayer,
     Integration,
-    LayerSpec,
     RecipeSpec,
     UnscopedFeature,
 )
@@ -69,26 +67,13 @@ def _parse_flavor_configuration(value: object, *, context: str) -> VscodeFlavorC
         )
 
 
-def find_vscode_flavor_configuration(
-    flavor_configurations: Mapping[str, object],
-) -> VscodeFlavorConfiguration:
-    """Returns the configuration of vscode in `flavor_configurations`.
-
-    `flavor_configurations` maps the name of a feature to its configuration
-    in a flavor. Returns the default configuration when
-    `flavor_configurations` has none for vscode.
-    """
-    # The registry holds 1 feature for each name, and the parser of vscode
-    # gives each configuration under its name.
-    return cast(
-        VscodeFlavorConfiguration, flavor_configurations.get(_NAME, VscodeFlavorConfiguration())
-    )
-
-
 class VscodeImageLayer(ImageLayer):
     """The layer that installs the CLI of VS Code, the harness and the script of the app."""
 
-    def build_args(self, spec: LayerSpec) -> Mapping[str, str]:
+    def __init__(self, settings: Mapping[str, object]) -> None:
+        self._settings = settings
+
+    def build_args(self) -> Mapping[str, str]:
         """Returns the build args of the CLI of a release and of the id of the harness.
 
         The release is the newest stable release, which the call selects from
@@ -104,7 +89,7 @@ class VscodeImageLayer(ImageLayer):
             "HARNESS_ID": harness.extension_id(),
         }
 
-    def write_context(self, *, directory: Path, spec: LayerSpec) -> None:
+    def write_context(self, *, directory: Path) -> None:
         """Writes the Dockerfile, the script of the app and the harness into `directory`.
 
         The harness gives the settings of the configuration of vscode as
@@ -112,10 +97,7 @@ class VscodeImageLayer(ImageLayer):
         """
         for name in ("Dockerfile", _APP_SCRIPT_NAME):
             shutil.copyfile(LAYER_SOURCE_DIR / name, directory / name)
-        harness.write_vsix(
-            directory=directory,
-            settings=find_vscode_flavor_configuration(spec.flavor_configurations).settings,
-        )
+        harness.write_vsix(directory=directory, settings=self._settings)
 
 
 class VscodeApp(App):
@@ -145,13 +127,13 @@ class VscodeIntegration(Integration):
 
 
 def collect_vscode_extensions(
-    *, integrations: Iterable[Integration], flavor_configurations: Mapping[str, object]
+    *, integrations: Iterable[Integration], configured_extensions: Iterable[str]
 ) -> tuple[str, ...]:
     """Returns the IDs of the extensions that vscode installs.
 
     The extensions come from the integrations with vscode in `integrations`,
-    in their order, and then from the configuration of vscode in
-    `flavor_configurations`, the configurations in a flavor.
+    in their order, and then from `configured_extensions`, the extensions in
+    the configuration of vscode in a flavor.
     """
     integrated = (
         extension
@@ -159,14 +141,16 @@ def collect_vscode_extensions(
         if isinstance(integration, VscodeIntegration)
         for extension in integration.extensions
     )
-    configured = find_vscode_flavor_configuration(flavor_configurations).extensions
-    return (*integrated, *configured)
+    return (*integrated, *configured_extensions)
 
 
 class VscodeContainerRecipe(ContainerRecipe):
     """The volumes of the CLI and the server of VS Code, and the extensions that it installs."""
 
-    def __init__(self, extensions_handle: EnvHandle) -> None:
+    def __init__(
+        self, *, configured_extensions: tuple[str, ...], extensions_handle: EnvHandle
+    ) -> None:
+        self._configured_extensions = configured_extensions
         self._extensions_handle = extensions_handle
 
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
@@ -175,7 +159,7 @@ class VscodeContainerRecipe(ContainerRecipe):
         The volumes are ~/.vscode/cli and ~/.vscode-server.
         """
         extensions = collect_vscode_extensions(
-            integrations=spec.integrations, flavor_configurations=spec.flavor_configurations
+            integrations=spec.integrations, configured_extensions=self._configured_extensions
         )
         # FIXME: Remove old servers from the volume of the server. A run with a
         # new commit makes the box download a new server, and the old ones stay.
@@ -189,24 +173,36 @@ class VscodeContainerRecipe(ContainerRecipe):
 
 
 @dataclass(frozen=True, kw_only=True)
+class VscodeFlavorScopedFeature(FlavorScopedFeature):
+    """The feature vscode with its configuration in a flavor."""
+
+    global_scoped_feature: "VscodeGlobalScopedFeature"
+    configuration: VscodeFlavorConfiguration
+
+    def image_layer(self) -> ImageLayer:
+        return VscodeImageLayer(self.configuration.settings)
+
+    def container_recipe(self) -> ContainerRecipe:
+        return VscodeContainerRecipe(
+            configured_extensions=self.configuration.extensions,
+            extensions_handle=self.global_scoped_feature.extensions_handle,
+        )
+
+    def integrated_feature_names_by_key(self) -> Mapping[str, frozenset[str]]:
+        return {_FEATURES_KEY: self.configuration.features}
+
+
+@dataclass(frozen=True, kw_only=True)
 class VscodeGlobalScopedFeature(GlobalScopedFeature):
     """The feature vscode in the global scope, where it takes no configuration."""
 
     extensions_handle: EnvHandle
 
-    def flavor_configuration_parser(self) -> ConfigurationParser:
-        return _parse_flavor_configuration
-
-    def image_layer(self) -> ImageLayer:
-        return VscodeImageLayer()
-
-    def container_recipe(self) -> ContainerRecipe:
-        return VscodeContainerRecipe(self.extensions_handle)
-
-    def integrated_feature_names_by_key(
-        self, flavor_configurations: Mapping[str, object]
-    ) -> Mapping[str, frozenset[str]]:
-        return {_FEATURES_KEY: find_vscode_flavor_configuration(flavor_configurations).features}
+    def scope_to_flavor(self, *, config: object, context: str) -> VscodeFlavorScopedFeature:
+        return VscodeFlavorScopedFeature(
+            global_scoped_feature=self,
+            configuration=_parse_flavor_configuration(config, context=context),
+        )
 
 
 class VscodeUnscopedFeature(UnscopedFeature):

@@ -4,17 +4,16 @@ from pathlib import Path
 
 from normalbox.builtin_registry import BUILTIN_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import FeatureRegistry, LayerSpec
+from normalbox.features.base import FeatureRegistry
 from normalbox.features.git import GitImageLayer
-from normalbox.features.vscode.feature import VscodeFlavorConfiguration
-from normalbox.flavor import Flavor
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
 from normalbox.trust import parse_trust
 from normalbox.workspace_dependency_set import resolve_workspace_dependency_set
 from tests.app_fixtures import FakeApp
 from tests.feature_fixtures import BareUnscopedFeature, Plain
-from tests.trust_fixtures import BUILTIN_TRUST, scope_registry_globally
+from tests.flavor_fixtures import VSCODE_ONLY_FLAVOR, make_flavor
+from tests.trust_fixtures import scope_registry_globally
 
 
 class _App(BareUnscopedFeature):
@@ -30,24 +29,25 @@ class _HostOnly(BareUnscopedFeature):
     allowed_initiators = frozenset({Realm.HOST})
 
 
-_REGISTRY_WITH_REALMS = FeatureRegistry(feature_factories=[_App, _HostOnly, Plain], integrations=[])
+_GLOBAL_SCOPED_WITH_REALMS = scope_registry_globally(
+    FeatureRegistry(feature_factories=[_App, _HostOnly, Plain], integrations=[])
+)
 
 
 def vscode_flavor(*, features=frozenset(), integrated=frozenset()):
-    return Flavor(
+    return make_flavor(
         app_name="vscode",
         features=features,
-        configurations={"vscode": VscodeFlavorConfiguration(features=integrated)},
+        configs={"vscode": {"features": sorted(integrated)}},
     )
 
 
 class ResolveWorkspaceDependencySetTest(unittest.TestCase):
     def test_the_app_is_a_feature(self):
-        flavor = Flavor(app_name="vscode")
+        flavor = VSCODE_ONLY_FLAVOR
         workspace_dependency_set = resolve_workspace_dependency_set(
             flavor=flavor,
             requested_names=(),
-            global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
         )
         self.assertEqual(workspace_dependency_set.feature_names, frozenset({"vscode"}))
         self.assertEqual(workspace_dependency_set.integrations, ())
@@ -71,7 +71,6 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 workspace_dependency_set = resolve_workspace_dependency_set(
                     flavor=flavor,
                     requested_names=requested_names,
-                    global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
                 )
                 self.assertEqual(workspace_dependency_set.feature_names, frozenset(expected))
 
@@ -85,13 +84,11 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 workspace_dependency_set = resolve_workspace_dependency_set(
                     flavor=flavor,
                     requested_names=requested_names,
-                    global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
                 )
                 self.assertEqual(workspace_dependency_set.integrations, ())
         workspace_dependency_set = resolve_workspace_dependency_set(
             flavor=vscode_flavor(integrated=frozenset({"claude"})),
             requested_names=(),
-            global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
         )
         self.assertEqual(
             [type(integration) for integration in workspace_dependency_set.integrations],
@@ -104,9 +101,12 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
             feature_registry=BUILTIN_REGISTRY,
         )
         workspace_dependency_set = resolve_workspace_dependency_set(
-            flavor=Flavor(app_name="vscode", features=frozenset({"git"})),
+            flavor=make_flavor(
+                app_name="vscode",
+                features=frozenset({"git"}),
+                global_scoped_feature_registry=trust.global_scoped_feature_registry,
+            ),
             requested_names=(),
-            global_scoped_feature_registry=trust.global_scoped_feature_registry,
         )
         (git_layer,) = [
             candidate
@@ -115,14 +115,18 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
-            git_layer.write_context(directory=directory, spec=LayerSpec(flavor_configurations={}))
+            git_layer.write_context(directory=directory)
             self.assertIn('name = "AI of Example"', (directory / "gitconfig").read_text())
 
     def test_rejects_a_requested_feature_that_the_guest_cannot_enable(self):
         cases = {
-            "feature that the flavor does not enable": Flavor(app_name="app"),
-            "feature that the flavor enables": Flavor(
-                app_name="app", features=frozenset({"host-only"})
+            "feature that the flavor does not enable": make_flavor(
+                app_name="app", global_scoped_feature_registry=_GLOBAL_SCOPED_WITH_REALMS
+            ),
+            "feature that the flavor enables": make_flavor(
+                app_name="app",
+                features=frozenset({"host-only"}),
+                global_scoped_feature_registry=_GLOBAL_SCOPED_WITH_REALMS,
             ),
         }
         for label, flavor in cases.items():
@@ -136,7 +140,6 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 resolve_workspace_dependency_set(
                     flavor=flavor,
                     requested_names=("plain", "host-only"),
-                    global_scoped_feature_registry=scope_registry_globally(_REGISTRY_WITH_REALMS),
                 )
 
     def test_rejects_a_requested_feature_that_is_not_in_the_registry(self):
@@ -147,9 +150,8 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
         for label, (name, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
                 resolve_workspace_dependency_set(
-                    flavor=Flavor(app_name="vscode"),
+                    flavor=VSCODE_ONLY_FLAVOR,
                     requested_names=(name,),
-                    global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
                 )
 
 

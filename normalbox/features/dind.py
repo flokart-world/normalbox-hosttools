@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..commands import capture_checked, run_checked
+from ..configuration_scope import ConfigurationScope, check_no_configuration
 from ..errors import CommandError
 from ..parsing import MappingReader, MissingKey, parse_path, require
 from ..realm import Realm
@@ -15,6 +16,7 @@ from .base import (
     ContainerRecipe,
     EnvHandle,
     EnvReservation,
+    FlavorScopedFeature,
     GlobalScopedFeature,
     RecipeSpec,
     UnscopedFeature,
@@ -150,19 +152,38 @@ class DindCleanup(Cleanup):
 
 
 @dataclass(frozen=True, kw_only=True)
+class DindFlavorScopedFeature(FlavorScopedFeature):
+    """The feature dind in a flavor, where it takes no configuration."""
+
+    global_scoped_feature: "DindGlobalScopedFeature"
+
+    def container_recipe(self) -> ContainerRecipe:
+        return DindContainerRecipe(
+            configuration=self.global_scoped_feature.configuration,
+            docker_host_handle=self.global_scoped_feature.docker_host_handle,
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
 class DindGlobalScopedFeature(GlobalScopedFeature):
     """The feature dind with its configuration in the global scope."""
 
     configuration: DindGlobalConfiguration
     docker_host_handle: EnvHandle
 
-    def container_recipe(self) -> ContainerRecipe:
-        return DindContainerRecipe(
-            configuration=self.configuration, docker_host_handle=self.docker_host_handle
-        )
-
     def cleanup(self) -> Cleanup:
         return DindCleanup(self.configuration)
+
+    def scope_to_flavor(self, *, config: object, context: str) -> DindFlavorScopedFeature:
+        """Returns the feature in a flavor.
+
+        Raises CommandError when `config` is not an empty mapping, because
+        the feature takes no configuration in a flavor.
+        """
+        check_no_configuration(
+            config, context=context, feature_name=_NAME, scope=ConfigurationScope.FLAVOR
+        )
+        return DindFlavorScopedFeature(global_scoped_feature=self)
 
 
 class DindUnscopedFeature(UnscopedFeature):

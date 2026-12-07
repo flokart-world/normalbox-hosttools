@@ -6,33 +6,43 @@ from normalbox.errors import CommandError
 from normalbox.feature_selection import parse_unchecked_feature_names
 from normalbox.features.base import (
     FeatureRegistry,
+    FlavorScopedFeature,
     GlobalScopedFeature,
     Integration,
     UnscopedFeature,
 )
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration
-from normalbox.flavor import Flavor
 from normalbox.parsing import MappingReader
 from normalbox.realm import Realm
 from normalbox.trust import parse_trust
 from tests.app_fixtures import FakeApp
 from tests.feature_fixtures import BareUnscopedFeature
-from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
+from tests.flavor_fixtures import TRUST_YAML_WITH_FLAVORS, VSCODE_ONLY_FLAVOR
 
 
 def _parse_integrated_names(value, *, context):
     with MappingReader(context=context, value=value) as reader:
-        return reader.required(key="features", parse=parse_unchecked_feature_names)
+        return reader.optional(
+            key="features", parse=parse_unchecked_feature_names, default=frozenset()
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class _HostAppFlavorScoped(FlavorScopedFeature):
+    integrated_names: frozenset[str]
+
+    def integrated_feature_names_by_key(self):
+        return {"features": self.integrated_names}
 
 
 @dataclass(frozen=True, kw_only=True)
 class _HostAppGlobalScoped(GlobalScopedFeature):
-    def flavor_configuration_parser(self):
-        return _parse_integrated_names
-
-    def integrated_feature_names_by_key(self, flavor_configurations):
-        return {"features": flavor_configurations.get(self.name, frozenset())}
+    def scope_to_flavor(self, *, config, context):
+        return _HostAppFlavorScoped(
+            global_scoped_feature=self,
+            integrated_names=_parse_integrated_names(config, context=context),
+        )
 
 
 class _HostApp(UnscopedFeature):
@@ -80,25 +90,30 @@ def _default_flavor_of(body):
     return parse_trust(data, feature_registry=BUILTIN_REGISTRY).workspaces["ws"].flavor
 
 
+def _configuration_of(flavor, name):
+    """Returns the configuration of the feature `name` in `flavor`."""
+    return flavor.flavor_scoped_feature_registry[name].configuration
+
+
 # The flavors are parsed through trust.yaml, because a flavor can take values
 # of another flavor through aliases.
 class ParseFlavorTest(unittest.TestCase):
     def test_a_flavor_inherits_another_one_with_merge_keys(self):
         trust = parse_trust(TRUST_YAML_WITH_FLAVORS, feature_registry=BUILTIN_REGISTRY)
+        flavor = trust.workspaces["rx-devcontainer"].flavor
+        self.assertEqual(flavor.app_name, "vscode")
+        self.assertEqual(flavor.features, {"dind"})
         self.assertEqual(
-            trust.workspaces["rx-devcontainer"].flavor,
-            Flavor(
-                app_name="vscode",
-                features=frozenset({"dind"}),
-                configurations={
-                    "vscode": VscodeFlavorConfiguration(
-                        features=frozenset({"claude"}),
-                        extensions=("rust-lang.rust-analyzer",),
-                        settings={"claudeCode.useTerminal": True},
-                    ),
-                    "claude": DEFAULT_FLAVOR.configurations["claude"],
-                },
+            _configuration_of(flavor, "vscode"),
+            VscodeFlavorConfiguration(
+                features=frozenset({"claude"}),
+                extensions=("rust-lang.rust-analyzer",),
+                settings={"claudeCode.useTerminal": True},
             ),
+        )
+        self.assertEqual(
+            _configuration_of(flavor, "claude"),
+            ClaudeFlavorConfiguration(global_settings={"leftArrowOpensAgents": False}),
         )
 
     def test_keeps_a_configuration_that_the_flavor_does_not_use(self):
@@ -112,23 +127,21 @@ class ParseFlavorTest(unittest.TestCase):
             b"          model: opus\n"
         )
         self.assertEqual(
-            flavor.configurations,
-            {
-                "claude": ClaudeFlavorConfiguration(
-                    global_settings={"copyOnSelect": True}, user_settings={"model": "opus"}
-                )
-            },
+            _configuration_of(flavor, "claude"),
+            ClaudeFlavorConfiguration(
+                global_settings={"copyOnSelect": True}, user_settings={"model": "opus"}
+            ),
         )
 
     def test_ignores_a_configuration_of_a_feature_that_the_host_tools_do_not_have(self):
         flavor = _default_flavor_of(
             b"    app: vscode\n    configurations:\n      gpu:\n        count: 1\n"
         )
-        self.assertEqual(flavor, Flavor(app_name="vscode"))
+        self.assertEqual(flavor, VSCODE_ONLY_FLAVOR)
 
-    def test_holds_no_configuration_of_a_feature_that_it_does_not_configure(self):
+    def test_gives_an_empty_mapping_to_a_feature_that_it_does_not_configure(self):
         flavor = _default_flavor_of(b"    app: vscode\n")
-        self.assertEqual(flavor, Flavor(app_name="vscode"))
+        self.assertEqual(flavor, VSCODE_ONLY_FLAVOR)
 
     def test_a_null_entry_in_a_flavor_gives_nothing(self):
         bodies = [
@@ -138,12 +151,12 @@ class ParseFlavorTest(unittest.TestCase):
         for body in bodies:
             with self.subTest(body):
                 self.assertEqual(
-                    _default_flavor_of(b"    app: vscode\n" + body), Flavor(app_name="vscode")
+                    _default_flavor_of(b"    app: vscode\n" + body), VSCODE_ONLY_FLAVOR
                 )
 
     def test_a_feature_without_settings_in_a_flavor_accepts_an_empty_mapping(self):
         flavor = _default_flavor_of(b"    app: vscode\n    configurations:\n      dind: {}\n")
-        self.assertEqual(flavor, Flavor(app_name="vscode"))
+        self.assertEqual(flavor, VSCODE_ONLY_FLAVOR)
 
     def test_a_null_entry_in_a_configuration_takes_the_default(self):
         flavor = _default_flavor_of(
@@ -152,10 +165,8 @@ class ParseFlavorTest(unittest.TestCase):
             b"      vscode:\n        features:\n        extensions:\n        settings:\n"
             b"      claude:\n        global:\n        user:\n"
         )
-        self.assertEqual(
-            flavor.configurations,
-            {"vscode": VscodeFlavorConfiguration(), "claude": ClaudeFlavorConfiguration()},
-        )
+        self.assertEqual(_configuration_of(flavor, "vscode"), VscodeFlavorConfiguration())
+        self.assertEqual(_configuration_of(flavor, "claude"), ClaudeFlavorConfiguration())
 
     def test_parses_the_features_of_the_flavor_and_of_the_app(self):
         flavor = _default_flavor_of(
@@ -166,7 +177,7 @@ class ParseFlavorTest(unittest.TestCase):
             b"        features: [claude]\n"
         )
         self.assertEqual(flavor.features, {"claude", "dind"})
-        self.assertEqual(flavor.configurations["vscode"].features, {"claude"})
+        self.assertEqual(_configuration_of(flavor, "vscode").features, {"claude"})
 
     def test_accepts_every_json_value_in_the_settings(self):
         flavor = _default_flavor_of(b"""\
@@ -180,7 +191,7 @@ class ParseFlavorTest(unittest.TestCase):
           "a.object": {"nested": [{"b": true}]}
 """)
         self.assertEqual(
-            flavor.configurations["vscode"].settings,
+            _configuration_of(flavor, "vscode").settings,
             {
                 "a.null": None,
                 "a.number": [1, -2.5],
@@ -200,9 +211,9 @@ class ParseFlavorTest(unittest.TestCase):
             b"        user: {a: 1}\n"
         )
         for settings in (
-            flavor.configurations["vscode"].settings,
-            flavor.configurations["claude"].global_settings,
-            flavor.configurations["claude"].user_settings,
+            _configuration_of(flavor, "vscode").settings,
+            _configuration_of(flavor, "claude").global_settings,
+            _configuration_of(flavor, "claude").user_settings,
         ):
             with self.subTest(settings), self.assertRaises(TypeError):
                 settings["a"] = 2
@@ -218,11 +229,6 @@ class ParseFlavorTest(unittest.TestCase):
             with self.subTest(settings), self.assertRaises(TypeError):
                 settings["a"] = 2
 
-    def test_configurations_are_read_only(self):
-        flavor = Flavor(app_name="vscode", configurations={"vscode": VscodeFlavorConfiguration()})
-        with self.assertRaises(TypeError):
-            flavor.configurations["claude"] = ClaudeFlavorConfiguration()
-
     def test_settings_keep_a_value_that_2_keys_share(self):
         flavor = _default_flavor_of(b"""\
     app: vscode
@@ -232,7 +238,7 @@ class ParseFlavorTest(unittest.TestCase):
           a: &shared [1]
           b: *shared
 """)
-        self.assertEqual(flavor.configurations["vscode"].settings, {"a": [1], "b": [1]})
+        self.assertEqual(_configuration_of(flavor, "vscode").settings, {"a": [1], "b": [1]})
 
     def test_rejects_invalid_flavors(self):
         def flavor_document(body):
