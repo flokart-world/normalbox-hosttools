@@ -70,7 +70,7 @@ FAKE_BRIDGE_FILE = "fake-bridge.ps1"
 FAKE_BRIDGE_SCRIPT = (
     f". ([scriptblock]::Create([System.IO.File]::ReadAllText('{FAKE_BRIDGE_FILE}')))\n"
 )
-# The fake bridge of chrome_bridge/fake-bridge.ps1 returns this status.
+# The fake bridge of chrome_bridge/fake-bridge.cs returns this status.
 FAKE_BRIDGE_STATUS = 7
 # The arguments have a space, a quote and backslashes before a quote and at
 # the end, so that the tests check how CommandLineToArgvW reads the quoting
