@@ -35,7 +35,7 @@ from .supervisor_control import (
 )
 from .trust import Trust, load_trust
 from .workspace import Workspace
-from .workspace_dependencies import resolve_dependencies
+from .workspace_dependency_set import resolve_workspace_dependency_set
 
 # An open request waits until Chrome starts, which can take tens of seconds.
 _SUPERVISOR_REQUEST_TIMEOUT_IN_SECONDS = 60
@@ -163,11 +163,12 @@ def _start(
         ws=ws,
         trust=trust,
         config=config,
-        workspace_dependencies=resolve_dependencies(
+        workspace_dependency_set=resolve_workspace_dependency_set(
             flavor=ws.grant.flavor,
             requested_names=config.features,
             feature_registry=feature_registry,
         ),
+        feature_registry=feature_registry,
         port=ws.reserve_port(),
         rebuild=rebuild,
     )

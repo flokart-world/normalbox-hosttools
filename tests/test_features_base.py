@@ -59,19 +59,25 @@ class FeatureTest(unittest.TestCase):
 class DependencySetTest(unittest.TestCase):
     def test_holds_the_features_in_the_order_of_their_names(self):
         registry = FeatureRegistry(feature_factories=[Plain, ClaudeFeature, Other], integrations=[])
-        dependencies = DependencySet(
-            registry=registry, feature_names=frozenset({"plain", "claude", "other"})
-        )
+        dependency_set = registry.select({"plain", "claude", "other"})
         self.assertEqual(
-            dependencies.features, (registry["claude"], registry["other"], registry["plain"])
+            dependency_set.features, (registry["claude"], registry["other"], registry["plain"])
         )
+
+    def test_sorts_the_features_that_it_is_created_with(self):
+        registry = FeatureRegistry(feature_factories=[Plain, ClaudeFeature], integrations=[])
+        dependency_set = DependencySet(features=(registry["plain"], registry["claude"]))
+        self.assertEqual(dependency_set.features, (registry["claude"], registry["plain"]))
+
+    def test_rejects_2_features_of_the_same_name(self):
+        registry = FeatureRegistry(feature_factories=[Plain], integrations=[])
+        with self.assertRaisesRegex(ValueError, "2 features of the same name"):
+            DependencySet(features=(registry["plain"], create_feature(Plain)))
 
     def test_gives_the_layers_of_only_the_features_that_have_them(self):
         registry = FeatureRegistry(feature_factories=[Plain, ClaudeFeature], integrations=[])
-        dependencies = DependencySet(
-            registry=registry, feature_names=frozenset({"plain", "claude"})
-        )
-        self.assertEqual([type(layer) for layer in dependencies.image_layers], [ClaudeImageLayer])
+        dependency_set = registry.select({"plain", "claude"})
+        self.assertEqual([type(layer) for layer in dependency_set.image_layers], [ClaudeImageLayer])
 
 
 class FeatureRegistryTest(unittest.TestCase):
@@ -80,6 +86,11 @@ class FeatureRegistryTest(unittest.TestCase):
         self.registry = FeatureRegistry(
             feature_factories=[Plain, Other], integrations=[self.integration]
         )
+
+    def test_select_rejects_a_name_outside_the_registry(self):
+        registry = FeatureRegistry(feature_factories=[Plain], integrations=[])
+        with self.assertRaises(KeyError):
+            registry.select({"plain", "other"})
 
     def test_rejects_a_variable_that_another_feature_reserved(self):
         class Reserving(Feature):

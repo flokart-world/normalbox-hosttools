@@ -330,6 +330,44 @@ class Feature(ABC):
         return {}
 
 
+@dataclass(frozen=True, kw_only=True)
+class DependencySet:
+    """A set of features, and integrations between the features.
+
+    The features are in the order of their names, and no 2 of them have the
+    same name.
+    """
+
+    features: tuple[Feature, ...]
+    integrations: tuple[Integration, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Sorts `features` by name.
+
+        A fixed order keeps the build cache of Docker for the same features,
+        so the order does not depend on the creator of the set. Raises
+        ValueError when 2 features have the same name.
+        """
+        by_name = {feature.name: feature for feature in self.features}
+        if len(by_name) != len(self.features):
+            raise ValueError("a dependency set has 2 features of the same name")
+        object.__setattr__(self, "features", tuple(by_name[name] for name in sorted(by_name)))
+
+    @property
+    def feature_names(self) -> frozenset[str]:
+        """Returns the names of the features."""
+        return frozenset(feature.name for feature in self.features)
+
+    @property
+    def image_layers(self) -> tuple[ImageLayer, ...]:
+        """Returns the layers of the features, in the order of the build.
+
+        A feature without a layer adds none.
+        """
+        layers = (feature.image_layer() for feature in self.features)
+        return tuple(layer for layer in layers if layer is not None)
+
+
 FeatureFactory = Callable[[EnvReservation], Feature]
 
 
@@ -419,34 +457,15 @@ class FeatureRegistry(Mapping[str, Feature]):
                 return name
         return None
 
+    def select(
+        self, feature_names: Iterable[str], *, integrations: Iterable[Integration] = ()
+    ) -> DependencySet:
+        """Returns the set of the features `feature_names` and of `integrations`.
 
-@dataclass(frozen=True, kw_only=True)
-class DependencySet:
-    """A set of features of a registry, and integrations between the features.
-
-    The names of the features must be in `registry`.
-    """
-
-    # The ledger of the registry holds the handles of every feature of the
-    # registry, also of a feature outside the set, because the names of all of
-    # them are reserved against config.yaml in every run.
-    registry: FeatureRegistry
-    feature_names: frozenset[str]
-    integrations: tuple[Integration, ...] = ()
-
-    @property
-    def features(self) -> tuple[Feature, ...]:
-        """Returns the features named in `feature_names`, in the order of their names.
-
-        A fixed order keeps the build cache of Docker for the same features.
+        Raises KeyError when the registry has no feature of a name in
+        `feature_names`.
         """
-        return tuple(self.registry[name] for name in sorted(self.feature_names))
-
-    @property
-    def image_layers(self) -> tuple[ImageLayer, ...]:
-        """Returns the layers of the features, in the order of the build.
-
-        A feature without a layer adds none.
-        """
-        layers = (feature.image_layer() for feature in self.features)
-        return tuple(layer for layer in layers if layer is not None)
+        return DependencySet(
+            features=tuple(self[name] for name in set(feature_names)),
+            integrations=tuple(integrations),
+        )

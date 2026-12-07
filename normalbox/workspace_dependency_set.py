@@ -1,4 +1,4 @@
-"""Resolves the features and the integrations that a run of a workspace depends on."""
+"""Resolves the set of the features and the integrations that a run of a workspace depends on."""
 
 from collections.abc import Iterable
 
@@ -9,10 +9,10 @@ from .guest_config import GUEST_CONFIG_FILE_NAME
 from .realm import Realm
 
 
-def resolve_dependencies(
+def resolve_workspace_dependency_set(
     *, flavor: Flavor, requested_names: Iterable[str], feature_registry: FeatureRegistry
 ) -> DependencySet:
-    """Returns the dependencies of a workspace with `flavor`.
+    """Returns the dependency set of a workspace with `flavor`.
 
     `requested_names` are the names of the features that config.yaml of the
     workspace requests.
@@ -54,8 +54,4 @@ def resolve_dependencies(
         assert integration is not None
         integrations.append(integration)
     feature_names = frozenset({flavor.app_name}) | flavor.features | integrated_names | requested
-    return DependencySet(
-        registry=feature_registry,
-        feature_names=feature_names,
-        integrations=tuple(integrations),
-    )
+    return feature_registry.select(feature_names, integrations=integrations)

@@ -20,7 +20,6 @@ from normalbox.features.base import (
     BindMount,
     ContainerContribution,
     ContainerRecipe,
-    DependencySet,
     EnvHandle,
     Feature,
     FeatureRegistry,
@@ -38,10 +37,10 @@ from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
 from tests.app_fixtures import FakeApp
 from tests.grant_fixtures import make_grant
-from tests.workspace_dependencies_fixtures import (
-    CLAUDE_DEPENDENCIES,
-    DIND_DEPENDENCIES,
-    VSCODE_ONLY_DEPENDENCIES,
+from tests.workspace_dependency_set_fixtures import (
+    CLAUDE_DEPENDENCY_SET,
+    DIND_DEPENDENCY_SET,
+    VSCODE_ONLY_DEPENDENCY_SET,
 )
 
 BUILTIN_ENV_NAMES = frozenset(entry.env_name for entry in BUILTIN_REGISTRY.env_ledger.values())
@@ -128,7 +127,8 @@ class BuildPlanTest(unittest.TestCase):
         self,
         *,
         config=None,
-        workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
+        workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
+        env_ledger=BUILTIN_REGISTRY.env_ledger,
         ws=None,
         host_home=None,
         global_configurations=None,
@@ -141,7 +141,8 @@ class BuildPlanTest(unittest.TestCase):
         return build_plan_draft(
             ws=ws or self.workspace(),
             config=config or GuestConfig(),
-            workspace_dependencies=workspace_dependencies,
+            workspace_dependency_set=workspace_dependency_set,
+            env_ledger=env_ledger,
             app=APP,
             trust=Trust(
                 home=host_home,
@@ -217,7 +218,7 @@ class BuildPlanTest(unittest.TestCase):
         )
 
     def test_state_of_vscode_and_of_claude_code_is_kept_in_named_volumes(self):
-        document = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES).document
+        document = self.build(workspace_dependency_set=CLAUDE_DEPENDENCY_SET).document
         names = ["normalbox-ws-claude", "normalbox-ws-vscode-cli", "normalbox-ws-vscode-server"]
         self.assertEqual(document["volumes"], {name: {"name": name} for name in names})
         volumes = document["services"]["box"]["volumes"]
@@ -267,7 +268,7 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(self.select_nginx_image.call_count, 0)
 
     def test_missing_home_warns_of_the_files_of_claude_code_with_claude(self):
-        warnings = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES).warnings
+        warnings = self.build(workspace_dependency_set=CLAUDE_DEPENDENCY_SET).warnings
         self.assertIn(
             "the host has no home, so CLAUDE.md and projects of Claude Code are not shared",
             warnings,
@@ -288,13 +289,11 @@ class BuildPlanTest(unittest.TestCase):
                 )
             },
         )
-        workspace_dependencies = DependencySet(
-            registry=BUILTIN_REGISTRY,
-            feature_names=CLAUDE_DEPENDENCIES.feature_names,
-            integrations=(ClaudeVscodeIntegration(),),
+        workspace_dependency_set = BUILTIN_REGISTRY.select(
+            CLAUDE_DEPENDENCY_SET.feature_names, integrations=(ClaudeVscodeIntegration(),)
         )
         box = self.build(
-            workspace_dependencies=workspace_dependencies, ws=self.workspace(flavor=flavor)
+            workspace_dependency_set=workspace_dependency_set, ws=self.workspace(flavor=flavor)
         ).document["services"]["box"]
         self.assertEqual(
             box["environment"]["NORMALBOX_VSCODE_EXTENSIONS"],
@@ -328,9 +327,7 @@ class BuildPlanTest(unittest.TestCase):
             listener.bind(os.fspath(agent))
             (self.base / "dockerbot" / "ws").mkdir(parents=True)
             plan = self.build(
-                workspace_dependencies=DependencySet(
-                    registry=BUILTIN_REGISTRY, feature_names=frozenset(BUILTIN_REGISTRY)
-                ),
+                workspace_dependency_set=BUILTIN_REGISTRY.select(BUILTIN_REGISTRY),
                 ws=self.workspace(flavor=flavor),
                 global_configurations={"ssh": SshGlobalConfiguration(agents={"ai": agent})},
             )
@@ -347,9 +344,8 @@ class BuildPlanTest(unittest.TestCase):
         return build_plan_draft(
             ws=self.workspace(),
             config=GuestConfig(user="dev"),
-            workspace_dependencies=DependencySet(
-                registry=registry, feature_names=frozenset(registry)
-            ),
+            workspace_dependency_set=registry.select(registry),
+            env_ledger=registry.env_ledger,
             app=APP,
             trust=Trust(home=host_home),
             port=47100,
@@ -425,13 +421,13 @@ class BuildPlanTest(unittest.TestCase):
         registry = FeatureRegistry(
             feature_factories=[VscodeFeature, ClaudeFeature, factory], integrations=[]
         )
-        workspace_dependencies = DependencySet(
-            registry=registry, feature_names=frozenset({"vscode", "fake"})
-        )
         with self.assertRaisesRegex(
             CommandError, "feature fake sets an environment variable that it did not reserve"
         ):
-            self.draft(workspace_dependencies=workspace_dependencies)
+            self.draft(
+                workspace_dependency_set=registry.select({"vscode", "fake"}),
+                env_ledger=registry.env_ledger,
+            )
 
     def test_rejects_recipes_that_set_the_same_volume(self):
         def factory(reservation):
@@ -453,7 +449,7 @@ class BuildPlanTest(unittest.TestCase):
         (home / ".claude").mkdir(parents=True)
         (home / ".claude" / "CLAUDE.md").write_text("x")
         (home / ".claude" / "projects" / "-workspaces-other").mkdir(parents=True)
-        plan = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES, host_home=home)
+        plan = self.build(workspace_dependency_set=CLAUDE_DEPENDENCY_SET, host_home=home)
         mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
         self.assertTrue(mounts["/home/vscode/.claude/CLAUDE.md"]["read_only"])
 
@@ -471,7 +467,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_shares_only_the_projects_dir_of_the_workspace(self):
         home = self.base / "home"
-        plan = self.build(workspace_dependencies=CLAUDE_DEPENDENCIES, host_home=home)
+        plan = self.build(workspace_dependency_set=CLAUDE_DEPENDENCY_SET, host_home=home)
         mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
         project_dir = mounts["/home/vscode/.claude/projects/-workspaces-ws"]
         self.assertNotIn("read_only", project_dir)
@@ -487,7 +483,8 @@ class BuildPlanTest(unittest.TestCase):
         draft = build_plan_draft(
             ws=self.workspace(),
             config=GuestConfig(),
-            workspace_dependencies=VSCODE_ONLY_DEPENDENCIES,
+            workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
+            env_ledger=BUILTIN_REGISTRY.env_ledger,
             app=APP,
             trust=Trust(),
             port=47100,
@@ -500,11 +497,11 @@ class BuildPlanTest(unittest.TestCase):
         with self.assertRaisesRegex(
             CommandError, "Start the dind of workspace ws on the host first"
         ):
-            self.build(workspace_dependencies=DIND_DEPENDENCIES)
+            self.build(workspace_dependency_set=DIND_DEPENDENCY_SET)
 
     def test_a_run_with_dind_mounts_the_directory_of_its_dind(self):
         (self.base / "dockerbot" / "ws").mkdir(parents=True)
-        box = self.build(workspace_dependencies=DIND_DEPENDENCIES).document["services"]["box"]
+        box = self.build(workspace_dependency_set=DIND_DEPENDENCY_SET).document["services"]["box"]
         self.assertEqual(box["environment"]["DOCKER_HOST"], "unix:///run/dind/docker.sock")
         self.assertIn(
             str(self.base / "dockerbot" / "ws"), {mount["source"] for mount in box["volumes"]}

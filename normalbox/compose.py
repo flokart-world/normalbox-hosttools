@@ -214,17 +214,24 @@ def build_plan_draft(
     *,
     ws: Workspace,
     config: GuestConfig,
-    workspace_dependencies: DependencySet,
+    workspace_dependency_set: DependencySet,
+    env_ledger: Mapping[EnvHandle, EnvEntry],
     app: App,
     trust: Trust,
     port: int,
 ) -> PlanDraft:
     """Returns the draft of the plan of the Compose project of a run of `ws`.
 
-    `workspace_dependencies` holds the features and the integrations of the
+    `workspace_dependency_set` holds the features and the integrations of the
     run. The container gets the contributions of the container recipes of
     these features. The recipes get these integrations and the
     configurations in the flavor of `ws`. The box runs `app`.
+
+    `env_ledger` gives the feature and the name of each handle of an
+    environment variable that the registry of the features issued. The
+    ledger holds also the handles of the features outside
+    `workspace_dependency_set`, because the names of all of them are reserved
+    against config.yaml in every run.
 
     `trust` gives `home`, the directory on the host that holds the shared
     files of the person, and the configurations in the global scope. The
@@ -246,7 +253,7 @@ def build_plan_draft(
       variable or of a volume that the host tools or another feature set.
     """
     _check_env_names(
-        {entry.env_name for entry in workspace_dependencies.registry.env_ledger.values()},
+        {entry.env_name for entry in env_ledger.values()},
         config=config,
     )
     warnings: list[str] = []
@@ -257,7 +264,7 @@ def build_plan_draft(
         host_home=trust.home,
         flavor_configurations=ws.grant.flavor.configurations,
         global_configurations=trust.global_configurations,
-        integrations=workspace_dependencies.integrations,
+        integrations=workspace_dependency_set.integrations,
     )
     host_env = {
         _WORKSPACE_VAR: ws.container_root,
@@ -266,7 +273,7 @@ def build_plan_draft(
     named_volumes: dict[str, str] = {}
     feature_mounts = []
     host_directories = []
-    for feature in workspace_dependencies.features:
+    for feature in workspace_dependency_set.features:
         recipe = feature.container_recipe()
         if recipe is None:
             continue
@@ -274,7 +281,7 @@ def build_plan_draft(
         feature_env = _resolve_env(
             contribution.env,
             feature_name=feature.name,
-            env_ledger=workspace_dependencies.registry.env_ledger,
+            env_ledger=env_ledger,
         )
         feature_volumes = {
             f"{ws.project}-{name}": target for name, target in contribution.volumes.items()

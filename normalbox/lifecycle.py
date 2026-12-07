@@ -395,12 +395,9 @@ def _down_locked(ws: Workspace, *, trust: Trust, feature_registry: FeatureRegist
             + ", ".join(unknown_names)
             + f". Remove {feature_record_path(ws)} after you stop what they left."
         )
-    known_dependencies = DependencySet(
-        registry=feature_registry,
-        feature_names=frozenset(feature_names - set(unknown_names)),
-    )
+    known_dependency_set = feature_registry.select(feature_names - set(unknown_names))
     cleaned = (
-        _cleanup(ws, features=known_dependencies.features, trust=trust)
+        _cleanup(ws, features=known_dependency_set.features, trust=trust)
         and not unknown_names
         and _remove_record(ws)
     )
@@ -487,14 +484,15 @@ class StartSpec:
     ws: Workspace
     trust: Trust
     config: GuestConfig
-    workspace_dependencies: DependencySet
+    workspace_dependency_set: DependencySet
+    feature_registry: FeatureRegistry
     port: int
     rebuild: bool
 
     @property
     def app(self) -> App:
-        """Returns the app of the flavor of `ws`, from the registry of `workspace_dependencies`."""
-        app = self.workspace_dependencies.registry.find_app(self.ws.grant.flavor.app_name)
+        """Returns the app of the flavor of `ws`, from `feature_registry`."""
+        app = self.feature_registry.find_app(self.ws.grant.flavor.app_name)
         # The parser of the flavor accepts only the name of a feature with an app.
         assert app is not None
         return app
@@ -520,7 +518,8 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         draft = build_plan_draft(
             ws=ws,
             config=config,
-            workspace_dependencies=spec.workspace_dependencies,
+            workspace_dependency_set=spec.workspace_dependency_set,
+            env_ledger=spec.feature_registry.env_ledger,
             app=app,
             trust=trust,
             port=port,
@@ -532,14 +531,14 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             ws=ws,
             config=config,
             global_configurations=trust.global_configurations,
-            image_layers=spec.workspace_dependencies.image_layers,
+            image_layers=spec.workspace_dependency_set.image_layers,
             rebuild=spec.rebuild,
         )
         lazy_sidecar_image = sidecar_image.LazySidecarImage(no_cache=spec.rebuild)
         # The image must be on the host before a callback arrives. The forwards
         # build it when a person first creates a forward.
         sidecar_image_id = lazy_sidecar_image.get_id() if ws.grant.callback_origins else None
-        write_feature_record(ws=ws, names=spec.workspace_dependencies.feature_names)
+        write_feature_record(ws=ws, names=spec.workspace_dependency_set.feature_names)
         compose_file = write_plan(plan, ws=ws)
         run_compose(
             project=ws.project, args=["-f", str(compose_file), "up", "-d", "--remove-orphans"]
@@ -595,7 +594,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             relays_closed = relays is None or _run_cleanup_step(
                 relays.close, description="close the relays of the callbacks"
             )
-            cleaned = _cleanup(ws, features=spec.workspace_dependencies.features, trust=trust)
+            cleaned = _cleanup(ws, features=spec.workspace_dependency_set.features, trust=trust)
             return cleaned and forwards_closed and relays_closed and _remove_record(ws)
 
         all_steps_succeeded = (
@@ -632,7 +631,7 @@ def _start_locked(spec: StartSpec) -> int:
     leftover = find_leftover(ws)
     if leftover is not None:
         cleanup_status = _clean_up_found_leftover_locked(
-            leftover, ws=ws, trust=spec.trust, feature_registry=spec.workspace_dependencies.registry
+            leftover, ws=ws, trust=spec.trust, feature_registry=spec.feature_registry
         )
         if cleanup_status != exit_statuses.SUCCESS:
             return cleanup_status
