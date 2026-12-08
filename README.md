@@ -119,5 +119,6 @@ normalbox needs no hypervisor such as KVM.
 ## License
 
 The host tools are under the MIT License in [LICENSE](LICENSE).
-`seccomp/docker-default.json` is a file of Moby, and is under the Apache
-License 2.0 in [seccomp/LICENSE](seccomp/LICENSE).
+`normalbox/seccomp/docker-default.json` is a file of Moby, and is under
+the Apache License 2.0 in
+[normalbox/seccomp/LICENSE](normalbox/seccomp/LICENSE).

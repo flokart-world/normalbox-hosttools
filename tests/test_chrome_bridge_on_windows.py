@@ -1,4 +1,4 @@
-"""Checks the bridge of windows/ with the tools that NORMALBOX_WINDOWS_TEST selects.
+"""Checks the bridge of chrome_bridge with the tools that NORMALBOX_WINDOWS_TEST selects.
 
 No test runs the branches of chrome-bridge.cs for a failure of
 CreateJobObjectW, SetInformationJobObject, AssignProcessToJobObject,

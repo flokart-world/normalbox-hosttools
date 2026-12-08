@@ -10,7 +10,7 @@ port on `127.0.0.1` of the box through a sidecar:
 
 ## The image
 
-`sidecar/Dockerfile` of this repository defines the image, and every
+`normalbox/sidecar_image/image/Dockerfile` defines the image, and every
 workspace shares it. A run builds the image at the first of the following
 times:
 

@@ -1,5 +1,5 @@
 """The feature vscode, which runs VS Code as the app of a box."""
 
-from ... import HOSTTOOLS_ROOT
+from pathlib import Path
 
-LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "features" / "vscode" / "image"
+LAYER_SOURCE_DIR = Path(__file__).parent / "image"

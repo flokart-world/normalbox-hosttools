@@ -1,16 +1,15 @@
 """Builds the image of the sidecars that relay connections to a box.
 
-The image is `sidecar/` of this repository, and every workspace shares it.
+The image is `image/` of this package, and every workspace shares it.
 """
 
 import tempfile
 import threading
 from pathlib import Path
 
-from . import HOSTTOOLS_ROOT
-from .commands import run_checked
+from ..commands import run_checked
 
-CONTEXT = HOSTTOOLS_ROOT / "sidecar"
+CONTEXT = Path(__file__).parent / "image"
 TAG = "normalbox-sidecar"
 _IMAGE_ID_FILE_NAME = "image-id"
 

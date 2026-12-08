@@ -6,11 +6,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
-from .. import HOSTTOOLS_ROOT
-from ..json_values import parse_json_object
-from ..parsing import MappingReader, parse_path
-from ..realm import Realm
-from .base import (
+from ...json_values import parse_json_object
+from ...parsing import MappingReader, parse_path
+from ...realm import Realm
+from ..base import (
     BindMount,
     ContainerContribution,
     ContainerRecipe,
@@ -24,7 +23,7 @@ from .base import (
 )
 
 _NAME = "claude"
-_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "features" / "claude" / "image"
+_LAYER_SOURCE_DIR = Path(__file__).parent / "image"
 GLOBAL_CONFIG_FILE_NAME = ".claude.json"
 USER_SETTINGS_FILE_NAME = "settings.json"
 _CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"

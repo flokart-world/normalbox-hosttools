@@ -6,8 +6,8 @@ upstream. The box gets the proxy token and never a secret.
 
 The secret stays in its file on the host. The proxy runs with the uid of
 the Unix user of the host, so that it can read the file through a
-read-only bind mount, and `proxy/bearer.js` reads the file for each
-request. No copy of the secret is made.
+read-only bind mount, and `bearer.js` of this package reads the file for
+each request. No copy of the secret is made.
 
 The values are written into the configuration without quoting rules of
 nginx, so every value must have a form that needs no quoting. This module
@@ -18,14 +18,14 @@ entry_names.py, which `trust.py` checks, and the proxy token comes from
 
 import re
 from collections.abc import Sequence
+from pathlib import Path
 from typing import assert_never
 
-from . import HOSTTOOLS_ROOT
-from .errors import CommandError
-from .trust import TRUST_FILE_NAME, Upstream, UpstreamType
+from ..errors import CommandError
+from ..trust import TRUST_FILE_NAME, Upstream, UpstreamType
 
 CONFIG_TARGET = "/etc/nginx/conf.d/default.conf"
-SCRIPT_SOURCE = HOSTTOOLS_ROOT / "proxy" / "bearer.js"
+SCRIPT_SOURCE = Path(__file__).parent / "bearer.js"
 SCRIPT_TARGET = "/etc/nginx/njs/bearer.js"
 SECRET_DIR_TARGET = "/run/secrets"
 # The nginx.conf of nginx:1.31.10-alpine has no include in the main

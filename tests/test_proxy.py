@@ -142,7 +142,7 @@ class BearerScriptTest(unittest.TestCase):
         # The tests fail without node, because bearer.js guards the secret at
         # each request and nothing else runs it.
         if shutil.which("node") is None:
-            self.fail("node is required to test proxy/bearer.js")
+            self.fail("node is required to test normalbox/proxy/bearer.js")
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.secret_file = Path(self.tmp.name) / "gitlab"

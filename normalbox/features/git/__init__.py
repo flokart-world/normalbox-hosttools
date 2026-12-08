@@ -5,15 +5,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from .. import HOSTTOOLS_ROOT
-from ..configuration_scope import ConfigurationScope, check_no_configuration
-from ..errors import CommandError
-from ..parsing import MappingReader, MissingKey, check_mapping, entry_context, require
-from ..realm import Realm
-from .base import FlavorScopedFeature, GlobalScopedFeature, ImageLayer, UnscopedFeature
+from ...configuration_scope import ConfigurationScope, check_no_configuration
+from ...errors import CommandError
+from ...parsing import MappingReader, MissingKey, check_mapping, entry_context, require
+from ...realm import Realm
+from ..base import FlavorScopedFeature, GlobalScopedFeature, ImageLayer, UnscopedFeature
 
 _NAME = "git"
-_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "features" / "git" / "image"
+_LAYER_SOURCE_DIR = Path(__file__).parent / "image"
 _GITCONFIG_FILE_NAME = "gitconfig"
 
 # The sections and the variables that `git config` 2.47 accepts. git also

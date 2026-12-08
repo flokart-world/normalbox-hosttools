@@ -25,7 +25,7 @@ from tests.grant_fixtures import make_grant
 from tests.trust_fixtures import scope_builtin_feature_globally
 from tests.yaml_fixtures import yaml_document
 
-LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "features" / "ssh" / "image" / "Dockerfile"
+LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "normalbox" / "features" / "ssh" / "image" / "Dockerfile"
 
 
 def _scope_globally(config):

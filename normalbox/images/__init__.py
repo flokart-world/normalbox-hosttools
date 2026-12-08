@@ -1,6 +1,6 @@
 """Names the images of a box, and gives the commands that build them.
 
-The layer of the host tools is `image/` of this repository. It is built on
+The layer of the host tools is `image/` of this package. It is built on
 top of the layers of the features, which are built on top of the image that
 the workspace defines.
 """
@@ -11,12 +11,11 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import HOSTTOOLS_ROOT
-from .features.base import ImageLayer
-from .guest_config import GuestConfig
-from .workspace import Workspace
+from ..features.base import ImageLayer
+from ..guest_config import GuestConfig
+from ..workspace import Workspace
 
-LAYER_CONTEXT = HOSTTOOLS_ROOT / "image"
+LAYER_CONTEXT = Path(__file__).parent / "image"
 
 
 def base_image_name(ws: Workspace) -> str:

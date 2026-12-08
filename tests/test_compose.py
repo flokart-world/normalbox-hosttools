@@ -566,7 +566,7 @@ class BuildPlanTest(unittest.TestCase):
                 },
                 {
                     "type": "bind",
-                    "source": str(HOSTTOOLS_ROOT / "proxy" / "bearer.js"),
+                    "source": str(HOSTTOOLS_ROOT / "normalbox" / "proxy" / "bearer.js"),
                     "target": "/etc/nginx/njs/bearer.js",
                     "read_only": True,
                 },

@@ -4,21 +4,20 @@ The profile is the default profile of Docker with the changes below. That
 profile allows only the system calls that it lists, so a system call that
 a later kernel adds stays denied.
 
-`seccomp/docker-default.json` is the following file, with a newline added at
-the end. The content is kept unchanged otherwise, so that a new version can
+`docker-default.json` of this package is the following file, with a
+newline added at the end. The content is kept unchanged otherwise, so that a new version can
 replace it as a whole:
 https://github.com/moby/moby/blob/54cd494d0b39abfc7a958fcc876f706271f8b909/vendor/github.com/moby/profiles/seccomp/default.json
 It is github.com/moby/profiles v0.3.0, as Docker Engine v29.10.1 vendors it.
-`seccomp/LICENSE` is the license of the file, from the same directory of
+`LICENSE` of this package is the license of the file, from the same directory of
 that commit.
 """
 
 import copy
 import json
+from pathlib import Path
 
-from . import HOSTTOOLS_ROOT
-
-DOCKER_DEFAULT_PROFILE = HOSTTOOLS_ROOT / "seccomp" / "docker-default.json"
+DOCKER_DEFAULT_PROFILE = Path(__file__).parent / "docker-default.json"
 
 # The values of linux/sched.h and linux/personality.h.
 _CLONE_NEWTIME = 0x00000080

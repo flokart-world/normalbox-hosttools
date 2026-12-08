@@ -26,7 +26,7 @@ from tests.grant_fixtures import make_grant
 from tests.trust_fixtures import scope_builtin_feature_globally
 from tests.yaml_fixtures import yaml_document
 
-LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "features" / "git" / "image" / "Dockerfile"
+LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "normalbox" / "features" / "git" / "image" / "Dockerfile"
 _USER_NAME = GitName(section="user", subsection=None, variable="name")
 _USER_EMAIL = GitName(section="user", subsection=None, variable="email")
 _SYSTEM = {_USER_NAME: "AI of Example", _USER_EMAIL: "ai@example.com"}

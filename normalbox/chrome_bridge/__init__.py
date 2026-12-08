@@ -8,12 +8,12 @@ can use.
 import base64
 import gzip
 import subprocess
+from pathlib import Path
 
-from . import HOSTTOOLS_ROOT
-from .errors import CommandError
+from ..errors import CommandError
 
-POWERSHELL_SCRIPT_PATH = HOSTTOOLS_ROOT / "windows" / "chrome-bridge.ps1"
-BRIDGE_SOURCE_PATH = HOSTTOOLS_ROOT / "windows" / "chrome-bridge.cs"
+POWERSHELL_SCRIPT_PATH = Path(__file__).parent / "chrome-bridge.ps1"
+BRIDGE_SOURCE_PATH = Path(__file__).parent / "chrome-bridge.cs"
 # The limit of the command line of CreateProcessW, with its terminating NUL
 # character ("CreateProcessW" in the documentation of Windows).
 COMMAND_LINE_LIMIT = 32767

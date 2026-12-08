@@ -27,7 +27,7 @@ from tests.grant_fixtures import make_grant
 
 _CLAUDE = scope_registry_to_flavor()["claude"]
 
-LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "features" / "claude" / "image" / "Dockerfile"
+LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "normalbox" / "features" / "claude" / "image" / "Dockerfile"
 
 
 def context_files(layer):

@@ -20,11 +20,12 @@ tests/systemd/run.sh
 ```
 
 `NORMALBOX_WINDOWS_TEST` selects the mode of the tests of the bridge in
-`windows/`. The tests fail when the variable is not set or when a tool of
-the mode is missing. The tests do the same steps in the modes `native` and
-`compat`. The mode selects the commands of the steps, the directory where
-they run, and whether the test of the handle list runs. The mode `skip`
-skips the tests of the bridge, and needs none of the tools in the table.
+`normalbox/chrome_bridge/`. The tests fail when the variable is not set or
+when a tool of the mode is missing. The tests do the same steps in the
+modes `native` and `compat`. The mode selects the commands of the steps,
+the directory where they run, and whether the test of the handle list
+runs. The mode `skip` skips the tests of the bridge, and needs none of the
+tools in the table.
 
 | Mode | Compiler of C# 5 | Runner of programs | PowerShell |
 |---|---|---|---|

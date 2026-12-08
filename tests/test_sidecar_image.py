@@ -17,7 +17,9 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn("--no-cache", command)
         self.assertEqual(command[command.index("--iidfile") + 1], "/t/id")
         self.assertEqual(command[command.index("-t") + 1], "normalbox-sidecar")
-        self.assertEqual(Path(command[-1]), HOSTTOOLS_ROOT / "sidecar")
+        self.assertEqual(
+            Path(command[-1]), HOSTTOOLS_ROOT / "normalbox" / "sidecar_image" / "image"
+        )
 
     def test_rebuild_does_not_use_the_cache(self):
         command = sidecar_image.build_command(image_id_file=Path("/t/id"), no_cache=True)

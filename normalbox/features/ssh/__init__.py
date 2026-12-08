@@ -4,10 +4,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from .. import HOSTTOOLS_ROOT
-from ..entry_names import check_entry_name
-from ..errors import CommandError
-from ..parsing import (
+from ...entry_names import check_entry_name
+from ...errors import CommandError
+from ...parsing import (
     MappingReader,
     MissingKey,
     check_mapping,
@@ -15,8 +14,8 @@ from ..parsing import (
     parse_path,
     require,
 )
-from ..realm import Realm
-from .base import (
+from ...realm import Realm
+from ..base import (
     BindMount,
     ContainerContribution,
     ContainerRecipe,
@@ -30,7 +29,7 @@ from .base import (
 )
 
 _NAME = "ssh"
-_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "features" / "ssh" / "image"
+_LAYER_SOURCE_DIR = Path(__file__).parent / "image"
 _AGENT_TARGET = "/run/normalbox/ssh-agent.sock"
 _AUTH_SOCK_VAR = "SSH_AUTH_SOCK"
 _VOLUME_NAME = "ssh"
