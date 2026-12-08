@@ -4,10 +4,11 @@ import re
 
 from .errors import CommandError
 
-# The form is a host name label of RFC 1123 in lowercase. A Docker object
-# name such as `normalbox-<name>` (restrictedNamePattern of Moby) and a
-# systemd unit name (systemd.unit(5)) accept such a label as a part, so the
-# names that are built from it need no escaping.
+# The form is a host name label of RFC 1123 in lowercase, so that a name can
+# be used as a host name with no change. A Docker object name such as
+# `normalbox-<name>` (restrictedNamePattern of Moby) and a systemd unit name
+# (systemd.unit(5)) also accept such a label as a part, so the names that
+# are built from it need no escaping.
 ENTRY_NAME_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 ENTRY_NAME_RULE = "1 to 63 lowercase letters, digits and '-', and must not start or end with '-'"
 

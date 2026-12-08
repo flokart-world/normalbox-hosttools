@@ -46,17 +46,43 @@ workspaces:
 | `home` | Optional. A directory with the files of the user that the feature `claude` shares with the container. See [features/claude.md](features/claude.md). |
 | `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. See "Features" and "Settings of the features". |
 | `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See "Flavors". |
-| `upstreams` | Optional. Named services that the credential proxy relays to. The only `type` is `bearer`, which adds `Authorization: Bearer <secret>`. `secret` is a file with the secret on 1 line, which only the current user can read. The container gets a token for the proxy, not the secret. |
+| `upstreams` | Optional. Named services that the credential proxy relays to. See "Upstreams". |
 | `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins" in [commands.md](commands.md). |
 | `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
 
-A name in the file must be a lowercase RFC 1123 label: 1 to 63 lowercase
-letters, digits and `-`, with no `-` at the start or the end. A path must
-be absolute, and `~` is expanded.
+The names of the entries of `flavors`, `upstreams`, `callback_sites` and
+`workspaces`, and the names of the agents of the feature `ssh`, must be
+lowercase RFC 1123 labels. Such a label has 1 to 63 lowercase letters,
+digits and `-`, with no `-` at the start or the end, so such a name cannot
+have `_`. The name of an upstream needs this form, because the box uses it
+as a host name. The tools check the other names in this list with the same
+rule. A path must be absolute, and `~` is expanded.
 
 A subcommand accepts `<dir>` only when the real path of `<dir>` is the
 `path` of a workspace. The workspace takes its name from this
 registration.
+
+## Upstreams
+
+A program in the box sends a request for an upstream to `http://<name>/`,
+where `<name>` is the name of the upstream, with
+`Authorization: Bearer <token>`. `<token>` is the token for the proxy.
+`config.yaml` can set this token as the value of a variable of the box.
+The proxy checks the token, adds the secret to the request in the form
+that `type` selects, and relays the request to `url`. So the box gets the
+token for the proxy, and not the secret.
+
+An upstream has the following keys:
+
+| Key | Use |
+|---|---|
+| `type` | Required. The form in which the proxy adds the secret. See the table below. |
+| `url` | Required. The URL of the service, in the form `https://<host>` or `https://<host>:<port>`, with a lowercase host name and no path. |
+| `secret` | Required. A file with the secret on 1 line, which only the current user can read. |
+
+| Type | What the proxy adds | Form of the secret |
+|---|---|---|
+| `bearer` | `Authorization: Bearer <secret>` | `b64token` of RFC 6750 |
 
 ## Features
 
@@ -137,12 +163,11 @@ in which it accepts settings, and how it uses the settings of the 2
 scopes. Both scopes follow these rules:
 
 - An entry with a name that is not a feature of the tools is ignored.
-- An entry of a feature that accepts no settings in the scope is an
-  error.
 - An entry of a feature that no workspace enables is checked, but has no
   effect. So you can remove a feature from `features` and keep its
   settings.
-- A key in an entry that the feature does not define is an error.
+- A key in an entry that the feature does not define in the scope is an
+  error.
 
 The document of each feature lists the settings that the feature accepts
 in each scope.
