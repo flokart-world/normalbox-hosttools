@@ -90,7 +90,8 @@ itself gives a link of another scheme, such as mailto, to the handler of
 the scheme on the host. [link-hook.md](link-hook.md) lists the ways in
 which a page can reach another site. Before `xdg-open` opens a sign-in
 page that `trust.yaml` grants, normalbox relays its callback to the
-container. See "Callbacks of sign-ins". Closing the last window does not
+container. See "Callbacks of sign-ins" in [link-hook.md](link-hook.md).
+Closing the last window does not
 stop the workspace.
 
 `stop` asks the supervisor to close Chrome, to stop the relays, and to
@@ -143,9 +144,9 @@ a service that listens only on `127.0.0.1` of the container.
 
 `forward` exits with 1 when the workspace does not run, or when the change
 fails. The first create of a forward in a run builds the `normalbox-sidecar`
-image when the run has not built it yet. See "Callbacks of sign-ins". The
-build can take minutes, and `forward` waits for it. `forward` does not show
-the warnings of the supervisor. `status` and `supervisor.log` show them.
+image when the run has not built it yet. See [sidecar.md](sidecar.md).
+`forward` does not show the warnings of the supervisor. `status` and
+`supervisor.log` show them.
 
 Each forward keeps a container of the `normalbox-sidecar` image in the
 network of the workspace container. For each connection, the forward runs
@@ -159,41 +160,6 @@ window of the app. Section 8.5 of RFC 6265 states that cookies do not provide
 isolation by port. So a page of the forwarded port can read the cookies of
 the other ports of `127.0.0.1` in that browser. A port must be forwarded
 only when the user accepts this.
-
-## Callbacks of sign-ins
-
-A program in the container, such as Claude Code, can sign in with OAuth.
-The program listens on a port in the container, and gives the sign-in
-page a URL such as `http://localhost:<port>/callback`. After the user
-signs in on the page in the default browser, the page sends the browser
-to that URL. The browser runs on the host, so it cannot reach the port in
-the container.
-
-normalbox relays the port when the app opens a link that meets all of
-the following conditions:
-
-- The origin of the link is in a `callback_sites` entry that `trust.yaml`
-  grants to the workspace.
-- The query of the link holds a URL of `http` or `https` on `localhost` or
-  `127.0.0.1` with a port from 20000 to 29999. All such URLs in the query
-  must have the same port.
-- A program in the container listens on the port.
-
-The relay listens on `127.0.0.1` of the host on the same port, because
-the sign-in page sends the browser to that port. For each connection, the
-relay starts a new container from the `normalbox-sidecar` image. The new
-container joins the network of the workspace container, and connects to the
-port. A run with a callback site builds the image from `sidecar/Dockerfile`
-before the containers start. The build pulls the newest `alpine:3` image,
-and installs packages of Alpine Linux. A build reuses its cache until the
-`alpine:3` image changes, so the packages are those of the last build that
-did not reuse the cache. `--rebuild` builds the image without the cache,
-and so installs the newest packages.
-
-The relay closes when no program in the container listens on the port,
-when a later link asks for the same port, or when the workspace stops.
-normalbox warns when the relay cannot start, such as when another program
-on the host uses the port.
 
 ## Exit statuses
 

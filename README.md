@@ -103,6 +103,10 @@ the kernel of the host.
   the environment variables.
 - [docs/trust.md](docs/trust.md): `trust.yaml`, the features, the flavors
   and the settings of the features.
+- [docs/link-hook.md](docs/link-hook.md): how the pages of the app are
+  kept on the app, and the callbacks of sign-ins.
+- [docs/sidecar.md](docs/sidecar.md): the containers that relay
+  connections to the box, and their image.
 - [docs/workspace.md](docs/workspace.md): the files that a workspace keeps
   in `.normalbox/`.
 - [docs/dind-host.md](docs/dind-host.md): 1 way to set up the host for

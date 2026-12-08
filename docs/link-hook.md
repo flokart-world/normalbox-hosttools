@@ -5,7 +5,9 @@ It gives the URL of some pages to `xdg-open`, and so to the default
 browser of the user. This file lists the ways in which a page can reach
 another site, and how each one is handled. When browsers get a new
 feature, the feature must be checked against this list and added to the
-list with the result of the check.
+list with the result of the check. The file also describes the relay of
+the callback of a sign-in. A URL that the hook gives to `xdg-open` can
+start such a relay.
 
 ## Why the hook exists
 
@@ -72,9 +74,8 @@ to `xdg-open`.
 | A new page whose event `Target.targetCreated` arrives after the paused request of the page | The hook asks Chrome with `Target.getTargetInfo` whether the frame of the request is a page. | The unit tests only |
 
 A URL of a new page can also start a relay of a callback, before
-`xdg-open` opens the URL. "Callbacks of sign-ins" in
-[commands.md](commands.md) describes when a relay starts and when it
-closes. Rule 2 limits these URLs too, so the app can start a relay only
+`xdg-open` opens the URL. "Callbacks of sign-ins" describes when a relay
+starts and when it closes. Rule 2 limits these URLs too, so the app can start a relay only
 immediately after an action of the user. While a relay runs, the programs
 and the pages on the host can connect to the port of the relay, and reach
 the program in the container that listens on the port.
@@ -132,3 +133,38 @@ the site from the profile. Whether a page can later show the response
 without a new request is not checked. If a page can do so, the hook does
 not stop the page, because the hook sees only requests. Then the user
 could sign in to the site in the profile.
+
+## Callbacks of sign-ins
+
+A program in the container, such as Claude Code, can sign in with OAuth.
+The program listens on a port in the container, and gives the sign-in
+page a URL such as `http://localhost:<port>/callback`. After the user
+signs in on the page in the default browser, the page sends the browser
+to that URL. The browser runs on the host, so it cannot reach the port in
+the container.
+
+normalbox relays the port when the app opens a link that meets all of
+the following conditions:
+
+- The origin of the link is in a `callback_sites` entry that `trust.yaml`
+  grants to the workspace.
+- The value of a parameter in the query component of the link is the URL
+  of a callback. Such a URL has the scheme `http` or `https`, the host
+  `localhost` or `127.0.0.1`, and a port from 20000 to 29999. The value is
+  decoded as `application/x-www-form-urlencoded` before the check, so
+  `redirect_uri=http%3A%2F%2Flocalhost%3A24680%2Fcallback` gives the port
+  24680. The whole value must be the URL, and the name of the parameter
+  does not matter.
+- All the URLs of callbacks in the query component have the same port.
+- A program in the container listens on the port.
+
+The relay listens on `127.0.0.1` of the host on the same port, because
+the sign-in page sends the browser to that port. For each connection, the
+relay starts a new container from the `normalbox-sidecar` image. The new
+container joins the network of the workspace container, and connects to the
+port. [sidecar.md](sidecar.md) describes the image.
+
+The relay closes when no program in the container listens on the port,
+when a later link asks for the same port, or when the workspace stops.
+normalbox warns when the relay cannot start, such as when another program
+on the host uses the port.

@@ -1,9 +1,31 @@
-# The program that connects a sidecar to the box
+# The sidecars
 
 A sidecar is a container of the `normalbox-sidecar` image that joins the
-network namespace of the box. The relays on the host, which
-[commands.md](commands.md) describes, reach a port on `127.0.0.1` of the
-box through a sidecar.
+network namespace of the box. The following relays on the host reach a
+port on `127.0.0.1` of the box through a sidecar:
+
+- A forward that `forward` creates. See [commands.md](commands.md).
+- The relay of a callback. See "Callbacks of sign-ins" in
+  [link-hook.md](link-hook.md).
+
+## The image
+
+`sidecar/Dockerfile` of this repository defines the image, and every
+workspace shares it. A run builds the image at the first of the following
+times:
+
+- Before the containers start, when `trust.yaml` grants a callback site
+  to the workspace.
+- At the first create of a forward in the run. The build can take
+  minutes, and `forward` waits for it.
+
+The build pulls the newest `alpine:3` image, and installs packages of
+Alpine Linux. A build reuses its cache until the `alpine:3` image changes,
+so the packages are those of the last build that did not reuse the cache.
+`--rebuild` builds the image without the cache, and so installs the newest
+packages.
+
+## The program that connects a sidecar to the box
 
 The program in a sidecar carries the data of 1 connection. It sends what
 it reads from its standard input to the port of the box, and writes what
@@ -21,7 +43,7 @@ all of the following:
 The choice rests on what the manual of each program promises, and not on
 how a version behaved in a test.
 
-## Ncat
+### Ncat
 
 The manual of Ncat 7.99 (https://nmap.org/book/ncat-man.html) promises both
 behaviors as the defaults that an option turns off:
@@ -49,7 +71,7 @@ version of Nmap, because `pkgver` "Specifies the version of the software
 being packaged" (`APKBUILD(5)` of abuild 3.17.0). `apk-world(5)` of
 apk-tools 3.0.9 defines the operator `>=`.
 
-## Programs that are not used
+### Programs that are not used
 
 - `nc` of BusyBox 1.37.0 in the `alpine:3` image: its help text
   (`nc --help`) states neither behavior. The text describes each option in

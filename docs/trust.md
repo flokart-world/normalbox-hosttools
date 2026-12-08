@@ -47,7 +47,7 @@ workspaces:
 | `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. See "Features" and "Settings of the features". |
 | `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See "Flavors". |
 | `upstreams` | Optional. Named services that the credential proxy relays to. See "Upstreams". |
-| `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins" in [commands.md](commands.md). |
+| `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins" in [link-hook.md](link-hook.md). |
 | `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
 
 The names of the entries of `flavors`, `upstreams`, `callback_sites` and
