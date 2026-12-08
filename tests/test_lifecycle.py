@@ -112,6 +112,15 @@ class _RunMocks(NamedTuple):
 
 
 class LifecycleTest(WorkspaceTestCase):
+    def setUp(self):
+        super().setUp()
+        # Most tests clean up a project that has containers.
+        self.project_has_containers_or_networks = self.enterContext(
+            mock.patch.object(
+                lifecycle, "compose_project_has_containers_or_networks", return_value=True
+            )
+        )
+
     def write_run_files(self):
         self.ws.issue_token()
         browser.launch_page_path(self.ws).write_text("page")
@@ -395,6 +404,31 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertFalse(self.ws.token_path.exists())
         self.assertIn("cannot remove the files of the run: denied", self.stderr.getvalue())
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
+
+    def test_cleanup_does_not_run_down_for_a_project_without_containers_or_networks(self):
+        self.project_has_containers_or_networks.return_value = False
+        with mock.patch("subprocess.run", return_value=completed()) as run:
+            self.assertTrue(
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
+                )
+            )
+        self.assertNotIn("down", [arg for call in run.call_args_list for arg in call.args[0]])
+        self.project_has_containers_or_networks.assert_called_once_with(
+            project="normalbox-my-ws",
+            timeout_in_seconds=lifecycle._SHORT_COMMAND_TIMEOUT_IN_SECONDS,
+        )
+
+    def test_cleanup_runs_down_when_the_containers_and_networks_cannot_be_listed(self):
+        self.project_has_containers_or_networks.side_effect = CommandError("cannot connect")
+        with mock.patch("subprocess.run", return_value=completed()) as run:
+            self.assertTrue(
+                lifecycle._cleanup(
+                    self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
+                )
+            )
+        self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
+        self.assertEqual(self.stderr.getvalue(), "")
 
     def test_cleanup_continues_when_docker_cannot_start(self):
         self.write_run_files()

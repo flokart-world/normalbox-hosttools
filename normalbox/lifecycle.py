@@ -28,7 +28,12 @@ from . import (
     wsl_interop,
 )
 from .callback_relay import BoxProcess, CallbackRelayRegistry
-from .commands import capture_compose, run_checked, run_compose
+from .commands import (
+    capture_compose,
+    compose_project_has_containers_or_networks,
+    run_checked,
+    run_compose,
+)
 from .compose import build_plan_draft, remove_plan_files, write_plan
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .errors import CommandError
@@ -315,6 +320,26 @@ def _remove_sidecars(ws: Workspace) -> None:
     )
 
 
+def _remove_containers(ws: Workspace) -> None:
+    # Compose warns when `down` finds nothing to remove (Docker Compose
+    # v5.8.1). A cleanup after a failed start can find nothing, and the
+    # warning there misleads the user who looks for the cause of the failure.
+    try:
+        has_containers_or_networks = compose_project_has_containers_or_networks(
+            project=ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        )
+    except CommandError:
+        # The check exists only to prevent the warning, so `down` runs also
+        # when the check fails. `down` then reports the failure of Docker.
+        has_containers_or_networks = True
+    if has_containers_or_networks:
+        run_compose(
+            project=ws.project,
+            args=["down", "--remove-orphans"],
+            timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
+        )
+
+
 def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded.
 
@@ -342,16 +367,7 @@ def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
     # Compose does not manage the sidecars, and a supervisor that was killed
     # leaves them.
     steps.append(("remove the sidecars", lambda: _remove_sidecars(ws)))
-    steps.append(
-        (
-            "remove the containers",
-            lambda: run_compose(
-                project=ws.project,
-                args=["down", "--remove-orphans"],
-                timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
-            ),
-        )
-    )
+    steps.append(("remove the containers", lambda: _remove_containers(ws)))
     results = [_run_cleanup_step(step, description=description) for description, step in steps]
     return all(results)
 
