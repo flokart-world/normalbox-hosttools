@@ -94,11 +94,25 @@ uses the pipe through them. Windows ends that Chrome when the bridge
 ends. When the standard input of the bridge ends, the bridge asks Chrome
 to close, and ends Chrome when it does not exit within 10 seconds.
 
-For `wsl --shutdown`, the page "Basic commands for WSL" of the
-documentation of WSL states only that the command terminates the
-distributions and the virtual machine. The page does not state whether
-the bridge or its standard input ends. So a window of Chrome of Windows
-can stay open after `wsl --shutdown`.
+In a check with WSL 3.0.5.0, the windows of Chrome of Windows closed at
+`wsl --shutdown`. The source of WSL at the tag 3.0.5 shows the following
+ways that end the bridge or its standard input:
+- A thread in `wsl.exe` or `wslhost.exe` relays the input from an
+  hvsocket to a pipe, and only that thread holds the write end of the
+  pipe (`src/windows/common/interop.cpp`). When a read from the hvsocket
+  returns the end or fails, the thread ends and closes the pipe
+  (`src/windows/common/relay.cpp`). When the process of the thread ends,
+  the pipe closes too.
+- When the WSL service destroys the virtual machine, it ends the
+  `wslhost.exe` that it starts, with a job object
+  (`src/windows/service/exe/WslCoreVm.cpp`). If the bridge is in that job
+  too, the job ends the bridge, and Chrome ends with the bridge.
+
+The source does not show which of these ways ends the bridge at
+`wsl --shutdown`. It also does not show whether a pending read from an
+hvsocket returns when the virtual machine is forced to stop. So normalbox
+closes such a window only as a best effort, and a window can stay open
+after `wsl --shutdown`.
 
 When a window of the app stays open after the supervisor ends, the user
 must close the window as soon as the user finds it, because no link hook

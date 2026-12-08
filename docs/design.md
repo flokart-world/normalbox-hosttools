@@ -101,10 +101,13 @@ following:
     Chrome 158.0.8127.107 on Linux closed its windows and exited after
     the supervisor was killed. A later release of Chrome can change this
     behavior.
-  - On WSL, at `wsl --shutdown`. The bridge makes Chrome exit when the
-    supervisor ends, but it is not known whether the bridge does so at
-    `wsl --shutdown`. "Chrome" in [supervisor.md](supervisor.md)
-    describes the bridge and the reason why this is not known.
+  - On WSL, at `wsl --shutdown`. The bridge makes Chrome exit when its
+    standard input ends. In a check with WSL 3.0.5.0, the window closed
+    at `wsl --shutdown`. "Chrome" in [supervisor.md](supervisor.md)
+    describes the ways in the source of WSL that can end the bridge or
+    its input. The source does not show which way acts at
+    `wsl --shutdown`, so it is not known whether the window always
+    closes.
 
 ## Images and volumes
 
