@@ -1,4 +1,7 @@
 #!/usr/bin/python3 -I
+# The tools must import only the modules of this repository and of the
+# system, so -I makes Python ignore PYTHONPATH and the site-packages of the
+# user.
 """Entry point of the normalbox command."""
 
 import os

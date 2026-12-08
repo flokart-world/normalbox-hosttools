@@ -239,13 +239,12 @@ class SupervisorContextTest(unittest.TestCase):
         self.assertEqual(sorted(len(chrome.closes) for chrome in chromes), [1, 1, 1])
         self.assertEqual(len(self.warnings), 2)
         self.assertIn(
-            "cannot close Chrome of my-ws: ValueError('closed pipe'). "
-            + supervisor.browser.build_orphan_window_warning("my-ws"),
+            "cannot close Chrome of my-ws: ValueError('closed pipe'), so normalbox ended its"
+            " process",
             self.warnings,
         )
         self.assertIn(
-            "Chrome of my-ws did not exit in 10 seconds, so normalbox ended its process. "
-            + supervisor.browser.build_orphan_window_warning("my-ws"),
+            "Chrome of my-ws did not exit in 10 seconds, so normalbox ended its process",
             self.warnings,
         )
 

@@ -44,7 +44,6 @@ class GitName:
 
 @dataclass(frozen=True)
 class GitGlobalConfiguration:
-    # The values of /etc/gitconfig, by the names of the settings.
     system: Mapping[GitName, GitValue] | MissingKey
 
     def __post_init__(self) -> None:
@@ -155,11 +154,6 @@ class GitImageLayer(ImageLayer):
         self._configuration = configuration
 
     def write_context(self, *, directory: Path) -> None:
-        """Writes the Dockerfile and the file gitconfig into `directory`.
-
-        Raises CommandError when the configuration of git in the global scope
-        has no system.
-        """
         system = require(self._configuration.system)
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
         (directory / _GITCONFIG_FILE_NAME).write_text(format_gitconfig(system), encoding="utf-8")
@@ -182,11 +176,6 @@ class GitGlobalScopedFeature(GlobalScopedFeature):
     configuration: GitGlobalConfiguration
 
     def scope_to_flavor(self, *, config: object, context: str) -> GitFlavorScopedFeature:
-        """Returns the feature in a flavor.
-
-        Raises CommandError when `config` is not an empty mapping, because
-        the feature takes no configuration in a flavor.
-        """
         check_no_configuration(
             config, context=context, feature_name=_NAME, scope=ConfigurationScope.FLAVOR
         )

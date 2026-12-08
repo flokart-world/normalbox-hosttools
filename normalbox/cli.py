@@ -353,17 +353,17 @@ def _parse_port(text: str) -> int:
 
 
 def _parse_forward(text: str) -> Forward:
-    """Returns the forward that `text` holds in the form `[<host-port>:]<box-port>`.
+    """Returns the forward that `text` holds in the form `<host-port>[:<box-port>]`.
 
     Raises argparse.ArgumentTypeError when `text` does not have the form.
     """
-    host_text, separator, box_text = text.rpartition(":")
+    host_text, separator, box_text = text.partition(":")
     try:
-        box_port = _parse_port(box_text)
-        host_port = _parse_port(host_text) if separator else box_port
+        host_port = _parse_port(host_text)
+        box_port = _parse_port(box_text) if separator else host_port
     except argparse.ArgumentTypeError:
         raise argparse.ArgumentTypeError(
-            f"{text!r} does not have the form [HOST_PORT:]BOX_PORT"
+            f"{text!r} does not have the form HOST_PORT[:BOX_PORT]"
         ) from None
     return Forward(host_port=host_port, box_port=box_port)
 
@@ -385,9 +385,9 @@ def _add_forward_options(parser: argparse.ArgumentParser) -> None:
         action="append",
         default=[],
         type=_parse_forward,
-        metavar="[HOST_PORT:]BOX_PORT",
+        metavar="HOST_PORT[:BOX_PORT]",
         help="forward HOST_PORT on 127.0.0.1 of the host to BOX_PORT on 127.0.0.1 of the box."
-        " HOST_PORT is BOX_PORT when it is omitted",
+        " BOX_PORT is HOST_PORT when it is omitted",
     )
     parser.add_argument(
         "-d",

@@ -53,8 +53,6 @@ DEFAULT_GLOBAL_SETTINGS: Mapping[str, object] = MappingProxyType(
 
 @dataclass(frozen=True, kw_only=True)
 class ClaudeGlobalConfiguration:
-    # The directory on the host whose CLAUDE.md and projects the container
-    # shares.
     config_dir: Path | None = None
 
 
@@ -70,9 +68,7 @@ def _parse_global_configuration(value: object, *, context: str) -> ClaudeGlobalC
 
 @dataclass(frozen=True, kw_only=True)
 class ClaudeFlavorConfiguration:
-    # The settings of $CLAUDE_CONFIG_DIR/.claude.json.
     global_settings: Mapping[str, object] = field(default_factory=dict)
-    # The settings of $CLAUDE_CONFIG_DIR/settings.json.
     user_settings: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -105,15 +101,6 @@ class ClaudeImageLayer(ImageLayer):
         self._configuration = configuration
 
     def write_context(self, *, directory: Path) -> None:
-        """Writes the Dockerfile, the initial .claude.json and settings.json into `directory`.
-
-        The file .claude.json holds DEFAULT_GLOBAL_SETTINGS with the global
-        settings of the configuration of claude over them. The file
-        settings.json holds the user settings of the configuration, and is
-        an empty object without them. Each file has the same bytes for the
-        same settings, in any order of their keys, so the build cache of
-        Docker stays until a setting changes.
-        """
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
         _write_json(
             {**DEFAULT_GLOBAL_SETTINGS, **self._configuration.global_settings},
@@ -141,14 +128,6 @@ class ClaudeContainerRecipe(ContainerRecipe):
         self._container_config_dir_handle = container_config_dir_handle
 
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
-        """Returns the volume of ~/.claude and CLAUDE_CONFIG_DIR, with the files of the host.
-
-        When the configuration in the global scope has config_dir, which is a
-        directory on the host, the container also gets the directory of the
-        transcripts of the workspace in projects of that directory, and
-        CLAUDE.md when that directory has it. Without config_dir, a warning
-        takes their place.
-        """
         host_config_dir = self._configuration.config_dir
         container_config_dir = f"{spec.container_home}/.claude"
         env = {
@@ -245,10 +224,6 @@ class ClaudeUnscopedFeature(UnscopedFeature):
         self._container_config_dir_handle = reservation.reserve(_CONFIG_DIR_VAR)
 
     def scope_globally(self, *, config: object, context: str) -> ClaudeGlobalScopedFeature:
-        """Returns the feature with the configuration `config` in the global scope.
-
-        Raises CommandError when `config` is not a valid configuration.
-        """
         return ClaudeGlobalScopedFeature(
             unscoped_feature=self,
             configuration=_parse_global_configuration(config, context=context),

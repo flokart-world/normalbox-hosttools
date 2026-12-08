@@ -30,8 +30,6 @@ _SOCKET_NAME = "docker.sock"
 
 @dataclass(frozen=True)
 class DindGlobalConfiguration:
-    # The directory on the host that holds 1 directory of DinD for each
-    # workspace, with the name of the workspace.
     root: Path | MissingKey
 
 
@@ -59,12 +57,6 @@ class DindContainerRecipe(ContainerRecipe):
         self._docker_host_handle = docker_host_handle
 
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
-        """Returns the mount of the directory of the DinD at /run/dind, and DOCKER_HOST.
-
-        Raises CommandError when the configuration of dind in the global
-        scope has no root, or when the directory of the DinD of the
-        workspace does not exist.
-        """
         dind_dir = _find_dind_dir(
             configuration=self._configuration, workspace_name=spec.workspace_name
         )
@@ -175,11 +167,6 @@ class DindGlobalScopedFeature(GlobalScopedFeature):
         return DindCleanup(self.configuration)
 
     def scope_to_flavor(self, *, config: object, context: str) -> DindFlavorScopedFeature:
-        """Returns the feature in a flavor.
-
-        Raises CommandError when `config` is not an empty mapping, because
-        the feature takes no configuration in a flavor.
-        """
         check_no_configuration(
             config, context=context, feature_name=_NAME, scope=ConfigurationScope.FLAVOR
         )

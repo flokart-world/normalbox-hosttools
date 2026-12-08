@@ -13,6 +13,8 @@ from ...http_json import fetch_json
 
 VSCODE_UPDATE_SERVICE = "https://update.code.visualstudio.com"
 VSCODE_API = f"{VSCODE_UPDATE_SERVICE}/api"
+# FIXME: Select the platforms from the architecture of the host. The tools
+# support only a host of x86-64.
 # The platform of the server that `code serve-web` downloads.
 VSCODE_SERVER_PLATFORM = "server-linux-x64-web"
 # The Alpine build of the CLI of VS Code 1.148.0 is a static-pie executable,

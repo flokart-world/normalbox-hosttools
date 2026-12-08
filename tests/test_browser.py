@@ -771,6 +771,13 @@ class ChromeWithLinkHookTest(unittest.TestCase):
             chrome.close(timeout_in_seconds=10)
         self.process.kill.assert_called_once_with()
 
+    def test_close_ends_chrome_when_the_wait_fails_unexpectedly(self):
+        chrome = self.make_chrome_with_link_hook()
+        self.process.wait.side_effect = ValueError("bad state")
+        with self.assertRaisesRegex(ValueError, "bad state"):
+            chrome.close(timeout_in_seconds=10)
+        self.process.kill.assert_called_once_with()
+
     def test_wait_reports_chrome_that_fails_and_releases_the_start(self):
         chrome = self.make_chrome_with_link_hook()
         self.process.wait.return_value = 21

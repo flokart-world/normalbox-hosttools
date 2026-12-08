@@ -7,7 +7,6 @@ token_file=/run/normalbox/token
 workspace=${NORMALBOX_WORKSPACE:?}
 commit=${NORMALBOX_VSCODE_COMMIT:?}
 port=${NORMALBOX_APP_PORT:?}
-# The variable is set, and is empty when the workspace has no extension.
 extensions=${NORMALBOX_VSCODE_EXTENSIONS?}
 server_download_timeout_in_sec=300
 request_timeout_in_sec=10
@@ -15,9 +14,8 @@ harness=/usr/local/lib/normalbox/vscode/harness.vsix
 harness_id=${NORMALBOX_VSCODE_HARNESS_ID:?}
 
 # The harness reads NORMALBOX_STATUS_DIR in the extension host of the server.
-# On VS Code 1.148.0, /proc showed that the server process inherits it from
-# serve-web.
-# TODO: Check that the extension host inherits it too.
+# On VS Code 1.149.0, /proc/<pid>/environ of the extension host held it,
+# because the extension host inherits it from serve-web.
 status_dir=${NORMALBOX_STATUS_DIR:?}
 problems=$status_dir/problems
 log=$status_dir/start.log
@@ -30,9 +28,7 @@ report_problem() {
 record_dir=$HOME/.vscode-server/normalbox
 record_path=$record_dir/configured-extensions
 
-# Prints each line of $1 in lower case, and skips the empty lines. The ids of
-# extensions are put in lower case, because the configuration can write an
-# id in another case than the list of the CLI.
+# Prints each line of $1 in lower case, and skips the empty lines.
 print_lowercase_lines() {
     local line
     while IFS= read -r line; do
@@ -42,18 +38,19 @@ print_lowercase_lines() {
     done <<<"$1"
 }
 
-# Returns whether the lines $1 contain the line $2.
 contains_line() {
     [[ $'\n'$1$'\n' == *$'\n'"$2"$'\n'* ]]
 }
 
-# Prints the ids of the configured extensions in lower case, 1 per line.
+# Prints the ids of the configured extensions in lower case, 1 per line. The
+# ids are compared in lower case, because the configuration can write an id
+# in another case than the list of the CLI.
 print_configured_extension_ids() {
-    local configured_extension configured_ids=
+    local configured_extension configured_extension_ids=
     for configured_extension in $extensions; do
-        configured_ids+=${configured_extension%@*}$'\n'
+        configured_extension_ids+=${configured_extension%@*}$'\n'
     done
-    print_lowercase_lines "$configured_ids"
+    print_lowercase_lines "$configured_extension_ids"
 }
 
 # Prints the ids of the installed extensions in lower case, 1 per line.
@@ -76,33 +73,34 @@ read_record() {
 # and no longer lists. The recorded ids $1 of the last start list the
 # extensions that the configuration was responsible for.
 remove_dropped_extensions() {
-    local recorded_ids=$1 kept_ids installed_id_lines installed_id
-    local lowercase_harness_id publisher
-    local -a installed_ids
+    local recorded_extension_ids=$1 kept_extension_ids installed_extension_id_lines
+    local installed_extension_id lowercase_harness_id publisher
+    local -a installed_extension_ids
     lowercase_harness_id=$(print_lowercase_lines "$harness_id")
     publisher=${lowercase_harness_id%%.*}
-    kept_ids=$lowercase_harness_id
+    kept_extension_ids=$lowercase_harness_id
     # A configured extension is kept, because a failed install would leave
     # it uninstalled.
-    kept_ids+=$'\n'$(print_configured_extension_ids)
-    if ! installed_id_lines=$(print_installed_extension_ids); then
+    kept_extension_ids+=$'\n'$(print_configured_extension_ids)
+    if ! installed_extension_id_lines=$(print_installed_extension_ids); then
         report_problem "cannot list the installed extensions, so no dropped extension was removed"
         return 0
     fi
-    mapfile -t installed_ids <<<"$installed_id_lines"
-    for installed_id in "${installed_ids[@]}"; do
-        if [ -z "$installed_id" ] || contains_line "$kept_ids" "$installed_id"; then
+    mapfile -t installed_extension_ids <<<"$installed_extension_id_lines"
+    for installed_extension_id in "${installed_extension_ids[@]}"; do
+        if [ -z "$installed_extension_id" ] \
+            || contains_line "$kept_extension_ids" "$installed_extension_id"; then
             continue
         fi
         # The image or the configuration is assumed to install every
         # extension of the publisher of the harness. The user may have
         # installed any other extension in VS Code, so the record decides.
-        if [[ $installed_id == "$publisher".* ]] \
-            || contains_line "$recorded_ids" "$installed_id"; then
+        if [[ $installed_extension_id == "$publisher".* ]] \
+            || contains_line "$recorded_extension_ids" "$installed_extension_id"; then
             # On VS Code 1.148.0, the server CLI ignored the case of an id,
             # and uninstalled normalbox.status for NormalBox.Status.
-            "$server_cli" --uninstall-extension "$installed_id" \
-                || report_problem "cannot uninstall $installed_id"
+            "$server_cli" --uninstall-extension "$installed_extension_id" \
+                || report_problem "cannot uninstall $installed_extension_id"
         fi
     done
 }
@@ -111,19 +109,21 @@ remove_dropped_extensions() {
 # per line. Prints all the recorded ids when the installed extensions cannot
 # be listed.
 print_installed_recorded_extension_ids() {
-    local recorded_ids=$1 installed_ids installed_id
-    if ! installed_ids=$(print_installed_extension_ids); then
-        # Keeping all the ids is safe, because a later start drops each id
-        # whose extension is not installed.
+    local recorded_extension_ids=$1 installed_extension_ids installed_extension_id
+    if ! installed_extension_ids=$(print_installed_extension_ids); then
+        # The record keeps all the ids, because no later start uninstalls
+        # the extension of an id that the record drops. A later start that
+        # can list the extensions drops each id whose extension is not
+        # installed.
         report_problem "cannot list the installed extensions, so the record keeps every recorded extension"
-        printf '%s\n' "$recorded_ids"
+        printf '%s\n' "$recorded_extension_ids"
         return 0
     fi
-    while IFS= read -r installed_id; do
-        if contains_line "$recorded_ids" "$installed_id"; then
-            printf '%s\n' "$installed_id"
+    while IFS= read -r installed_extension_id; do
+        if contains_line "$recorded_extension_ids" "$installed_extension_id"; then
+            printf '%s\n' "$installed_extension_id"
         fi
-    done <<<"$installed_ids"
+    done <<<"$installed_extension_ids"
 }
 
 # Replaces the record with the ids in $1, 1 per line.
@@ -153,15 +153,15 @@ serve_web_pid=$!
 # VS Code, which has already started.
 exec > >(tee -a "$log") 2> >(tee -a "$log" >&2)
 
-# On VS Code 1.148.0, serve-web downloads a separate server only when it
-# receives a request. The code-server program of that server installs the
+# On VS Code 1.148.0, serve-web downloads the server of VS Code only when it
+# receives a request. The program code-server of that server installs the
 # extensions that serve-web uses.
 server_cli=$HOME/.vscode/cli/serve-web/$commit/bin/code-server
 token=$(cat "$token_file")
 deadline=$((SECONDS + server_download_timeout_in_sec))
 while [ ! -x "$server_cli" ] && [ "$SECONDS" -lt "$deadline" ]; do
-    # The script exits at once, so that the container stops with VS Code
-    # instead of after the wait.
+    # When VS Code exits, the script exits without waiting until the
+    # deadline, so that the container stops with VS Code.
     if ! kill -0 "$serve_web_pid" 2>/dev/null; then
         echo "normalbox: VS Code exited before its server was downloaded" >&2
         wait "$serve_web_pid" || exit
@@ -182,11 +182,11 @@ if [ -x "$server_cli" ]; then
     "$server_cli" --install-extension "$harness" \
         || report_problem "cannot install the harness of normalbox"
     record_was_read=true
-    if ! recorded_ids=$(read_record); then
+    if ! recorded_extension_ids=$(read_record); then
         report_problem "cannot read $record_path, so the extensions that the record lists were not removed"
         record_was_read=false
     fi
-    remove_dropped_extensions "$recorded_ids"
+    remove_dropped_extensions "$recorded_extension_ids"
     # A record that was not read is not rewritten, because a rewrite would
     # drop the ids that it lists.
     if [ "$record_was_read" = true ]; then
@@ -194,7 +194,7 @@ if [ -x "$server_cli" ]; then
         # installed after the removal. A recorded extension that could not be
         # uninstalled thus stays in the record, and the next start removes it.
         write_record "$(print_configured_extension_ids)"$'\n'"$(
-            print_installed_recorded_extension_ids "$recorded_ids")"
+            print_installed_recorded_extension_ids "$recorded_extension_ids")"
     fi
     for extension in $extensions; do
         "$server_cli" --install-extension "$extension" \

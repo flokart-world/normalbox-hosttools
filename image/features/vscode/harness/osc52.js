@@ -8,10 +8,9 @@ const vscode = require("vscode");
 const OSC52_PREFIX = "\x1b]52;";
 const BEL = "\x07";
 const ST = "\x1b\\";
-// A sequence that does not end is dropped at this size. Otherwise output
-// that contains the prefix by chance, such as a binary file printed with cat,
-// would make the harness keep all later output of a long run such as
-// Claude Code.
+// Output can contain the prefix by chance, for example when cat prints a
+// binary file. Without a limit, the parser would then keep all later output
+// of a long execution as 1 sequence that does not end.
 const MAX_PENDING_LENGTH = 8 * 1024 * 1024;
 
 function findTerminator(text, from) {
@@ -84,7 +83,6 @@ function writeOsc52ToClipboard(body) {
   // read the clipboard of the host.
   if (data !== null && data !== "?") {
     const text = Buffer.from(data, "base64").toString("utf8");
-    // The API gives a Thenable, which has no catch.
     vscode.env.clipboard.writeText(text).then(undefined, (error) => {
       vscode.window.showErrorMessage(`normalbox: cannot write the clipboard: ${error.message}`);
     });

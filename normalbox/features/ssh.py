@@ -39,7 +39,6 @@ _AGENT_KEY = "agent"
 
 @dataclass(frozen=True)
 class SshGlobalConfiguration:
-    # The sockets of the ssh-agents on the host, by the name of the agent.
     agents: Mapping[str, Path] | MissingKey
 
     def __post_init__(self) -> None:
@@ -49,8 +48,6 @@ class SshGlobalConfiguration:
 
 @dataclass(frozen=True)
 class SshFlavorConfiguration:
-    # The name of the agent in the global scope whose socket the container
-    # gets.
     agent: str | MissingKey
 
 
@@ -113,7 +110,6 @@ class SshImageLayer(ImageLayer):
     """The layer that creates ~/.ssh of the Unix user of the container for the volume."""
 
     def write_context(self, *, directory: Path) -> None:
-        """Writes the Dockerfile of the layer into `directory`."""
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
 
 
@@ -125,11 +121,6 @@ class SshContainerRecipe(ContainerRecipe):
         self._auth_sock_handle = auth_sock_handle
 
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
-        """Returns the mount of the agent, SSH_AUTH_SOCK and the volume of ~/.ssh.
-
-        Raises CommandError when the flavor chooses no agent, or when the path
-        of the agent is not a socket.
-        """
         agent_socket = require(self._agent_socket)
         if not agent_socket.is_socket():
             raise CommandError(f"the agent {agent_socket} of {_NAME} is not a socket")
@@ -169,12 +160,6 @@ class SshGlobalScopedFeature(GlobalScopedFeature):
     auth_sock_handle: EnvHandle
 
     def scope_to_flavor(self, *, config: object, context: str) -> SshFlavorScopedFeature:
-        """Returns the feature with the socket of the agent that `config` chooses.
-
-        Raises CommandError when `config` chooses an agent, and the
-        configuration in the global scope has no agents or does not define
-        the agent.
-        """
         return SshFlavorScopedFeature(
             global_scoped_feature=self,
             agent_socket=_find_agent_socket(

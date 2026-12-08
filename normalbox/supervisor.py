@@ -70,18 +70,18 @@ class _ChromeRegistry:
 
         A failure becomes a warning.
         """
-        orphan_window_warning = browser.build_orphan_window_warning(self._ws.name)
         try:
             if chrome.close(timeout_in_seconds=_CHROME_CLOSE_TIMEOUT_IN_SECONDS):
                 return True
         except Exception as close_error:
             self._warn(
-                f"cannot close Chrome of {self._ws.name}: {close_error!r}. {orphan_window_warning}"
+                f"cannot close Chrome of {self._ws.name}: {close_error!r}, so normalbox"
+                " ended its process"
             )
             return False
         self._warn(
             f"Chrome of {self._ws.name} did not exit in {_CHROME_CLOSE_TIMEOUT_IN_SECONDS}"
-            f" seconds, so normalbox ended its process. {orphan_window_warning}"
+            " seconds, so normalbox ended its process"
         )
         return False
 

@@ -3,8 +3,6 @@ const path = require("path");
 const vscode = require("vscode");
 const { watchOsc52Copies } = require("./osc52");
 
-// The file grows while the extension runs, because the start script can
-// fail after the window opens.
 const POLL_INTERVAL_IN_MS = 2000;
 const SHOW_LOG = "Show log";
 
@@ -12,7 +10,7 @@ const SHOW_LOG = "Show log";
 // user works in VS Code and does not read the log of the container.
 function watchProblems(context) {
   // The entrypoint sets the variable and creates the files before it starts
-  // the app, so a missing variable or file is a broken box and is shown.
+  // the app, so a missing variable or file means a broken box.
   const statusDir = process.env.NORMALBOX_STATUS_DIR;
   if (!statusDir) {
     vscode.window.showErrorMessage("normalbox: NORMALBOX_STATUS_DIR is not set");
@@ -33,7 +31,8 @@ function watchProblems(context) {
     try {
       lines = fs.readFileSync(problemsFile, "utf8").split("\n").filter((line) => line !== "");
     } catch (error) {
-      // The poll calls this again, and 1 message is enough.
+      // The watch calls this function at each change of the file, and the
+      // read can fail each time. 1 message is enough for the user.
       if (!readFailed) {
         readFailed = true;
         vscode.window.showErrorMessage(`normalbox: cannot read ${problemsFile}: ${error.message}`);
@@ -44,7 +43,6 @@ function watchProblems(context) {
       vscode.window
         .showErrorMessage(`normalbox: ${line}`, SHOW_LOG)
         .then((choice) => (choice === SHOW_LOG ? showLog() : undefined))
-        // The API gives a Thenable, which has no catch.
         .then(undefined, (error) => {
           vscode.window.showErrorMessage(`normalbox: cannot open the log: ${error.message}`);
         });
@@ -53,6 +51,7 @@ function watchProblems(context) {
   }
 
   showNewProblems();
+  // The entrypoint and app.sh can report a problem after the window opens.
   fs.watchFile(problemsFile, { interval: POLL_INTERVAL_IN_MS }, showNewProblems);
   context.subscriptions.push({ dispose: () => fs.unwatchFile(problemsFile, showNewProblems) });
 }

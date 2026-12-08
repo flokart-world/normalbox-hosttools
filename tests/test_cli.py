@@ -497,7 +497,7 @@ class CliTest(WorkspaceTestCase):
             cli._forward(ws=self.ws, change=ForwardChange(), list_forwards=False)
 
     def test_forward_refuses_an_argument_that_is_not_a_port(self):
-        create_error = "argument -c/--create: {!r} does not have the form [HOST_PORT:]BOX_PORT"
+        create_error = "argument -c/--create: {!r} does not have the form HOST_PORT[:BOX_PORT]"
         delete_error = "argument -d/--delete: {!r} is not a port number"
         cases = {
             **{

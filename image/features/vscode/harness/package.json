@@ -3,6 +3,7 @@
   "displayName": "normalbox harness",
   "description": "The extension that normalbox installs in the VS Code of each box.",
   "publisher": "normalbox",
+  "author": "Flokart World, Inc.",
   "version": "0.0.1",
   "engines": {
     "vscode": "^1.93.0"

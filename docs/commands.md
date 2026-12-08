@@ -3,7 +3,7 @@
 ```
 bin/normalbox start|restart <dir> [--rebuild] [--open]
 bin/normalbox stop|status|open <dir>
-bin/normalbox forward <dir> [-c [<host-port>:]<box-port>]... [-d <host-port>]... [-D] [-l]
+bin/normalbox forward <dir> [-c <host-port>[:<box-port>]]... [-d <host-port>]... [-D] [-l]
 bin/normalbox --version
 ```
 
@@ -111,7 +111,7 @@ of the container.
 
 | Option | Effect |
 |---|---|
-| `-c`, `--create [<host-port>:]<box-port>` | Creates a forward from the port of the host to the port of the container. Without `<host-port>`, the forward uses the same port on the host. A create of a forward that exists changes nothing. |
+| `-c`, `--create <host-port>[:<box-port>]` | Creates a forward from the port of the host to the port of the container. Without `<box-port>`, the forward uses the same port in the container. A create of a forward that exists changes nothing. |
 | `-d`, `--delete <host-port>` | Deletes the forward from the port of the host, and closes its connections before `forward` returns. A delete of a port without a forward fails. |
 | `-D`, `--delete-all` | Deletes every forward. |
 | `-l`, `--list` | Prints each forward after the change on 1 line, such as `127.0.0.1:8080 -> 3000`, in the order of the ports of the host. Prints nothing when there is no forward. |

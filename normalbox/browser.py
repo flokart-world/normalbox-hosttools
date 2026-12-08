@@ -589,32 +589,34 @@ class ChromeWithLinkHook:
         """Asks Chrome to close its windows, and ends the process when it does not exit in time.
 
         Returns whether Chrome exited in time. Warns when the request cannot
-        be sent for a reason other than a broken pipe. When the request raises
-        an exception that is not OSError, ends the process and raises the
-        exception again. Any thread can call this method, also while another
-        thread waits in wait.
+        be sent for a reason other than a broken pipe. Ends the process before
+        it raises any exception. Any thread can call this method, also while
+        another thread waits in wait.
 
         NOTE: On WSL, the process that the method waits for and ends is the
-        bridge, not Chrome of Windows.
+        bridge, not Chrome of Windows. The bridge ends Chrome of Windows when
+        its standard input ends.
         """
         process = self._piped_chrome.process
         try:
-            self._send_command("Browser.close", then=self._report_rejected_close)
-        except BrokenPipeError:
-            # FIXME: On WSL, the method returns True without a warning after a
-            # broken pipe, also when Chrome of Windows has not exited.
-            pass
-        except OSError as send_error:
-            self._warn(f"cannot ask Chrome to close: {send_error}")
+            try:
+                self._send_command("Browser.close", then=self._report_rejected_close)
+            except BrokenPipeError:
+                # FIXME: On WSL, the method returns True without a warning
+                # after a broken pipe, also when Chrome of Windows has not
+                # exited.
+                pass
+            except OSError as send_error:
+                self._warn(f"cannot ask Chrome to close: {send_error}")
+            try:
+                process.wait(timeout=timeout_in_seconds)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                return False
+            return True
         except BaseException:
             process.kill()
             raise
-        try:
-            process.wait(timeout=timeout_in_seconds)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            return False
-        return True
 
 
 def set_up_profile(*, launcher: ChromeLauncher, app: App, port: int, token: str) -> None:
@@ -673,11 +675,12 @@ def start_chrome_with_link_hook(
     following behavior of the ProcessSingleton of Chromium. When a Chrome of
     the profile runs, the started Chrome gives the request of the window to
     it and exits, and the hook of the running Chrome handles the links of the
-    window.
-    Otherwise the started Chrome opens the window with its own hook.
-
-    NOTE: It has not been checked with Chrome of Windows whether a Chrome
-    with the pipe can give its window to a Chrome that already runs.
+    window. Otherwise the started Chrome opens the window with its own hook.
+    When both Chromes had the pipe, Chrome 158.0.8127.107 on Linux gave the
+    window to the running Chrome, and the started Chrome exited with 0. On
+    WSL, only 1 browser process of Chrome 159.0.8154.33 of Windows with the
+    pipe remained after the second window opened. This suggests that Chrome
+    of Windows also gave the window to the running Chrome.
 
     Raises CommandError in the following cases:
     - The browser cannot start.

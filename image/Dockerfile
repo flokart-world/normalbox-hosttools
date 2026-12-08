@@ -7,8 +7,6 @@ ARG BASE
 FROM ${BASE}
 
 ARG USER
-# Not UID, because bash sets UID itself and ignores a value from the
-# environment.
 ARG HOST_UID
 USER root
 
