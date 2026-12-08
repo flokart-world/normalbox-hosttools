@@ -92,9 +92,14 @@ following:
     `ChromeDevToolsManagerDelegate::CloseBrowserSoon` when a read from
     the pipe fails or returns end-of-file
     (`chrome/browser/devtools/remote_debugging_server.cc` and
-    `content/browser/devtools/devtools_pipe_handler.cc`). Chrome
-    158.0.8127.107 on Linux closed its windows and exited after the
-    supervisor was killed. A later release of Chrome can change this
+    `content/browser/devtools/devtools_pipe_handler.cc`). The change of
+    Chromium that added this behavior states its reason. When the pipe of
+    a browser that a program controls is disconnected, no way to control
+    the browser is left, so the browser shuts down normally ("Disconnected
+    DevToolsPipeHandler closes the browser", commit position 827457,
+    https://chromium-review.googlesource.com/c/chromium/src/+/2536354).
+    Chrome 158.0.8127.107 on Linux closed its windows and exited after
+    the supervisor was killed. A later release of Chrome can change this
     behavior.
   - On WSL, at `wsl --shutdown`. The bridge makes Chrome exit when the
     supervisor ends, but it is not known whether the bridge does so at
