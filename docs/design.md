@@ -76,11 +76,22 @@ following:
   and the hooks in `.git/hooks` or in the directory of `core.hooksPath`.
   So git that runs on the host in the directory of the workspace can run
   a program of the attacker on the host.
-- On Linux, Chrome keeps running when the supervisor is killed, for
-  example with SIGKILL, and the windows of the app stay open (Chrome 158).
-  No link hook handles the pages of these windows, so a page of the app
-  in such a window can load any site in the profile of the workspace. On
-  WSL, the bridge ends Chrome when the supervisor ends.
+- On Linux, the supervisor starts Chrome with a DevTools pipe, and only
+  the supervisor holds the file descriptors of the other side of the
+  pipe. When the supervisor is killed, for example with SIGKILL, the
+  kernel closes these file descriptors, and the pipe is disconnected. In
+  the source of Chromium at the tag 158.0.8127.107, Chrome runs
+  `ChromeDevToolsManagerDelegate::CloseBrowserSoon` when a read from the
+  pipe fails or returns end-of-file
+  (`chrome/browser/devtools/remote_debugging_server.cc` and
+  `content/browser/devtools/devtools_pipe_handler.cc`). Chrome
+  158.0.8127.107 on Linux closed its windows and exited after the
+  supervisor was killed. A later release of Chrome
+  can change this behavior, and then a window of the app can stay open
+  after the supervisor is killed. No link hook handles the pages of such
+  a window, so a page of the app in it can load any site in the profile
+  of the workspace. On WSL, the bridge makes Chrome exit when the
+  supervisor exits.
 
 ## Images and volumes
 
