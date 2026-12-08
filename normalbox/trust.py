@@ -17,7 +17,7 @@ import yaml
 
 from .entry_names import check_entry_name
 from .errors import CommandError
-from .features.base import FeatureRegistry, GlobalScopedFeatureRegistry
+from .features.base import GlobalScopedFeatureRegistry, UnscopedFeatureRegistry
 from .files import read_regular_file
 from .flavor import DEFAULT_FLAVOR_NAME, Flavor, parse_flavor
 from .hosttools_dirs import hosttools_config_dir
@@ -274,7 +274,7 @@ def _parse_workspace(value: object, *, name: str, grantable: _GrantableEntries) 
     )
 
 
-def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
+def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegistry) -> Trust:
     """Returns the grants that `data` describes.
 
     Raises CommandError when the data is not a valid `trust.yaml`.
@@ -306,7 +306,7 @@ def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
 
     configs = document.get("configurations")
     global_scoped_feature_registry = GlobalScopedFeatureRegistry(
-        feature_registry=feature_registry,
+        unscoped_feature_registry=unscoped_feature_registry,
         configs={} if configs is None else check_mapping(configs, context="configurations"),
         context="configurations",
     )
@@ -348,7 +348,7 @@ def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
     )
 
 
-def load_trust(feature_registry: FeatureRegistry) -> Trust:
+def load_trust(unscoped_feature_registry: UnscopedFeatureRegistry) -> Trust:
     """Returns the grants in `trust.yaml` of the current user.
 
     Raises CommandError in the following cases:
@@ -360,4 +360,4 @@ def load_trust(feature_registry: FeatureRegistry) -> Trust:
     data = _read_owned_file(
         trust_path(), forbidden_mode=_TRUST_FORBIDDEN_MODE, limit=MAX_TRUST_BYTES
     )
-    return parse_trust(data, feature_registry=feature_registry)
+    return parse_trust(data, unscoped_feature_registry=unscoped_feature_registry)

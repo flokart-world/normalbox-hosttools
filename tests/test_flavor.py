@@ -1,15 +1,15 @@
 import unittest
 from dataclasses import dataclass
 
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.feature_selection import parse_unchecked_feature_names
 from normalbox.features.base import (
-    FeatureRegistry,
     FlavorScopedFeature,
     GlobalScopedFeature,
     Integration,
     UnscopedFeature,
+    UnscopedFeatureRegistry,
 )
 from normalbox.features.claude import ClaudeFlavorConfiguration
 from normalbox.features.vscode.feature import VscodeFlavorConfiguration
@@ -77,14 +77,18 @@ class _GuestOnlyHostApp(Integration):
     target = _HostApp.name
 
 
-_REGISTRY_WITH_REALMS = FeatureRegistry(
+_REGISTRY_WITH_REALMS = UnscopedFeatureRegistry(
     feature_factories=[_HostApp, _GuestApp, _GuestOnly], integrations=[_GuestOnlyHostApp()]
 )
 
 
 def _parse_workspace_flavor(document):
     """Returns the parsed flavor of the workspace ws in the trust.yaml `document`."""
-    return parse_trust(document, feature_registry=BUILTIN_REGISTRY).workspaces["ws"].flavor
+    return (
+        parse_trust(document, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
+        .workspaces["ws"]
+        .flavor
+    )
 
 
 def _parse_default_flavor(flavor_mapping):
@@ -117,7 +121,9 @@ def _configuration_of(flavor, name):
 # of another flavor through aliases.
 class ParseFlavorTest(unittest.TestCase):
     def test_a_flavor_inherits_another_one_with_merge_keys(self):
-        trust = parse_trust(TRUST_YAML_WITH_FLAVORS, feature_registry=BUILTIN_REGISTRY)
+        trust = parse_trust(
+            TRUST_YAML_WITH_FLAVORS, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY
+        )
         flavor = trust.workspaces["rx-devcontainer"].flavor
         self.assertEqual(flavor.app_name, "vscode")
         self.assertEqual(flavor.features, {"dind"})
@@ -388,7 +394,7 @@ class ParseFlavorTest(unittest.TestCase):
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_trust(data, feature_registry=BUILTIN_REGISTRY)
+                parse_trust(data, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
 
 
 class FlavorRealmTest(unittest.TestCase):
@@ -413,7 +419,7 @@ class FlavorRealmTest(unittest.TestCase):
             ):
                 parse_trust(
                     yaml_document({"flavors": {"f": flavor_mapping}}),
-                    feature_registry=_REGISTRY_WITH_REALMS,
+                    unscoped_feature_registry=_REGISTRY_WITH_REALMS,
                 )
 
     def test_accepts_a_feature_that_the_host_can_enable_in_each_place(self):

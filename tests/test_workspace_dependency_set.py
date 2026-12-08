@@ -2,9 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import FeatureRegistry
+from normalbox.features.base import UnscopedFeatureRegistry
 from normalbox.features.git import GitImageLayer
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
@@ -31,7 +31,7 @@ class _HostOnly(BareUnscopedFeature):
 
 
 _GLOBAL_SCOPED_WITH_REALMS = scope_registry_globally(
-    FeatureRegistry(feature_factories=[_App, _HostOnly, Plain], integrations=[])
+    UnscopedFeatureRegistry(feature_factories=[_App, _HostOnly, Plain], integrations=[])
 )
 
 
@@ -99,7 +99,7 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
     def test_the_features_have_their_configurations_in_trust_yaml(self):
         trust = parse_trust(
             yaml_document({"configurations": {"git": {"system": {"user.name": "AI of Example"}}}}),
-            feature_registry=BUILTIN_REGISTRY,
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
         workspace_dependency_set = resolve_workspace_dependency_set(
             flavor=make_flavor(

@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from normalbox import HOSTTOOLS_ROOT, images
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.features.base import RecipeSpec
 from normalbox.features.claude import (
     ClaudeFlavorConfiguration,
@@ -55,7 +55,7 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
         )
         self.assertEqual(
             {
-                BUILTIN_REGISTRY.env_ledger[handle].env_name: value
+                BUILTIN_UNSCOPED_REGISTRY.env_ledger[handle].env_name: value
                 for handle, value in contribution.env.items()
             },
             {"CLAUDE_CONFIG_DIR": "/home/dev/.claude"},

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import CleanupSpec, RecipeSpec
 from normalbox.features.dind import DindGlobalConfiguration, stop_dind_containers
@@ -89,7 +89,7 @@ class DindContainerRecipeTest(DindTestCase):
         )
         self.assertEqual(
             {
-                BUILTIN_REGISTRY.env_ledger[handle].env_name: value
+                BUILTIN_UNSCOPED_REGISTRY.env_ledger[handle].env_name: value
                 for handle, value in contribution.env.items()
             },
             {"DOCKER_HOST": "unix:///run/dind/docker.sock"},

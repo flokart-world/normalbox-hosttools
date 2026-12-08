@@ -2,7 +2,7 @@ import unittest
 
 from normalbox.errors import CommandError
 from normalbox.feature_selection import check_integrated_feature_names, parse_feature_names
-from normalbox.features.base import FeatureRegistry
+from normalbox.features.base import UnscopedFeatureRegistry
 from tests.feature_fixtures import Other, Plain, PlainOther
 from tests.trust_fixtures import scope_registry_globally
 
@@ -10,7 +10,7 @@ from tests.trust_fixtures import scope_registry_globally
 class ParseFeatureNamesTest(unittest.TestCase):
     def setUp(self):
         self.registry = scope_registry_globally(
-            FeatureRegistry(feature_factories=[Plain, Other], integrations=[])
+            UnscopedFeatureRegistry(feature_factories=[Plain, Other], integrations=[])
         )
 
     def test_parses_the_names_of_features(self):
@@ -38,7 +38,7 @@ class ParseFeatureNamesTest(unittest.TestCase):
 class CheckIntegratedFeatureNamesTest(unittest.TestCase):
     def setUp(self):
         self.registry = scope_registry_globally(
-            FeatureRegistry(feature_factories=[Plain, Other], integrations=[PlainOther()])
+            UnscopedFeatureRegistry(feature_factories=[Plain, Other], integrations=[PlainOther()])
         )
 
     def test_accepts_the_names_of_features_that_integrate_with_the_target(self):

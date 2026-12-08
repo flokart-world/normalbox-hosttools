@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from normalbox import HOSTTOOLS_ROOT, images
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import RecipeSpec
 from normalbox.features.ssh import (
@@ -131,7 +131,7 @@ class SshScopeToFlavorTest(unittest.TestCase):
     def test_accepts_an_agent_that_the_global_scope_defines(self):
         trust = parse_trust(
             _trust_with_ssh({"ssh": {"agents": {"ai": "/run/ai.sock"}}}),
-            feature_registry=BUILTIN_REGISTRY,
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
         self.assertEqual(
             trust.global_scoped_feature_registry["ssh"].configuration.agents,
@@ -146,14 +146,14 @@ class SshScopeToFlavorTest(unittest.TestCase):
         ):
             parse_trust(
                 _trust_with_ssh({"ssh": {"agents": {"ci": "/run/ci.sock"}}}),
-                feature_registry=BUILTIN_REGISTRY,
+                unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
             )
 
     def test_a_flavor_that_names_an_agent_requires_the_agents_of_the_global_scope(self):
         with self.assertRaisesRegex(
             CommandError, r"^configurations\.ssh must have the keys: agents$"
         ):
-            parse_trust(_trust_with_ssh({}), feature_registry=BUILTIN_REGISTRY)
+            parse_trust(_trust_with_ssh({}), unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
 
     def test_accepts_a_flavor_that_names_no_agent(self):
         trust = parse_trust(
@@ -163,7 +163,7 @@ class SshScopeToFlavorTest(unittest.TestCase):
                     "workspaces": {"ws": {"path": "/a", "flavor": "f"}},
                 }
             ),
-            feature_registry=BUILTIN_REGISTRY,
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
         self.assertEqual(
             trust.workspaces["ws"].flavor.flavor_scoped_feature_registry["ssh"].agent_socket,
@@ -205,7 +205,7 @@ class SshContainerRecipeTest(unittest.TestCase):
         )
         self.assertEqual(
             {
-                BUILTIN_REGISTRY.env_ledger[handle].env_name: value
+                BUILTIN_UNSCOPED_REGISTRY.env_ledger[handle].env_name: value
                 for handle, value in contribution.env.items()
             },
             {"SSH_AUTH_SOCK": "/run/normalbox/ssh-agent.sock"},

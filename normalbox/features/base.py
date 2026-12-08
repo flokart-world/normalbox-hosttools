@@ -393,7 +393,7 @@ class DependencySet:
 FeatureFactory = Callable[[EnvReservation], UnscopedFeature]
 
 
-class FeatureRegistry(Mapping[str, UnscopedFeature]):
+class UnscopedFeatureRegistry(Mapping[str, UnscopedFeature]):
     """The features that a host can use by name, and the integrations between them."""
 
     @property
@@ -468,33 +468,37 @@ def _replace_null_with_empty_mapping(config: object) -> object:
 
 
 class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
-    """Each feature of a FeatureRegistry with its configuration in the global scope.
+    """Each feature of an UnscopedFeatureRegistry with its configuration in the global scope.
 
     It also gives the integrations and the ledger of the environment
-    variables of the FeatureRegistry, so that a caller needs no
-    FeatureRegistry.
+    variables of the UnscopedFeatureRegistry, so that a caller needs no
+    UnscopedFeatureRegistry.
     """
 
     @property
     def env_ledger(self) -> Mapping[EnvHandle, EnvEntry]:
         """Returns the entry of each handle of an environment variable.
 
-        The FeatureRegistry of the features issued the handles.
+        The UnscopedFeatureRegistry of the features issued the handles.
         """
-        return self._feature_registry.env_ledger
+        return self._unscoped_feature_registry.env_ledger
 
     def __init__(
-        self, *, feature_registry: FeatureRegistry, configs: Mapping[str, object], context: str
+        self,
+        *,
+        unscoped_feature_registry: UnscopedFeatureRegistry,
+        configs: Mapping[str, object],
+        context: str,
     ) -> None:
-        """Creates each feature of `feature_registry` with its configuration in `configs`.
+        """Creates each feature of `unscoped_feature_registry` with its configuration in `configs`.
 
         `configs` maps the name of a feature to its configuration in the
         global scope, as trust.yaml gives it at the place `context`. A
         missing key or a null value gives an empty mapping. A key that is
-        not the name of a feature in `feature_registry` is ignored. Raises
-        CommandError when a feature rejects its configuration.
+        not the name of a feature in `unscoped_feature_registry` is ignored.
+        Raises CommandError when a feature rejects its configuration.
         """
-        self._feature_registry = feature_registry
+        self._unscoped_feature_registry = unscoped_feature_registry
         # Only the names of the registry are read from `configs`, because a
         # user can remove a custom feature from the host and keep its
         # configurations, so that the feature can be added again later.
@@ -504,7 +508,7 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
                     config=_replace_null_with_empty_mapping(configs.get(name)),
                     context=entry_context(context=context, key=name),
                 )
-                for name, feature in feature_registry.items()
+                for name, feature in unscoped_feature_registry.items()
             }
         )
 
@@ -519,7 +523,7 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
 
     def find_integration(self, *, source: str, target: str) -> Integration | None:
         """Returns the integration of `source` with `target`, or None when there is none."""
-        return self._feature_registry.find_integration(source=source, target=target)
+        return self._unscoped_feature_registry.find_integration(source=source, target=target)
 
     def find_app(self, name: str) -> App | None:
         """Returns the app of the feature `name`, or None when there is no such app."""
@@ -540,7 +544,9 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
 
     def find_name_without_integration(self, *, names: Iterable[str], target: str) -> str | None:
         """Returns the first of the sorted `names` without an integration with `target`, or None."""
-        return self._feature_registry.find_name_without_integration(names=names, target=target)
+        return self._unscoped_feature_registry.find_name_without_integration(
+            names=names, target=target
+        )
 
 
 class FlavorScopedFeatureRegistry(Mapping[str, FlavorScopedFeature]):

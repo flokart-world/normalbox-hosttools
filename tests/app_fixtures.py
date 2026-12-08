@@ -2,7 +2,7 @@
 
 from unittest import mock
 
-from normalbox.features.base import App, FeatureRegistry
+from normalbox.features.base import App, UnscopedFeatureRegistry
 from normalbox.realm import Realm
 from tests.feature_fixtures import BareUnscopedFeature
 from tests.trust_fixtures import scope_registry_globally
@@ -42,5 +42,5 @@ def registry_with_app(app):
             return app
 
     return scope_registry_globally(
-        FeatureRegistry(feature_factories=[FakeAppUnscopedFeature], integrations=[])
+        UnscopedFeatureRegistry(feature_factories=[FakeAppUnscopedFeature], integrations=[])
     )

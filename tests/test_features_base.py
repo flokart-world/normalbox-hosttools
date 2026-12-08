@@ -1,11 +1,11 @@
 import unittest
 
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import (
     DependencySet,
     EnvEntry,
-    FeatureRegistry,
+    UnscopedFeatureRegistry,
 )
 from normalbox.features.claude import ClaudeImageLayer, ClaudeUnscopedFeature
 from normalbox.features.vscode.feature import VscodeApp, VscodeUnscopedFeature
@@ -40,11 +40,14 @@ class FeatureTest(unittest.TestCase):
             name = "unrealmed"
 
         with self.assertRaisesRegex(TypeError, "allowed_initiators"):
-            FeatureRegistry(feature_factories=[Unrealmed], integrations=[])
+            UnscopedFeatureRegistry(feature_factories=[Unrealmed], integrations=[])
 
     def test_the_built_in_features_allow_their_realms(self):
         self.assertEqual(
-            {name: feature.allowed_initiators for name, feature in BUILTIN_REGISTRY.items()},
+            {
+                name: feature.allowed_initiators
+                for name, feature in BUILTIN_UNSCOPED_REGISTRY.items()
+            },
             {
                 "claude": {Realm.HOST, Realm.GUEST},
                 "dind": {Realm.HOST, Realm.GUEST},
@@ -66,7 +69,7 @@ class DependencySetTest(unittest.TestCase):
     def setUp(self):
         self.features = scope_registry_to_flavor(
             scope_registry_globally(
-                FeatureRegistry(
+                UnscopedFeatureRegistry(
                     feature_factories=[Plain, ClaudeUnscopedFeature, Other], integrations=[]
                 )
             )
@@ -102,7 +105,7 @@ class DependencySetTest(unittest.TestCase):
 
 class GlobalScopedFeatureRegistryTest(unittest.TestCase):
     def setUp(self):
-        self.registry = FeatureRegistry(feature_factories=[Plain, Other], integrations=[])
+        self.registry = UnscopedFeatureRegistry(feature_factories=[Plain, Other], integrations=[])
 
     def test_the_scope_gives_each_feature_of_the_registry(self):
         global_scoped = scope_registry_globally(self.registry)
@@ -110,7 +113,9 @@ class GlobalScopedFeatureRegistryTest(unittest.TestCase):
 
     def test_finds_the_app_of_a_feature_by_its_name(self):
         registry = scope_registry_globally(
-            FeatureRegistry(feature_factories=[Plain, VscodeUnscopedFeature], integrations=[])
+            UnscopedFeatureRegistry(
+                feature_factories=[Plain, VscodeUnscopedFeature], integrations=[]
+            )
         )
         self.assertIsInstance(registry.find_app("vscode"), VscodeApp)
         self.assertIsNone(registry.find_app("plain"))
@@ -118,7 +123,9 @@ class GlobalScopedFeatureRegistryTest(unittest.TestCase):
 
     def test_requires_the_app_of_a_feature_by_its_name(self):
         registry = scope_registry_globally(
-            FeatureRegistry(feature_factories=[Plain, VscodeUnscopedFeature], integrations=[])
+            UnscopedFeatureRegistry(
+                feature_factories=[Plain, VscodeUnscopedFeature], integrations=[]
+            )
         )
         self.assertIsInstance(registry.require_app("vscode"), VscodeApp)
         for name in ("plain", "absent"):
@@ -135,7 +142,9 @@ class FlavorScopedFeatureRegistryTest(unittest.TestCase):
     def setUp(self):
         self.integration = PlainOther()
         self.global_scoped = scope_registry_globally(
-            FeatureRegistry(feature_factories=[Plain, Other], integrations=[self.integration])
+            UnscopedFeatureRegistry(
+                feature_factories=[Plain, Other], integrations=[self.integration]
+            )
         )
 
     def test_the_scope_gives_each_feature_of_the_registry(self):
@@ -175,10 +184,10 @@ class FlavorScopedFeatureRegistryTest(unittest.TestCase):
         )
 
 
-class FeatureRegistryTest(unittest.TestCase):
+class UnscopedFeatureRegistryTest(unittest.TestCase):
     def setUp(self):
         self.integration = PlainOther()
-        self.registry = FeatureRegistry(
+        self.registry = UnscopedFeatureRegistry(
             feature_factories=[Plain, Other], integrations=[self.integration]
         )
 
@@ -197,7 +206,7 @@ class FeatureRegistryTest(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "feature second reserves SHARED_VAR, which feature first reserved"
         ):
-            FeatureRegistry(
+            UnscopedFeatureRegistry(
                 feature_factories=[lambda reservation: Reserving(reservation, name="first")]
                 + [lambda reservation: Reserving(reservation, name="second")],
                 integrations=[],
@@ -211,7 +220,7 @@ class FeatureRegistryTest(unittest.TestCase):
             def __init__(self, reservation):
                 self.handles = (reservation.reserve("A_VAR"), reservation.reserve("B_VAR"))
 
-        registry = FeatureRegistry(feature_factories=[Reserving], integrations=[])
+        registry = UnscopedFeatureRegistry(feature_factories=[Reserving], integrations=[])
         a_handle, b_handle = registry["reserving"].handles
         self.assertEqual(
             dict(registry.env_ledger),
@@ -224,7 +233,7 @@ class FeatureRegistryTest(unittest.TestCase):
     def test_reserves_the_env_names_of_the_features(self):
         self.assertEqual(dict(self.registry.env_ledger), {})
         self.assertEqual(
-            [entry.env_name for entry in BUILTIN_REGISTRY.env_ledger.values()],
+            [entry.env_name for entry in BUILTIN_UNSCOPED_REGISTRY.env_ledger.values()],
             [
                 "NORMALBOX_VSCODE_EXTENSIONS",
                 "NORMALBOX_VSCODE_COMMIT",
@@ -256,7 +265,7 @@ class FeatureRegistryTest(unittest.TestCase):
 
     def test_rejects_an_integration_with_an_unknown_feature(self):
         with self.assertRaisesRegex(ValueError, "names the unknown feature other"):
-            FeatureRegistry(feature_factories=[Plain], integrations=[self.integration])
+            UnscopedFeatureRegistry(feature_factories=[Plain], integrations=[self.integration])
 
 
 if __name__ == "__main__":

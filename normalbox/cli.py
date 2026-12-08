@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from . import __version__, browser, exit_statuses, lifecycle, workspace_lock
-from .builtin_registry import BUILTIN_REGISTRY
+from .builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from .errors import CommandError
 from .features.base import GlobalScopedFeatureRegistry
 from .forward import Forward, ForwardChange
@@ -503,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
         # TODO: Add the custom features that the host defines in
         # ~/.config/normalbox/features/, and check that each of them has a
         # valid name that no other feature has.
-        trust = load_trust(BUILTIN_REGISTRY)
+        trust = load_trust(BUILTIN_UNSCOPED_REGISTRY)
         ws = Workspace(trust.find_grant(args.dir))
         return args.run(_Invocation(ws=ws, trust=trust, args=args))
     except CommandError as error:

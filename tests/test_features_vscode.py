@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT, images
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.features.base import RecipeSpec
 from normalbox.features.vscode import feature, harness, serve_web
 from normalbox.features.vscode.feature import (
@@ -154,7 +154,7 @@ class VscodeImageLayerTest(unittest.TestCase):
         names = set(re.findall(r"^ENV (\w+)=", LAYER_DOCKERFILE.read_text(), re.MULTILINE))
         reserved = {
             entry.env_name
-            for entry in BUILTIN_REGISTRY.env_ledger.values()
+            for entry in BUILTIN_UNSCOPED_REGISTRY.env_ledger.values()
             if entry.feature_name == "vscode"
         }
         self.assertEqual(names, {"NORMALBOX_VSCODE_COMMIT", "NORMALBOX_VSCODE_HARNESS_ID"})
@@ -163,7 +163,7 @@ class VscodeImageLayerTest(unittest.TestCase):
 
 class VscodeAppTest(unittest.TestCase):
     def test_the_feature_has_the_app(self):
-        self.assertIsInstance(BUILTIN_REGISTRY["vscode"].app(), VscodeApp)
+        self.assertIsInstance(BUILTIN_UNSCOPED_REGISTRY["vscode"].app(), VscodeApp)
 
     def test_the_command_runs_the_script_that_the_layer_installs(self):
         (installed,) = re.findall(
@@ -210,7 +210,7 @@ class VscodeContainerRecipeTest(unittest.TestCase):
         )
         self.assertEqual(
             {
-                BUILTIN_REGISTRY.env_ledger[handle].env_name: value
+                BUILTIN_UNSCOPED_REGISTRY.env_ledger[handle].env_name: value
                 for handle, value in contribution.env.items()
             },
             {"NORMALBOX_VSCODE_EXTENSIONS": "first.one shared.one configured.one"},

@@ -3,11 +3,11 @@
 from normalbox.configuration_scope import ConfigurationScope, check_no_configuration
 from normalbox.features.base import (
     FeatureFactory,
-    FeatureRegistry,
     FlavorScopedFeature,
     GlobalScopedFeature,
     Integration,
     UnscopedFeature,
+    UnscopedFeatureRegistry,
 )
 from normalbox.realm import Realm
 
@@ -52,5 +52,5 @@ class PlainOther(Integration):
 
 def create_feature(factory: FeatureFactory) -> UnscopedFeature:
     """Returns the feature that `factory` creates in a registry of its own."""
-    (feature,) = FeatureRegistry(feature_factories=[factory], integrations=[]).values()
+    (feature,) = UnscopedFeatureRegistry(feature_factories=[factory], integrations=[]).values()
     return feature

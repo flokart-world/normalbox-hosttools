@@ -1,6 +1,6 @@
 """Holds the features and the integrations that normalbox provides."""
 
-from .features.base import FeatureRegistry
+from .features.base import UnscopedFeatureRegistry
 from .features.claude import ClaudeUnscopedFeature
 from .features.dind import DindUnscopedFeature
 from .features.git import GitUnscopedFeature
@@ -8,7 +8,7 @@ from .features.ssh import SshUnscopedFeature
 from .features.vscode.feature import VscodeUnscopedFeature
 from .integrations.claude_vscode import ClaudeVscodeIntegration
 
-BUILTIN_REGISTRY = FeatureRegistry(
+BUILTIN_UNSCOPED_REGISTRY = UnscopedFeatureRegistry(
     feature_factories=[
         VscodeUnscopedFeature,
         ClaudeUnscopedFeature,

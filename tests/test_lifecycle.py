@@ -9,7 +9,7 @@ from typing import NamedTuple
 from unittest import mock
 
 from normalbox import browser, lifecycle, nginx_release, user_scopes, workspace_lock
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.compose import compose_file_path
 from normalbox.errors import CommandError
 from normalbox.feature_record import (
@@ -1127,7 +1127,7 @@ class LifecycleTest(WorkspaceTestCase):
         write_feature_record(ws=self.ws, names=["dind", "vscode"])
         trust = parse_trust(
             yaml_document({"configurations": {"dind": {"root": "/run/dockerbot"}}}),
-            feature_registry=BUILTIN_REGISTRY,
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
         with (
             mock.patch("subprocess.run", return_value=completed()),

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.compose import (
     RESERVED_ENV_NAMES,
     ProjectPlan,
@@ -23,10 +23,10 @@ from normalbox.features.base import (
     ContainerContribution,
     ContainerRecipe,
     EnvHandle,
-    FeatureRegistry,
     FlavorScopedFeature,
     GlobalScopedFeature,
     UnscopedFeature,
+    UnscopedFeatureRegistry,
 )
 from normalbox.features.claude import ClaudeUnscopedFeature
 from normalbox.features.vscode.feature import VscodeUnscopedFeature
@@ -47,7 +47,9 @@ from tests.workspace_dependency_set_fixtures import (
     select_dependency_set,
 )
 
-BUILTIN_ENV_NAMES = frozenset(entry.env_name for entry in BUILTIN_REGISTRY.env_ledger.values())
+BUILTIN_ENV_NAMES = frozenset(
+    entry.env_name for entry in BUILTIN_UNSCOPED_REGISTRY.env_ledger.values()
+)
 APP = FakeApp()
 
 
@@ -164,17 +166,17 @@ class BuildPlanTest(unittest.TestCase):
         *,
         config=None,
         workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
-        feature_registry=BUILTIN_REGISTRY,
+        unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         ws=None,
     ):
-        """Returns the draft of a run of `ws` on a host with the features of `feature_registry`."""
+        """Returns the draft of a run of `ws` with the features of `unscoped_feature_registry`."""
         return build_plan_draft(
             ws=ws or self.workspace(),
             config=config or GuestConfig(),
             workspace_dependency_set=workspace_dependency_set,
             app=APP,
             trust=Trust(
-                global_scoped_feature_registry=scope_registry_globally(feature_registry),
+                global_scoped_feature_registry=scope_registry_globally(unscoped_feature_registry),
             ),
             port=47100,
         )
@@ -267,7 +269,7 @@ class BuildPlanTest(unittest.TestCase):
         (claude_config_dir / "CLAUDE.md").write_text("x")
         plan = self.build(
             workspace_dependency_set=select_dependency_set(
-                BUILTIN_REGISTRY,
+                BUILTIN_UNSCOPED_REGISTRY,
                 feature_names={"vscode"},
                 configs={"claude": {"config_dir": str(claude_config_dir)}},
             )
@@ -314,7 +316,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_box_installs_the_extensions_of_the_integrations_and_of_the_flavor(self):
         workspace_dependency_set = select_dependency_set(
-            BUILTIN_REGISTRY,
+            BUILTIN_UNSCOPED_REGISTRY,
             feature_names=CLAUDE_DEPENDENCY_SET.feature_names,
             flavor_configs={
                 "vscode": {"features": ["claude"], "extensions": ["rust-lang.rust-analyzer"]}
@@ -354,8 +356,8 @@ class BuildPlanTest(unittest.TestCase):
             (self.base / "dockerbot" / "ws").mkdir(parents=True)
             plan = self.build(
                 workspace_dependency_set=select_dependency_set(
-                    BUILTIN_REGISTRY,
-                    feature_names=BUILTIN_REGISTRY,
+                    BUILTIN_UNSCOPED_REGISTRY,
+                    feature_names=BUILTIN_UNSCOPED_REGISTRY,
                     configs={
                         "dind": {"root": str(self.base / "dockerbot")},
                         "ssh": {"agents": {"ai": str(agent)}},
@@ -372,13 +374,13 @@ class BuildPlanTest(unittest.TestCase):
 
     def draft_with_fake_feature(self, *, factory=FakeUnscopedFeature):
         """Returns the draft of a run with vscode and the feature that `factory` creates."""
-        registry = FeatureRegistry(
+        registry = UnscopedFeatureRegistry(
             feature_factories=[VscodeUnscopedFeature, factory], integrations=[]
         )
         return self.draft(
             config=GuestConfig(user="dev"),
             workspace_dependency_set=select_dependency_set(registry, feature_names=registry),
-            feature_registry=registry,
+            unscoped_feature_registry=registry,
         )
 
     def test_container_gets_the_contributions_of_the_recipes_of_the_features(self):
@@ -452,7 +454,7 @@ class BuildPlanTest(unittest.TestCase):
                 ),
             )
 
-        registry = FeatureRegistry(
+        registry = UnscopedFeatureRegistry(
             feature_factories=[VscodeUnscopedFeature, ClaudeUnscopedFeature, factory],
             integrations=[],
         )
@@ -463,7 +465,7 @@ class BuildPlanTest(unittest.TestCase):
                 workspace_dependency_set=select_dependency_set(
                     registry, feature_names={"vscode", "fake"}
                 ),
-                feature_registry=registry,
+                unscoped_feature_registry=registry,
             )
 
     def test_rejects_recipes_that_set_the_same_volume(self):

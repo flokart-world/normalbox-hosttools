@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 
 from normalbox import HOSTTOOLS_ROOT, images
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.git import (
     GitGlobalConfiguration,
@@ -94,7 +94,7 @@ class GitConfigurationTest(unittest.TestCase):
     def test_trust_yaml_gives_the_configuration(self):
         trust = parse_trust(
             yaml_document({"configurations": {"git": {"system": {"user.name": "AI of Example"}}}}),
-            feature_registry=BUILTIN_REGISTRY,
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
         self.assertEqual(
             trust.global_scoped_feature_registry["git"].configuration,
@@ -197,7 +197,7 @@ class FormatGitconfigTest(unittest.TestCase):
                         }
                     }
                 ),
-                feature_registry=BUILTIN_REGISTRY,
+                unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
             )
             .global_scoped_feature_registry["git"]
             .configuration.system

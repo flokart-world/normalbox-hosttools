@@ -5,13 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
-from normalbox.builtin_registry import BUILTIN_REGISTRY
+from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import (
-    FeatureRegistry,
     FlavorScopedFeature,
     GlobalScopedFeature,
     UnscopedFeature,
+    UnscopedFeatureRegistry,
 )
 from normalbox.features.claude import ClaudeGlobalConfiguration
 from normalbox.features.dind import DindGlobalConfiguration
@@ -114,23 +114,23 @@ class ParseTrustTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_empty_file_grants_nothing(self):
-        trust = parse_trust(b"", feature_registry=BUILTIN_REGISTRY)
-        self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_REGISTRY))
+        trust = parse_trust(b"", unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
+        self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_UNSCOPED_REGISTRY))
         self.assertEqual(_global_configurations(trust), _EMPTY_GLOBAL_CONFIGURATIONS)
         self.assertEqual(trust.workspaces, {})
 
     def test_a_configuration_of_a_feature_that_the_host_tools_do_not_have_is_ignored(self):
         trust = parse_trust(
             yaml_document({"configurations": {"gpu": {"count": 1}}}),
-            feature_registry=BUILTIN_REGISTRY,
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
-        self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_REGISTRY))
+        self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_UNSCOPED_REGISTRY))
         self.assertEqual(_global_configurations(trust), _EMPTY_GLOBAL_CONFIGURATIONS)
 
     def test_a_null_configuration_in_the_global_scope_gives_an_empty_mapping(self):
         trust = parse_trust(
             yaml_document({"configurations": {"claude": None, "dind": None}}),
-            feature_registry=BUILTIN_REGISTRY,
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
         self.assertEqual(
             trust.global_scoped_feature_registry["dind"].configuration,
@@ -139,11 +139,12 @@ class ParseTrustTest(unittest.TestCase):
 
     def test_a_feature_without_settings_accepts_an_empty_mapping(self):
         parse_trust(
-            yaml_document({"configurations": {"claude": {}}}), feature_registry=BUILTIN_REGISTRY
+            yaml_document({"configurations": {"claude": {}}}),
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
 
     def test_parses_every_section(self):
-        trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
+        trust = parse_trust(FULL, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
         self.assertEqual(
             _global_configurations(trust),
             {
@@ -178,7 +179,7 @@ class ParseTrustTest(unittest.TestCase):
         self.assertEqual(dict(plain.upstreams), {})
 
     def test_grants_the_origins_of_the_callback_sites(self):
-        trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
+        trust = parse_trust(FULL, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
         self.assertEqual(
             trust.workspaces["rx-devcontainer"].callback_origins,
             {"https://claude.ai", "https://platform.claude.com", "https://login.example.com:8443"},
@@ -194,7 +195,9 @@ class ParseTrustTest(unittest.TestCase):
             }
         )
         self.assertEqual(
-            parse_trust(data, feature_registry=BUILTIN_REGISTRY).workspaces["ws"].callback_origins,
+            parse_trust(data, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
+            .workspaces["ws"]
+            .callback_origins,
             {"https://[::1]:8443"},
         )
 
@@ -204,15 +207,22 @@ class ParseTrustTest(unittest.TestCase):
                 data = yaml_document(
                     {"flavors": _default_flavors_mapping(), "workspaces": {name: {"path": "/a"}}}
                 )
-                self.assertIn(name, parse_trust(data, feature_registry=BUILTIN_REGISTRY).workspaces)
+                self.assertIn(
+                    name,
+                    parse_trust(
+                        data, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY
+                    ).workspaces,
+                )
 
     def test_selects_only_requested_upstreams(self):
-        grant = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY).workspaces["rx-devcontainer"]
+        grant = parse_trust(FULL, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY).workspaces[
+            "rx-devcontainer"
+        ]
         self.assertEqual([upstream.name for upstream in grant.select_upstreams(["rxkv"])], ["rxkv"])
         self.assertEqual(grant.select_upstreams([]), ())
 
     def test_rejects_upstreams_beyond_the_grant(self):
-        trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
+        trust = parse_trust(FULL, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
         cases = {
             "not granted to the workspace": ("plain", ["gitlab"], "'gitlab'"),
             "not defined at all": ("rx-devcontainer", ["gitlab", "github"], "upstreams: 'github'"),
@@ -222,7 +232,7 @@ class ParseTrustTest(unittest.TestCase):
                 trust.workspaces[name].select_upstreams(requested)
 
     def test_grants_are_read_only(self):
-        trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
+        trust = parse_trust(FULL, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
         with self.assertRaises(TypeError):
             trust.workspaces["other"] = trust.workspaces["plain"]
         with self.assertRaises(TypeError):
@@ -230,7 +240,9 @@ class ParseTrustTest(unittest.TestCase):
 
     def test_a_workspace_without_a_flavor_uses_the_flavor_default(self):
         self.assertEqual(
-            parse_trust(TRUST_YAML_WITH_FLAVORS, feature_registry=BUILTIN_REGISTRY)
+            parse_trust(
+                TRUST_YAML_WITH_FLAVORS, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY
+            )
             .workspaces["other"]
             .flavor,
             DEFAULT_FLAVOR,
@@ -259,7 +271,7 @@ class ParseTrustTest(unittest.TestCase):
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_trust(data, feature_registry=BUILTIN_REGISTRY)
+                parse_trust(data, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
 
     def test_rejects_invalid_files(self):
         # Each case names text that this project writes for the rule of that
@@ -446,7 +458,7 @@ class ParseTrustTest(unittest.TestCase):
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                parse_trust(data, feature_registry=BUILTIN_REGISTRY)
+                parse_trust(data, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
 
 
 class FindGrantTest(TempDirTest):
@@ -454,7 +466,7 @@ class FindGrantTest(TempDirTest):
         data = yaml_document(
             {"flavors": _default_flavors_mapping(), "workspaces": {"ws": {"path": str(path)}}}
         )
-        return parse_trust(data, feature_registry=BUILTIN_REGISTRY)
+        return parse_trust(data, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
 
     def test_returns_the_grant_of_the_registered_path(self):
         root = self.base / "src" / "dir-name"
@@ -532,7 +544,7 @@ class ReadSecretTest(TempDirTest):
 
 class ScopeToFlavorTest(unittest.TestCase):
     def setUp(self):
-        self.registry = FeatureRegistry(feature_factories=[_CheckedApp], integrations=[])
+        self.registry = UnscopedFeatureRegistry(feature_factories=[_CheckedApp], integrations=[])
 
     def test_scopes_the_feature_to_each_flavor_with_the_global_configuration(self):
         parse_trust(
@@ -550,7 +562,7 @@ class ScopeToFlavorTest(unittest.TestCase):
                     "workspaces": {"ws": {"path": "/a", "flavor": "used"}},
                 }
             ),
-            feature_registry=self.registry,
+            unscoped_feature_registry=self.registry,
         )
         self.assertEqual(
             self.registry["checked-app"].checks,
@@ -566,7 +578,7 @@ class ScopeToFlavorTest(unittest.TestCase):
             yaml_document(
                 {"flavors": {"f": {"app": "checked-app", "configurations": {"checked-app": "a"}}}}
             ),
-            feature_registry=self.registry,
+            unscoped_feature_registry=self.registry,
         )
         self.assertEqual(
             self.registry["checked-app"].checks,
@@ -585,7 +597,7 @@ class ScopeToFlavorTest(unittest.TestCase):
                         }
                     }
                 ),
-                feature_registry=self.registry,
+                unscoped_feature_registry=self.registry,
             )
 
 
@@ -602,7 +614,7 @@ class LoadTrustTest(TempDirTest):
             name="config/normalbox/trust.yaml",
             mode=0o644,
         )
-        claude = load_trust(BUILTIN_REGISTRY).global_scoped_feature_registry["claude"]
+        claude = load_trust(BUILTIN_UNSCOPED_REGISTRY).global_scoped_feature_registry["claude"]
         self.assertEqual(claude.configuration.config_dir, Path("/c"))
 
     def test_rejects_a_file_of_another_user(self):
@@ -613,24 +625,24 @@ class LoadTrustTest(TempDirTest):
             mock.patch("os.getuid", return_value=os.getuid() + 1),
             self.assertRaisesRegex(CommandError, "must be owned by the current user"),
         ):
-            load_trust(BUILTIN_REGISTRY)
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
     def test_rejects_a_file_that_others_can_write(self):
         for mode in (0o664, 0o646):
             self.write(yaml_document({}), name="config/normalbox/trust.yaml", mode=mode)
             with self.subTest(oct(mode)), self.assertRaisesRegex(CommandError, "mode bits 0022"):
-                load_trust(BUILTIN_REGISTRY)
+                load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
     def test_size_limit_is_64_kib(self):
         self.write(b"#" * (64 * 1024), name="config/normalbox/trust.yaml", mode=0o644)
-        self.assertEqual(load_trust(BUILTIN_REGISTRY).workspaces, {})
+        self.assertEqual(load_trust(BUILTIN_UNSCOPED_REGISTRY).workspaces, {})
         self.write(b"#" * (64 * 1024 + 1), name="config/normalbox/trust.yaml", mode=0o644)
         with self.assertRaisesRegex(CommandError, "larger than 65536 bytes"):
-            load_trust(BUILTIN_REGISTRY)
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
     def test_reports_a_missing_file(self):
         with self.assertRaisesRegex(CommandError, "cannot open"):
-            load_trust(BUILTIN_REGISTRY)
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
 
 if __name__ == "__main__":
