@@ -72,6 +72,20 @@ to `xdg-open`.
 | A new tab, such as one that the user opens with Ctrl+T in a browser window of the profile | The hook closes the tab, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Target.createTarget`, and on Windows with Ctrl+T |
 | A URL typed in the address bar of a browser window that the user opens with "Open in browser window" in the menu of the title bar of the window of the app | The hook closes the window, and gives the URL to `xdg-open` without a warning. The window of the app stays. | Chrome 158 on Windows |
 | A new page whose event `Target.targetCreated` arrives after the paused request of the page | The hook asks Chrome with `Target.getTargetInfo` whether the frame of the request is a page. | The unit tests only |
+| A link dropped on a page that cancels neither of the events `dragover` and `drop`, or cancels only 1 of them | Chrome opens the URL in a new page, and does not navigate the page. The hook closes the new page, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Input.dispatchDragEvent` and the hook, for each of the 3 cases in app mode, and for a page that cancels neither event in a tab |
+
+A page that cancels both `dragover` and `drop` receives the dropped link.
+With Chrome 158 on Linux and `Input.dispatchDragEvent`, Chrome opened no
+page for such a page. The HTML standard defines that the page receives the
+drop when the page cancels both events. It does not define whether the
+browser opens the link in the other cases ("Processing model" in
+https://html.spec.whatwg.org/multipage/dnd.html). So whether a drop opens
+a link depends on the page. An attacker in the box can change the code of
+the app so that its page cancels both events ("Why the hook exists"). The
+page then gets the data of the drop through the `DataTransfer` of the
+event, such as the URL of the link. But the attacker can already put any
+URL in the code of the app. So the drop gives the page no new way to load
+a site.
 
 A URL of a new page can also start a relay of a callback, before
 `xdg-open` opens the URL. "Callbacks of sign-ins" describes when a relay
@@ -92,10 +106,6 @@ the URL to `xdg-open`.
 | `window.open` to the name of a window that shows the app | Chrome 158 on Linux |
 | A URL of the app that redirects to another site | Chrome 158 on Linux |
 | A URL typed in the address bar of a tab that shows the app | Chrome 158 on Linux |
-
-The table does not list a link dropped on the window of the app, because
-the check did not show whether such a drop navigates the page. With
-Chrome 158 on Windows, the drop changed nothing that the user saw.
 
 ## Frames inside a page
 
