@@ -90,13 +90,10 @@ READ_SIZE = 65536
 
 @dataclass(kw_only=True)
 class _Toolset:
-    """The tools of a mode."""
-
     compiler: str
     program_runner: list[str]
     powershell: str
     work_dir: Path
-    # The absolute path of work_dir that the programs of Windows read.
     windows_work_dir: str
     env: dict[str, str] = field(default_factory=lambda: dict(os.environ))
 
@@ -157,8 +154,6 @@ def _find_compat_tools(test: unittest.TestCase) -> _Toolset:
 
 @dataclass(kw_only=True)
 class _StartedBridge:
-    """The process of chrome_bridge/bridge-host.cs and the file of its standard error."""
-
     process: subprocess.Popen
     errors: IO[bytes]
 
@@ -168,7 +163,6 @@ class _StartedBridge:
 
 
 def _parse_report(data: bytes) -> dict[str, str]:
-    """Returns the fields of a report of the fake Chrome or of chrome_bridge/layout.cs."""
     return dict(line.split("=", 1) for line in data.rstrip(b"\0").decode().splitlines())
 
 
@@ -207,7 +201,6 @@ class ChromeBridgeTest(unittest.TestCase):
             self.fail(f"{what} exited with {result.returncode}:\n{result.stdout}{result.stderr}")
 
     def compile(self, source: str, *, output: str, references: tuple[str, ...] = ()) -> None:
-        """Compiles the file `source` of the work directory into `output` as C# 5."""
         target = "library" if output.endswith(".dll") else "exe"
         command = [
             self.tools.compiler,
@@ -232,11 +225,6 @@ class ChromeBridgeTest(unittest.TestCase):
         )
 
     def start_bridge(self, chrome_path: str, *host_args: str) -> _StartedBridge:
-        """Starts the bridge of chrome_bridge/bridge-host.cs with `chrome_path` as Chrome.
-
-        `host_args` follow the arguments of Chrome on the command line of the
-        host.
-        """
         self.compile(BRIDGE_SOURCE_NAME, output=BRIDGE_LIBRARY)
         self.compile(BRIDGE_HOST_SOURCE, output=BRIDGE_HOST_PROGRAM, references=(BRIDGE_LIBRARY,))
         errors = tempfile.TemporaryFile()  # noqa: SIM115 (the cleanup of the test closes it)
@@ -263,7 +251,6 @@ class ChromeBridgeTest(unittest.TestCase):
         return _StartedBridge(process=bridge, errors=errors)
 
     def start_fake_chrome(self, *host_args: str) -> _StartedBridge:
-        """Starts the fake Chrome through the bridge, with `host_args` for the host."""
         # The fake Chrome moves to its directory after the compile, so that the
         # compiler receives no path with quotes.
         self.compile(FAKE_CHROME_SOURCE, output=FAKE_CHROME_PROGRAM)
@@ -274,7 +261,6 @@ class ChromeBridgeTest(unittest.TestCase):
         return self.start_bridge(f"{FAKE_CHROME_DIR_NAME}\\{FAKE_CHROME_PROGRAM}", *host_args)
 
     def ask(self, text: str, *, started: _StartedBridge) -> dict[str, str]:
-        """Sends `text` to the fake Chrome as a message, and returns its report."""
         bridge = started.process
         bridge.stdin.write(text.encode() + b"\0")
         bridge.stdin.flush()
@@ -304,7 +290,6 @@ class ChromeBridgeTest(unittest.TestCase):
         self.check_status(result=result, what=WAIT_PROCESS_PROGRAM)
 
     def run_fake_chrome(self) -> dict[str, str]:
-        """Runs the fake Chrome through the bridge, and returns its first report."""
         started = self.start_fake_chrome()
         report = self.ask("hello", started=started)
         self.assertEqual(self.ask("exit", started=started)["got"], "exit")

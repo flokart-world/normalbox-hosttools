@@ -1,5 +1,3 @@
-"""Helpers of the tests that start scopes in the systemd user manager."""
-
 import contextlib
 import os
 import signal
@@ -24,9 +22,7 @@ needs_systemd = unittest.skipUnless(
 class ChildInScope:
     """A child process that tries to enter a scope, and stays until the test ends it.
 
-    The test process stays out of every scope, because the move would last
-    after the test. After the child has entered the scope, it calls `then`
-    before it reports the result.
+    The test process stays out of every scope, because the move would last after the test.
     """
 
     def __init__(self, *, name: str, then: Callable[[], None] | None = None) -> None:
@@ -61,7 +57,6 @@ class ChildInScope:
         return Path(f"/proc/{self._pid}/cgroup").read_text()
 
     def wait(self) -> int:
-        """Waits until the child exits, and returns its exit code as Popen.returncode gives it."""
         assert self._pid is not None
         _, status = os.waitpid(self._pid, 0)
         self._pid = None
@@ -76,8 +71,6 @@ class ChildInScope:
 
 
 class ScopeTestCase(unittest.TestCase):
-    """A test that starts children in the scope self.name, and stops the scope at the end."""
-
     def stop_scope(self):
         with contextlib.suppress(subprocess.CalledProcessError):
             subprocess.run(

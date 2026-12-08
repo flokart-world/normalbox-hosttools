@@ -1,5 +1,3 @@
-"""Gives the URLs of serve-web of VS Code in the box, and checks that it responds."""
-
 import urllib.error
 import urllib.request
 
@@ -7,12 +5,10 @@ _REQUEST_TIMEOUT_IN_SECONDS = 5
 
 
 def server_url(*, port: int, host: str = "localhost") -> str:
-    """Returns the URL of serve-web on `port`."""
     return f"http://{host}:{port}/"
 
 
 def token_url(*, port: int, token: str, host: str = "localhost") -> str:
-    """Returns the URL that gives `token` to serve-web on `port`."""
     return f"{server_url(port=port, host=host)}?tkn={token}"
 
 
@@ -22,7 +18,6 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def responds(*, port: int, token: str) -> bool:
-    """Returns whether serve-web on `port` accepts `token` and serves the workbench."""
     opener = urllib.request.build_opener(_NoRedirect)
     try:
         # The check uses the address that the port is published on, because

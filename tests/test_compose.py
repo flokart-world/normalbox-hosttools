@@ -67,8 +67,6 @@ def _fake_contribution(*, spec, env_handle):
 
 
 class FakeContainerRecipe(ContainerRecipe):
-    """A recipe that returns what `make_contribution` makes of the spec and `env_handle`."""
-
     def __init__(self, *, make_contribution, env_handle):
         self.make_contribution = make_contribution
         self.env_handle = env_handle
@@ -79,8 +77,6 @@ class FakeContainerRecipe(ContainerRecipe):
 
 @dataclass(frozen=True, kw_only=True)
 class FakeFlavorScopedFeature(FlavorScopedFeature):
-    """The feature fake in a flavor, whose recipe is a FakeContainerRecipe."""
-
     make_contribution: Callable[..., ContainerContribution]
     env_handle: EnvHandle
 
@@ -92,8 +88,6 @@ class FakeFlavorScopedFeature(FlavorScopedFeature):
 
 @dataclass(frozen=True, kw_only=True)
 class FakeGlobalScopedFeature(GlobalScopedFeature):
-    """The feature fake in the global scope."""
-
     make_contribution: Callable[..., ContainerContribution]
     env_handle: EnvHandle
 
@@ -106,12 +100,6 @@ class FakeGlobalScopedFeature(GlobalScopedFeature):
 
 
 class FakeUnscopedFeature(UnscopedFeature):
-    """A feature that is not built in, and reserves the environment variable `env_name`.
-
-    Its recipe returns what `make_contribution` makes of the spec and the
-    variable.
-    """
-
     name = "fake"
     allowed_initiators = frozenset(Realm)
 
@@ -169,7 +157,6 @@ class BuildPlanTest(unittest.TestCase):
         unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         ws=None,
     ):
-        """Returns the draft of a run of `ws` with the features of `unscoped_feature_registry`."""
         return build_plan_draft(
             ws=ws or self.workspace(),
             config=config or GuestConfig(),
@@ -373,7 +360,6 @@ class BuildPlanTest(unittest.TestCase):
         )
 
     def draft_with_fake_feature(self, *, factory=FakeUnscopedFeature):
-        """Returns the draft of a run with vscode and the feature that `factory` creates."""
         registry = UnscopedFeatureRegistry(
             feature_factories=[VscodeUnscopedFeature, factory], integrations=[]
         )

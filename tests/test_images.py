@@ -56,11 +56,6 @@ class BaseBuildCommandTest(unittest.TestCase):
 
 
 class FakeImageLayer(ImageLayer):
-    """A layer whose context holds a Dockerfile with `text`.
-
-    The layer returns `layer_build_args`.
-    """
-
     def __init__(self, *, text, layer_build_args=None):
         self.text = text
         self.layer_build_args = layer_build_args or {}
@@ -74,7 +69,6 @@ class FakeImageLayer(ImageLayer):
 
 @contextlib.contextmanager
 def layer_command(*, ws, user="dev", no_cache=False):
-    """Gives the command that builds the layer of the host tools for `ws` without features."""
     with images.layer_build_commands(
         ws=ws,
         config=GuestConfig(user=user),
@@ -197,11 +191,6 @@ class BuildLayerTest(unittest.TestCase):
 
     @classmethod
     def build_base(cls, *, base_uid=None):
-        """Builds a base image whose user dev has `base_uid`.
-
-        Returns the workspace of the base image. The images of the workspace
-        are removed after the tests of the class.
-        """
         ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
         for name in (images.image_name(ws), images.base_image_name(ws)):
             cls.addClassCleanup(subprocess.run, ["docker", "rmi", "-f", name], capture_output=True)
@@ -212,11 +201,6 @@ class BuildLayerTest(unittest.TestCase):
 
     @classmethod
     def build(cls, *, base_uid=None, user="dev"):
-        """Builds the layer on a base image whose user dev has `base_uid`.
-
-        Returns the workspace and the result of the build of the layer. A
-        call with the arguments of an earlier call returns the earlier build.
-        """
         key = (base_uid, user)
         if key not in cls._builds:
             ws = cls.build_base(base_uid=base_uid)
@@ -226,7 +210,6 @@ class BuildLayerTest(unittest.TestCase):
         return cls._builds[key]
 
     def run_shell(self, script, *, ws):
-        """Returns the output of `script`, which runs in the image of `ws` as its Unix user."""
         return subprocess.run(
             ["docker", "run", "--rm", "--entrypoint", "sh", images.image_name(ws), "-c", script],
             text=True,
@@ -241,7 +224,6 @@ class BuildLayerTest(unittest.TestCase):
         command=(STUB_APP_PATH, "--port", "8000"),
         start_script=FAILING_START_SCRIPT,
     ):
-        """Runs the entrypoint of the built layer with `command` and the stub app."""
         ws, result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)
         return run_container(

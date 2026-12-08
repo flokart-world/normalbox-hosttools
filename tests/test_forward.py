@@ -113,8 +113,6 @@ class ComputeBoxPortsAfterTest(unittest.TestCase):
 
 
 class ForwardRegistryTest(unittest.TestCase):
-    """Runs the registry with a local command in place of each Docker command."""
-
     def find_box_id(self):
         self.box_request_count += 1
         return _BOX_ID
@@ -137,7 +135,6 @@ class ForwardRegistryTest(unittest.TestCase):
         return sidecar_id
 
     def use_registry(self, *, find_box_id, provide_image):
-        """Replaces the registry of the test with a registry that uses the callables."""
         self.registry = ForwardRegistry(
             project=_PROJECT,
             find_box_id=find_box_id,
@@ -180,7 +177,6 @@ class ForwardRegistryTest(unittest.TestCase):
         return connection.recv(RECEIVE_SIZE)
 
     def assert_kept_forward_serves(self, port):
-        """Asserts that the first forward, on `port`, still serves after a change failed."""
         self.assertEqual(self.answer(open_connection(test=self, port=port)), b"sidecar-1 3000\n")
 
     def assert_port_is_free(self, port):
@@ -358,7 +354,6 @@ class ForwardRegistryTest(unittest.TestCase):
         self.assertEqual(self.box_request_count, 1)
 
     def stop_relay(self, host_port):
-        """Stops the relay of the forward on `host_port` with an error of the accept."""
         relay = self.registry._forwards[host_port].relay
         not_permitted = OSError(errno.EPERM, "Operation not permitted")
         with mock.patch.object(socket.socket, "accept", side_effect=not_permitted):
@@ -546,8 +541,6 @@ def _run_docker(*args):
     "set NORMALBOX_DOCKER_TESTS=1 to run the sidecars with Docker",
 )
 class ForwardOnDockerTest(unittest.TestCase):
-    """Runs the real sidecars against a program in a container that represents the box."""
-
     @classmethod
     def setUpClass(cls):
         cls.image_id = sidecar_image.build(no_cache=False)
@@ -582,7 +575,6 @@ class ForwardOnDockerTest(unittest.TestCase):
         )
 
     def request(self, host_port):
-        """Sends a request and its end, and returns the answer."""
         deadline = time.monotonic() + WAIT_IN_SECONDS
         while True:
             connection = open_connection(test=self, port=host_port)

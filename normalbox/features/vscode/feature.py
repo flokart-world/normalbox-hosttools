@@ -64,8 +64,6 @@ def _parse_flavor_configuration(value: object, *, context: str) -> VscodeFlavorC
 
 
 class VscodeImageLayer(ImageLayer):
-    """The layer that installs the CLI of VS Code, the harness and the script of the app."""
-
     def __init__(self, settings: Mapping[str, object]) -> None:
         self._settings = settings
 
@@ -85,8 +83,6 @@ class VscodeImageLayer(ImageLayer):
 
 
 class VscodeApp(App):
-    """VS Code as serve-web, which installs the harness and the extensions in its server."""
-
     def command(self) -> tuple[str, ...]:
         return (_APP_SCRIPT,)
 
@@ -113,12 +109,6 @@ class VscodeIntegration(Integration):
 def collect_vscode_extensions(
     *, integrations: Iterable[Integration], configured_extensions: Iterable[str]
 ) -> tuple[str, ...]:
-    """Returns the IDs of the extensions that vscode installs.
-
-    The extensions come from the integrations with vscode in `integrations`,
-    in their order, and then from `configured_extensions`, the extensions in
-    the configuration of vscode in a flavor.
-    """
     integrated = (
         extension
         for integration in integrations
@@ -129,8 +119,6 @@ def collect_vscode_extensions(
 
 
 class VscodeContainerRecipe(ContainerRecipe):
-    """The volumes of the CLI and the server of VS Code, and the extensions that it installs."""
-
     def __init__(
         self, *, configured_extensions: tuple[str, ...], extensions_handle: EnvHandle
     ) -> None:
@@ -154,8 +142,6 @@ class VscodeContainerRecipe(ContainerRecipe):
 
 @dataclass(frozen=True, kw_only=True)
 class VscodeFlavorScopedFeature(FlavorScopedFeature):
-    """The feature vscode with its configuration in a flavor."""
-
     global_scoped_feature: "VscodeGlobalScopedFeature"
     configuration: VscodeFlavorConfiguration
 
@@ -174,8 +160,6 @@ class VscodeFlavorScopedFeature(FlavorScopedFeature):
 
 @dataclass(frozen=True, kw_only=True)
 class VscodeGlobalScopedFeature(GlobalScopedFeature):
-    """The feature vscode in the global scope, where it takes no configuration."""
-
     extensions_handle: EnvHandle
 
     def scope_to_flavor(self, *, config: object, context: str) -> VscodeFlavorScopedFeature:
@@ -186,8 +170,6 @@ class VscodeGlobalScopedFeature(GlobalScopedFeature):
 
 
 class VscodeUnscopedFeature(UnscopedFeature):
-    """VS Code, which runs as serve-web and which a window of Chrome shows."""
-
     name = _NAME
     # The feature is the app of a flavor, so the guest has no need to
     # request it.

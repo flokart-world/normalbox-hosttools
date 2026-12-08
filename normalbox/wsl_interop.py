@@ -52,7 +52,6 @@ _keepers: list[subprocess.Popen] = []
 
 
 def start_directory_of(program: str) -> str:
-    """Returns the working directory in which the program of Windows `program` can start."""
     # XXX: A Windows program started from WSL keeps the working directory of
     # WSL:
     # https://learn.microsoft.com/en-us/windows/wsl/filesystems#run-windows-tools-from-linux
@@ -94,9 +93,6 @@ def _read_interop_path(*, keeper: subprocess.Popen, stderr_file: IO[bytes]) -> s
 
     The read has no time limit, because a keeper that fails closes its output
     when it exits. An exception from a signal handler ends the read.
-
-    Raises CommandError when the keeper exits without the line, or when the
-    line is not the path of an interop server.
     """
     line = keeper.stdout.readline()
     if not line:
@@ -118,13 +114,6 @@ def start_interop_keeper() -> None:
     server of the keeper. The watcher exits when this process exits. The
     keeper ends when the main thread of this process exits, so only the main
     thread can call this function.
-
-    Raises RuntimeError when a thread other than the main thread calls the
-    function.
-
-    Raises CommandError in the following cases:
-    - setpriv or wsl.exe is not found, or WSL_DISTRO_NAME is not set.
-    - The keeper cannot start, or exits without the path of its server.
     """
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("only the main thread can start the keeper of the interop server")

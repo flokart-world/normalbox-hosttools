@@ -37,7 +37,6 @@ def _scope_globally(config):
 
 
 def _scope_to_flavor(global_config, *, config=None):
-    """Returns git with `global_config` in the global scope, and `config` in the flavor f."""
     return _scope_globally(global_config).scope_to_flavor(
         config={} if config is None else config, context="flavors.f.configurations.git"
     )
@@ -272,7 +271,6 @@ class BuildGitLayerTest(unittest.TestCase):
     @classmethod
     @contextlib.contextmanager
     def layer_command(cls):
-        """Gives the command that builds the layer of git."""
         with images.layer_build_commands(
             ws=cls.ws,
             config=GuestConfig(user="dev"),
@@ -296,7 +294,6 @@ class BuildGitLayerTest(unittest.TestCase):
             cls.result = subprocess.run(command, text=True, capture_output=True)
 
     def run_shell(self, script):
-        """Returns the output of `script`, which runs in the image of the layer."""
         return subprocess.run(
             ["docker", "run", "--rm", self.layer_image, "sh", "-c", script],
             text=True,

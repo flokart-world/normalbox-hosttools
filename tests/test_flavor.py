@@ -47,8 +47,6 @@ class _HostAppGlobalScoped(GlobalScopedFeature):
 
 
 class _HostApp(UnscopedFeature):
-    """An app that the host can enable, with the features of its integrations in `features`."""
-
     name = "host-app"
     allowed_initiators = frozenset({Realm.HOST})
 
@@ -83,7 +81,6 @@ _REGISTRY_WITH_REALMS = UnscopedFeatureRegistry(
 
 
 def _parse_workspace_flavor(document):
-    """Returns the parsed flavor of the workspace ws in the trust.yaml `document`."""
     return (
         parse_trust(document, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
         .workspaces["ws"]
@@ -92,10 +89,6 @@ def _parse_workspace_flavor(document):
 
 
 def _parse_default_flavor(flavor_mapping):
-    """Returns the parsed flavor `default` whose value in trust.yaml is `flavor_mapping`.
-
-    The workspace ws of the document has no `flavor` key, so it uses the flavor `default`.
-    """
     return _parse_workspace_flavor(
         yaml_document(
             {"flavors": {"default": flavor_mapping}, "workspaces": {"ws": {"path": "/a"}}}
@@ -104,7 +97,6 @@ def _parse_default_flavor(flavor_mapping):
 
 
 def _settings_text_document(settings_text):
-    """Returns trust.yaml whose workspace ws has the flavor f with `settings_text` for vscode."""
     return (
         b"flavors: {f: {app: vscode, configurations: {vscode: {settings: "
         + settings_text
@@ -113,7 +105,6 @@ def _settings_text_document(settings_text):
 
 
 def _configuration_of(flavor, name):
-    """Returns the configuration of the feature `name` in `flavor`."""
     return flavor.flavor_scoped_feature_registry[name].configuration
 
 

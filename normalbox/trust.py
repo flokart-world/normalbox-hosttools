@@ -34,16 +34,10 @@ _SECRET_FORBIDDEN_MODE = stat.S_IRWXG | stat.S_IRWXO
 
 
 def trust_path() -> Path:
-    """Returns the path of `trust.yaml` of the current user."""
     return hosttools_config_dir() / TRUST_FILE_NAME
 
 
 def _read_owned_file(path: Path, *, forbidden_mode: int, limit: int) -> bytes:
-    """Returns the content of `path`.
-
-    Raises CommandError unless the file is a regular file of at most `limit`
-    bytes that the current user owns and that has no bit of `forbidden_mode`.
-    """
     owned_file = read_regular_file(path, limit=limit, follow_links=True)
     if owned_file.status.st_uid != os.getuid():
         raise CommandError(f"{path} must be owned by the current user")
@@ -53,33 +47,17 @@ def _read_owned_file(path: Path, *, forbidden_mode: int, limit: int) -> bytes:
 
 
 class UpstreamType(Enum):
-    """The form in which an upstream takes its secret."""
-
     BEARER = "bearer"
 
 
 @dataclass(frozen=True, kw_only=True)
 class Upstream:
-    """A service that the proxy relays to, with the secret that it adds."""
-
     name: str
     type: UpstreamType
     url: str
     secret_path: Path
 
     def read_secret(self) -> str:
-        """Returns the secret of the upstream.
-
-        The file holds the secret on 1 line. A newline at the end of the line
-        is not part of the secret.
-
-        Raises CommandError in the following cases:
-        - The file cannot be opened, or is not a regular file.
-        - The file is larger than MAX_SECRET_BYTES bytes.
-        - The current user does not own the file, or another user can
-          access it.
-        - The file does not hold 1 line of UTF-8 text.
-        """
         data = _read_owned_file(
             self.secret_path, forbidden_mode=_SECRET_FORBIDDEN_MODE, limit=MAX_SECRET_BYTES
         )
@@ -94,8 +72,6 @@ class Upstream:
 
 @dataclass(frozen=True, kw_only=True)
 class WorkspaceGrant:
-    """A registered workspace and what the host grants to it."""
-
     name: str
     path: Path
     flavor: Flavor
@@ -106,10 +82,6 @@ class WorkspaceGrant:
         object.__setattr__(self, "upstreams", MappingProxyType(dict(self.upstreams)))
 
     def select_upstreams(self, requested: Sequence[str]) -> tuple[Upstream, ...]:
-        """Returns the upstreams in `requested`, in the order of the request.
-
-        Raises CommandError when the host does not grant one of them.
-        """
         denied = [name for name in requested if name not in self.upstreams]
         if denied:
             raise CommandError(
@@ -121,8 +93,6 @@ class WorkspaceGrant:
 
 @dataclass(frozen=True, kw_only=True)
 class Trust:
-    """The grants of the host, and its features with their configurations in the global scope."""
-
     global_scoped_feature_registry: GlobalScopedFeatureRegistry
     workspaces: Mapping[str, WorkspaceGrant] = field(default_factory=dict)
 
@@ -130,13 +100,6 @@ class Trust:
         object.__setattr__(self, "workspaces", MappingProxyType(dict(self.workspaces)))
 
     def find_grant(self, directory: str) -> WorkspaceGrant:
-        """Returns the grant of the workspace whose path is the real path of `directory`.
-
-        Raises CommandError when `directory` is not a directory, or when no
-        workspace has its real path. When a registered path that contains a
-        symbolic link leads to `directory`, the error names the workspace and
-        the real path to register.
-        """
         real = os.path.realpath(directory)
         if not os.path.isdir(real):
             raise CommandError(f"{directory} is not a directory")
@@ -205,11 +168,6 @@ def _parse_upstream(value: object, *, name: str) -> Upstream:
 def _parse_granted_names(
     *, context: str, workspace: dict, key: str, defined: Mapping[str, object]
 ) -> list[str]:
-    """Returns the names that `workspace` lists under `key`.
-
-    Raises CommandError unless the value is a list of names in `defined`, with
-    no name twice.
-    """
     granted = workspace.get(key)
     if granted is None:
         return []
@@ -226,8 +184,6 @@ def _parse_granted_names(
 
 @dataclass(frozen=True, kw_only=True)
 class _GrantableEntries:
-    """The named entries of `trust.yaml` that a workspace can be granted."""
-
     upstreams: Mapping[str, Upstream]
     callback_sites: Mapping[str, frozenset[str]]
     flavors: Mapping[str, Flavor]
@@ -275,10 +231,6 @@ def _parse_workspace(value: object, *, name: str, grantable: _GrantableEntries) 
 
 
 def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegistry) -> Trust:
-    """Returns the grants that `data` describes.
-
-    Raises CommandError when the data is not a valid `trust.yaml`.
-    """
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as decode_error:
@@ -349,14 +301,6 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
 
 
 def load_trust(unscoped_feature_registry: UnscopedFeatureRegistry) -> Trust:
-    """Returns the grants in `trust.yaml` of the current user.
-
-    Raises CommandError in the following cases:
-    - The file cannot be opened, or is not a regular file.
-    - The file is larger than MAX_TRUST_BYTES bytes.
-    - The current user does not own the file, or another user can write it.
-    - The file is not a valid `trust.yaml`.
-    """
     data = _read_owned_file(
         trust_path(), forbidden_mode=_TRUST_FORBIDDEN_MODE, limit=MAX_TRUST_BYTES
     )

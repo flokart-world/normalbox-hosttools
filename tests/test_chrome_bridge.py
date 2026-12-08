@@ -1,5 +1,3 @@
-"""Checks the command of chrome_bridge without Windows."""
-
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,8 +16,6 @@ FIVE_DIGIT_PORT = 65535
 
 
 class _CommandRecorder:
-    """Takes the place of the Chrome class of a launcher, and keeps the command of the start."""
-
     command: list[str] = []
 
     @classmethod

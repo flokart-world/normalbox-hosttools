@@ -23,7 +23,6 @@ _TIMEOUT_IN_SEC = 5
 
 
 def _status_message(state, **fields):
-    """Returns the message of a status reply in `state`, with `fields` in place of the defaults."""
     return {
         "state": state,
         "app_name": "fake-app",
@@ -40,10 +39,6 @@ _OPEN_REPLY = {"warnings": {"count": 0, "last": None}}
 
 
 def _fake_lock_attempts(results):
-    """Returns a fake of workspace_lock.hold_lock that yields `results` in order.
-
-    The fake yields 1 item for each attempt.
-    """
     attempts = iter(results)
 
     @contextlib.contextmanager
@@ -125,7 +120,6 @@ class CliTest(WorkspaceTestCase):
         self.assert_stop_cleans_up(containers="")
 
     def stop_with_leftover(self):
-        """Runs the stop with a leftover, and returns the status and the mock of the cleanup."""
         with (
             mock.patch.object(lifecycle, "find_leftover", return_value="a run left containers"),
             mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
@@ -302,11 +296,6 @@ class CliTest(WorkspaceTestCase):
         )
 
     def start_with_open(self, *, start_status=0, open_reply=_OPEN_REPLY):
-        """Returns the exit status of a start with --open, and the fake sender of requests.
-
-        lifecycle.start returns `start_status`, and the supervisor replies
-        `open_reply` to the request to open a window.
-        """
         with (
             mock.patch.object(lifecycle, "start", return_value=start_status),
             mock.patch.object(cli, "send_request_to_supervisor", return_value=open_reply) as send,
@@ -419,10 +408,6 @@ class CliTest(WorkspaceTestCase):
         self.assertNotIn("forward", stdout.getvalue())
 
     def run_forward(self, *arguments, reply=None):
-        """Returns the exit status of `normalbox forward` with `arguments`, and the fake sender.
-
-        The supervisor answers with `reply`, which lists no forward by default.
-        """
         trust = make_trust(workspaces={"my-ws": self.ws.grant})
         with (
             mock.patch.object(cli, "load_trust", return_value=trust),
@@ -692,7 +677,6 @@ class CliTest(WorkspaceTestCase):
         self.assertIn("my-ws is ready. Open a window", self.stdout.getvalue())
 
     def start_with_mocked_lifecycle(self, ws):
-        """Runs the start of `ws` with a mock of lifecycle.start, and returns the mock."""
         with mock.patch.object(lifecycle, "start", return_value=0) as start:
             cli._start(
                 ws,

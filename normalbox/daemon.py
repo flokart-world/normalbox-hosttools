@@ -25,7 +25,6 @@ STOP_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
 
 
 def _flush_standard_streams() -> None:
-    """Flushes the standard output and the standard error, and ignores a failure of each."""
     for stream in (sys.stdout, sys.stderr):
         # After the terminal is closed, a write to it fails.
         with contextlib.suppress(OSError):
@@ -33,10 +32,6 @@ def _flush_standard_streams() -> None:
 
 
 def _move_output_to(log_path: Path) -> None:
-    """Writes the standard output and the standard error of this process to `log_path`.
-
-    Raises CommandError when the log cannot be opened.
-    """
     try:
         make_private_directory(log_path.parent)
         log_fd = os.open(
@@ -65,9 +60,6 @@ class StartCompletion:
         The output moves first, so that it stops going to the terminal of the
         parent before start_daemon returns. An error that stops the move
         still goes to the terminal.
-
-        Raises CommandError when the log cannot be opened. Raises RuntimeError
-        when the method has already run, before it changes anything.
         """
         # A second call would empty the log, and would write to a descriptor
         # number that another file can have by then.

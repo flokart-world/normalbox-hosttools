@@ -55,7 +55,6 @@ class BrokenRecord(enum.Enum):
 
 
 def uninstall_calls(read):
-    """Returns the calls of the stub CLI that uninstalled an extension."""
     return [call for call in read("/tmp/stub-calls").splitlines() if "--uninstall" in call]
 
 
@@ -73,13 +72,6 @@ class VscodeAppScriptTest(unittest.TestCase):
         build_dev_user_image(cls.image_name, dockerfile=IMAGE_DOCKERFILE)
 
     def run_script(self, *, env=APP_ENV, record=None, server_download_timeout_in_sec=None):
-        """Runs the script of the app with the stub of `code`.
-
-        When `record` is a string, the record of the configured extensions
-        holds it. A BrokenRecord makes a record that the script cannot use.
-        When `server_download_timeout_in_sec` is given, the script runs as a
-        copy that has only that value changed.
-        """
         original_script = APP_SCRIPT_SOURCE.read_text()
         script = original_script
         if server_download_timeout_in_sec is not None:

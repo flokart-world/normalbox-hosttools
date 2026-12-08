@@ -1,6 +1,4 @@
 #!/bin/bash
-# Starts VS Code as serve-web, and installs the harness and the extensions in
-# its server.
 set -euo pipefail
 
 token_file=/run/normalbox/token

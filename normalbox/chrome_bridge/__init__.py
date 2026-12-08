@@ -20,7 +20,6 @@ COMMAND_LINE_LIMIT = 32767
 
 
 def _format_base64_assignment(*, name: str, data: bytes) -> str:
-    """Returns a PowerShell line that assigns `data` in Base64 to the variable `name`."""
     # The data goes in Base64, because PowerShell reads several characters
     # as quotes, such as U+2019, and no quote can end a Base64 string.
     return f"${name} = '{base64.b64encode(data).decode()}'\n"
@@ -53,10 +52,6 @@ def compose_script(*, chrome_path: str, arguments: list[str]) -> str:
 
 
 def build_powershell_command(*, powershell: str, script: str) -> list[str]:
-    """Returns the command that runs `script` in the PowerShell at `powershell`.
-
-    Raises CommandError when the command line exceeds COMMAND_LINE_LIMIT.
-    """
     # The script goes as the text of a command, and not as a file. The
     # execution policy of PowerShell applies only to a script file, and the
     # default policy of a Windows client, Restricted, blocks every script file

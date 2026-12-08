@@ -133,8 +133,6 @@ static class FakeChrome
         return count;
     }
 
-    // Starts a copy of the fake with ChildArgument, and returns its process
-    // id.
     static int StartChild()
     {
         var path = new StringBuilder(MaxPathLength);

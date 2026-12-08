@@ -31,7 +31,6 @@ LAYER_DOCKERFILE = HOSTTOOLS_ROOT / "normalbox" / "features" / "claude" / "image
 
 
 def context_files(layer):
-    """Returns the files of the context of `layer`, by name."""
     with tempfile.TemporaryDirectory() as directory_name:
         directory = Path(directory_name)
         layer.write_context(directory=directory)
@@ -39,7 +38,6 @@ def context_files(layer):
 
 
 def configured_context_files(configuration):
-    """Returns the files of the context of the layer with `configuration`, by name."""
     return context_files(ClaudeImageLayer(configuration))
 
 
@@ -146,7 +144,6 @@ class BuildClaudeLayerTest(unittest.TestCase):
     @classmethod
     @contextlib.contextmanager
     def layer_command(cls):
-        """Gives the command that builds the layer of claude."""
         with images.layer_build_commands(
             ws=cls.ws,
             config=GuestConfig(user="dev"),
@@ -174,7 +171,6 @@ class BuildClaudeLayerTest(unittest.TestCase):
             cls.result = subprocess.run(command, text=True, capture_output=True)
 
     def run_shell(self, script):
-        """Returns the output of `script`, which runs in the image of the layer."""
         return subprocess.run(
             ["docker", "run", "--rm", self.layer_image, "sh", "-c", script],
             text=True,

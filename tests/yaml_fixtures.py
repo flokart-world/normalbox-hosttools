@@ -14,5 +14,4 @@ import yaml
 
 
 def yaml_document(value: object) -> bytes:
-    """Returns `value` as a YAML document that keeps the order of the keys."""
     return yaml.safe_dump(value, sort_keys=False).encode()

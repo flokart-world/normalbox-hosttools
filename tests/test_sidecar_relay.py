@@ -26,8 +26,6 @@ _NAME = "the relay of the test"
 
 
 class _ShortWriter:
-    """Represents the input of a sidecar that takes 1 byte at each write."""
-
     def __init__(self):
         self.written = b""
         self.closed = False

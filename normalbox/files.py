@@ -1,5 +1,3 @@
-"""Reads and writes the files of the host tools."""
-
 import errno
 import os
 import stat
@@ -28,11 +26,6 @@ def differs_from_real_path(path: Path) -> bool:
 
 @contextmanager
 def open_directory(path: Path) -> Iterator[int]:
-    """Opens the directory `path` and yields its file descriptor.
-
-    Raises CommandError when the directory cannot be opened, or when the last
-    part of the path is a symbolic link.
-    """
     try:
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError as open_error:
@@ -49,8 +42,6 @@ def open_directory(path: Path) -> Iterator[int]:
 
 @dataclass(frozen=True, kw_only=True)
 class RegularFile:
-    """The content of a regular file and the status of the opened file."""
-
     data: bytes
     status: os.stat_result
 
@@ -61,12 +52,7 @@ def read_regular_file(
     """Returns the content of `path` and the status of the file.
 
     The status comes from the opened file, so a replacement of the path after
-    the open cannot change what the caller checks. A relative `path` is
-    opened in the directory of `dir_fd`.
-
-    Raises CommandError when the file cannot be opened, is not a regular file
-    or is larger than `limit` bytes. When `follow_links` is false, it also
-    raises CommandError when the last part of the path is a symbolic link.
+    the open cannot change what the caller checks.
     """
     flags = os.O_RDONLY | os.O_NONBLOCK
     if not follow_links:
@@ -95,8 +81,6 @@ def read_regular_file(
 
 @dataclass(frozen=True, kw_only=True)
 class CopyQuota:
-    """The largest tree that copy_directory copies."""
-
     max_bytes: int
     max_entries: int
     max_depth: int
@@ -224,14 +208,9 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQ
 def copy_directory(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQuota) -> None:
     """Copies the content of the directory `dir_fd` into the empty directory `target_dir`.
 
-    `source_path` names the directory `dir_fd` in errors. The copy keeps the permission bits
-    and follows no symbolic link, so a file outside the directory is never
-    copied.
-
-    Raises CommandError in the following cases:
-    - An entry cannot be read, or is not a regular file or a directory.
-    - The tree is larger than `quota`.
-    - The copy cannot be written.
+    `source_path` names the directory `dir_fd` in errors. The copy keeps the
+    permission bits and follows no symbolic link, so a file outside the
+    directory is never copied.
     """
     try:
         _copy_tree(dir_fd, source_path=source_path, target_dir=target_dir, quota=quota)
@@ -240,7 +219,6 @@ def copy_directory(dir_fd: int, *, source_path: Path, target_dir: Path, quota: C
 
 
 def make_private_directory(path: Path) -> None:
-    """Creates the directory `path`, if needed, and gives only its owner access."""
     path.mkdir(parents=True, exist_ok=True)
     os.chmod(path, PRIVATE_DIR_MODE)
 

@@ -31,11 +31,6 @@ NOT_A_TARGET = {"error": {"code": -32602, "message": "No target with given id fo
 
 
 class _FakeChrome:
-    """Talks to a LinkHook in a thread through 2 pipes, instead of Chrome.
-
-    The hook adds the URLs that it opens to self.opened.
-    """
-
     def _close(self) -> None:
         if self._to_hook is not None:
             os.close(self._to_hook)
@@ -75,7 +70,6 @@ class _FakeChrome:
         self.write(json.dumps(message).encode() + b"\0")
 
     def receive(self) -> dict:
-        """Returns the next message of the hook."""
         while b"\0" not in self._pending:
             chunk = os.read(self._from_hook, READ_SIZE)
             if not chunk:
@@ -85,7 +79,6 @@ class _FakeChrome:
         return json.loads(raw)
 
     def expect(self, method: str, *, params=None) -> dict:
-        """Receives the next message, and checks its method and params."""
         message = self.receive()
         self._test.assertEqual(
             (message["method"], message["params"]), (method, {} if params is None else params)
@@ -96,18 +89,15 @@ class _FakeChrome:
         self.send({"id": self.expect(method, params=params)["id"], **reply})
 
     def identify_frame(self, frame: str, *, reply: dict) -> None:
-        """Answers the command that asks whether `frame` is a page."""
         self.reply(reply, method="Target.getTargetInfo", params={"targetId": frame})
 
     def close_pipe(self) -> None:
-        """Closes the pipe to the hook, and waits until the hook returns."""
         os.close(self._to_hook)
         self._to_hook = None
         self._thread.join(_TIMEOUT_IN_SEC)
         self._test.assertFalse(self._thread.is_alive())
 
     def expect_closed(self) -> None:
-        """Checks that the hook closes its pipe to Chrome."""
         while b"\0" not in self._pending:
             chunk = os.read(self._from_hook, READ_SIZE)
             if not chunk:
@@ -137,8 +127,6 @@ class _FakeChrome:
 
 
 class _WiredFakeChrome(_FakeChrome):
-    """A _FakeChrome whose hook start_link_hook starts with open_in_default_browser."""
-
     def __init__(self, *, test: unittest.TestCase, before_open: Callable[[str], None]) -> None:
         super().__init__(test)
         self._before_open = before_open
@@ -570,10 +558,6 @@ class StartLinkHookTest(unittest.TestCase):
 
 
 def _install_fake_opener(*, test: unittest.TestCase, script: str) -> Path:
-    """Writes `script` as xdg-open in a directory that lasts until the end of `test`.
-
-    Returns the directory.
-    """
     work_dir = Path(test.enterContext(tempfile.TemporaryDirectory()))
     opener = work_dir / "xdg-open"
     opener.write_text(script)
@@ -582,7 +566,6 @@ def _install_fake_opener(*, test: unittest.TestCase, script: str) -> Path:
 
 
 def _prepend_to_path(directory: Path) -> str:
-    """Returns the PATH of this process with `directory` before its other entries."""
     return f"{directory}{os.pathsep}{os.environ['PATH']}"
 
 

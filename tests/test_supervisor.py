@@ -21,8 +21,6 @@ _TIMEOUT_IN_SEC = 5
 
 
 class _FakeChrome:
-    """A ChromeWithLinkHook whose process runs until close is called."""
-
     def __init__(self, *, exits_on_close=True, exit_error=None, close_error=None):
         self.exited = threading.Event()
         self.exits_on_close = exits_on_close
@@ -103,7 +101,6 @@ class SupervisorContextTest(unittest.TestCase):
         )
 
     def send_raw_request(self, command):
-        """Sends a request on a socket of the test, and returns the socket for the reply."""
         client = self.enterContext(socket.socket(socket.AF_UNIX))
         client.settimeout(_TIMEOUT_IN_SEC)
         client.connect(str(supervisor_control.control_socket_path(self.ws)))
@@ -111,7 +108,6 @@ class SupervisorContextTest(unittest.TestCase):
         return client
 
     def wait_until_no_chrome_runs(self):
-        """Waits until the registry has removed each Chrome, and fails at the deadline."""
         deadline = threading.Event()
         timer = threading.Timer(_TIMEOUT_IN_SEC, deadline.set)
         timer.start()
@@ -128,10 +124,6 @@ class SupervisorContextTest(unittest.TestCase):
         )
 
     def answers_during_the_cleanup(self):
-        """Stops the context, and returns the answers to 3 requests in its cleanup.
-
-        The requests are an open, a forward and a status, in this order.
-        """
         answers = []
 
         def clean_up():

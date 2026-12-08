@@ -32,8 +32,6 @@ GitValue = str | bool | int
 
 @dataclass(frozen=True, kw_only=True)
 class GitName:
-    """The name of a setting of git, such as user.name, which `git config` takes."""
-
     section: str
     # None when the name has no subsection. An empty subsection is a
     # subsection of its own in git.
@@ -51,12 +49,9 @@ class GitGlobalConfiguration:
 
 
 def _split_name(name: str) -> GitName | None:
-    """Returns the parts of the name `name` of a setting, or None when `name` is invalid.
-
-    The section ends at the first '.' and the variable starts after the last
-    '.', so the subsection may have '.', as in
-    url.https://example.com/.insteadOf.
-    """
+    # The section ends at the first '.' and the variable starts after the last
+    # '.', so the subsection may have '.', as in
+    # url.https://example.com/.insteadOf.
     section, dot, rest = name.partition(".")
     middle, last_dot, variable = rest.rpartition(".")
     subsection = middle if last_dot else None
@@ -130,16 +125,13 @@ def _quote_value(value: GitValue) -> str:
 
 
 def format_gitconfig(system: Mapping[GitName, GitValue]) -> str:
-    """Returns the content of a file of git with the values of `system`, by their names.
-
-    The file has the same bytes for the same values, in any order of their
-    names.
-    """
     lines_by_header: dict[str, list[str]] = {}
     for git_name, value in system.items():
         lines_by_header.setdefault(_format_header(git_name), []).append(
             f"\t{git_name.variable} = {_quote_value(value)}"
         )
+    # The lines are sorted, so that the file has the same bytes for the same
+    # values in any order of their names.
     return "".join(
         f"{header}\n" + "".join(f"{line}\n" for line in sorted(lines))
         for header, lines in sorted(lines_by_header.items())
@@ -147,8 +139,6 @@ def format_gitconfig(system: Mapping[GitName, GitValue]) -> str:
 
 
 class GitImageLayer(ImageLayer):
-    """The layer that puts the values of the global configuration of git in /etc/gitconfig."""
-
     def __init__(self, configuration: GitGlobalConfiguration) -> None:
         self._configuration = configuration
 
@@ -160,8 +150,6 @@ class GitImageLayer(ImageLayer):
 
 @dataclass(frozen=True, kw_only=True)
 class GitFlavorScopedFeature(FlavorScopedFeature):
-    """The feature git in a flavor, where it takes no configuration."""
-
     global_scoped_feature: "GitGlobalScopedFeature"
 
     def image_layer(self) -> ImageLayer:
@@ -170,8 +158,6 @@ class GitFlavorScopedFeature(FlavorScopedFeature):
 
 @dataclass(frozen=True, kw_only=True)
 class GitGlobalScopedFeature(GlobalScopedFeature):
-    """The feature git with its configuration in the global scope."""
-
     configuration: GitGlobalConfiguration
 
     def scope_to_flavor(self, *, config: object, context: str) -> GitFlavorScopedFeature:
@@ -182,8 +168,6 @@ class GitGlobalScopedFeature(GlobalScopedFeature):
 
 
 class GitUnscopedFeature(UnscopedFeature):
-    """The configuration of git that the host gives to the whole system of the container."""
-
     name = _NAME
     # The global scope can hold values that the host gives only to some
     # workspaces, such as the name of an author, so only the host may decide

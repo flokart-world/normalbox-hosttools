@@ -68,13 +68,11 @@ class VscodeFeatureTest(unittest.TestCase):
 
 @contextlib.contextmanager
 def selecting(release):
-    """Makes the layer of vscode select `release`, and gives the mock of the selection."""
     with mock.patch.object(feature, "select_vscode_release", return_value=release) as select:
         yield select
 
 
 def context_files(layer):
-    """Returns the files of the context of `layer`, by name."""
     with tempfile.TemporaryDirectory() as directory_name:
         directory = Path(directory_name)
         layer.write_context(directory=directory)
@@ -82,7 +80,6 @@ def context_files(layer):
 
 
 def configuration_defaults(layer):
-    """Returns the defaults of the settings in the harness of the context of `layer`."""
     files = context_files(layer)
     with tempfile.TemporaryDirectory() as directory_name:
         vsix = Path(directory_name) / harness.VSIX_FILE_NAME
@@ -186,7 +183,6 @@ class VscodeAppTest(unittest.TestCase):
 
 class VscodeContainerRecipeTest(unittest.TestCase):
     def contribute(self, *, config=None, integrations=()):
-        """Returns the contribution of vscode with `config`, its configuration in the flavor."""
         vscode = scope_registry_to_flavor(configs={"vscode": config})["vscode"]
         return vscode.container_recipe().contribute(
             RecipeSpec(
@@ -248,10 +244,6 @@ VOLUME_DIRS = {".vscode": "755", ".vscode/cli": "755", ".vscode-server": "755"}
 class BuildVscodeLayerTest(unittest.TestCase):
     @classmethod
     def build_layer(cls, *, release, check_only=False):
-        """Builds the layer of vscode with `release`, and returns the result.
-
-        With `check_only`, the build only checks the Dockerfile.
-        """
         with (
             selecting(release),
             images.layer_build_commands(
@@ -276,7 +268,6 @@ class BuildVscodeLayerTest(unittest.TestCase):
         cls.result = cls.build_layer(release=REAL_RELEASE)
 
     def run_shell(self, script):
-        """Returns the output of `script`, which runs in the image of the layer."""
         return subprocess.run(
             ["docker", "run", "--rm", self.layer_image, "sh", "-c", script],
             text=True,

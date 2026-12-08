@@ -1,5 +1,3 @@
-"""Holds the features and the integrations that normalbox provides."""
-
 from .features.base import UnscopedFeatureRegistry
 from .features.claude import ClaudeUnscopedFeature
 from .features.dind import DindUnscopedFeature

@@ -27,7 +27,6 @@ from tests.yaml_fixtures import yaml_document
 
 
 def _default_flavors_mapping():
-    """Returns a new value of `flavors` in trust.yaml that defines the flavor `default`."""
     return {"default": {"app": "vscode"}}
 
 
@@ -36,12 +35,6 @@ FULL = (TESTS_ROOT / "trust" / "full.yaml").read_bytes()
 
 @dataclass(frozen=True, kw_only=True)
 class _CheckedAppGlobalScoped(GlobalScopedFeature):
-    """The app checked-app with `configuration`, its configuration in the global scope.
-
-    The feature appends each scope to a flavor to `checks`, and rejects the
-    configuration 'bad' in a flavor.
-    """
-
     configuration: object
     checks: list
 
@@ -53,8 +46,6 @@ class _CheckedAppGlobalScoped(GlobalScopedFeature):
 
 
 class _CheckedApp(UnscopedFeature):
-    """An app that records each scope to a flavor in `checks`."""
-
     name = "checked-app"
     allowed_initiators = frozenset({Realm.HOST})
 
@@ -71,11 +62,6 @@ class _CheckedApp(UnscopedFeature):
 
 
 def _global_configurations(trust):
-    """Returns the configurations of the built-in features in the global scope of `trust`.
-
-    The result has the features that take a configuration in the global
-    scope, by name.
-    """
     return {
         name: feature.configuration
         for name, feature in trust.global_scoped_feature_registry.items()

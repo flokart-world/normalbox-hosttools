@@ -1,5 +1,3 @@
-"""Holds the dependency sets of workspaces that the tests of a run share."""
-
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -17,13 +15,6 @@ def select_dependency_set(
     flavor_configs: Mapping[str, object] | None = None,
     integrations: Iterable[Integration] = (),
 ) -> DependencySet:
-    """Returns the set of the features `feature_names` of `unscoped_feature_registry`.
-
-    The set also has the integrations `integrations`. The features have
-    their configurations in the global scope in `configs`, as
-    scope_registry_globally gives them, and their configurations in the
-    flavor in `flavor_configs`, as scope_registry_to_flavor gives them.
-    """
     return scope_registry_to_flavor(
         scope_registry_globally(unscoped_feature_registry, configs=configs), configs=flavor_configs
     ).select(feature_names, integrations=integrations)
@@ -39,10 +30,6 @@ CLAUDE_DEPENDENCY_SET = select_dependency_set(
 
 
 def claude_dependency_set(config_dir: Path) -> DependencySet:
-    """Returns the dependency set of vscode and claude.
-
-    `config_dir` is the config_dir of claude in the global scope.
-    """
     return select_dependency_set(
         BUILTIN_UNSCOPED_REGISTRY,
         feature_names={"vscode", "claude"},
@@ -51,10 +38,6 @@ def claude_dependency_set(config_dir: Path) -> DependencySet:
 
 
 def dind_dependency_set(dind_root: Path) -> DependencySet:
-    """Returns the dependency set of vscode and dind.
-
-    The directory of the dind of each workspace is in `dind_root`.
-    """
     return select_dependency_set(
         BUILTIN_UNSCOPED_REGISTRY,
         feature_names={"vscode", "dind"},

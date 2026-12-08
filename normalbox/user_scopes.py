@@ -31,10 +31,6 @@ _UNIFIED_HIERARCHY_PREFIX = "0::"
 
 
 def _own_cgroup() -> str | None:
-    """Returns the cgroup of this process in the unified hierarchy.
-
-    Returns None when the system has no unified hierarchy.
-    """
     for line in _OWN_CGROUP_PATH.read_text().splitlines():
         if line.startswith(_UNIFIED_HIERARCHY_PREFIX):
             return line.removeprefix(_UNIFIED_HIERARCHY_PREFIX)
@@ -46,10 +42,6 @@ def _status_hint(name: str) -> str:
 
 
 def _scope_exists(name: str) -> bool:
-    """Returns whether the user manager has loaded the unit `name`.
-
-    Raises CommandError when systemctl fails.
-    """
     output = capture_checked(
         ["systemctl", "--user", "show", "--property=LoadState", "--value", name],
         timeout_in_seconds=_USER_MANAGER_CALL_TIMEOUT_IN_SECONDS,
@@ -60,10 +52,6 @@ def _scope_exists(name: str) -> bool:
 
 
 def _start_scope(name: str) -> None:
-    """Asks the user manager to start the scope `name` with this process in it.
-
-    Raises CommandError when busctl fails.
-    """
     # busctl takes the number of the items of an array before the items
     # (busctl(1)).
     properties = [
@@ -100,10 +88,6 @@ def enter_scope(name: str) -> None:
     `name` must end with `.scope`. Returns after the cgroup of this process
     has changed to that of the scope. The children that this process starts
     after that are in the scope too.
-
-    Raises CommandError when the scope cannot be started, for example
-    because the scope already exists or because there is no session bus, or
-    when this process does not move in time.
     """
     try:
         _start_scope(name)
@@ -150,7 +134,7 @@ def enter_scope(name: str) -> None:
 
 
 class ScopeRemainsError(CommandError):
-    """The error that reports a scope that remains after the wait for its removal."""
+    pass
 
 
 def wait_until_scope_is_gone(*, name: str, timeout_in_seconds: float) -> None:
@@ -159,9 +143,6 @@ def wait_until_scope_is_gone(*, name: str, timeout_in_seconds: float) -> None:
     A scope ends when its last process exits, and the user manager removes
     it after that. So the scope can remain for a short time after its last
     process has exited.
-
-    Raises ScopeRemainsError when the unit remains after
-    `timeout_in_seconds`. Raises CommandError when systemctl fails.
     """
     deadline = time.monotonic() + timeout_in_seconds
     while _scope_exists(name):
@@ -177,11 +158,8 @@ def stop_scope(name: str) -> None:
     """Stops the scope `name`, and returns when the user manager has stopped it.
 
     The user manager sends SIGTERM to the processes of the scope. It sends
-    SIGKILL to the processes that remain after the stop timeout of the
-    scope (systemd.kill(5)), so the function sets no time limit of its own.
-    Returns also when the user manager has no unit `name`.
-
-    Raises CommandError when systemctl fails for a scope that exists.
+    SIGKILL to the processes that remain after the stop timeout of the scope
+    (systemd.kill(5)), so the function sets no time limit of its own.
     """
     try:
         capture_checked(["systemctl", "--user", "stop", name])

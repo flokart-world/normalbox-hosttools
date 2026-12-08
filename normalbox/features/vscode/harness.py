@@ -97,21 +97,15 @@ def _read_package() -> dict:
 
 
 def extension_id() -> str:
-    """Returns the id of the harness, in the form publisher.name."""
     package = _read_package()
     return f"{package['publisher']}.{package['name']}"
 
 
 def write_vsix(*, directory: Path, settings: Mapping[str, object]) -> None:
-    """Writes the VSIX file of the harness into `directory`.
-
-    The defaults of the settings of VS Code in the file are DEFAULT_SETTINGS
-    with `settings` over them. `settings` must be JSON values. The file has
-    the same bytes for the same sources and the same settings, in any order
-    of their keys.
-    """
     package = _read_package()
     package["contributes"]["configurationDefaults"] = {**DEFAULT_SETTINGS, **settings}
+    # The keys are sorted, so that the file has the same bytes for the same
+    # settings in any order of their keys.
     package_bytes = (json.dumps(package, indent=2, sort_keys=True) + "\n").encode()
     with zipfile.ZipFile(directory / VSIX_FILE_NAME, "w") as archive:
         _add(_manifest(package), archive=archive, name="extension.vsixmanifest")

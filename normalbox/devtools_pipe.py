@@ -1,5 +1,3 @@
-"""Sends and receives the messages of the DevTools protocol on the pipe of Chrome."""
-
 import contextlib
 import json
 import threading
@@ -17,8 +15,6 @@ ReplyHandler = Callable[[Message], None]
 
 
 class CommandSender(Protocol):
-    """A callable with the parameters of Connection.send, such as the send of a Connection."""
-
     def __call__(
         self, method: str, *, params: Message | None = None, then: ReplyHandler
     ) -> None: ...
@@ -88,10 +84,6 @@ class Connection:
                 raise
 
     def _read_messages(self) -> Iterator[bytes]:
-        """Yields each message of the pipe until the pipe ends.
-
-        Raises OSError when the pipe cannot be read.
-        """
         pending = b""
         while chunk := self._from_chrome.read1(_READ_SIZE):
             *raw_messages, pending = (pending + chunk).split(_MESSAGE_END)
@@ -101,13 +93,6 @@ class Connection:
         self._reply_handlers.pop(reply["id"])(reply)
 
     def dispatch_until_end(self, on_event: Callable[[Message], None]) -> None:
-        """Calls the handler that `send` registered for each reply, and `on_event` for each event.
-
-        Reads until the pipe ends, and then closes the pipe.
-
-        Raises OSError when the pipe cannot be read, and ValueError when a
-        message is not JSON.
-        """
         for raw in self._read_messages():
             message = json.loads(raw)
             if "id" in message:
@@ -117,13 +102,6 @@ class Connection:
         self._close()
 
     def drain_until_end(self) -> None:
-        """Calls the handler that `send` registered for each reply, and drops the other messages.
-
-        Reads until the pipe ends, and then closes the pipe. A message that is
-        not a JSON object is dropped too.
-
-        Raises OSError when the pipe cannot be read.
-        """
         for raw in self._read_messages():
             # The drain can follow a failure of dispatch_until_end, which a
             # message that is not JSON can cause.

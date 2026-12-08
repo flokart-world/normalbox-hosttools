@@ -26,12 +26,10 @@ class Parser(Protocol[_ParsedT]):
 
 
 def entry_context(*, context: str, key: str) -> str:
-    """Returns the context of the entry `key` in the mapping at the place `context`."""
     return f"{context}.{key}"
 
 
 def check_mapping(value: object, *, context: str) -> dict:
-    """Returns `value`, or raises CommandError when it is not a mapping."""
     if not isinstance(value, dict):
         raise CommandError(f"{context} must be a mapping")
     return value
@@ -60,21 +58,12 @@ class MissingKey:
 
 
 def require(value: _ValueT | MissingKey) -> _ValueT:
-    """Returns `value`, or raises CommandError when `value` is a MissingKey.
-
-    The error states that the mapping must have the key.
-    """
     if isinstance(value, MissingKey):
         raise _missing_keys_error(context=value.context, missing=[value.key])
     return value
 
 
 def check_keys(value: object, *, context: str, required: set[str], optional: set[str]) -> dict:
-    """Returns `value`, or raises CommandError unless it is a mapping with the allowed keys.
-
-    The mapping must have every key in `required`, and no key outside
-    `required` and `optional`.
-    """
     mapping = check_mapping(value, context=context)
     _check_no_other_keys(mapping, context=context, allowed=required | optional)
     missing = required - mapping.keys()
@@ -84,10 +73,6 @@ def check_keys(value: object, *, context: str, required: set[str], optional: set
 
 
 def parse_member(value: object, *, context: str, enum_type: type[_MemberT]) -> _MemberT:
-    """Returns the member of `enum_type` whose value is `value`.
-
-    Raises CommandError when no member has the value.
-    """
     try:
         return enum_type(value)
     except ValueError:
@@ -96,12 +81,6 @@ def parse_member(value: object, *, context: str, enum_type: type[_MemberT]) -> _
 
 
 def parse_path(value: object, *, context: str) -> Path:
-    """Returns the absolute path that the string `value` gives.
-
-    A leading `~` is expanded to the home of the current user. Raises
-    CommandError unless the path is absolute and has no '.', '..', '//' or
-    '/' at the end.
-    """
     if not isinstance(value, str):
         raise CommandError(f"{context} must be a path")
     path = os.path.expanduser(value)
@@ -115,11 +94,6 @@ def parse_path(value: object, *, context: str) -> Path:
 
 
 def parse_unique_strings(value: object, *, context: str) -> tuple[str, ...]:
-    """Returns the strings of the list `value`.
-
-    Raises CommandError unless `value` is a list of strings without a
-    duplicate.
-    """
     if not isinstance(value, list):
         raise CommandError(f"{context} must be a list")
     result: list[str] = []
@@ -135,11 +109,6 @@ def parse_unique_strings(value: object, *, context: str) -> tuple[str, ...]:
 def parse_matching_strings(
     value: object, *, context: str, pattern: re.Pattern[str], rule: str
 ) -> tuple[str, ...]:
-    """Returns the strings of the list `value`.
-
-    Raises CommandError unless `value` is a list of strings that match
-    `pattern`, without a duplicate. The error states `rule`.
-    """
     items = parse_unique_strings(value, context=context)
     for item in items:
         if not pattern.fullmatch(item):
@@ -159,7 +128,6 @@ class MappingReader:
     """
 
     def __init__(self, *, context: str, value: object) -> None:
-        """Raises CommandError unless `value` is a mapping."""
         self._context = context
         self._value = check_mapping(value, context=context)
         self._read_keys: set[str] = set()
@@ -173,27 +141,15 @@ class MappingReader:
         _check_no_other_keys(self._value, context=self._context, allowed=self._read_keys)
 
     def required_on_use(self, *, key: str, parse: Parser[_ValueT]) -> _ValueT | MissingKey:
-        """Returns the value of `key` that `parse` returns.
-
-        Returns a MissingKey for `key` when the key is missing.
-        """
         self._read_keys.add(key)
         if key not in self._value:
             return MissingKey(context=self._context, key=key)
         return parse(self._value[key], context=entry_context(context=self._context, key=key))
 
     def required(self, *, key: str, parse: Parser[_ValueT]) -> _ValueT:
-        """Returns the value of `key` that `parse` returns.
-
-        Raises CommandError when the key is missing.
-        """
         return require(self.required_on_use(key=key, parse=parse))
 
     def optional(self, *, key: str, parse: Parser[_ValueT], default: _ValueT) -> _ValueT:
-        """Returns the value of `key` that `parse` returns.
-
-        Returns `default` when the key is missing or null.
-        """
         self._read_keys.add(key)
         item = self._value.get(key)
         return (

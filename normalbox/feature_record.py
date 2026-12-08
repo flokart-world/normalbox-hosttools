@@ -19,12 +19,10 @@ _RECORD_FILE_NAME = "features.json"
 
 
 def feature_record_path(ws: Workspace) -> Path:
-    """Returns the path of the record of the features of the run of `ws`."""
     return ws.state_dir / _RECORD_FILE_NAME
 
 
 def write_feature_record(*, ws: Workspace, names: Iterable[str]) -> None:
-    """Writes the record that the run of `ws` uses the features `names`."""
     make_private_directory(ws.state_dir)
     write_atomically(
         json.dumps(sorted(names)) + "\n", path=feature_record_path(ws), mode=PRIVATE_FILE_MODE
@@ -32,18 +30,13 @@ def write_feature_record(*, ws: Workspace, names: Iterable[str]) -> None:
 
 
 def read_feature_record(ws: Workspace) -> frozenset[str]:
-    """Returns the names of the features in the record of the run of `ws`.
-
-    Returns no name when there is no record. A run writes the record before
-    it starts a container, and a cleanup removes it only after every other
-    step succeeded. So without the record, no part of a feature remains.
-
-    Raises CommandError when the record cannot be read or is not valid.
-    """
     path = feature_record_path(ws)
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
+        # A run writes the record before it starts a container, and a cleanup
+        # removes it only after every other step succeeded. So without the
+        # record, no part of a feature remains.
         return frozenset()
     except (OSError, UnicodeDecodeError) as read_error:
         raise CommandError(f"cannot read {path}: {read_error}") from None
@@ -57,5 +50,4 @@ def read_feature_record(ws: Workspace) -> frozenset[str]:
 
 
 def remove_feature_record(ws: Workspace) -> None:
-    """Removes the record of the run of `ws`, if it exists."""
     feature_record_path(ws).unlink(missing_ok=True)

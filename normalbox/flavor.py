@@ -1,5 +1,3 @@
-"""Defines a flavor that `trust.yaml` holds, and parses it."""
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -17,9 +15,6 @@ _NO_FEATURES: frozenset[str] = frozenset()
 
 @dataclass(frozen=True, kw_only=True)
 class Flavor:
-    """An app and the features that a workspace uses, with their settings."""
-
-    # The name of the feature whose app the workspace uses.
     app_name: str
     # The features that the flavor lists directly, not in the configuration
     # of another feature.
@@ -67,16 +62,6 @@ def _scope_features_to_flavor(
     context: str,
     global_scoped_feature_registry: GlobalScopedFeatureRegistry,
 ) -> FlavorScopedFeatureRegistry:
-    """Returns each feature with its configuration in `configs`, the configurations of a flavor.
-
-    `configs` maps the name of a feature to its configuration, as trust.yaml
-    gives it at the place `context`. Raises CommandError in the following
-    cases:
-    - A feature rejects its configuration.
-    - A configuration names a feature that has no integration with the
-      feature of the configuration, or that does not allow the realm HOST to
-      enable it.
-    """
     flavor_scoped_feature_registry = FlavorScopedFeatureRegistry(
         global_scoped_feature_registry=global_scoped_feature_registry,
         configs=configs,
@@ -110,16 +95,6 @@ def parse_flavor(
     name: str,
     global_scoped_feature_registry: GlobalScopedFeatureRegistry,
 ) -> Flavor:
-    """Returns the flavor `name` that the mapping `value` describes.
-
-    The flavor can use the features of `global_scoped_feature_registry`.
-
-    The key `app` is required. A missing or null `features` gives none. A
-    missing or null `configurations` gives an empty mapping to each feature.
-
-    Raises CommandError when `value` is not a valid flavor, or when the flavor
-    enables a feature that does not allow the realm HOST to enable it.
-    """
     flavor_context = _flavor_context(name)
     with MappingReader(context=flavor_context, value=value) as reader:
         return Flavor(

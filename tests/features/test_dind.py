@@ -18,7 +18,6 @@ def _scope_globally(config):
 
 
 def _scope_to_flavor(global_config, *, config=None):
-    """Returns dind with `global_config` in the global scope, and `config` in the flavor f."""
     return _scope_globally(global_config).scope_to_flavor(
         config={} if config is None else config, context="flavors.f.configurations.dind"
     )
@@ -34,7 +33,6 @@ class DindTestCase(unittest.TestCase):
         self.configuration = DindGlobalConfiguration(root=self.base / "dind")
 
     def config_value(self):
-        """Returns the value in trust.yaml that gives self.configuration."""
         return {"root": str(self.configuration.root)}
 
     def bind_socket(self, path):
@@ -70,7 +68,6 @@ class DindGlobalConfigurationTest(unittest.TestCase):
 
 class DindContainerRecipeTest(DindTestCase):
     def contribute(self, *, workspace_name="my-ws", config=None):
-        """Returns the contribution of dind with `config`, or with self.configuration by default."""
         feature = _scope_to_flavor(self.config_value() if config is None else config)
         return feature.container_recipe().contribute(
             RecipeSpec(
@@ -111,7 +108,6 @@ class DindContainerRecipeTest(DindTestCase):
 
 class DindCleanupTest(DindTestCase):
     def run_cleanup(self, *, config=None):
-        """Runs the cleanup of dind with `config`, or with self.configuration by default."""
         feature = _scope_globally(self.config_value() if config is None else config)
         feature.cleanup().run(CleanupSpec(workspace_name="my-ws", timeout_in_seconds=5))
 

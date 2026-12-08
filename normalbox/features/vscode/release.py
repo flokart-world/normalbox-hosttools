@@ -1,8 +1,9 @@
 """Selects the release of VS Code for a run.
 
-A run uses the newest release. The release stays fixed for the whole run,
-so that a release made during the run does not change what the containers
-use.
+A run uses the newest release of VS Code.
+
+The release stays fixed for the whole run, so that a release made during
+the run does not change what the containers use.
 """
 
 import re
@@ -27,14 +28,11 @@ _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 @dataclass(frozen=True, kw_only=True)
 class VscodeRelease:
-    """A stable release of VS Code."""
-
     commit: str
     cli_sha256: str
 
     @property
     def cli_url(self) -> str:
-        """Returns the URL from which the CLI of the release is downloaded."""
         return f"{VSCODE_UPDATE_SERVICE}/commit:{self.commit}/{VSCODE_CLI_PLATFORM}/stable"
 
 
@@ -65,14 +63,7 @@ def _fetch_newest_commit() -> str:
 
 
 def select_vscode_release() -> VscodeRelease:
-    """Returns the newest stable release of VS Code.
-
-    The release names the CLI of the same commit, because the CLI and the
-    server must use the same commit. Reads the update service and writes no
-    file.
-
-    Raises CommandError when the update service cannot be read or answers in
-    an unknown form.
-    """
     commit = _fetch_newest_commit()
+    # The release names the CLI of the same commit, because the CLI and the
+    # server must use the same commit.
     return VscodeRelease(commit=commit, cli_sha256=_fetch_cli_sha256(commit))

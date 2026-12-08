@@ -61,7 +61,6 @@ _ADDED_RULES = [
 
 
 def build_profile() -> dict:
-    """Returns the seccomp profile of the box."""
     profile = json.loads(DOCKER_DEFAULT_PROFILE.read_text())
     # The rules of socket deny AF_VSOCK. libseccomp 2.6.0 also applies them
     # to socketcall(SYS_SOCKET) of the 32-bit ABIs of x86 and MIPS and of

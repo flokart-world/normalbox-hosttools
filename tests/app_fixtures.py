@@ -1,5 +1,3 @@
-"""Holds the apps that the tests share."""
-
 from unittest import mock
 
 from normalbox.features.base import App, UnscopedFeatureRegistry
@@ -25,14 +23,12 @@ class FakeApp(App):
 
 
 def mock_app(*, responds=False):
-    """Returns a mock of an app whose check of the response returns `responds`."""
     app = mock.Mock(spec=App)
     app.responds.return_value = responds
     return app
 
 
 def registry_with_app(app):
-    """Returns a global scoped registry whose only feature, fake-app, has `app`."""
 
     class FakeAppUnscopedFeature(BareUnscopedFeature):
         name = "fake-app"

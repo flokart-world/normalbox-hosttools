@@ -92,7 +92,6 @@ def _copy_to_sidecar(*, connection: socket.socket, sidecar_input: BinaryIO) -> N
 
 
 def _keep_errors(*, sidecar_errors: BinaryIO, kept: bytearray) -> None:
-    """Reads `sidecar_errors` to its end, and keeps the first bytes in `kept`."""
     # The sidecar would wait to write an error when nothing reads the pipe.
     while data := sidecar_errors.read(_COPY_BUFFER_SIZE):
         kept += data[: _KEPT_ERROR_SIZE - len(kept)]
@@ -117,10 +116,6 @@ class ListeningPort:
     """
 
     def __init__(self, number: int) -> None:
-        """Binds the port of `number`, and listens on it.
-
-        Raises OSError when the port cannot be bound.
-        """
         listener = socket.create_server(("127.0.0.1", number))
         # A relay accepts after poll(2) reports a connection, and accept(2) of
         # Linux man-pages 6.19 states that the connection can leave the queue
@@ -132,7 +127,6 @@ class ListeningPort:
 
     @classmethod
     def _wrap(cls, listener: socket.socket, *, number: int) -> "ListeningPort":
-        """Returns an object that holds `listener`, which listens on the port of `number`."""
         # The port is bound already, so the object skips __init__.
         wrapped = cls.__new__(cls)
         wrapped.number = number
@@ -140,16 +134,11 @@ class ListeningPort:
         return wrapped
 
     def close(self) -> None:
-        """Stops listening, and frees the port, unless the port has moved to a relay."""
         if self._socket is not None:
             listener, self._socket = self._socket, None
             listener.close()
 
     def _move(self) -> "ListeningPort":
-        """Returns a new object that holds the port, and leaves this object without the port.
-
-        Raises ValueError when the port has moved.
-        """
         if self._socket is None:
             raise ValueError(f"port {self.number} has moved to another owner")
         listener, self._socket = self._socket, None
@@ -158,15 +147,12 @@ class ListeningPort:
 
 @dataclass(frozen=True, kw_only=True)
 class _Acceptor:
-    """The thread that accepts the connections of a relay, and the sockets that wake it."""
-
     thread: threading.Thread
     # A close of the writer wakes the thread that waits for a client.
     wake_reader: socket.socket
     wake_writer: socket.socket
 
     def stop(self) -> None:
-        """Wakes the thread, and returns after the thread has ended."""
         self.wake_writer.close()
         self.thread.join()
         self.wake_reader.close()
@@ -176,19 +162,12 @@ class SidecarRelay:
     """Relays each connection to a port on the host through a sidecar.
 
     For each connection, the relay runs a command that connects its input and
-    output to the box, such as a `docker run` of a sidecar. After an error of
-    an accept that ends only 1 connection, the relay accepts again at once.
-    When the host has no free descriptor or memory for a connection, the relay
-    warns, and accepts again after a wait. The relay stops at the other errors
-    of an accept, and warns. A relay that has stopped holds its host port until
-    release().
+    output to the box, such as a `docker run` of a sidecar.
+
+    A relay that has stopped holds its host port until release().
     """
 
     def _accept(self, listener: socket.socket) -> socket.socket | None:
-        """Returns a connection, or None when no connection waits or the relay has stopped.
-
-        Raises OSError when the accept fails.
-        """
         with self._lock:
             # A connection that arrives after the release stays in the queue
             # of the host port.
@@ -203,10 +182,6 @@ class SidecarRelay:
         return connection
 
     def _start_sidecar(self) -> subprocess.Popen | None:
-        """Returns a sidecar that runs, or None when the relay has stopped.
-
-        Raises OSError when the sidecar cannot start.
-        """
         with self._lock:
             # release() ends only the sidecars that are in the set.
             if self._stopped.is_set():
@@ -274,7 +249,6 @@ class SidecarRelay:
                 self._forwarders.discard(threading.current_thread())
 
     def warn_stopped(self, reason: object) -> None:
-        """Warns that the relay stopped because of `reason`."""
         self._warn(f"{self._name} stopped: {reason}")
 
     def _accept_until_stopped(self, *, listener: socket.socket, wake_reader: socket.socket) -> None:
@@ -350,10 +324,7 @@ class SidecarRelay:
     ) -> None:
         """Takes the ownership of `host_port`, and starts to relay the connections to it.
 
-        `name` names the relay in the warnings, such as "the relay of port
-        20000". When the relay cannot start, it warns, and stops.
-
-        Raises ValueError when `host_port` has moved to another owner.
+        When the relay cannot start, it warns, and stops.
         """
         self._host_port = host_port._move()
         self._sidecar_command = list(sidecar_command)
@@ -388,26 +359,19 @@ class SidecarRelay:
         self._acceptor = _Acceptor(thread=thread, wake_reader=wake_reader, wake_writer=wake_writer)
 
     def is_stopped(self) -> bool:
-        """Returns whether the relay has stopped accepting connections."""
         return self._stopped.is_set()
 
     def wait_until_stopped(self, timeout_in_seconds: float) -> bool:
-        """Waits until the relay stops accepting connections, and returns whether it has stopped.
-
-        Waits for at most `timeout_in_seconds`.
-        """
         return self._stopped.wait(timeout_in_seconds)
 
     def release(self) -> ListeningPort:
         """Stops relaying, and returns the host port without closing it.
 
-        Returns after the relay has stopped accepting. Ends each command of a
-        connection with SIGTERM, and waits until each connection has ended,
-        for at most _RELEASE_WAIT_IN_SECONDS. A sidecar that this ends gives
-        no warning. A connection that arrives after the call waits in the
-        queue of the host port.
-
-        Raises ValueError when the relay has released the host port before.
+        Returns after the relay has stopped accepting. Ends each command of
+        a connection with SIGTERM, and waits until each connection has
+        ended, for at most _RELEASE_WAIT_IN_SECONDS. A sidecar that this
+        ends gives no warning. A connection that arrives after the call
+        waits in the queue of the host port.
         """
         with self._lock:
             host_port = self._host_port._move()

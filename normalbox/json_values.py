@@ -1,5 +1,3 @@
-"""Checks the values that are to be written as JSON."""
-
 import math
 from collections.abc import Mapping
 
@@ -11,8 +9,7 @@ def parse_json_object(value: object, *, context: str) -> Mapping[str, object]:
     """Returns the mapping `value`.
 
     Raises CommandError unless `value` is a mapping that can be written as
-    JSON without a change. The error names the place of the value from
-    `context`.
+    JSON without a change.
     """
     check_mapping(value, context=context)
     # An exit entry ends the ancestry of its container, so a container that

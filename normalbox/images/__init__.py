@@ -1,10 +1,3 @@
-"""Names the images of a box, and gives the commands that build them.
-
-The layer of the host tools is `image/` of this package. It is built on
-top of the layers of the features, which are built on top of the image that
-the workspace defines.
-"""
-
 import os
 import tempfile
 from collections.abc import Iterator, Sequence
@@ -19,12 +12,10 @@ LAYER_CONTEXT = Path(__file__).parent / "image"
 
 
 def base_image_name(ws: Workspace) -> str:
-    """Returns the name of the image that the workspace defines."""
     return f"normalbox-{ws.name}-base"
 
 
 def image_name(ws: Workspace) -> str:
-    """Returns the name of the image that the box runs."""
     return f"normalbox-{ws.name}"
 
 
@@ -54,7 +45,6 @@ def base_build_command(
 
 
 def feature_image_name(*, ws: Workspace, index: int) -> str:
-    """Returns the name of the image of the layer at `index` among the layers of the features."""
     return f"normalbox-{ws.name}-feature-{index}"
 
 
@@ -75,9 +65,6 @@ def layer_build_commands(
 
     The commands must run inside the `with` block, because they read the
     files of the builds from a temporary directory that the block removes.
-
-    Raises CommandError when a layer cannot write its build context, or when
-    the build args of a layer cannot be determined.
     """
     commands = []
     image_below = base_image_name(ws)

@@ -30,12 +30,10 @@ PROFILE_SETUP_ARGS = [
 
 
 def _decode_bridge_script(command: list[str]) -> str:
-    """Returns the script that `command` gives to powershell.exe."""
     return base64.b64decode(command[-1]).decode("utf-16-le")
 
 
 def _decode_bridge_data(*, script: str, name: str) -> bytes:
-    """Returns the data that the line of `script` for the variable `name` assigns in Base64."""
     encoded = re.search(
         "^" + re.escape(f"${name} = '") + "([A-Za-z0-9+/=]*)'$", script, re.MULTILINE
     )
@@ -43,15 +41,12 @@ def _decode_bridge_data(*, script: str, name: str) -> bytes:
 
 
 def _page(literal: str) -> str:
-    """Returns the launch page that passes `literal` to location.replace."""
     return (
         f'<!doctype html>\n<meta charset="utf-8">\n<script>location.replace({literal});</script>\n'
     )
 
 
 class _FakeWindows:
-    """Answers the calls of cmd.exe and wslpath in place of Windows."""
-
     def __init__(
         self,
         *,
@@ -108,11 +103,6 @@ KILLED_STATUS = -9
 
 
 class _FakeProcess:
-    """A process of Chrome whose waits give `wait_results` in order.
-
-    A result that is an exception is raised.
-    """
-
     def __init__(self, *, name, events, wait_results):
         self.name = name
         self.events = events
@@ -194,13 +184,6 @@ class BrowserTest(unittest.TestCase):
         window_waits=(0,),
         bridge_errors=b"",
     ):
-        """Returns a mock of Popen that starts a _FakeProcess for each command.
-
-        The starts and the waits are recorded in self.events, and the
-        processes in self.processes by the names "headless" and "window".
-        `popen_errors` maps a name to the error that its start raises. A
-        window writes `bridge_errors` to a standard error that is a file.
-        """
         self.events = []
         self.processes = {}
 
@@ -218,7 +201,6 @@ class BrowserTest(unittest.TestCase):
         return mock.Mock(side_effect=start)
 
     def assert_page_kept_for_the_cleanup(self):
-        """Asserts that the launch page exists, because set_up_profile keeps it for the cleanup."""
         self.assertTrue(self.page.exists())
 
     def start_window(self, launcher):
@@ -239,7 +221,6 @@ class BrowserTest(unittest.TestCase):
         headless_waits=(0,),
         bridge_errors=b"",
     ):
-        """Sets up the profile, starts a window and waits for it, and returns the mock of Popen."""
         popen = self.fake_popen(
             popen_errors=popen_errors,
             headless_waits=headless_waits,
@@ -259,7 +240,6 @@ class BrowserTest(unittest.TestCase):
         return [call.args[0] for call in popen.call_args_list]
 
     def run_wsl(self, windows, **kwargs):
-        """Runs run_chrome_with_link_hook for WSL, with `windows` in place of Windows."""
         with (
             mock.patch.object(browser.shutil, "which", side_effect=windows.which),
             mock.patch.object(browser.subprocess, "run", side_effect=windows.run),

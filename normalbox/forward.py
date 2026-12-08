@@ -1,10 +1,3 @@
-"""Forwards ports on 127.0.0.1 of the host to ports on 127.0.0.1 of the box.
-
-Each forward has a sidecar that stays in the network namespace of the box,
-and each connection on the host runs ncat in the sidecar with `docker exec`.
-A change creates and deletes forwards.
-"""
-
 import contextlib
 import threading
 from collections.abc import Callable, Mapping, Sequence, Set
@@ -29,8 +22,6 @@ _DOCKER_TIMEOUT_IN_SECONDS = 30
 
 @dataclass(frozen=True, order=True, kw_only=True)
 class Forward:
-    """A forward from `host_port` on the host to `box_port` in the box."""
-
     host_port: int
     box_port: int
 
@@ -57,14 +48,6 @@ def _check_port(port: int) -> None:
 
 
 def compute_box_ports_after(*, current: Mapping[int, int], change: ForwardChange) -> dict[int, int]:
-    """Returns the box port of each host port after `change` is applied to `current`.
-
-    `current` maps each host port to its box port. A create of a forward that
-    exists changes nothing. Raises CommandError when a port is out of range,
-    when a delete names a host port without a forward, such as a port that
-    an earlier delete of `change` deleted, or when a create names a host port
-    that another forward uses.
-    """
     for port in change.host_ports_to_delete:
         _check_port(port)
     for forward in change.forwards_to_create:
@@ -85,7 +68,6 @@ def compute_box_ports_after(*, current: Mapping[int, int], change: ForwardChange
 
 
 def _build_exec_command(*, sidecar_id: str, box_port: int) -> list[str]:
-    """Returns the command that connects its input and output to `box_port` through the sidecar."""
     return [
         "docker",
         "exec",
@@ -101,10 +83,6 @@ def _build_exec_command(*, sidecar_id: str, box_port: int) -> list[str]:
 
 
 def _start_sidecar(*, box_id: str, project: str, image: str) -> str:
-    """Starts the sidecar of a forward, and returns its ID.
-
-    Raises CommandError when Docker fails.
-    """
     output = capture_checked(
         [
             "docker",
@@ -120,10 +98,6 @@ def _start_sidecar(*, box_id: str, project: str, image: str) -> str:
 
 
 def _bind(host_port: int) -> sidecar_relay.ListeningPort:
-    """Binds `host_port`, and returns it.
-
-    Raises CommandError when the port cannot be bound.
-    """
     try:
         return sidecar_relay.ListeningPort(host_port)
     except OSError as listen_error:
@@ -132,8 +106,6 @@ def _bind(host_port: int) -> sidecar_relay.ListeningPort:
 
 @dataclass(frozen=True, kw_only=True)
 class _ForwardEntry:
-    """A forward with its sidecar and its relay."""
-
     forward: Forward
     sidecar_id: str
     # The registry keeps a forward whose relay has stopped, and the relay
@@ -145,8 +117,6 @@ class _ForwardEntry:
 
 @dataclass(frozen=True, kw_only=True)
 class _Preparation:
-    """The ports that a change bound and the sidecars that it started, before its relays start."""
-
     # The other new forwards take their ports from the forwards that the
     # change closes.
     bound_ports: dict[int, sidecar_relay.ListeningPort]
@@ -181,22 +151,17 @@ def _end_forwards(
 
 @dataclass(frozen=True, kw_only=True)
 class _ChangeEffect:
-    """What a change closes and creates."""
-
     entries_to_close: list[_ForwardEntry]
     new_forwards: list[Forward]
 
     @property
     def host_ports_to_take(self) -> set[int]:
-        """Returns the host ports that a new forward takes from a forward that the change closes."""
         return {entry.forward.host_port for entry in self.entries_to_close} & {
             new_forward.host_port for new_forward in self.new_forwards
         }
 
 
 class ForwardRegistry:
-    """Holds the forwards of a run, and applies the changes to them."""
-
     def __init__(
         self,
         *,
@@ -238,10 +203,6 @@ class ForwardRegistry:
         return self._listed_forwards
 
     def _remove_sidecars_or_warn(self, sidecar_ids: Sequence[str], *, description: str) -> None:
-        """Removes `sidecar_ids`, and warns when they cannot be removed.
-
-        `description` names the forwards of the sidecars in the warning.
-        """
         try:
             sidecar_containers.remove_sidecars(
                 sidecar_ids, timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS
@@ -252,11 +213,6 @@ class ForwardRegistry:
             self._warn(f"cannot remove the sidecars of {description}: {remove_error}")
 
     def _prepare(self, *, effect: _ChangeEffect, image: str) -> _Preparation:
-        """Binds the free host ports and starts the sidecars of the new forwards of `effect`.
-
-        `image` is the image of the sidecars. Undoes each step when one fails,
-        and raises CommandError.
-        """
         if not effect.new_forwards:
             return _Preparation(bound_ports={}, sidecar_ids={})
         with contextlib.ExitStack() as undo:
@@ -312,8 +268,7 @@ class ForwardRegistry:
     def _compute_effect(self, change: ForwardChange) -> _ChangeEffect:
         """Returns what `change` closes and creates.
 
-        Must be called with the lock. Raises CommandError when `change` is not
-        valid, or after close().
+        Must be called with the lock.
         """
         if self._closed:
             raise CommandError("the forwards are closed, because the workspace is stopping")
@@ -355,8 +310,6 @@ class ForwardRegistry:
         forward again, also when `change` deletes it first. Every other
         deleted forward loses its connections before this returns. A deleted
         forward whose sidecar cannot be removed gives a warning.
-
-        Raises CommandError when the change fails, or after close().
         """
         with self._lock:
             effect_before_build = self._compute_effect(change)
@@ -377,10 +330,6 @@ class ForwardRegistry:
             return self._listed_forwards
 
     def close(self) -> None:
-        """Closes each forward, removes its sidecar, and marks the registry as closed.
-
-        Raises CommandError when the sidecars cannot be removed.
-        """
         with self._lock:
             self._closed = True
             entries = list(self._forwards.values())

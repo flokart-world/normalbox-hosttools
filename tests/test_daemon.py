@@ -17,7 +17,6 @@ _TIMEOUT_IN_SEC = 5
 
 @contextlib.contextmanager
 def _capture_stderr_fd(path: Path):
-    """Writes fd 2 of this process and of its children to `path` in the `with` block."""
     saved = os.dup(2)
     try:
         with open(path, "w") as capture:

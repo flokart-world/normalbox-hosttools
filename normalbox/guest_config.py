@@ -27,8 +27,6 @@ _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 class GeneratedSource(Enum):
-    """A value that the host tools generate for each run."""
-
     PROXY_TOKEN = "proxy_token"
 
 
@@ -81,8 +79,6 @@ def _parse_features(value: object) -> frozenset[str]:
 
 @dataclass(frozen=True, kw_only=True)
 class GuestConfig:
-    """The settings that the guest writes in `.normalbox/config.yaml` of a workspace."""
-
     user: str = field(default="vscode", metadata={"parser": _parse_user})
     env: Mapping[str, str | GeneratedSource] = field(
         default_factory=dict, metadata={"parser": _parse_env}
@@ -111,10 +107,7 @@ def _check_proxy_token(config: GuestConfig) -> None:
 def parse_guest_config(data: bytes) -> GuestConfig:
     """Returns the configuration that `data` describes.
 
-    A key that is missing or set to null takes the default of GuestConfig. The
-    names in `features` are not checked against a registry.
-
-    Raises CommandError when the data is not a valid configuration.
+    The names in `features` are not checked against a registry.
     """
     try:
         text = data.decode("utf-8")

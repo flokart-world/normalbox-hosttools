@@ -1,5 +1,3 @@
-"""The base class of a test that runs commands of normalbox on a workspace."""
-
 import fcntl
 import io
 import os
@@ -16,15 +14,6 @@ from tests.grant_fixtures import make_grant
 
 
 class WorkspaceTestCase(unittest.TestCase):
-    """A test of the workspace my-ws in a temporary directory, with its output kept.
-
-    The test keeps the standard output and the standard error in
-    self.stdout and self.stderr. It replaces signal.signal with a mock for
-    the whole process during the test. It also replaces the functions of
-    user_scopes with the mocks self.enter_scope,
-    self.wait_until_scope_is_gone and self.stop_scope.
-    """
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -51,7 +40,6 @@ class WorkspaceTestCase(unittest.TestCase):
         self.stop_scope = self.enterContext(mock.patch.object(user_scopes, "stop_scope"))
 
     def hold_lock(self):
-        """Takes the lock of the workspace until the end of the test."""
         self.ws.runtime_dir.mkdir(parents=True, exist_ok=True)
         lock_file = self.enterContext(open(self.ws.runtime_dir / "lock", "w"))
         # Another open file description is used in place of another process.
@@ -60,7 +48,6 @@ class WorkspaceTestCase(unittest.TestCase):
         )
 
     def ignored_signals(self):
-        """Returns the signals that the test has set to be ignored."""
         return {
             call.args[0] for call in signal.signal.call_args_list if call.args[1] is signal.SIG_IGN
         }

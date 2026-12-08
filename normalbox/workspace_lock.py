@@ -1,6 +1,6 @@
 """Takes and checks the lock of a workspace.
 
-The process that holds the lock owns the run of the workspace.
+The process that holds the lock of a workspace owns the run of the workspace.
 """
 
 import contextlib
@@ -27,10 +27,6 @@ def _pack_whole_file_lock(lock_type: int) -> bytes:
 
 @contextlib.contextmanager
 def hold_lock(ws: Workspace) -> Iterator[bool]:
-    """Takes the lock of `ws` for the `with` block, and yields whether it was taken.
-
-    The lock is not taken when another process holds it.
-    """
     make_private_directory(ws.runtime_dir)
     with open(ws.runtime_dir / _LOCK_FILE_NAME, "w") as lock_file:
         try:

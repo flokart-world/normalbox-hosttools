@@ -72,8 +72,6 @@ class EnvHandle:
 
 @dataclass(frozen=True, kw_only=True)
 class EnvEntry:
-    """What the ledger of a registry records for 1 handle of an environment variable."""
-
     feature_name: str
     env_name: str
 
@@ -349,43 +347,27 @@ class UnscopedFeature(ABC):
 
 @dataclass(frozen=True, kw_only=True)
 class DependencySet:
-    """A set of features, and integrations between the features.
-
-    The features are in the order of their names, and no 2 of them have the
-    same name.
-    """
-
     features: tuple[FlavorScopedFeature, ...]
     integrations: tuple[Integration, ...] = ()
 
     def __post_init__(self) -> None:
-        """Sorts `features` by name.
-
-        A fixed order keeps the build cache of Docker for the same features,
-        so the order does not depend on the creator of the set. Raises
-        ValueError when 2 features have the same name.
-        """
         by_name = {feature.name: feature for feature in self.features}
         if len(by_name) != len(self.features):
             raise ValueError("a dependency set has 2 features of the same name")
+        # A fixed order keeps the build cache of Docker for the same features,
+        # so the order does not depend on the creator of the set.
         object.__setattr__(self, "features", tuple(by_name[name] for name in sorted(by_name)))
 
     @property
     def feature_names(self) -> frozenset[str]:
-        """Returns the names of the features."""
         return frozenset(feature.name for feature in self.features)
 
     @property
     def global_scoped_features(self) -> tuple[GlobalScopedFeature, ...]:
-        """Returns the features without their configurations in a flavor, in the same order."""
         return tuple(feature.global_scoped_feature for feature in self.features)
 
     @property
     def image_layers(self) -> tuple[ImageLayer, ...]:
-        """Returns the layers of the features, in the order of the build.
-
-        A feature without a layer adds none.
-        """
         layers = (feature.image_layer() for feature in self.features)
         return tuple(layer for layer in layers if layer is not None)
 
@@ -394,22 +376,13 @@ FeatureFactory = Callable[[EnvReservation], UnscopedFeature]
 
 
 class UnscopedFeatureRegistry(Mapping[str, UnscopedFeature]):
-    """The features that a host can use by name, and the integrations between them."""
-
     @property
     def env_ledger(self) -> Mapping[EnvHandle, EnvEntry]:
-        """Returns the entry of each handle of an environment variable that the registry issued."""
         return self._env_ledger
 
     def __init__(
         self, *, feature_factories: Iterable[FeatureFactory], integrations: Iterable[Integration]
     ) -> None:
-        """Creates the features with `feature_factories`.
-
-        Raises ValueError when 2 features reserve the same environment
-        variable, or when an integration names a feature that is not in the
-        registry.
-        """
         features_by_name: dict[str, UnscopedFeature] = {}
         env_owners: dict[str, str] = {}
         env_ledger: dict[EnvHandle, EnvEntry] = {}
@@ -452,11 +425,9 @@ class UnscopedFeatureRegistry(Mapping[str, UnscopedFeature]):
         return len(self._by_name)
 
     def find_integration(self, *, source: str, target: str) -> Integration | None:
-        """Returns the integration of `source` with `target`, or None when there is none."""
         return self._integrations.get((source, target))
 
     def find_name_without_integration(self, *, names: Iterable[str], target: str) -> str | None:
-        """Returns the first of the sorted `names` without an integration with `target`, or None."""
         for name in sorted(names):
             if self.find_integration(source=name, target=target) is None:
                 return name
@@ -477,10 +448,6 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
 
     @property
     def env_ledger(self) -> Mapping[EnvHandle, EnvEntry]:
-        """Returns the entry of each handle of an environment variable.
-
-        The UnscopedFeatureRegistry of the features issued the handles.
-        """
         return self._unscoped_feature_registry.env_ledger
 
     def __init__(
@@ -490,14 +457,6 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
         configs: Mapping[str, object],
         context: str,
     ) -> None:
-        """Creates each feature of `unscoped_feature_registry` with its configuration in `configs`.
-
-        `configs` maps the name of a feature to its configuration in the
-        global scope, as trust.yaml gives it at the place `context`. A
-        missing key or a null value gives an empty mapping. A key that is
-        not the name of a feature in `unscoped_feature_registry` is ignored.
-        Raises CommandError when a feature rejects its configuration.
-        """
         self._unscoped_feature_registry = unscoped_feature_registry
         # Only the names of the registry are read from `configs`, because a
         # user can remove a custom feature from the host and keep its
@@ -522,28 +481,21 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
         return len(self._by_name)
 
     def find_integration(self, *, source: str, target: str) -> Integration | None:
-        """Returns the integration of `source` with `target`, or None when there is none."""
         return self._unscoped_feature_registry.find_integration(source=source, target=target)
 
     def find_app(self, name: str) -> App | None:
-        """Returns the app of the feature `name`, or None when there is no such app."""
         feature = self._by_name.get(name)
         return None if feature is None else feature.app()
 
     def require_app(self, name: str) -> App:
-        """Returns the app of the feature `name`.
-
-        Raises CommandError when the registry has no feature `name` or the
-        feature has no app, for example when another version of the host
-        tools gave the name.
-        """
         app = self.find_app(name)
+        # Another version of the host tools can have given a name that this
+        # version has no app of.
         if app is None:
             raise CommandError(f"the host tools have no app of feature {name}")
         return app
 
     def find_name_without_integration(self, *, names: Iterable[str], target: str) -> str | None:
-        """Returns the first of the sorted `names` without an integration with `target`, or None."""
         return self._unscoped_feature_registry.find_name_without_integration(
             names=names, target=target
         )
@@ -563,14 +515,6 @@ class FlavorScopedFeatureRegistry(Mapping[str, FlavorScopedFeature]):
         configs: Mapping[str, object],
         context: str,
     ) -> None:
-        """Scopes each feature of `global_scoped_feature_registry` to a flavor.
-
-        `configs` maps the name of a feature to its configuration in a
-        flavor, as trust.yaml gives it at the place `context`. A missing key
-        or a null value gives an empty mapping. A key that is not the name of
-        a feature in `global_scoped_feature_registry` is ignored. Raises
-        CommandError when a feature rejects its configuration.
-        """
         self._global_scoped_feature_registry = global_scoped_feature_registry
         # A flavor holds the configuration of each feature, also of a
         # feature that it does not add, because config.yaml can add the
@@ -597,16 +541,10 @@ class FlavorScopedFeatureRegistry(Mapping[str, FlavorScopedFeature]):
     def select(
         self, feature_names: Iterable[str], *, integrations: Iterable[Integration] = ()
     ) -> DependencySet:
-        """Returns the set of the features `feature_names` and of `integrations`.
-
-        Raises KeyError when the registry has no feature of a name in
-        `feature_names`.
-        """
         return DependencySet(
             features=tuple(self[name] for name in set(feature_names)),
             integrations=tuple(integrations),
         )
 
     def find_integration(self, *, source: str, target: str) -> Integration | None:
-        """Returns the integration of `source` with `target`, or None when there is none."""
         return self._global_scoped_feature_registry.find_integration(source=source, target=target)

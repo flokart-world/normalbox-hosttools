@@ -27,7 +27,6 @@ class ControlTest(unittest.TestCase):
         self.accept_errors = []
 
     def start_server(self, handle):
-        """Starts a server that answers each connection with `handle`."""
         server = supervisor_control.ControlServer(
             ws=self.ws, handle=handle, report_accept_error=self.accept_errors.append
         )

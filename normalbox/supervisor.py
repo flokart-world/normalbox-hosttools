@@ -1,5 +1,3 @@
-"""Answers the control requests of a supervisor, and keeps the Chromes that the answers start."""
-
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -32,12 +30,10 @@ _SHUTDOWN_POLL_INTERVAL_IN_SECONDS = 0.5
 
 
 def _build_starting_text(ws: Workspace) -> str:
-    """Returns the text that refuses a request because `ws` is starting."""
     return f"{ws.name} is starting. Try again later."
 
 
 def _build_stopping_text(ws: Workspace) -> str:
-    """Returns the text that refuses a request because `ws` is stopping."""
     return f"{ws.name} is stopping"
 
 
@@ -93,7 +89,6 @@ class _ChromeRegistry:
         port: int,
         before_open: Callable[[str], None],
     ) -> None:
-        """Lets open start Chrome with `launcher` and a window of `app` on `port`."""
 
         def start_window() -> browser.ChromeWithLinkHook:
             return browser.start_chrome_with_link_hook(
@@ -104,11 +99,6 @@ class _ChromeRegistry:
             self._start_window = start_window
 
     def open(self) -> None:
-        """Starts Chrome with a window of the app, and keeps the Chrome until it exits.
-
-        Raises CommandError when Chrome cannot start, before accept_windows,
-        or after close_all.
-        """
         with self._chromes_lock:
             if self._closed:
                 raise CommandError(_build_stopping_text(self._ws))
@@ -144,8 +134,6 @@ class _ChromeRegistry:
 
 
 class SupervisorContext:
-    """Holds the state of the run of a supervisor, and answers the requests on its socket."""
-
     def _read_warning_summary(self) -> WarningSummary:
         with self._warning_lock:
             return self._warnings
@@ -189,7 +177,6 @@ class SupervisorContext:
             self._request_stop()
 
     def _dispatch(self, connection: ControlConnection) -> None:
-        """Replies to the request of `connection`."""
         request = connection.read_request()
         try:
             command = parse_command(request)
@@ -217,7 +204,6 @@ class SupervisorContext:
         self._print_warning(message)
 
     def _handle_and_report_failure(self, connection: ControlConnection) -> None:
-        """Answers the request of `connection`, and warns of a failure in place of raising it."""
         try:
             self._dispatch(connection)
         except Exception as request_error:
@@ -256,8 +242,6 @@ class SupervisorContext:
         this class, because the caller must prepare the process for the stop
         first. For example, it ignores the stop signals, so that the cleanup
         runs to the end.
-
-        Raises CommandError when the socket cannot be created.
         """
         self._ws = ws
         self._port = port
@@ -301,10 +285,7 @@ class SupervisorContext:
     ) -> None:
         """Moves to the state RUNNING.
 
-        In the state RUNNING, an open request starts Chrome with `launcher` and
-        a window of `app`, a forward request changes `forward_registry`, and a
-        status request lists the forwards of `forward_registry`. The profile of
-        `launcher` must hold the token that `app` accepts.
+        The profile of `launcher` must hold the token that `app` accepts.
         """
         self._chrome_registry.accept_windows(
             launcher=launcher, app=app, port=self._port, before_open=before_open

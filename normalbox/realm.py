@@ -1,5 +1,3 @@
-"""Defines the sides of the boundary of the isolation."""
-
 from enum import Enum
 
 

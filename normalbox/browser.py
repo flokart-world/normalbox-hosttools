@@ -74,7 +74,6 @@ _CHROME_WRITE_FD = 4
 
 
 def is_wsl() -> bool:
-    """Returns whether this process runs in WSL."""
     if os.environ.get("WSL_DISTRO_NAME"):
         return True
     try:
@@ -84,7 +83,6 @@ def is_wsl() -> bool:
 
 
 def launch_page_path(ws: Workspace) -> Path:
-    """Returns the path of the page that navigates Chrome to the app."""
     return ws.runtime_dir / LAUNCH_PAGE_NAME
 
 
@@ -101,7 +99,6 @@ def build_orphan_window_warning(name: str) -> str:
 
 
 def remove_launch_page(ws: Workspace) -> None:
-    """Removes the launch page that set_up_profile writes, if it exists."""
     launch_page_path(ws).unlink(missing_ok=True)
 
 
@@ -113,20 +110,12 @@ def _render_launch_page(target_url: str) -> str:
 
 
 def _capture_stdout(*, command: list[str], cwd: str | None = None) -> bytes:
-    """Returns the output of `command`, which must exit with 0 in time.
-
-    Raises OSError or subprocess.SubprocessError when the command fails.
-    """
     return subprocess.run(
         command, cwd=cwd, capture_output=True, check=True, timeout=_CAPTURE_TIMEOUT_IN_SEC
     ).stdout
 
 
 def _read_windows_variable(name: str) -> str | None:
-    """Returns the Windows environment variable `name`, or None when it is not set.
-
-    Raises CommandError when cmd.exe cannot run.
-    """
     # By default, WSL adds the PATH of Windows to its own PATH
     # (`appendWindowsPath` in "Advanced settings configuration in WSL"), so
     # cmd.exe is found in the system directory of Windows, on any drive.
@@ -151,26 +140,16 @@ def _read_windows_variable(name: str) -> str | None:
 
 
 class _WindowsVariableReader:
-    """Reads each environment variable of Windows at most once."""
-
     def __init__(self) -> None:
         self._values: dict[str, str | None] = {}
 
     def read(self, name: str) -> str | None:
-        """Returns the variable `name`, or None when it is not set.
-
-        Raises CommandError when cmd.exe cannot run.
-        """
         if name not in self._values:
             self._values[name] = _read_windows_variable(name)
         return self._values[name]
 
 
 def _convert_to_linux_path(windows_path: str) -> str | None:
-    """Returns the path of `windows_path` in WSL, or None when wslpath rejects it.
-
-    Raises CommandError when wslpath cannot run.
-    """
     try:
         return _capture_stdout(command=["wslpath", "-u", windows_path]).decode().strip()
     # A path that wslpath rejects is skipped like a missing file.
@@ -181,11 +160,6 @@ def _convert_to_linux_path(windows_path: str) -> str | None:
 
 
 def _find_windows_chrome(reader: _WindowsVariableReader) -> str:
-    """Returns the path of Chrome in WSL.
-
-    Raises CommandError when Chrome is not found, or when cmd.exe or wslpath
-    cannot run.
-    """
     for base_name in _WINDOWS_CHROME_BASES:
         base = reader.read(base_name)
         if base is None:
@@ -198,10 +172,6 @@ def _find_windows_chrome(reader: _WindowsVariableReader) -> str:
 
 
 def _convert_to_windows_path(path: str) -> str:
-    """Returns the Windows path of `path`.
-
-    Raises CommandError when wslpath fails.
-    """
     try:
         return _capture_stdout(command=["wslpath", "-w", path]).decode().strip()
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as convert_error:
@@ -246,7 +216,6 @@ class _ChromeWithDevToolsPipe(ABC):
         """
 
     def describe_exit(self, status: int) -> str:
-        """Returns the message for an exit status of `process` other than 0."""
         return f"{self.executable} exited with status {status}"
 
     def __enter__(self) -> Self:
@@ -258,8 +227,6 @@ class _ChromeWithDevToolsPipe(ABC):
 
 @dataclass(frozen=True, kw_only=True)
 class _FdPipedChrome(_ChromeWithDevToolsPipe):
-    """A Chrome of Linux that reads its DevTools pipe on the fds 3 and 4."""
-
     @classmethod
     def start(cls, command: list[str]) -> Self:
         to_chrome_read, to_chrome_write = os.pipe()
@@ -314,22 +281,10 @@ class _FdPipedChrome(_ChromeWithDevToolsPipe):
 
 @dataclass(frozen=True, kw_only=True)
 class _BridgedChrome(_ChromeWithDevToolsPipe):
-    """A Chrome of Windows that the bridge of chrome_bridge started.
-
-    `process` is the bridge, and `bridge_errors` holds the standard error of
-    the bridge.
-    """
-
     bridge_errors: IO[bytes]
 
     @classmethod
     def start(cls, command: list[str]) -> Self:
-        """Starts `command` of Chrome of Windows through the bridge.
-
-        Raises CommandError when powershell.exe cannot start, when its command
-        line is too long for Windows, or when the path of Chrome cannot be
-        converted to a Windows path.
-        """
         powershell = shutil.which("powershell.exe")
         if powershell is None:
             raise CommandError(
@@ -403,8 +358,7 @@ class ChromeLauncher:
         """Starts Chrome with the profile and `args`, without a DevTools pipe.
 
         On WSL, Chrome of Windows starts directly through the interop of WSL,
-        because only a pipe needs the bridge in Windows. Raises CommandError
-        when Chrome cannot start.
+        because only a pipe needs the bridge in Windows.
         """
         command = self._build_command(args)
         try:
@@ -424,10 +378,6 @@ class ChromeLauncher:
             ) from None
 
     def start_with_pipe(self, *args: str) -> _ChromeWithDevToolsPipe:
-        """Starts Chrome with the profile, `args` and a DevTools pipe.
-
-        Raises CommandError when Chrome cannot start.
-        """
         return self.chrome_class.start(self._build_command(args))
 
 
@@ -475,7 +425,6 @@ def _prepare_wsl_launcher(ws: Workspace) -> ChromeLauncher:
 
 
 def _prepare_native_launcher(ws: Workspace) -> ChromeLauncher:
-    """Returns the launcher of a Chrome that runs on the same system as the host tools."""
     executable = os.environ.get(_CHROME_VAR) or next(
         (path for path in map(shutil.which, _LINUX_CHROMES) if path), None
     )
@@ -497,22 +446,13 @@ def _prepare_native_launcher(ws: Workspace) -> ChromeLauncher:
 def prepare_launcher(ws: Workspace) -> ChromeLauncher:
     """Returns the launcher of the Chrome of this platform with the profile of `ws`.
 
-    On WSL, the search starts cmd.exe for each variable of Windows that it
-    reads.
-
-    Raises CommandError in the following cases:
-    - No browser is found.
-    - On WSL, the profile root cannot be found or is not valid.
-    - On WSL, cmd.exe or wslpath cannot run when it is needed.
+    On WSL, the search starts cmd.exe for each variable of Windows that it reads.
     """
     return _prepare_wsl_launcher(ws) if is_wsl() else _prepare_native_launcher(ws)
 
 
 def _run_headless_chrome(*, launcher: ChromeLauncher, page_url: str) -> None:
-    """Opens `page_url` in headless Chrome, so that the profile gets the token and the language.
-
-    Raises CommandError when Chrome fails or does not exit in time.
-    """
+    """Opens `page_url` in headless Chrome, so that the profile gets the token and the language."""
     process = launcher.start_without_pipe(
         "--headless",
         # The switch sets the languages of the profile when this step creates
@@ -576,10 +516,6 @@ class ChromeWithLinkHook:
             self._warn(f"Chrome rejected the command that closes it: {message}")
 
     def wait(self) -> None:
-        """Waits until Chrome exits, and releases the resources of its start.
-
-        Raises CommandError when Chrome exits with a status other than 0.
-        """
         with self._piped_chrome:
             status = self._piped_chrome.process.wait()
             if status != 0:
@@ -633,11 +569,6 @@ def set_up_profile(*, launcher: ChromeLauncher, app: App, port: int, token: str)
     get the request of headless Chrome (the ProcessSingleton of Chromium) and
     open the page later. The caller must remove the page with
     remove_launch_page when the app stops.
-
-    Raises CommandError in the following cases:
-    - The browser cannot start.
-    - Headless Chrome fails or does not exit in time.
-    - On WSL, the path of the page cannot be converted to a Windows path.
     """
     ws = launcher.ws
     page = launch_page_path(ws)
@@ -664,11 +595,9 @@ def start_chrome_with_link_hook(
 ) -> ChromeWithLinkHook:
     """Starts Chrome with `launcher` and a window that shows `app` on `port`, and hooks its links.
 
-    set_up_profile must have run with `launcher`, `app` and `port`. The link hook
-    keeps the pages of Chrome on the app, and opens the URLs of other
-    origins in the default browser. `before_open` receives each such URL
-    before the default browser opens it, as start_link_hook describes.
-    `warn` receives the problems of the link hook.
+    set_up_profile must have run with `launcher`, `app` and `port`. `before_open`
+    receives each URL that the link hook opens in the default browser, as
+    start_link_hook describes.
 
     Every Chrome that this function starts gets a hook, because a Chrome of
     the profile can start while another one exits. The design expects the
@@ -681,12 +610,6 @@ def start_chrome_with_link_hook(
     WSL, only 1 browser process of Chrome 159.0.8154.33 of Windows with the
     pipe remained after the second window opened. This suggests that Chrome
     of Windows also gave the window to the running Chrome.
-
-    Raises CommandError in the following cases:
-    - The browser cannot start.
-    - On WSL, the path of Chrome cannot be converted to a Windows path.
-    - On WSL, wslpath or powershell.exe cannot run when it is needed.
-    - On WSL, the command line of powershell.exe is too long for Windows.
     """
     window_url = app.window_url(port)
     piped_chrome = launcher.start_with_pipe(_build_app_switch(window_url))

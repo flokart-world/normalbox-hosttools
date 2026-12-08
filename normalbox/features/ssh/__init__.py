@@ -85,13 +85,6 @@ def _find_agent_socket(
     global_configuration: SshGlobalConfiguration,
     context: str,
 ) -> Path | MissingKey:
-    """Returns the socket of the agent that `flavor_configuration` chooses.
-
-    `flavor_configuration` is the configuration of ssh in a flavor, at the
-    place `context`. Returns its MissingKey when it chooses no agent. Raises
-    CommandError when `global_configuration` has no agents, or does not
-    define the agent.
-    """
     agent = flavor_configuration.agent
     if isinstance(agent, MissingKey):
         return agent
@@ -106,15 +99,11 @@ def _find_agent_socket(
 
 
 class SshImageLayer(ImageLayer):
-    """The layer that creates ~/.ssh of the Unix user of the container for the volume."""
-
     def write_context(self, *, directory: Path) -> None:
         shutil.copyfile(_LAYER_SOURCE_DIR / "Dockerfile", directory / "Dockerfile")
 
 
 class SshContainerRecipe(ContainerRecipe):
-    """The recipe that gives the container the ssh-agent that the flavor chooses."""
-
     def __init__(self, *, agent_socket: Path | MissingKey, auth_sock_handle: EnvHandle) -> None:
         self._agent_socket = agent_socket
         self._auth_sock_handle = auth_sock_handle
@@ -135,10 +124,7 @@ class SshContainerRecipe(ContainerRecipe):
 
 @dataclass(frozen=True, kw_only=True)
 class SshFlavorScopedFeature(FlavorScopedFeature):
-    """The feature ssh with its configuration in a flavor."""
-
     global_scoped_feature: "SshGlobalScopedFeature"
-    # The socket of the agent that the flavor chooses.
     agent_socket: Path | MissingKey
 
     def image_layer(self) -> ImageLayer:
@@ -153,8 +139,6 @@ class SshFlavorScopedFeature(FlavorScopedFeature):
 
 @dataclass(frozen=True, kw_only=True)
 class SshGlobalScopedFeature(GlobalScopedFeature):
-    """The feature ssh with its configuration in the global scope."""
-
     configuration: SshGlobalConfiguration
     auth_sock_handle: EnvHandle
 
@@ -170,8 +154,6 @@ class SshGlobalScopedFeature(GlobalScopedFeature):
 
 
 class SshUnscopedFeature(UnscopedFeature):
-    """The ssh-agent of the host, which holds only the keys that the programs in the box may use."""
-
     name = _NAME
     # The agent gives the keys of the host to the guest, so only the host
     # may decide to give them.

@@ -39,17 +39,10 @@ def _parse_global_configuration(value: object, *, context: str) -> DindGlobalCon
 
 
 def _find_dind_dir(*, configuration: DindGlobalConfiguration, workspace_name: str) -> Path:
-    """Returns the directory of the DinD of the workspace `workspace_name`.
-
-    `configuration` is the configuration of dind in the global scope.
-    Raises CommandError when `configuration` has no root.
-    """
     return require(configuration.root) / workspace_name
 
 
 class DindContainerRecipe(ContainerRecipe):
-    """The mount of the directory of the DinD of the workspace, with DOCKER_HOST."""
-
     def __init__(
         self, *, configuration: DindGlobalConfiguration, docker_host_handle: EnvHandle
     ) -> None:
@@ -77,15 +70,6 @@ def stop_dind_containers(
     workspace_name: str,
     timeout_in_seconds: float,
 ) -> None:
-    """Stops every container on the DinD of the workspace `workspace_name`.
-
-    `configuration` is the configuration of dind in the global scope, which
-    gives the directory of the DinD. Raises CommandError in the following
-    cases:
-    - `configuration` has no root.
-    - The socket of the DinD cannot be opened, or is not a socket.
-    - Docker fails, or does not finish in `timeout_in_seconds` seconds.
-    """
     dind_socket = (
         _find_dind_dir(configuration=configuration, workspace_name=workspace_name) / _SOCKET_NAME
     )
@@ -126,16 +110,10 @@ def stop_dind_containers(
 
 
 class DindCleanup(Cleanup):
-    """Stops the containers that remain on the DinD of the workspace."""
-
     def __init__(self, configuration: DindGlobalConfiguration) -> None:
         self._configuration = configuration
 
     def run(self, spec: CleanupSpec) -> None:
-        """Stops every container on the DinD of the workspace of `spec`.
-
-        Raises CommandError when stop_dind_containers fails.
-        """
         stop_dind_containers(
             configuration=self._configuration,
             workspace_name=spec.workspace_name,
@@ -145,8 +123,6 @@ class DindCleanup(Cleanup):
 
 @dataclass(frozen=True, kw_only=True)
 class DindFlavorScopedFeature(FlavorScopedFeature):
-    """The feature dind in a flavor, where it takes no configuration."""
-
     global_scoped_feature: "DindGlobalScopedFeature"
 
     def container_recipe(self) -> ContainerRecipe:
@@ -158,8 +134,6 @@ class DindFlavorScopedFeature(FlavorScopedFeature):
 
 @dataclass(frozen=True, kw_only=True)
 class DindGlobalScopedFeature(GlobalScopedFeature):
-    """The feature dind with its configuration in the global scope."""
-
     configuration: DindGlobalConfiguration
     docker_host_handle: EnvHandle
 
@@ -174,8 +148,6 @@ class DindGlobalScopedFeature(GlobalScopedFeature):
 
 
 class DindUnscopedFeature(UnscopedFeature):
-    """The Docker daemon that the host runs for the workspace."""
-
     name = _NAME
     # The guest may request the feature, because the host decides whether
     # the DinD of the workspace runs.

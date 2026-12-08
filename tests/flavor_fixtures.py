@@ -1,5 +1,3 @@
-"""Holds the flavors, and the trust.yaml with flavors, that the tests share."""
-
 from collections.abc import Mapping
 
 from normalbox.features.base import FlavorScopedFeatureRegistry, GlobalScopedFeatureRegistry
@@ -17,12 +15,6 @@ def scope_registry_to_flavor(
     *,
     configs: Mapping[str, object] | None = None,
 ) -> FlavorScopedFeatureRegistry:
-    """Returns each feature of `global_scoped_feature_registry` with its configuration in `configs`.
-
-    `configs` maps the name of a feature to its configuration in the flavor
-    DEFAULT_FLAVOR_NAME, as trust.yaml gives it. A feature without a
-    configuration in `configs` gets an empty mapping.
-    """
     return FlavorScopedFeatureRegistry(
         global_scoped_feature_registry=global_scoped_feature_registry,
         configs=configs or {},
@@ -37,11 +29,6 @@ def make_flavor(
     configs: Mapping[str, object] | None = None,
     global_scoped_feature_registry: GlobalScopedFeatureRegistry = BUILTIN_GLOBAL_SCOPED_REGISTRY,
 ) -> Flavor:
-    """Returns the flavor DEFAULT_FLAVOR_NAME of `app_name` and `features`, with `configs`.
-
-    The features of the flavor have their configurations in `configs`, as
-    scope_registry_to_flavor gives them.
-    """
     return Flavor(
         app_name=app_name,
         features=features,

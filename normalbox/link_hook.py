@@ -47,25 +47,17 @@ _NOT_A_TARGET_CODE = -32602
 
 
 class _Origin(NamedTuple):
-    """The origin of a URL."""
-
     scheme: str
     host: str | None
     port: int | None
 
 
 def _parse_origin(url: str) -> _Origin:
-    """Returns the origin of `url`.
-
-    Raises ValueError when the port of `url` is not a number.
-    """
     parts = urlsplit(url)
     return _Origin(scheme=parts.scheme, host=parts.hostname, port=parts.port)
 
 
 class _PausedRequest(NamedTuple):
-    """A request of a document that Chrome paused."""
-
     request_id: str
     url: str
     frame_id: str
@@ -105,8 +97,6 @@ class LinkHook:
         self._page_urls: dict[str, str] = {}
 
     def _build_rejection_handler(self, description: str) -> ReplyHandler:
-        """Returns a reply handler that warns when Chrome rejects a command."""
-
         def report(reply: Message) -> None:
             if "error" in reply:
                 self._warn(f"Chrome rejected {description}: {reply['error'].get('message')}")
@@ -268,7 +258,6 @@ class LinkHook:
             self._warn(f"the link hook ended: {drain_error!r}")
 
     def _stop_interception_and_drain(self) -> None:
-        """Asks Chrome to stop pausing documents, and reads the pipe until Chrome closes it."""
         try:
             self._connection.send("Fetch.disable", then=self._on_interception_stopped)
         # Chrome has closed the end that it reads, as it does when it exits,
@@ -282,7 +271,6 @@ class LinkHook:
         self._drain()
 
     def run(self) -> None:
-        """Hooks Chrome until the pipe ends."""
         try:
             self._connection.send(
                 "Target.setDiscoverTargets", params={"discover": True}, then=self._on_discovery_set
@@ -322,10 +310,6 @@ def _wait_for_opener(*, process: subprocess.Popen, url: str, warn: Callable[[str
 
 
 def open_in_default_browser(url: str, *, warn: Callable[[str], None]) -> None:
-    """Opens `url` with xdg-open in a new scope of the systemd user manager.
-
-    Does not wait for the browser.
-    """
     try:
         process = subprocess.Popen(
             [*_SCOPE_COMMAND, "sh", "-c", _OPENER_SCRIPT, "sh", url],

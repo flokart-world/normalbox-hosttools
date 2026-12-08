@@ -3,8 +3,11 @@
 The supervisor listens on a unix socket in the runtime directory of the
 workspace. Only the Unix user of the host can enter that directory. Each
 connection carries 1 request and then 1 reply. Each of them is a JSON
-object on 1 line. The module also defines the requests and the replies, so
-that both sides read them from 1 place.
+object on 1 line. The module defines both the requests and the replies, and
+both sides read them from this module. So a side checks only the length of
+a message, that the message is a JSON object, and the command of a request.
+It does not check the fields of a forward request or of a reply, and a field
+of another form raises an exception.
 """
 
 import dataclasses
@@ -41,20 +44,18 @@ ControlMessage = dict
 
 
 class SupervisorUnreachable(Exception):
-    """Raised when no supervisor listens on the socket of a workspace."""
+    pass
 
 
 class SupervisorTimeout(CommandError):
-    """Raised when the supervisor does not reply in time."""
+    pass
 
 
 class ControlServerExists(Exception):
-    """Raised when another server of a workspace exists."""
+    pass
 
 
 class ControlCommand(StrEnum):
-    """A request that a command of normalbox sends to the supervisor."""
-
     STATUS = "status"
     OPEN = "open"
     STOP = "stop"
@@ -62,23 +63,16 @@ class ControlCommand(StrEnum):
 
 
 class WorkspaceState(StrEnum):
-    """The state of a workspace that a supervisor holds."""
-
     STARTING = "starting"
     RUNNING = "running"
     STOPPING = "stopping"
 
 
 def build_request(command: ControlCommand) -> ControlMessage:
-    """Returns the message of a request of `command`."""
     return {_COMMAND_KEY: command}
 
 
 def parse_command(request: ControlMessage) -> ControlCommand:
-    """Returns the command of `request`.
-
-    Raises ValueError when the request names no known command.
-    """
     name = request.get(_COMMAND_KEY)
     try:
         return ControlCommand(name)
@@ -87,7 +81,6 @@ def parse_command(request: ControlMessage) -> ControlCommand:
 
 
 def build_forward_request(change: ForwardChange) -> ControlMessage:
-    """Returns the message of a forward request that carries `change`."""
     return {**build_request(ControlCommand.FORWARD), _CHANGE_KEY: dataclasses.asdict(change)}
 
 
@@ -96,11 +89,6 @@ def _parse_forwards(items: list[dict]) -> tuple[Forward, ...]:
 
 
 def parse_forward_change(request: ControlMessage) -> ForwardChange:
-    """Returns the change that the forward request `request` carries.
-
-    Both ends of the socket come from this module, so the request is not
-    checked.
-    """
     change = request[_CHANGE_KEY]
     return ForwardChange(
         **{
@@ -112,44 +100,30 @@ def parse_forward_change(request: ControlMessage) -> ForwardChange:
 
 
 def build_error_reply(text: str) -> ControlMessage:
-    """Returns the message of a reply that reports the error `text`."""
     return {_ERROR_KEY: text}
 
 
 def find_error(reply: ControlMessage) -> str | None:
-    """Returns the error that `reply` reports, or None when it reports none."""
     return reply.get(_ERROR_KEY)
 
 
 @dataclass(frozen=True, kw_only=True)
 class WarningSummary:
-    """The warnings that a supervisor gave since the start."""
-
     count: int
     last: str | None
 
 
 class _Reply:
-    """Converts a reply, which is a dataclass, to its message and back.
-
-    Both ends of the socket come from this module, so a message is not
-    checked. A message of another form raises an exception.
-    """
-
     def to_message(self) -> ControlMessage:
-        """Returns the message of the reply."""
         return dataclasses.asdict(self)
 
     @classmethod
     def from_message(cls, message: ControlMessage) -> Self:
-        """Returns the reply that `message` holds."""
         return cls(**message)
 
 
 @dataclass(frozen=True, kw_only=True)
 class StatusReply(_Reply):
-    """The reply to a status request."""
-
     state: WorkspaceState
     # The name of the feature whose app the run started.
     app_name: str
@@ -175,8 +149,6 @@ class StatusReply(_Reply):
 
 @dataclass(frozen=True)
 class OpenReply(_Reply):
-    """The reply to an open request."""
-
     warnings: WarningSummary
 
     @classmethod
@@ -198,8 +170,6 @@ class StopReply(_Reply):
 
 @dataclass(frozen=True)
 class ForwardReply(_Reply):
-    """The reply to a forward request."""
-
     # The forwards right after the change, in the order of the host ports.
     forwards: tuple[Forward, ...]
 
@@ -209,7 +179,6 @@ class ForwardReply(_Reply):
 
 
 def control_socket_path(ws: Workspace) -> Path:
-    """Returns the path of the socket of the supervisor of `ws`."""
     return ws.runtime_dir / CONTROL_SOCKET_NAME
 
 
@@ -218,12 +187,6 @@ def _send_message(message: ControlMessage, *, sock: socket.socket) -> None:
 
 
 def _receive_message(sock: socket.socket) -> ControlMessage:
-    """Returns the message that the peer sends on `sock`.
-
-    Raises ConnectionError when the peer closes the connection before the
-    end of the message, ValueError when the message is too long or is not a
-    JSON object, and OSError when the socket cannot be read.
-    """
     data = b""
     while not data.endswith(_MESSAGE_END):
         chunk = sock.recv(_RECEIVE_SIZE)
@@ -243,13 +206,8 @@ def send_request_to_supervisor(
 ) -> ControlMessage:
     """Sends `request` to the supervisor of `ws`, and returns the reply.
 
-    `timeout_in_seconds` limits each wait for the socket.
-
-    Raises SupervisorUnreachable when no supervisor listens on the socket.
-    Raises CommandError when the socket cannot be used, or when the
-    supervisor does not reply in time or closes the connection first. A
-    reply that is not valid raises its ValueError unchanged, because the
-    supervisor uses this module, and such a reply indicates a bug.
+    `timeout_in_seconds` limits each wait for the socket. A reply that is not
+    valid raises its ValueError unchanged, because such a reply indicates a bug.
     """
     path = control_socket_path(ws)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -274,34 +232,18 @@ def send_request_to_supervisor(
 
 
 class ControlConnection:
-    """A connection that carries 1 request to the supervisor."""
-
     def __init__(self, sock: socket.socket) -> None:
         self._socket = sock
         self._socket.settimeout(_IO_TIMEOUT_IN_SECONDS)
 
     def read_request(self) -> ControlMessage:
-        """Returns the request.
-
-        Raises ConnectionError, ValueError or OSError when no valid request
-        arrives in time.
-        """
         return _receive_message(self._socket)
 
     def reply(self, message: ControlMessage) -> None:
-        """Sends the reply.
-
-        Raises OSError when the socket cannot be written.
-        """
         _send_message(message, sock=self._socket)
 
 
 def _take_server_lock(path: Path) -> int:
-    """Takes the lock at `path` for a server, and returns its descriptor.
-
-    Raises ControlServerExists when another server holds the lock, and
-    OSError when the lock cannot be taken.
-    """
     lock_fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, PRIVATE_FILE_MODE)
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -316,12 +258,6 @@ def _take_server_lock(path: Path) -> int:
 
 class ControlServer(socketserver.ThreadingUnixStreamServer):
     """The socket on which the supervisor of a workspace listens.
-
-    serve_forever gives each connection to `handle` in a thread of its own,
-    and closes the connection after `handle` returns. serve_forever gives
-    the first error of each series of failed accepts to
-    `report_accept_error`, and then tries the next accept. server_close
-    waits until each of the threads ends, and removes the socket.
 
     Only 1 server of a workspace may exist at a time. Each server holds a
     lock from its constructor to server_close, so the constructor refuses to
@@ -345,11 +281,6 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
         handle: Callable[[ControlConnection], None],
         report_accept_error: Callable[[OSError], None],
     ) -> None:
-        """Listens on the socket of `ws`.
-
-        Raises ControlServerExists when another server of `ws` exists, and
-        OSError when the lock or the socket cannot be created.
-        """
         self._path = control_socket_path(ws)
         self._handle = handle
         self._report_accept_error = report_accept_error

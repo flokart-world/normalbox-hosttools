@@ -1,5 +1,3 @@
-"""Relays a callback from the browser on the host to a program in the box."""
-
 import contextlib
 import os
 import socket
@@ -28,7 +26,6 @@ _CALLBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
 
 def _parse_callback_port(value: str) -> int | None:
-    """Returns the port of `value` when `value` is the URL of a callback, and None otherwise."""
     try:
         parts = urlsplit(value)
         port = parts.port
@@ -44,9 +41,7 @@ def _parse_callback_port(value: str) -> int | None:
 def find_callback_port(*, url: str, origins: Set[str]) -> int | None:
     """Returns the port of the callback that `url` asks for, or None when it asks for none.
 
-    `url` asks for a callback when its origin is in `origins`, and the values
-    in its query hold URLs of a callback on 1 port. An origin in `origins`
-    must have the form that extract_https_origin returns.
+    An origin in `origins` must have the form that extract_https_origin returns.
     """
     if extract_https_origin(url) not in origins:
         return None
@@ -66,7 +61,6 @@ _LISTEN_STATE = "0A"
 
 
 def _address_as_listed(*, family: socket.AddressFamily, address: str) -> str:
-    """Returns `address` in the form that /proc/net/tcp and tcp6 show."""
     packed = socket.inet_pton(family, address)
     # The kernel prints each 32-bit word of the address as a hexadecimal
     # number in the byte order of the CPU.
@@ -91,10 +85,6 @@ _SOCKET_TABLE_NAMES = ("tcp", _IPV6_TABLE_NAME)
 
 
 def _table_has_listener(*, table: str, port: int) -> bool:
-    """Returns whether `table` has a socket that the relay can reach on `port`.
-
-    `table` is the text of /proc/net/tcp or tcp6.
-    """
     # The first line holds the names of the columns.
     for line in table.splitlines()[1:]:
         _, local_address, _, state = line.split()[:4]
@@ -123,13 +113,6 @@ class BoxProcess:
 
     @classmethod
     def open(cls, container_id: str, *, timeout_in_seconds: float) -> "BoxProcess":
-        """Returns the main process of the container `container_id`.
-
-        Raises CommandError when Docker fails or does not finish in
-        `timeout_in_seconds` seconds, when the container does not run, or
-        when its directory in /proc cannot be opened.
-        """
-
         def inspect_pid() -> int:
             output = capture_checked(
                 ["docker", "inspect", "--format", "{{.State.Pid}}", "--", container_id],
@@ -177,8 +160,6 @@ class BoxProcess:
         """Returns whether a program in the box listens on `port` for 127.0.0.1.
 
         Returns False when the process has ended.
-
-        Raises CommandError when a table of the sockets cannot be read.
         """
         # The tables in net/ of the process list the sockets of the network
         # namespace of the process, so the host reads them without a command
@@ -206,7 +187,6 @@ _POLL_INTERVAL_IN_SECONDS = 2
 
 
 def _build_sidecar_command(*, box_id: str, project: str, image: str, port: int) -> list[str]:
-    """Returns the command that connects its input and output to `port` in the container."""
     # Defaults --sig-proxy to true, because the client must forward the
     # incoming signals to the sidecar, in order to make
     # `SidecarRelay.release()` finish waiting before its timeout.
@@ -222,14 +202,6 @@ def _build_sidecar_command(*, box_id: str, project: str, image: str, port: int) 
 
 
 class CallbackRelay:
-    """Relays each connection to a port on the host to the same port in the box.
-
-    The relay listens on 127.0.0.1 of the host. For each connection, it runs
-    a sidecar container in the network namespace of the box, which connects
-    to 127.0.0.1 in the box. The relay closes itself when no program in the
-    box listens on the port.
-    """
-
     def close(self) -> None:
         """Stops accepting connections, and ends the sidecars.
 
@@ -319,8 +291,6 @@ class CallbackRelay:
 
 
 class CallbackRelayRegistry:
-    """Starts the relays of the callbacks that links ask for, and keeps 1 relay for each port."""
-
     def __init__(
         self,
         *,
@@ -384,11 +354,6 @@ class CallbackRelayRegistry:
             raise
 
     def start_relay_for(self, url: str) -> None:
-        """Starts the relay of the callback that `url` asks for, if `url` asks for one.
-
-        Replaces the relay of the same port. Warns when the relay cannot
-        start, such as when the port is in use on the host.
-        """
         port = find_callback_port(url=url, origins=self._origins)
         if port is None:
             return
@@ -398,7 +363,6 @@ class CallbackRelayRegistry:
             self._warn(f"the callback on port {port} is not relayed: {start_error}")
 
     def close(self) -> None:
-        """Closes the relays, and starts no relay after this."""
         with self._lock:
             self._closed = True
             relays = list(self._relays.values())

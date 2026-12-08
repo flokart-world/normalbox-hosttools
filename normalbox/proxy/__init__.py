@@ -70,7 +70,6 @@ def _validate_url(upstream: Upstream) -> None:
 
 
 def secret_target(upstream: Upstream) -> str:
-    """Returns the path at which the proxy reads the secret of `upstream`."""
     return f"{SECRET_DIR_TARGET}/{upstream.name}"
 
 
@@ -127,13 +126,7 @@ def _build_server_block(*, upstream: Upstream, proxy_token: str) -> str:
 def build_config(*, upstreams: Sequence[Upstream], proxy_token: str) -> str:
     """Returns the nginx configuration that relays to `upstreams`.
 
-    `proxy_token` must come from `tokens.generate_token`. The box reaches an
-    upstream through the proxy by the name of the upstream as the host name.
-    The proxy reads the secret of an upstream at `secret_target(upstream)`.
-
-    Raises CommandError when the URL of an upstream does not have the form
-    that this module accepts, or when its secret cannot be read or does not
-    have the form of its type.
+    `proxy_token` must come from `tokens.generate_token`.
     """
     servers = [
         _build_server_block(upstream=upstream, proxy_token=proxy_token) for upstream in upstreams

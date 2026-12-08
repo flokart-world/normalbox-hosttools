@@ -120,10 +120,6 @@ class HasListenerOnTablesTest(unittest.TestCase):
         (self.proc_dir / "net").mkdir()
 
     def has_listener(self, **tables):
-        """Returns the result for the tables of net/ in `tables`.
-
-        A table that is not in `tables` does not exist.
-        """
         for name, rows in tables.items():
             (self.proc_dir / "net" / name).write_text(_HEADER + rows)
         proc_dir_fd = _open_directory(self.proc_dir)
@@ -254,7 +250,6 @@ class OpenBoxProcessTest(unittest.TestCase):
         self.addCleanup(self.child.kill)
 
     def open_with_pids(self, *pids):
-        """Opens the process of the container while Docker gives `pids`."""
         outputs = [f"{pid}\n" for pid in pids]
         with mock.patch.object(callback_relay, "capture_checked", side_effect=outputs) as capture:
             process = callback_relay.BoxProcess.open("c0ffee", timeout_in_seconds=30)
@@ -308,8 +303,6 @@ _BOX_TEST_IMAGE = "nginx:alpine"
 
 
 class _FakeBox:
-    """Represents a BoxProcess whose program listens while `listening` is set."""
-
     container_id = "c0ffee"
 
     def __init__(self):
@@ -412,8 +405,6 @@ class CallbackRelayTest(unittest.TestCase):
         later_close = threading.Thread(target=relay.close)
 
         class _SignalingLock:
-            """Signals when the later close arrives at the lock of the close."""
-
             def __enter__(self):
                 # The thread that watches the box can also close the relay.
                 if threading.current_thread() is later_close:
@@ -510,8 +501,6 @@ class CallbackRelayTest(unittest.TestCase):
 
 
 class _FakeRelay:
-    """Records the arguments of a CallbackRelay in place of starting one."""
-
     def __init__(self, *, box, image, project, port, warn, on_closed):
         self.box = box
         self.image = image
@@ -523,7 +512,6 @@ class _FakeRelay:
         self.close_calls = 0
 
     def report_closed(self):
-        """Calls `on_closed` as the real relay does after its close."""
         self._on_closed(self)
 
     def close(self):
@@ -760,8 +748,6 @@ def _run_docker(*args):
     "set NORMALBOX_DOCKER_TESTS=1 to run the sidecar with Docker and the network",
 )
 class SidecarOnDockerTest(unittest.TestCase):
-    """Runs the real sidecar against programs in a container that represents the box."""
-
     @classmethod
     def setUpClass(cls):
         cls.sidecar_image_id = sidecar_image.build(no_cache=False)
@@ -842,7 +828,6 @@ class SidecarOnDockerTest(unittest.TestCase):
         return open_connection(test=self, port=self.port)
 
     def receive_response(self, connection):
-        """Returns the status line of the response, after its body has arrived."""
         received = b""
         while b"</html>" not in received:
             data = connection.recv(RECEIVE_SIZE)

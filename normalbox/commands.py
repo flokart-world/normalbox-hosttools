@@ -1,5 +1,3 @@
-"""Runs the external commands of the host tools, such as Docker and Compose."""
-
 import subprocess
 
 from .errors import CommandError
@@ -80,12 +78,8 @@ def _compose_command(*, project: str, args: list[str]) -> list[str]:
 
 
 def compose_project_has_containers_or_networks(*, project: str, timeout_in_seconds: float) -> bool:
-    """Returns whether a container or a network has the label of the Compose project `project`.
-
-    Containers and networks are what `docker compose down` removes without
-    `-v` and `--rmi` (https://docs.docker.com/reference/cli/docker/compose/down/).
-    Raises CommandError when Docker fails.
-    """
+    # Containers and networks are what `docker compose down` removes without
+    # `-v` and `--rmi` (https://docs.docker.com/reference/cli/docker/compose/down/).
     label_filter = f"label={_COMPOSE_PROJECT_LABEL}={project}"
     for command in (
         ["docker", "ps", "-a", "-q", "--filter", label_filter],

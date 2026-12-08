@@ -1,5 +1,3 @@
-"""Helps the tests that run a container with files that the test copies into it."""
-
 import io
 import subprocess
 import tarfile
@@ -16,7 +14,6 @@ STARTUP_MARGIN_IN_SEC = 30
 
 class ContainerRun(NamedTuple):
     result: subprocess.CompletedProcess
-    # Reads a file of the stopped container.
     read: Callable[[str], str]
 
 
@@ -29,15 +26,6 @@ def run_container(
     timeout_in_seconds: float,
     command: Sequence[str] = (),
 ) -> ContainerRun:
-    """Runs a container of `image_name` with `command` until it stops.
-
-    `files` maps a directory that exists in the image to the files that the
-    container gets in it before it starts. The files of a directory map the
-    path relative to the directory to the text. Any file can be run, and
-    belongs to the uid of the test. The files are copied, because the source
-    of a bind mount can be on another machine than the Docker daemon. `test`
-    removes the container after the test.
-    """
     container = f"normalbox-test-{uuid.uuid4().hex[:12]}"
     test.addCleanup(subprocess.run, ["docker", "rm", "-f", container], capture_output=True)
     options = [item for name, value in env.items() for item in ("-e", f"{name}={value}")]
@@ -46,6 +34,8 @@ def run_container(
         capture_output=True,
         check=True,
     )
+    # The files are copied, because the source of a bind mount can be on
+    # another machine than the Docker daemon.
     with tempfile.TemporaryDirectory() as tmp:
         for index, (target_dir, texts) in enumerate(files.items()):
             source_dir = Path(tmp) / str(index)

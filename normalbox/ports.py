@@ -1,5 +1,3 @@
-"""Reserves a host port for each workspace of the Unix user of the host."""
-
 import errno
 import fcntl
 import socket
@@ -16,10 +14,6 @@ _PORT_FILE_MODE = 0o644
 
 
 def _read_port(path: Path) -> int | None:
-    """Returns the port in `path`, or None when the file does not exist.
-
-    Raises CommandError when the file cannot be read or holds no valid port.
-    """
     try:
         text = path.read_text()
     except FileNotFoundError:
@@ -52,11 +46,6 @@ def _ports_of_other_workspaces(*, base: Path, name: str) -> set[int]:
 
 
 def _is_free(port: int) -> bool:
-    """Returns whether `port` on the loopback address is free.
-
-    Raises CommandError when the probe fails for another reason than a port
-    in use.
-    """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         try:
             probe.bind(("127.0.0.1", port))
@@ -70,11 +59,7 @@ def _is_free(port: int) -> bool:
 def reserve_port(*, hosttools_state_dir: Path, name: str) -> int:
     """Returns the port of workspace `name`, and reserves it on first use.
 
-    `hosttools_state_dir` holds 1 state directory for each workspace, and must
-    exist.
-
-    Raises CommandError when a port file cannot be read or is invalid, when
-    the probe of a port fails, or when no port is free.
+    `hosttools_state_dir` holds 1 state directory for each workspace, and must exist.
     """
     path = hosttools_state_dir / name / PORT_FILE_NAME
     # 2 workspaces can start at the same time, so the reservation holds a lock

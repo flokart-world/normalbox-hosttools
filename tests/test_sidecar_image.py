@@ -35,8 +35,6 @@ class BuildTest(unittest.TestCase):
 
 
 class _ObservedLock:
-    """A lock that sets `contended` when a thread finds it held by another thread."""
-
     def __init__(self):
         self._lock = threading.Lock()
         self.contended = threading.Event()

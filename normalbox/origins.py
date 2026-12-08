@@ -1,5 +1,3 @@
-"""Puts the origins of URLs in 1 form, so that 2 same origins are the same text."""
-
 from urllib.parse import urlsplit
 
 

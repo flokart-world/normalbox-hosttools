@@ -21,11 +21,6 @@ _DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def select_nginx_image() -> str:
-    """Returns the current image of the tag of nginx, with its digest.
-
-    Raises CommandError when Docker Hub cannot be read or answers in an
-    unknown form.
-    """
     tag = fetch_json(DOCKER_HUB_NGINX_TAG_URL)
     digest = tag.get("digest") if isinstance(tag, dict) else None
     if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):

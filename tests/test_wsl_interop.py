@@ -1,5 +1,3 @@
-"""Checks the keeper of the interop server with a fake wsl.exe and setpriv of util-linux."""
-
 import os
 import select
 import shutil
@@ -41,7 +39,7 @@ _KEEPER_OWNER_SCRIPT = (
 
 
 class _Interrupted(Exception):
-    """The exception that interrupts the start."""
+    pass
 
 
 class StartInteropKeeperTest(unittest.TestCase):
@@ -74,16 +72,13 @@ class StartInteropKeeperTest(unittest.TestCase):
         program.chmod(0o755)
 
     def set_up_fake_wsl(self, variables: dict[str, str]) -> None:
-        """Writes the fake wsl.exe, and adds `variables` to the environment that it reads."""
         self.write_program(name="wsl.exe", text=_FAKE_WSL)
         os.environ.update(variables)
 
     def set_up_fake_wsl_with_watcher(self, interop_path: str) -> None:
-        """Sets up a fake wsl.exe that runs the watcher with `interop_path` as WSL_INTEROP."""
         self.set_up_fake_wsl({"FAKE_WSL_PART": "watcher", "FAKE_WSL_INTEROP": interop_path})
 
     def set_up_fake_wsl_without_watcher(self, output: str) -> None:
-        """Sets up a fake wsl.exe that prints `output`, and then sleeps without the watcher."""
         self.set_up_fake_wsl(
             {
                 "FAKE_WSL_PART": "output",
@@ -93,7 +88,6 @@ class StartInteropKeeperTest(unittest.TestCase):
         )
 
     def set_up_interrupting_fake_wsl(self) -> None:
-        """Sets up a fake wsl.exe that interrupts the start, and then sleeps."""
         self.set_up_fake_wsl(
             {"FAKE_WSL_PART": "interrupt", "FAKE_WSL_SLEEP_IN_SEC": str(SLEEP_IN_SEC)}
         )
@@ -106,10 +100,6 @@ class StartInteropKeeperTest(unittest.TestCase):
             os.kill(self.keeper_pid(), 0)
 
     def run_keeper_owner(self) -> tuple[subprocess.Popen, int]:
-        """Starts an owner process that starts the keeper, and returns it and a pidfd of the keeper.
-
-        Asserts that the process prints the interop path of the keeper.
-        """
         owner = subprocess.Popen(
             [sys.executable, "-c", _KEEPER_OWNER_SCRIPT],
             cwd=HOSTTOOLS_ROOT,

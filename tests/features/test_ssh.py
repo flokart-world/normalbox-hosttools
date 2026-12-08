@@ -33,17 +33,12 @@ def _scope_globally(config):
 
 
 def _scope_to_flavor(config, *, agents=None):
-    """Returns ssh with `config` in the flavor f, and with `agents` in the global scope.
-
-    Without `agents`, the global scope gives no configuration of ssh.
-    """
     return _scope_globally({} if agents is None else {"agents": agents}).scope_to_flavor(
         config=config, context="flavors.f.configurations.ssh"
     )
 
 
 def _trust_with_ssh(configurations):
-    """Returns trust.yaml with the global `configurations` and a flavor with the agent ai."""
     return yaml_document(
         {
             "configurations": configurations,
@@ -183,7 +178,6 @@ class SshContainerRecipeTest(unittest.TestCase):
         listener.bind(os.fspath(self.agent))
 
     def contribute(self, *, config=None):
-        """Returns the contribution of ssh with `config`, or with the agent ai by default."""
         feature = _scope_to_flavor(
             {"agent": "ai"} if config is None else config, agents={"ai": str(self.agent)}
         )
@@ -263,7 +257,6 @@ class BuildSshLayerTest(unittest.TestCase):
     @classmethod
     @contextlib.contextmanager
     def layer_command(cls):
-        """Gives the command that builds the layer of ssh."""
         with images.layer_build_commands(
             ws=cls.ws,
             config=GuestConfig(user="dev"),
@@ -287,7 +280,6 @@ class BuildSshLayerTest(unittest.TestCase):
             cls.result = subprocess.run(command, text=True, capture_output=True)
 
     def run_shell(self, script):
-        """Returns the output of `script`, which runs in the image of the layer."""
         return subprocess.run(
             ["docker", "run", "--rm", self.layer_image, "sh", "-c", script],
             text=True,

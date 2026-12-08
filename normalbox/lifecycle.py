@@ -1,12 +1,3 @@
-"""Starts, runs and stops a workspace.
-
-start and clean_up_leftover change the workspace only as the owner of its
-run, through workspace_lock.run_as_owner. start runs the supervisor of the
-run in a child process that daemon.py starts, and the supervisor keeps the
-workspace running until a stop. A stop of a workspace without a supervisor
-cleans up what an earlier run left.
-"""
-
 import os
 import shutil
 import signal
@@ -86,11 +77,10 @@ _SCOPE_REMOVAL_TIMEOUT_IN_SECONDS = 30
 
 
 class _StopRequested(Exception):
-    """Raised by a signal handler to run the cleanup."""
+    pass
 
 
 def supervisor_log_path(ws: Workspace) -> Path:
-    """Returns the path of the log that the supervisor of `ws` writes."""
     return ws.state_dir / _SUPERVISOR_LOG_FILE_NAME
 
 
@@ -99,22 +89,12 @@ def _scope_name(ws: Workspace) -> str:
 
 
 def wait_until_scope_is_gone(ws: Workspace) -> None:
-    """Waits until the systemd user manager has removed the scope of the last run of `ws`.
-
-    Raises CommandError when the scope remains after the timeout, or when
-    systemctl fails.
-    """
     user_scopes.wait_until_scope_is_gone(
         name=_scope_name(ws), timeout_in_seconds=_SCOPE_REMOVAL_TIMEOUT_IN_SECONDS
     )
 
 
 def _wait_for_or_stop_scope_of_earlier_run_locked(ws: Workspace) -> None:
-    """Waits until the scope of the last run of `ws` is gone, and stops it when it remains.
-
-    Raises CommandError when the scope cannot be stopped, or when systemctl
-    fails.
-    """
     try:
         wait_until_scope_is_gone(ws)
     except user_scopes.ScopeRemainsError:
@@ -183,10 +163,6 @@ def _build_images(
 
 
 def _running_box_id(ws: Workspace) -> str | None:
-    """Returns the id of the container of the box of `ws`, or None when the box does not run.
-
-    Raises CommandError when Compose fails.
-    """
     output = capture_compose(
         project=ws.project,
         args=["ps", "-q", "--status", "running", _BOX_SERVICE],
@@ -196,18 +172,10 @@ def _running_box_id(ws: Workspace) -> str | None:
 
 
 def _box_running(ws: Workspace) -> bool:
-    """Returns whether the box of `ws` runs.
-
-    Raises CommandError when Compose fails.
-    """
     return _running_box_id(ws) is not None
 
 
 def _require_box_id(ws: Workspace) -> str:
-    """Returns the ID of the container of the box of `ws`.
-
-    Raises CommandError when the box does not run, or when Compose fails.
-    """
     container_id = _running_box_id(ws)
     if container_id is None:
         raise CommandError("the box does not run")
@@ -215,21 +183,12 @@ def _require_box_id(ws: Workspace) -> str:
 
 
 def _open_box_process(ws: Workspace) -> BoxProcess:
-    """Returns the main process of the box of `ws`.
-
-    Raises CommandError when the box does not run, or when Compose or Docker
-    fails.
-    """
     return BoxProcess.open(
         _require_box_id(ws), timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
     )
 
 
 def _save_box_log(ws: Workspace) -> Path:
-    """Saves the log of the box in the state directory, and returns the path of the file.
-
-    Raises CommandError when the log cannot be read or written.
-    """
     log = capture_compose(
         project=ws.project,
         args=["logs", "--no-color", _BOX_SERVICE],
@@ -343,8 +302,7 @@ def _remove_containers(ws: Workspace) -> None:
 def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded.
 
-    The run used `features`, whose cleanup parts run in the order of
-    `features`. This function does not remove the record of the features.
+    Does not remove the record of the features.
     """
     say("cleaning up")
     # The files hold the tokens. They are removed first, so that a cleanup
@@ -464,15 +422,10 @@ def _ignore_link(url: str) -> None:
 
 
 def _request_own_stop() -> None:
-    """Sends SIGTERM to this process, which stops the workspace."""
     os.kill(os.getpid(), signal.SIGTERM)
 
 
 def _watch_box(*, ws: Workspace, report_warning: Callable[[str], None]) -> None:
-    """Checks the box of `ws` until a stop request ends the call, and warns once when it stops.
-
-    A failure of the check becomes a warning too, once for each kind.
-    """
     reported: set[str] = set()
     while True:
         time.sleep(_BOX_CHECK_INTERVAL_IN_SECONDS)
@@ -489,8 +442,6 @@ def _watch_box(*, ws: Workspace, report_warning: Callable[[str], None]) -> None:
 
 @dataclass(frozen=True, kw_only=True)
 class StartSpec:
-    """What a start of `ws` runs with."""
-
     ws: Workspace
     trust: Trust
     config: GuestConfig
@@ -500,7 +451,6 @@ class StartSpec:
 
     @property
     def app(self) -> App:
-        """Returns the app of the flavor of `ws`, from the features of `trust`."""
         app = self.trust.global_scoped_feature_registry.find_app(self.ws.grant.flavor.app_name)
         # The parser of the flavor accepts only the name of a feature with an app.
         assert app is not None
@@ -508,11 +458,6 @@ class StartSpec:
 
 
 def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
-    """Starts the workspace, completes the start with `completion`, and serves until a stop.
-
-    Returns the exit status. Raises CommandError when the start fails, after
-    the cleanup.
-    """
     ws, trust, config, port, app = spec.ws, spec.trust, spec.config, spec.port, spec.app
     _install_signal_handlers()
     context: SupervisorContext | None = None

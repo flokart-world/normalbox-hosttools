@@ -94,8 +94,6 @@ def _write_json(settings: Mapping[str, object], *, path: Path) -> None:
 
 
 class ClaudeImageLayer(ImageLayer):
-    """The layer that installs Claude Code, with its initial .claude.json and settings.json."""
-
     def __init__(self, configuration: ClaudeFlavorConfiguration) -> None:
         self._configuration = configuration
 
@@ -118,8 +116,6 @@ def _workspace_projects_dir_name(container_root: str) -> str:
 
 
 class ClaudeContainerRecipe(ContainerRecipe):
-    """The volume of the state of Claude Code, and the files that the host shares with it."""
-
     def __init__(
         self, *, configuration: ClaudeGlobalConfiguration, container_config_dir_handle: EnvHandle
     ) -> None:
@@ -182,8 +178,6 @@ class ClaudeContainerRecipe(ContainerRecipe):
 
 @dataclass(frozen=True, kw_only=True)
 class ClaudeFlavorScopedFeature(FlavorScopedFeature):
-    """The feature claude with its configuration in a flavor."""
-
     global_scoped_feature: "ClaudeGlobalScopedFeature"
     configuration: ClaudeFlavorConfiguration
 
@@ -199,8 +193,6 @@ class ClaudeFlavorScopedFeature(FlavorScopedFeature):
 
 @dataclass(frozen=True, kw_only=True)
 class ClaudeGlobalScopedFeature(GlobalScopedFeature):
-    """The feature claude with its configuration in the global scope."""
-
     configuration: ClaudeGlobalConfiguration
     container_config_dir_handle: EnvHandle
 
@@ -212,8 +204,6 @@ class ClaudeGlobalScopedFeature(GlobalScopedFeature):
 
 
 class ClaudeUnscopedFeature(UnscopedFeature):
-    """Claude Code."""
-
     name = _NAME
     # The guest may request the feature, because trust.yaml decides whether
     # the feature shares files of the host.

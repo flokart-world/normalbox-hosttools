@@ -189,8 +189,6 @@ public static class ChromeBridge
             "{0} failed with the Windows error {1}", function, Marshal.GetLastWin32Error()));
     }
 
-    // Returns a job that ends its processes when its last handle closes.
-    // Throws InvalidOperationException when a function of Windows fails.
     static JobHandle CreateKillOnCloseJob()
     {
         JobHandle job = CreateJobObjectW(IntPtr.Zero, null);
@@ -215,8 +213,7 @@ public static class ChromeBridge
     }
 
     // Returns the handles of a Chrome that starts suspended and inherits only
-    // `handles`. The caller must close both handles. Throws
-    // InvalidOperationException when a function of Windows fails.
+    // `handles`. The caller must close both handles.
     static ProcessInformation StartSuspendedChrome(
         ChromeCommand chromeCommand, string pipeSwitch, IntPtr[] handles)
     {
@@ -336,9 +333,6 @@ public static class ChromeBridge
         }
     }
 
-    // Returns Chrome, which runs in a job of CreateKillOnCloseJob and inherits
-    // only `handles`. Throws InvalidOperationException when a function of
-    // Windows fails.
     static ChromeProcess StartChrome(
         ChromeCommand chromeCommand, string pipeSwitch, IntPtr[] handles)
     {

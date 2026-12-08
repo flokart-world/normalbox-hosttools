@@ -49,12 +49,6 @@ def _layer_build_commands(command):
 
 
 def _context_class(*, events=None, stop_result=None):
-    """Returns a mock of SupervisorContext whose stop runs the cleanup that stop receives.
-
-    The stop adds "stop" and then ("cleanup returns", <result>) to `events`.
-    It returns `stop_result`, or the result of the cleanup when
-    `stop_result` is None.
-    """
     events = [] if events is None else events
     context_class = mock.Mock()
 
@@ -81,10 +75,6 @@ class _RecordingCleanup(Cleanup):
 
 
 def _feature_with_cleanup(*, feature_name, calls, error=None):
-    """Returns a feature whose cleanup part appends `feature_name` and its spec to `calls`.
-
-    The part raises `error` when it is given.
-    """
 
     class _Feature(BareUnscopedFeature):
         name = feature_name
@@ -105,7 +95,6 @@ class _RunMocks(NamedTuple):
     set_up_profile: mock.Mock
     run: mock.Mock
     start_interop_keeper: mock.Mock
-    # The calls of prepare_launcher and start_interop_keeper in order.
     browser_steps: mock.Mock
     layer_build_commands: mock.Mock
     build_plan_draft: mock.Mock
@@ -128,7 +117,6 @@ class LifecycleTest(WorkspaceTestCase):
         (self.ws.runtime_dir / ".context-old").mkdir()
 
     def make_features_with_dind_socket(self):
-        """Returns the features of a run with dind, whose socket for the workspace listens."""
         dind_dir = self.base / "dind" / "my-ws"
         dind_dir.mkdir(parents=True)
         server = self.enterContext(socket.socket(socket.AF_UNIX))
@@ -144,10 +132,6 @@ class LifecycleTest(WorkspaceTestCase):
         app=None,
         trust=None,
     ):
-        """Returns the spec of a start whose app is `app`, or a responding mock without `app`.
-
-        The start has the grants `trust`, or none without `trust`.
-        """
         self.enterContext(
             mock.patch.object(
                 lifecycle.StartSpec,
@@ -177,7 +161,6 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertIsInstance(spec.app, VscodeApp)
 
     def build_images(self, *, rebuild):
-        """Runs lifecycle._build_images for the workspace without layers of features."""
         lifecycle._build_images(
             ws=self.ws,
             config=GuestConfig(),
@@ -186,10 +169,6 @@ class LifecycleTest(WorkspaceTestCase):
         )
 
     def start(self, *, if_lock_taken_by_other=None, leftover=None):
-        """Runs lifecycle.start, and returns the exit status.
-
-        find_leftover returns `leftover`.
-        """
         with mock.patch.object(lifecycle, "find_leftover", return_value=leftover):
             return lifecycle.start(
                 spec=self.start_spec(), if_lock_taken_by_other=if_lock_taken_by_other or mock.Mock()
@@ -290,7 +269,6 @@ class LifecycleTest(WorkspaceTestCase):
             failing_mock.side_effect = None
 
     def make_scope_remain_once(self, events):
-        """Makes the first wait for the removal of the scope fail, and records the calls."""
         results = iter([user_scopes.ScopeRemainsError("the scope remains")])
 
         def wait_until_scope_is_gone(*, name, timeout_in_seconds):
@@ -487,11 +465,6 @@ class LifecycleTest(WorkspaceTestCase):
         cleanup.assert_called_once()
 
     def watch_box(self, check_results):
-        """Runs _watch_box with `check_results` for the checks, and returns the warnings.
-
-        A result that is an exception is raised. After the results, the
-        watch ends as a stop request ends it.
-        """
         warnings = []
         with (
             mock.patch.object(
@@ -622,18 +595,6 @@ class LifecycleTest(WorkspaceTestCase):
         wsl=False,
         trust=None,
     ) -> _RunMocks:
-        """Runs the supervisor with mocks in place of the commands, the plan and the browser.
-
-        A stop request arrives when the workspace is ready. The workspace has
-        a callback site when `relays_callbacks` is set.
-        `callback_registry_class` replaces CallbackRelayRegistry when it is
-        given, and `forward_registry_class` replaces ForwardRegistry.
-        `events` receives the steps of the supervisor in order. The setup of
-        the profile raises `profile_error` when it is given. The supervisor
-        runs as on WSL when `wsl` is set. The run has the dependency set
-        `workspace_dependency_set` and the grants `trust`. Asserts that the run
-        returns `status`.
-        """
         events = [] if events is None else events
         context_class = _context_class(events=events)
         context = context_class.return_value
@@ -809,7 +770,6 @@ class LifecycleTest(WorkspaceTestCase):
         return [call.args[0] for call in self.run_with_plan(**kwargs).run.call_args_list]
 
     def find_sidecar_build(self, commands):
-        """Returns the position of the build of the sidecar image in `commands`."""
         return next(
             position
             for position, command in enumerate(commands)

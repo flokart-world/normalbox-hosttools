@@ -54,8 +54,8 @@ RESERVED_ENV_NAMES = frozenset(
 class ProjectPlan:
     """What a run of a workspace writes, creates and reports before it starts the containers.
 
-    `document` holds the values as the containers must get them, without the
-    escape of Compose. `proxy_config` is None when no proxy runs.
+    `document` holds the values as the containers must get them, without the escape of Compose.
+
     `host_directories` must exist on the host before the project starts.
     """
 
@@ -70,22 +70,15 @@ class ProjectPlan:
 class PlanDraft:
     """A plan that does not yet name the image of the proxy.
 
-    Selecting the image needs the network, so it is a step of its own after
-    the draft, and a mistake in the configuration is reported without the
-    network.
+    Selecting the image of the proxy needs the network, so it is a step of
+    its own after the draft, and a mistake in the configuration is reported
+    without the network.
     """
 
     # The plan is private, because its document cannot start the containers.
     _plan: ProjectPlan
 
     def finish(self, *, select_nginx_image: Callable[[], str]) -> ProjectPlan:
-        """Returns the plan with the selected image of the proxy.
-
-        Calls `select_nginx_image`, which returns the image of nginx with its
-        digest, only when the run starts a proxy.
-
-        Raises CommandError when the image cannot be selected.
-        """
         document = copy.deepcopy(self._plan.document)
         services = document["services"]
         if _PROXY_SERVICE in services:
@@ -94,17 +87,14 @@ class PlanDraft:
 
 
 def compose_file_path(ws: Workspace) -> Path:
-    """Returns the path of the Compose file of the current run."""
     return ws.runtime_dir / COMPOSE_FILE_NAME
 
 
 def proxy_config_path(ws: Workspace) -> Path:
-    """Returns the path of the configuration of the proxy of the current run."""
     return ws.runtime_dir / PROXY_CONFIG_FILE_NAME
 
 
 def seccomp_profile_path(ws: Workspace) -> Path:
-    """Returns the path of the seccomp profile of the box of the current run."""
     return ws.runtime_dir / SECCOMP_PROFILE_FILE_NAME
 
 
@@ -122,12 +112,6 @@ def _build_volume_mount(*, name: str, target: str) -> dict:
 def _resolve_env(
     env: Mapping[EnvHandle, str], *, feature_name: str, env_ledger: Mapping[EnvHandle, EnvEntry]
 ) -> dict[str, str]:
-    """Returns `env` of the feature `feature_name` by the names that `env_ledger` gives.
-
-    Raises CommandError when a handle in `env` is not in `env_ledger`, or is a
-    handle of another feature, because the feature did not reserve the
-    variable then.
-    """
     resolved = {}
     for handle, value in env.items():
         entry = env_ledger.get(handle)
@@ -142,7 +126,6 @@ def _resolve_env(
 def _check_names_not_already_set(
     contributed_names: Set[str], *, feature_name: str, existing_names: Set[str]
 ) -> None:
-    """Raises CommandError when the feature `feature_name` sets a name in `existing_names`."""
     clashing = sorted(contributed_names & existing_names)
     if clashing:
         raise CommandError(
@@ -151,11 +134,6 @@ def _check_names_not_already_set(
 
 
 def _check_env_names(feature_env_names: Set[str], *, config: GuestConfig) -> None:
-    """Raises CommandError when env of `config` sets a name that the host tools set.
-
-    The host tools set the names in RESERVED_ENV_NAMES, and the features
-    reserve `feature_env_names`.
-    """
     reserved = sorted((RESERVED_ENV_NAMES | feature_env_names) & config.env.keys())
     if reserved:
         raise CommandError(
@@ -221,29 +199,12 @@ def build_plan_draft(
 ) -> PlanDraft:
     """Returns the draft of the plan of the Compose project of a run of `ws`.
 
-    `workspace_dependency_set` holds the features and the integrations of the
-    run. The container gets the contributions of the container recipes of
-    these features. The recipes get these integrations. The box runs `app`.
-
     The ledger of the global scoped features of `trust` gives the feature and
     the name of each handle of an environment variable. The ledger holds also
     the handles of the features outside `workspace_dependency_set`, because
     the names of all of them are reserved against config.yaml in every run.
-    The app is published on 127.0.0.1:`port`. The call issues a new proxy
-    token and reads the secrets of the requested upstreams to check them,
-    but uses no network and changes no file.
-
-    Raises CommandError in the following cases:
-    - env of `config` sets a name in RESERVED_ENV_NAMES, or a name that a
-      feature of the registry reserved, even a feature that the run does not
-      use.
-    - `config` requests an upstream that the grant of `ws` does not have, or
-      the proxy cannot be configured for an upstream.
-    - The container recipe of a feature raises it.
-    - The container recipe of a feature sets an environment variable that
-      the feature did not reserve.
-    - The container recipe of a feature sets a name of an environment
-      variable or of a volume that the host tools or another feature set.
+    The call issues a new proxy token and reads the secrets of the requested
+    upstreams to check them, but uses no network and changes no file.
     """
     env_ledger = trust.global_scoped_feature_registry.env_ledger
     _check_env_names(
@@ -398,6 +359,5 @@ def write_plan(plan: ProjectPlan, *, ws: Workspace) -> Path:
 
 
 def remove_plan_files(ws: Workspace) -> None:
-    """Removes the files that `write_plan` wrote, if they exist."""
     for path in (compose_file_path(ws), proxy_config_path(ws), seccomp_profile_path(ws)):
         path.unlink(missing_ok=True)

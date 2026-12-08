@@ -1,10 +1,3 @@
-"""The `normalbox` command.
-
-The command parses its arguments, and sends a request to the supervisor of
-the workspace through supervisor_control.py. lifecycle.py runs a start, and
-a stop of a workspace that has no supervisor.
-"""
-
 import argparse
 import sys
 import time
@@ -48,24 +41,16 @@ _LOCK_POLL_INTERVAL_IN_SECONDS = 0.2
 
 
 class _NotRunningError(CommandError):
-    """Raised when no supervisor answers, and no process holds the lock of the workspace."""
+    pass
 
 
 class _SilentSupervisorError(CommandError):
-    """Raised when no supervisor answers, and a process holds the lock of the workspace.
-
-    The supervisor of such a workspace is starting or stopping.
-    """
+    pass
 
 
 def _request(
     request: ControlMessage, *, ws: Workspace, timeout_in_seconds: float
 ) -> ControlMessage:
-    """Sends `request` to the supervisor of `ws`, and returns the reply.
-
-    Raises _NotRunningError or _SilentSupervisorError when no supervisor
-    answers. Raises CommandError when the reply is an error.
-    """
     try:
         reply = send_request_to_supervisor(request, ws=ws, timeout_in_seconds=timeout_in_seconds)
     except SupervisorUnreachable:
@@ -82,11 +67,6 @@ def _request(
 
 
 def _request_status(ws: Workspace) -> StatusReply:
-    """Returns the status that the supervisor of `ws` reports.
-
-    Raises CommandError when no supervisor answers, or when the reply is an
-    error.
-    """
     reply = _request(
         build_request(ControlCommand.STATUS),
         ws=ws,
@@ -96,13 +76,6 @@ def _request_status(ws: Workspace) -> StatusReply:
 
 
 def _retry_after_lock_release(attempt: Callable[[], int], *, ws: Workspace) -> int:
-    """Calls `attempt`, which takes the lock of `ws` or asks the supervisor, and returns its status.
-
-    Calls `attempt` again when it raises _NotRunningError. Raises
-    _SilentSupervisorError when a process holds the lock and no supervisor
-    answers. Raises CommandError when no attempt takes the lock or reaches the
-    supervisor.
-    """
     for _ in range(_MAX_LOCK_ATTEMPTS):
         try:
             return attempt()
@@ -114,7 +87,6 @@ def _retry_after_lock_release(attempt: Callable[[], int], *, ws: Workspace) -> i
 
 
 def _say_warnings(warnings: WarningSummary, *, ws: Workspace) -> None:
-    """Tells the user about the warnings of the supervisor of `ws`, and says nothing without one."""
     if warnings.last is not None:
         say(
             f"the supervisor of {ws.name} has given warnings since the start. The count is"
@@ -152,11 +124,6 @@ def _start(
     rebuild: bool,
     open_window: bool,
 ) -> int:
-    """Returns the exit status of the start of `ws`, or of the open of a window after it.
-
-    The status is that of the open when the start succeeds and `open_window`
-    is true. Raises CommandError when the window does not open.
-    """
     config = ws.load_guest_config()
     spec = lifecycle.StartSpec(
         ws=ws,
@@ -186,10 +153,6 @@ def _start(
 
 
 def _wait_for_lock_release(ws: Workspace) -> None:
-    """Waits until no process holds the lock of `ws`.
-
-    Raises CommandError when the lock is not released in time.
-    """
     deadline = time.monotonic() + _LOCK_RELEASE_TIMEOUT_IN_SECONDS
     while not workspace_lock.lock_is_free(ws):
         if time.monotonic() >= deadline:
@@ -198,10 +161,6 @@ def _wait_for_lock_release(ws: Workspace) -> None:
 
 
 def _stop_supervisor(ws: Workspace) -> int:
-    """Asks the supervisor of `ws` to stop, and returns the exit status.
-
-    Raises _NotRunningError when no supervisor runs.
-    """
     say(f"stopping {ws.name}")
     try:
         reply = _request(
@@ -320,10 +279,6 @@ def _status(*, ws: Workspace, global_scoped_feature_registry: GlobalScopedFeatur
 
 
 def _forward(*, ws: Workspace, change: ForwardChange, list_forwards: bool) -> int:
-    """Asks the supervisor of `ws` to apply `change`, and returns the exit status.
-
-    Prints the forwards after `change` when `list_forwards` is true.
-    """
     try:
         reply = _request(
             build_forward_request(change),
@@ -342,21 +297,12 @@ def _forward(*, ws: Workspace, change: ForwardChange, list_forwards: bool) -> in
 
 
 def _parse_port(text: str) -> int:
-    """Returns the port number that `text` holds.
-
-    Does not check the range of the port. Raises argparse.ArgumentTypeError
-    when `text` is not made of ASCII digits.
-    """
     if not (text.isascii() and text.isdigit()):
         raise argparse.ArgumentTypeError(f"{text!r} is not a port number")
     return int(text)
 
 
 def _parse_forward(text: str) -> Forward:
-    """Returns the forward that `text` holds in the form `<host-port>[:<box-port>]`.
-
-    Raises argparse.ArgumentTypeError when `text` does not have the form.
-    """
     host_text, separator, box_text = text.partition(":")
     try:
         host_port = _parse_port(host_text)
@@ -414,8 +360,6 @@ def _build_forward_change(args: argparse.Namespace) -> ForwardChange:
 
 @dataclass(frozen=True, kw_only=True)
 class _Invocation:
-    """What a subcommand runs with."""
-
     ws: Workspace
     trust: Trust
     args: argparse.Namespace
@@ -497,7 +441,6 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Runs the command and returns the exit status."""
     args = _build_parser().parse_args(argv)
     try:
         # TODO: Add the custom features that the host defines in
