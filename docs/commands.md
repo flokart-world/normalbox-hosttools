@@ -9,157 +9,140 @@ bin/normalbox --version
 
 `--version` shows the version of the host tools.
 
-The subcommands follow `systemctl`:
+`<dir>` is the directory of a workspace that `trust.yaml` registers. A
+running workspace has a supervisor, which is a process on the host that
+holds the containers, Chrome and the relays of the workspace.
+[supervisor.md](supervisor.md) describes the supervisor.
 
-| Subcommand | Effect |
-|---|---|
-| `start <dir>` | Starts the workspace, and returns when the app is ready. It opens no window without `--open`. |
-| `open <dir>` | Opens a window of the app of a running workspace. Returns after Chrome has started, and does not wait for the window to close. |
-| `stop <dir>` | Closes the windows and cleans up, and returns when the cleanup ends. |
-| `restart <dir>` | Stops the workspace if it runs, and starts it. |
-| `status <dir>` | Shows whether the workspace runs. See "Exit statuses". |
-| `forward <dir>` | Creates and deletes the forwards of ports from the host to a running workspace. See "Forwards of ports". |
+## Warnings
 
-`start` does the following steps:
+The supervisor writes its messages to the terminal of `start` until the
+start ends, and to `supervisor.log` after that. `supervisor.log` is in the
+state directory of the workspace, `$XDG_STATE_HOME/normalbox/<name>/`
+(`~/.local/state/normalbox/<name>/` by default), and `<name>` is the name
+of the workspace in `trust.yaml`. So no terminal shows a warning that the
+supervisor gives after the start, such as a warning of the link hook, of a
+relay or of a forward. The following commands show the number of such
+warnings and the last one:
+
+- `status`
+- `open`
+- A `start` that finds the workspace running
+
+A command writes its own warnings and errors to the standard error.
+
+## start
+
+`start <dir>` starts the workspace, and returns when the app is ready. It
+does the following steps:
 
 1. Builds the image of the workspace from `.normalbox/Dockerfile`, and
    adds the layers of the features to it.
 2. Starts the containers and waits until the app responds.
 3. Gives the token of the app to a Chrome profile for this workspace.
 
-`start` forks a supervisor, which does these steps and keeps running after
-`start` returns. Ctrl+C or closing the terminal during the steps stops the
-start, and the supervisor cleans up. After the start, closing the terminal
-does not stop the workspace. After the start, the supervisor writes its
-messages to `supervisor.log` in the state directory of the workspace, and
-no terminal shows them. The warnings that normalbox gives after the start,
-such as those of the link hook and of the relays, are in this log. `open`,
-`status` and a `start` that finds the workspace running show the number of
-these warnings and the last one.
+Ctrl+C or closing the terminal during these steps stops the start, and the
+workspace does not start. After these steps, closing the terminal does
+not stop the workspace.
 
-The supervisor and the processes that it starts, such as Chrome, run in
-the scope `normalbox-<name>.scope` of the systemd user manager.
-`systemctl --user status normalbox-<name>.scope` lists them. When the last
-session of the user ends, systemd stops the user manager, unless
-lingering is enabled with `loginctl enable-linger`. The user manager then
-sends SIGTERM to every process in the scope. The supervisor cleans up, but
-Chrome and the Docker commands get the signal at the same time, so the
-cleanup can fail. So keep a session open while the workspace runs, or
-enable lingering.
+When the workspace runs, `start` does not start it again, and exits with
+0 without `--open`. When the workspace starts or stops in another
+process, `start` fails. Before a start, `start` removes what a run that
+failed left, as `stop` does.
 
-The files of the run, such as the lock and the socket of the supervisor,
-are in `$XDG_RUNTIME_DIR`. The manual page of `pam_systemd` states that
-systemd removes that directory when the last session of the user ends.
-The manual pages do not state that the removal waits until the user
-manager has stopped, but logind of systemd v257 removes the directory
-after that stop.
+| Option | Effect |
+|---|---|
+| `--rebuild` | Builds the images without the cache. |
+| `--open` | Opens a window of the app, as `open` does, after a start that succeeds. A `start` that finds the workspace running opens the window too. When the window does not open, `start` exits with 1, and the workspace keeps running. |
 
-The scope ends when its last process exits. A process of an earlier run
-can remain in it, for example after the supervisor was killed. When no
-supervisor runs, `start` and `stop` stop such a scope with
-`systemctl --user stop normalbox-<name>.scope`. Before the stop, they wait
-up to 30 seconds, because the user manager removes the scope of a run
-shortly after the run ends.
+## open
 
-When the host or the WSL distribution stops without `stop`, normalbox
-tries to clean up, but the cleanup can fail. When the host ends the
-processes of normalbox before the cleanup ends, for example with a forced
-stop, nothing cleans up. Then `status` reports what remains, and `stop`
-removes it. `start` also removes it before the start. Chrome may also
-leave the windows of the app open after the supervisor ends. Close such
-a window. The link hook runs in the supervisor, so no hook handles the
-links of that window.
+`open <dir>` opens a window of the app of a running workspace. It returns
+after Chrome has started, and does not wait for the window to close.
+Closing the last window does not stop the workspace.
 
-On WSL, a bridge in Windows starts Chrome of Windows, and Windows ends that
-Chrome when the bridge ends. When the standard input of the bridge ends, the
-bridge asks Chrome to close, and ends Chrome when it does not exit within
-10 seconds. For `wsl --shutdown`, the page "Basic commands for WSL" of the
-documentation of WSL states only that the command terminates the
-distributions and the virtual machine. The page does not state whether
-the bridge or its standard input ends. So the windows of Chrome of Windows
-can stay open after such a stop.
+The window shows the app in app mode, and the pages of the profile stay
+on the app. When a new page, such as the new window of a link or a new
+tab, tries to load another site, the page closes, and an http or https
+URL is given to `xdg-open`. When a page of the app tries to load another
+site, the page keeps the app, and normalbox warns. Chrome itself gives a
+link of another scheme, such as mailto, to the handler of the scheme on
+the host. [link-hook.md](link-hook.md) lists the ways in which a page can
+reach another site. Before `xdg-open` opens a sign-in page that
+`trust.yaml` grants, normalbox relays its callback to the container. See
+"Callbacks of sign-ins" in [link-hook.md](link-hook.md).
 
-`open` asks the supervisor to start Chrome with a window in app mode that
-shows the app. The pages of the profile stay on the app. When a new page,
-such as the new window of a link or a new tab, tries to load another site,
-the page closes, and an http or https URL is given to `xdg-open`.
-`xdg-open` runs in a scope of its own, so a browser that it starts does
-not stay in the scope of the workspace. When a page of the app tries to
-load another site, the page keeps the app, and normalbox warns. Chrome
-itself gives a link of another scheme, such as mailto, to the handler of
-the scheme on the host. [link-hook.md](link-hook.md) lists the ways in
-which a page can reach another site. Before `xdg-open` opens a sign-in
-page that `trust.yaml` grants, normalbox relays its callback to the
-container. See "Callbacks of sign-ins" in [link-hook.md](link-hook.md).
-Closing the last window does not
-stop the workspace.
+## stop
 
-`stop` asks the supervisor to close Chrome, to stop the relays, and to
-stop and remove the containers. Named volumes stay, so what the features
-keep in volumes, such as the extensions and `~/.claude`, is kept. When no
-supervisor runs, `stop` cleans up what a failed run left. `start` does the
-same cleanup before the start.
+`stop <dir>` closes the windows of the app, stops the relays and the
+forwards, and stops and removes the containers. It returns when the
+cleanup ends. Named volumes stay, so what the features keep in volumes,
+such as the extensions and `~/.claude`, is kept.
 
-The cleanup of the supervisor uses the `trust.yaml` that the run read at
-its start. The cleanup of what a failed run left reads `trust.yaml` again.
-[features/dind.md](features/dind.md) states what this means for the
-setting `root` of the feature `dind`.
+When no supervisor runs, `stop` removes what a run that failed left, such
+as containers, sidecars and files.
 
-For a running workspace, `status` also shows whether the app responds,
-and 1 line for each forward of a port. The supervisor checks the box
-every 30 seconds, and warns when it has stopped.
+## restart
 
-Options:
+`restart <dir>` stops the workspace if it runs, and starts it. It accepts
+the options of `start`.
 
-| Option | Subcommands | Effect |
-|---|---|---|
-| `--rebuild` | `start`, `restart` | Builds the images without the cache. |
-| `--open` | `start`, `restart` | Opens a window of the app, as `open` does, after a start that succeeds. A `start` that finds the workspace running opens the window too. When the window does not open, the command exits with 1, and the workspace keeps running. |
+## status
 
-## Forwards of ports
+`status <dir>` shows whether the workspace runs. For a running workspace,
+it also shows whether the app responds, whether Chrome runs, 1 line for
+each forward of a port, the warnings of the supervisor and the path of
+`supervisor.log`.
 
-`forward` makes a port in the container, such as the console of a
-service, reachable from the default browser of the host. The supervisor
-holds the forwards until they are deleted or the workspace stops, and
-`forward` returns after the change. A forward listens on `127.0.0.1` of
-the host, and connects to `127.0.0.1` of the container. So it also reaches
-a service that listens only on `127.0.0.1` of the container.
+For a workspace that does not run, `status` shows what a run that failed
+left. See "stop".
 
-- `-c`, `--create [<host-port>:]<box-port>` creates a forward from the
-  port of the host to the port of the container. Without `<host-port>`, the
-  forward uses the same port on the host. A create of a forward that exists
-  changes nothing.
-- `-d`, `--delete <host-port>` deletes the forward from the port of the
-  host, and closes its connections before `forward` returns. A delete of a
-  port without a forward fails.
-- `-D`, `--delete-all` deletes every forward.
-- `forward` applies `-D`, then each `-d`, and then each `-c`, in any order
-  of the options. So `-d 8080 -c 8080:3000` moves the port 8080 of the host
-  to another port of the container. A delete and a create of the same
-  forward keep the forward and its connections.
-- When a part of the change fails, `forward` changes nothing.
-- `-l`, `--list` prints each forward after the change on 1 line, such as
-  `127.0.0.1:8080 -> 3000`, in the order of the ports of the host. It
-  prints nothing when there is no forward.
+The exit status tells the state of the workspace. See "Exit statuses".
+
+## forward
+
+`forward <dir>` creates and deletes the forwards of ports from the host to
+a running workspace, such as for the console of a service in the
+container. The supervisor holds the forwards until they are deleted or
+the workspace stops, and `forward` returns after the change. A forward
+listens on `127.0.0.1` of the host, and connects to `127.0.0.1` of the
+container. So it also reaches a service that listens only on `127.0.0.1`
+of the container.
+
+| Option | Effect |
+|---|---|
+| `-c`, `--create [<host-port>:]<box-port>` | Creates a forward from the port of the host to the port of the container. Without `<host-port>`, the forward uses the same port on the host. A create of a forward that exists changes nothing. |
+| `-d`, `--delete <host-port>` | Deletes the forward from the port of the host, and closes its connections before `forward` returns. A delete of a port without a forward fails. |
+| `-D`, `--delete-all` | Deletes every forward. |
+| `-l`, `--list` | Prints each forward after the change on 1 line, such as `127.0.0.1:8080 -> 3000`, in the order of the ports of the host. Prints nothing when there is no forward. |
+
+`forward` applies `-D`, then each `-d`, and then each `-c`, in any order
+of the options. So `-d 8080 -c 8080:3000` moves the port 8080 of the host
+to another port of the container. A delete and a create of the same
+forward keep the forward and its connections. When a part of the change
+fails, `forward` changes nothing.
 
 `forward` exits with 1 when the workspace does not run, or when the change
-fails. The first create of a forward in a run builds the `normalbox-sidecar`
-image when the run has not built it yet. See [sidecar.md](sidecar.md).
-`forward` does not show the warnings of the supervisor. `status` and
-`supervisor.log` show them.
+fails. The first create of a forward in a run builds the
+`normalbox-sidecar` image when the run has not built it yet. See
+[sidecar.md](sidecar.md).
 
-Each forward keeps a container of the `normalbox-sidecar` image in the
-network of the workspace container. For each connection, the forward runs
-`ncat` in that container with `docker exec`. When that container ends,
-each connection of the forward fails with a warning. The forward then
-works again only after it is deleted with `-d` and created again with
-another `forward`.
+A forward reaches the container through a sidecar. When the sidecar of a
+forward ends, for example because a program on the host removed its
+container, each connection of the forward fails with a warning. The
+forward then works again only after it is deleted with `-d` and created
+again.
 
-A forwarded port must be opened in the default browser, and not in the
-window of the app. Section 8.5 of RFC 6265 states that cookies do not provide
-isolation by port. So a page of the forwarded port can read the cookies of
-the other ports of `127.0.0.1` in that browser. A port must be forwarded
-only when the user accepts this.
+Every program on the host can connect to a forwarded port, and so can
+every page that a browser on the host shows. A port must be forwarded only
+when the service on the port may be reached in this way.
+
+A forward of a port that serves web pages has another risk. Section 8.5
+of RFC 6265 states that cookies do not provide isolation by port. So a
+page of a forwarded port can read and change the cookies of the other
+ports of `127.0.0.1` in the browser that shows the page. Such a page must
+be opened only in a browser that keeps no cookies of another service on
+`127.0.0.1`.
 
 ## Exit statuses
 
@@ -167,8 +150,8 @@ only when the user accepts this.
 |---|---|
 | 0 | The command succeeded. `status` also exits with 0 while the workspace starts, runs or stops. |
 | 1 | The command failed. The command writes the error to the standard error. |
-| 3 | `status` found that the workspace does not run. `systemctl status` returns the same exit status for a unit that does not run. |
-| 130 | An interrupt, such as `Ctrl+C`, stopped the command. 130 is 128 plus 2, the signal number of `SIGINT`. A shell reports this status for a command that `SIGINT` stopped. |
+| 3 | `status` found that the workspace does not run. The init scripts of the Linux Standard Base use 3 for a program that does not run. |
+| 128 + signum | A signal stopped the command. signum is the number of the signal, such as 2 of `SIGINT`, which Ctrl+C sends, or 15 of `SIGTERM`. During the steps of a `start`, `SIGINT`, `SIGHUP` and `SIGTERM` all stop the start with 130, which is 128 plus the number of `SIGINT`. |
 
 ## Environment variables
 
@@ -180,6 +163,6 @@ only when the user accepts this.
 In WSL, the tools read the variables of Windows with `cmd.exe`, start
 their own `wsl.exe`, and start the window of the app through
 `powershell.exe`. WSL finds the 3 programs through the `PATH` of Windows by
-default. When `appendWindowsPath` is disabled, set `NORMALBOX_CHROME` and
-`NORMALBOX_PROFILE_ROOT`, and add the directories of `wsl.exe` and
-`powershell.exe` to `PATH`.
+default. When `appendWindowsPath` is disabled, `NORMALBOX_CHROME` and
+`NORMALBOX_PROFILE_ROOT` must be set, and `PATH` must include the
+directories of `wsl.exe` and `powershell.exe`.

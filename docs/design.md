@@ -145,10 +145,10 @@ following:
   its features in the state directory of the workspace at its start, and
   the cleanup reads that record.
 - A record of the values of `trust.yaml` at the start of a run, for the
-  cleanup of what the run left. [commands.md](commands.md) states which
-  `trust.yaml` each cleanup reads. Such a record would need to replay all
-  features and their settings in the global scope, but only each feature
-  knows the form of its settings.
+  cleanup of what the run left. [supervisor.md](supervisor.md) states
+  which `trust.yaml` each cleanup reads. Such a record would need to
+  replay all features and their settings in the global scope, but only
+  each feature knows the form of its settings.
 
 ### Releases
 

@@ -101,6 +101,8 @@ the kernel of the host.
 
 - [docs/commands.md](docs/commands.md): the subcommands, the options and
   the environment variables.
+- [docs/supervisor.md](docs/supervisor.md): how the supervisor runs a
+  workspace, and how normalbox cleans up after a run.
 - [docs/trust.md](docs/trust.md): `trust.yaml`, the features, the flavors
   and the settings of the features.
 - [docs/link-hook.md](docs/link-hook.md): how the pages of the app are
