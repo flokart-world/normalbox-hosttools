@@ -2,4 +2,4 @@
 
 from ... import HOSTTOOLS_ROOT
 
-LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "vscode"
+LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "features" / "vscode" / "image"

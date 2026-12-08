@@ -35,7 +35,7 @@ from tests.grant_fixtures import make_grant
 
 _VSCODE = scope_registry_to_flavor()["vscode"]
 
-LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "vscode"
+LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "features" / "vscode" / "image"
 LAYER_DOCKERFILE = LAYER_SOURCE_DIR / "Dockerfile"
 APP_SCRIPT_NAME = "app.sh"
 # VS Code 1.148.0, so that the build of the layer can download its CLI. The

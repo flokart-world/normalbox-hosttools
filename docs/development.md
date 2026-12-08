@@ -3,7 +3,7 @@
 ```
 env NORMALBOX_WINDOWS_TEST=<mode> python3 -m unittest discover -s tests -t .
 uvx ruff check . && uvx ruff format --check .
-uvx --from shellcheck-py shellcheck image/entrypoint.sh image/features/vscode/app.sh \
+uvx --from shellcheck-py shellcheck image/entrypoint.sh features/vscode/image/app.sh \
     tests/systemd/run.sh
 ```
 

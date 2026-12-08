@@ -30,7 +30,7 @@ from .base import (
 )
 
 _NAME = "ssh"
-_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "ssh"
+_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "features" / "ssh" / "image"
 _AGENT_TARGET = "/run/normalbox/ssh-agent.sock"
 _AUTH_SOCK_VAR = "SSH_AUTH_SOCK"
 _VOLUME_NAME = "ssh"

@@ -12,7 +12,7 @@ from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerf
 from tests.docker_build_fixtures import RELEASE
 from tests.docker_run_fixtures import STARTUP_MARGIN_IN_SEC, run_container
 
-APP_SCRIPT_SOURCE = HOSTTOOLS_ROOT / "image" / "features" / "vscode" / "app.sh"
+APP_SCRIPT_SOURCE = HOSTTOOLS_ROOT / "features" / "vscode" / "image" / "app.sh"
 (APP_SCRIPT,) = BUILTIN_UNSCOPED_REGISTRY["vscode"].app().command()
 # The layer of vscode creates the directory of the server in the image of a
 # box. The script needs the directory for the record of the extensions.

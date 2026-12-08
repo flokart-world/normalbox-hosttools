@@ -24,7 +24,7 @@ from .base import (
 )
 
 _NAME = "claude"
-_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "claude"
+_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "features" / "claude" / "image"
 GLOBAL_CONFIG_FILE_NAME = ".claude.json"
 USER_SETTINGS_FILE_NAME = "settings.json"
 _CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"

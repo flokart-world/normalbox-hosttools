@@ -13,7 +13,7 @@ from ..realm import Realm
 from .base import FlavorScopedFeature, GlobalScopedFeature, ImageLayer, UnscopedFeature
 
 _NAME = "git"
-_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "image" / "features" / "git"
+_LAYER_SOURCE_DIR = HOSTTOOLS_ROOT / "features" / "git" / "image"
 _GITCONFIG_FILE_NAME = "gitconfig"
 
 # The sections and the variables that `git config` 2.47 accepts. git also
