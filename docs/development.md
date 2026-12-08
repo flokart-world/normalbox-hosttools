@@ -1,7 +1,7 @@
 # Tests and checks
 
 ```
-python3 -m unittest discover -s tests -t .
+env NORMALBOX_WINDOWS_TEST=<mode> python3 -m unittest discover -s tests -t .
 uvx ruff check . && uvx ruff format --check .
 uvx --from shellcheck-py shellcheck image/entrypoint.sh image/features/vscode/app.sh \
     tests/systemd/run.sh
@@ -19,19 +19,19 @@ env NORMALBOX_SYSTEMD_TESTS=1 python3 -m unittest tests.test_user_scopes tests.t
 tests/systemd/run.sh
 ```
 
-The tests of the bridge in `windows/` need `NORMALBOX_WINDOWS_TEST`. The
-tests do the same steps in each mode. The mode selects the commands of
-the steps, the directory where they run, and whether the test of the
-handle list runs. The tests fail when the variable is not set or when a tool
-of the mode is missing.
+`NORMALBOX_WINDOWS_TEST` selects the mode of the tests of the bridge in
+`windows/`. The tests fail when the variable is not set or when a tool of
+the mode is missing. The tests do the same steps in the modes `native` and
+`compat`. The mode selects the commands of the steps, the directory where
+they run, and whether the test of the handle list runs. The mode `skip`
+skips the tests of the bridge, and needs none of the tools in the table.
 
 | Mode | Compiler of C# 5 | Runner of programs | PowerShell |
 |---|---|---|---|
 | `native` (WSL) | `csc.exe` of .NET Framework 4 | Windows | `powershell.exe` |
 | `compat` | `mcs` | `wine` with Wine Mono | `pwsh` |
 
-`skip` skips the tests of the bridge. Wine 10.0 ignored the handle list, so
-`compat` skips the test of the list.
+Wine 10.0 ignored the handle list, so `compat` skips the test of the list.
 
 ```
 env NORMALBOX_WINDOWS_TEST=native python3 -m unittest tests.test_chrome_bridge_on_windows

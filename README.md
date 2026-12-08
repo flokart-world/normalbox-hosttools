@@ -1,6 +1,8 @@
 # normalbox-hosttools
 
-The host tools of normalbox.
+This repository holds the host tools of normalbox. The tools are the
+command `bin/normalbox` and the files of this repository that the command
+uses, such as the layers of the images and the seccomp profile.
 
 normalbox runs the programs of a workspace, such as an AI agent, and an
 app in 1 container, which is called the box. The app is the program that
@@ -12,9 +14,9 @@ normalbox is named after the normal suit of the Universal Century, the
 timeline in which the TV anime *Mobile Suit Gundam* (Nippon Sunrise, 1979)
 is set. The normal suit protects its wearer in vacuum. In the same way,
 normalbox protects a user who works in a hostile environment, which is a
-container where programs that the user does not trust run, such as an AI
-agent. The programs work in the container as in a normal development
-environment. The name does not mean that the container is not isolated.
+container where programs that the user does not trust run. The programs
+work in the container as in a normal development environment. The name
+does not mean that the container is not isolated.
 
 ## Where to run the tools
 
@@ -35,15 +37,14 @@ these rules:
 
 - Linux, including WSL2 on Windows.
 
-normalbox does not use a virtual machine, so it does not need KVM. The
-containers share the kernel of the host.
+normalbox needs no hypervisor such as KVM, because the containers share
+the kernel of the host.
 
 ## Requirements on the host
 
 - Python 3.11 or later with PyYAML (`python3-yaml` on Debian and Ubuntu).
 - systemd with the user manager, and the session bus of the user
-  (`dbus-user-session` on Debian and Ubuntu). A host without systemd is
-  not supported, and in WSL, systemd must be enabled.
+  (`dbus-user-session` on Debian and Ubuntu).
 - Docker Engine with the Compose and Buildx plugins. The containers run
   on this daemon without privileges.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
@@ -53,12 +54,11 @@ containers share the kernel of the host.
   the terminal that ran `start` closes.
 - `xdg-open` that opens your default browser. Without it, a site that a
   new window or a new tab of the app tries to load is not opened.
-- For a workspace with the feature `dind`, a Docker daemon that runs for
-  each workspace. See [docs/features/dind.md](docs/features/dind.md).
 
 ## Getting started
 
-1. Clone this repository on the host, as "Where to run the tools" states.
+1. Clone this repository on the host, as the section "Where to run the
+   tools" describes.
 2. Write `~/.config/normalbox/trust.yaml`, which registers the workspace
    and gives it a flavor:
 

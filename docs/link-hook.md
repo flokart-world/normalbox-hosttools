@@ -92,8 +92,9 @@ the URL to `xdg-open`.
 | A URL of the app that redirects to another site | Chrome 158 on Linux |
 | A URL typed in the address bar of a tab that shows the app | Chrome 158 on Linux |
 
-With Chrome 158 on Windows, a link dropped on the window of the app
-changed nothing that the user saw.
+The table does not list a link dropped on the window of the app, because
+the check did not show whether such a drop navigates the page. With
+Chrome 158 on Windows, the drop changed nothing that the user saw.
 
 ## Frames inside a page
 
@@ -118,6 +119,11 @@ document. See "Responses that a page might show later".
 | `<link rel=prerender>` in a page | A target of the type `other` | Chrome 158 on Linux |
 | The suggestions of the search engine, such as `https://www.google.com/search?q=...`, while the user types in the address bar | Not a target | Chrome 158 on Linux |
 
+With Chrome 158 on Linux, the user entered a search in the address bar of
+a tab that shows the app. Chrome had not loaded that search in advance.
+The search made a new request, which the hook stopped as the section "Ways
+that navigate a page of the app" describes.
+
 ## Responses that a page might show later
 
 Some requests are not made for a page. A prefetch is one example, and a
@@ -126,7 +132,3 @@ the site from the profile. Whether a page can later show the response
 without a new request is not checked. If a page can do so, the hook does
 not stop the page, because the hook sees only requests. Then the user
 could sign in to the site in the profile.
-
-With Chrome 158 on Linux, the user entered a search in the address bar
-of a tab that shows the app, and Chrome had not loaded the search in
-advance. The search made a new request, and the hook stopped it.

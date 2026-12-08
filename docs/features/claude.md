@@ -17,12 +17,12 @@ cannot be the `app` of a flavor.
     the other workspaces are not mounted.
 
 The installer of Claude Code puts `claude` in `~/.local/bin`. The
-Dockerfile of the workspace must put that directory in `PATH`.
+Dockerfile of the workspace must include that directory in `PATH`.
 
 Claude Code updates itself, but the update is lost when the container is
 created again. A `start` without `--rebuild` reuses the layer of Claude
-Code from the cache of the build, and `--rebuild` installs the newest
-release.
+Code from the cache of the build, and a `start` with `--rebuild` installs
+the newest release.
 
 ## Settings
 

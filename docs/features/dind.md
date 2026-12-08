@@ -10,11 +10,11 @@ the `app` of a flavor.
 
 ## Requirements on the host
 
-The host runs a Docker daemon for each workspace. The daemon creates
-`<root>/<name>/docker.sock`, where `<root>` is the setting `root` and
-`<name>` is the name of the workspace. The user who runs the tools must
-be able to read and write the socket. The Unix user of the container
-gets the same access, because it has the UID of that user.
+The host runs a Docker daemon for each workspace. The daemon must listen
+on `<root>/<name>/docker.sock`, where `<root>` is the setting `root` and
+`<name>` is the name of the workspace. The user who runs the tools must be
+able to read and write the socket. The Unix user of the container gets the
+same access, because it has the UID of that user.
 
 The daemon must run with `live-restore` disabled, so that the containers
 on the daemon stop when the daemon stops.
