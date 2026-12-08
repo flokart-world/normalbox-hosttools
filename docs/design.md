@@ -63,9 +63,11 @@ following:
   an action of the user.
 - While a relay of a callback runs, any program or page on the host can
   reach the program in the box that listens on the port.
-- A page of a forwarded port can read the cookies of the other ports of
-  `127.0.0.1` in the default browser. The user opens such a port
-  explicitly.
+- Any program on the host can connect to a forwarded port, and so can
+  any page that a browser on the host shows. A page of a forwarded port
+  can read and change the cookies of the other ports of `127.0.0.1` in
+  the browser that shows the page. The user forwards each port
+  explicitly with `forward`.
 - An attacker can do on a Git hosting service, such as GitLab, whatever
   the keys in the ssh-agent that the flavor chooses allow. So the agent
   must hold only the keys of the services that the programs in the box
@@ -76,29 +78,35 @@ following:
   and the hooks in `.git/hooks` or in the directory of `core.hooksPath`.
   So git that runs on the host in the directory of the workspace can run
   a program of the attacker on the host.
-- On Linux, the supervisor starts Chrome with a DevTools pipe, and only
-  the supervisor holds the file descriptors of the other side of the
-  pipe. When the supervisor is killed, for example with SIGKILL, the
-  kernel closes these file descriptors, and the pipe is disconnected. In
-  the source of Chromium at the tag 158.0.8127.107, Chrome runs
-  `ChromeDevToolsManagerDelegate::CloseBrowserSoon` when a read from the
-  pipe fails or returns end-of-file
-  (`chrome/browser/devtools/remote_debugging_server.cc` and
-  `content/browser/devtools/devtools_pipe_handler.cc`). Chrome
-  158.0.8127.107 on Linux closed its windows and exited after the
-  supervisor was killed. A later release of Chrome
-  can change this behavior, and then a window of the app can stay open
-  after the supervisor is killed. No link hook handles the pages of such
-  a window, so a page of the app in it can load any site in the profile
-  of the workspace. On WSL, the bridge makes Chrome exit when the
-  supervisor exits.
+- A window of the app can stay open after the supervisor ends. No link
+  hook handles the pages of such a window, so a page of the app in it
+  can load any site in the profile of the workspace. The window can stay
+  open in the following cases:
+  - On Linux, when Chrome does not exit after the supervisor is killed,
+    for example with SIGKILL. The supervisor starts Chrome with a
+    DevTools pipe, and only the supervisor holds the file descriptors of
+    the other side of the pipe. When the supervisor is killed, the
+    kernel closes these file descriptors, and the pipe is disconnected.
+    In the source of Chromium at the tag 158.0.8127.107, Chrome runs
+    `ChromeDevToolsManagerDelegate::CloseBrowserSoon` when a read from
+    the pipe fails or returns end-of-file
+    (`chrome/browser/devtools/remote_debugging_server.cc` and
+    `content/browser/devtools/devtools_pipe_handler.cc`). Chrome
+    158.0.8127.107 on Linux closed its windows and exited after the
+    supervisor was killed. A later release of Chrome can change this
+    behavior.
+  - On WSL, when Chrome of Windows does not exit after
+    `wsl --shutdown`. The bridge makes Chrome exit when the supervisor
+    ends, but it is not known whether the bridge does so at
+    `wsl --shutdown`. "Chrome" in [supervisor.md](supervisor.md)
+    describes the bridge and the reason why this is not known.
 
 ## Images and volumes
 
 - The image decides the releases of the tools, in the same way as it
   decides the releases of the packages of apt. A build of the image
-  updates them. So the feature `claude` has no build arg that selects the
-  release of Claude Code.
+  updates them. So no feature has a setting that selects the release of
+  its tool.
 - A volume keeps only what must stay when the container is created again,
   such as `~/.claude`, `~/.ssh`, and the servers and the extensions that
   VS Code downloads.
@@ -109,54 +117,54 @@ following:
     created.
   - A change that a program in the box makes in the home directory would
     stay after the container is created again.
-- normalbox does not stop the updates of Claude Code, because the
-  user decides whether to stop them.
+- normalbox does not stop a tool in the box from updating itself,
+  because the user decides whether to stop such updates.
 
 ## Alternatives not taken
 
 ### Containers and grants
 
-- A compose file of the workspace. A rootful daemon mounts any path of
-  the host that a compose file names.
-- A name of a workspace from the name of its directory. An attacker could
-  create a directory with the name of another workspace elsewhere and
-  receive its grants, such as its upstreams, its DinD and its directory in
-  `projects/`.
-- A grant of the feature `dind` to each workspace in `trust.yaml`. The
-  user who starts the DinD of a workspace in `configurations.dind.root`
-  grants the feature already.
-- Syntax of substitution in a string of `env`. A generated value is a
-  mapping, such as `{from: proxy_token}`, so no value needs an escape.
-- The names of the variables of the proxy token in `trust.yaml`.
+- **A compose file of the workspace.** A rootful daemon mounts any path
+  of the host that a compose file names.
+- **A name of a workspace from the name of its directory.** An attacker
+  could create a directory with the name of another workspace elsewhere
+  and receive its grants, such as its upstreams, its DinD and its
+  directory in `projects/`.
+- **A grant of the feature `dind` to each workspace in `trust.yaml`.**
+  The user who starts the DinD of a workspace in
+  `configurations.dind.root` grants the feature already.
+- **Syntax of substitution in a string of `env`.** A generated value is
+  a mapping, such as `{from: proxy_token}`, so no value needs an escape.
+- **The names of the variables of the proxy token in `trust.yaml`.**
   `config.yaml` can give the proxy token to a variable of any name, such
-  as `GITLAB_TOKEN`. The proxy relays the token only to the upstreams that
-  `trust.yaml` grants, so the name of the variable does not change what
-  the token reaches.
-- Checks of the settings of the features in the code that reads
-  `trust.yaml`. Each feature checks its own settings, such as the types of
-  the values, because only the feature knows what the file that it writes
-  accepts. For example, the feature `git` checks the values that it writes
-  to `/etc/gitconfig`.
+  as `GITLAB_TOKEN`. The proxy relays the token only to the upstreams
+  that `trust.yaml` grants, so the name of the variable does not change
+  what the token reaches.
+- **Checks of the settings of the features in the code that reads
+  `trust.yaml`.** Each feature checks its own settings, such as the
+  types of the values, because only the feature knows what the file that
+  it writes accepts. For example, the feature `git` checks the values
+  that it writes to `/etc/gitconfig`.
 
 ### Cleanup
 
-- Reading `config.yaml` in the cleanup to find the features to clean up.
-  An attacker can change `config.yaml` during the run. So the run records
-  its features in the state directory of the workspace at its start, and
-  the cleanup reads that record.
-- A record of the values of `trust.yaml` at the start of a run, for the
-  cleanup of what the run left. [supervisor.md](supervisor.md) states
-  which `trust.yaml` each cleanup reads. Such a record would need to
-  replay all features and their settings in the global scope, but only
-  each feature knows the form of its settings.
+- **Reading `config.yaml` in the cleanup to find the features to clean
+  up.** An attacker can change `config.yaml` during the run. So the run
+  records its features in the state directory of the workspace at its
+  start, and the cleanup reads that record.
+- **A record of the values of `trust.yaml` at the start of a run, for
+  the cleanup of what the run left.** [supervisor.md](supervisor.md)
+  states which `trust.yaml` each cleanup reads. Such a record would need
+  to replay all features and their settings in the global scope, but
+  only each feature knows the form of its settings.
 
 ### Releases
 
-- Pinned releases of VS Code and of nginx. A pinned release does not
+- **Pinned releases of VS Code and of nginx.** A pinned release does not
   receive the fixes of vulnerabilities.
-- A minimum age of the releases that a run uses, so that a malicious
-  release is withdrawn before a run uses it. It would not work for the
-  following reasons:
+- **A minimum age of the releases that a run uses.** The minimum age
+  would make a run wait until a malicious release is withdrawn, but it
+  would not work for the following reasons:
   - The update service of VS Code gives the time of the build, not the
     time of the release. For example, the update service gives
     2026-11-07 for the build of 1.145.3, and the release of 1.145.3 on
@@ -172,101 +180,106 @@ following:
     a run saw, with the time of its push. A run could select only a
     digest that an earlier run had recorded, so the delay would depend on
     how often runs start.
-- A mode that works offline. Most of the work in a box needs the
+- **A mode that works offline.** Most of the work in a box needs the
   network.
-- Giving the commit of VS Code to the container in `environment` of the
-  file of Docker Compose. The CLI of VS Code in the image and the server
-  that the CLI downloads must have the same commit. The build installs
-  the CLI of the commit and sets the same commit in `ENV` of the image, so
-  the image holds 1 value for both.
+- **Giving the commit of VS Code to the container in `environment` of
+  the file of Docker Compose.** The CLI of VS Code in the image and the
+  server that the CLI downloads must have the same commit. The build
+  installs the CLI of the commit and sets the same commit in `ENV` of
+  the image, so the image holds 1 value for both.
 
 ### Secrets
 
-- The secrets of Compose, because of the following reasons:
+- **The secrets of Docker Compose.** normalbox does not use them
+  because of the following reasons:
   - A secret from a file is a bind mount, and the container sees the
     owner and the mode of the file on the host. So a worker of nginx
     that does not run as the owner cannot read a file with mode 0600.
   - A secret from an environment variable is a file in the writable
     layer of the container. The copy stays on the disk until the
     container is removed.
-- A shared `~/.claude` that every workspace can write. A workspace that
-  writes `CLAUDE.md`, the transcripts of another workspace or
-  `.gitconfig` can give instructions to the AI of another workspace, or
-  run code in git of another workspace with `core.hooksPath` or
-  `core.fsmonitor`.
-- `ssh-add -h`. The keys in the agent are already limited to the hosts
-  that the programs in the box may use.
+- **A `config_dir` of the feature `claude` that every workspace can
+  write.** A workspace that writes `CLAUDE.md` or the transcripts of
+  another workspace can give instructions to the AI of another
+  workspace. A workspace that writes `settings.json` can add a hook that
+  Claude Code of another workspace runs as a command.
+- **`ssh-add -h`.** The keys in the agent are already limited to the
+  hosts that the programs in the box may use.
 
 ### The app
 
-- Changes to the files of the Chrome profile, such as `Preferences`.
-  Chrome manages these files, and their form can change between releases.
-- The settings of the workspace (`.vscode/settings.json`) for the
-  defaults of the harness. They override the user settings, and the
-  user could not change them back.
+- **Changes to the files of the Chrome profile, such as `Preferences`.**
+  Chrome manages these files, and their form can change between
+  releases.
+- **The settings of the workspace (`.vscode/settings.json`) for the
+  defaults of the extension that normalbox installs in VS Code.**
+  [features/vscode.md](features/vscode.md) describes the extension. The
+  settings of the workspace override the user settings, and the user
+  could not change them back.
 
 ### Links
 
-- An extension of Chrome for the link hook. Branded Chrome 137 and later
-  has no `--load-extension` ("PSA: Removing `--load-extension` flag in
-  Chrome branded builds",
+- **An extension of Chrome for the link hook.** Branded Chrome 137 and
+  later has no `--load-extension` ("PSA: Removing `--load-extension`
+  flag in Chrome branded builds",
   https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY).
-- The port of remote debugging for the link hook. The box can reach the
-  port.
-- Handling the links of VS Code inside VS Code, for example in the
-  harness. VS Code runs in the box, so an attacker can change how VS Code
-  opens a link.
-- `docker exec` for the relay of a callback. `docker exec` runs a program
-  from the files of the box, in every namespace of the box, so an attacker
-  in the box can replace the program. A sidecar runs a program of its own
-  image, and joins only the network namespace of the box.
-- A published port of Docker for the relay of a callback. Docker sends
-  the connections of a published port to the address of `eth0` of the
-  box. The program in the box that receives a callback listens on
+- **The port of remote debugging for the link hook.** The box can reach
+  the port.
+- **Handling the links of VS Code inside VS Code, for example in the
+  extension that normalbox installs in VS Code.** VS Code runs in the
+  box, so an attacker can change how VS Code opens a link.
+- **`docker exec` for the relay of a callback.** `docker exec` runs a
+  program from the files of the box, in every namespace of the box, so
+  an attacker in the box can replace the program. A sidecar runs a
+  program of its own image, and joins only the network namespace of the
+  box.
+- **A published port of Docker for the relay of a callback.** Docker
+  sends the connections of a published port to the address of `eth0` of
+  the box. The program in the box that receives a callback listens on
   `127.0.0.1`, so it does not receive these connections.
 
 ### Forwards of ports
 
-- A forward that runs in the foreground. The benefit of such a forward is
-  that it closes when the user stops the command. However, a forward
-  stays open while the workspace is in use, so this benefit does not
-  apply. Such a forward also gives no way to delete or to list the
+- **A forward that runs in the foreground.** The benefit of such a
+  forward is that it closes when the user stops the command. However, a
+  forward stays open while the workspace is in use, so this benefit does
+  not apply. Such a forward also gives no way to delete or to list the
   forwards.
-- A column of the state of the relay in the list. While the workspace
-  runs, a relay stops only on a failure, and the warning of each
-  connection reports the failure.
-- Monitoring of the sidecars. When the box stops, the workspace stops.
-  When only a sidecar ends, the warning of each connection tells the
-  user, and the user can delete the forward with `-d` and create it
+- **A column of the state of the relay in the list.** While the
+  workspace runs, a relay stops only on a failure, and the warning of
+  each connection reports the failure.
+- **Monitoring of the sidecars.** When the box stops, the workspace
+  stops. When only a sidecar ends, the warning of each connection tells
+  the user, and the user can delete the forward with `-d` and create it
   again with `-c`.
-- A summary of the warnings in the reply of `forward`. `status` and the
-  log show them.
-- A sidecar that waits with a finite `sleep` or with `tail -f /dev/null`.
-  POSIX.1-2024 requires `sleep` to accept values up to 2147483647 seconds
-  (the RATIONALE of `sleep`), and leaves it unspecified whether `tail`
-  ignores `-f` for a file that is not a FIFO, a pipe or a regular file
-  (the option `-f` of `tail`).
+- **A summary of the warnings in the reply of `forward`.** `status` and
+  the log show them.
+- **A sidecar that waits with a finite `sleep` or with
+  `tail -f /dev/null`.** POSIX.1-2024 requires `sleep` to accept values
+  up to 2147483647 seconds (the RATIONALE of `sleep`), and leaves it
+  unspecified whether `tail` ignores `-f` for a file that is not a FIFO,
+  a pipe or a regular file (the option `-f` of `tail`).
 
 ### Commands
 
-- A service of the user manager for the supervisor. Its output goes to
-  the journal. A parent that follows the log and shows it can show the
-  progress of Docker only in the plain mode, and not in the mode for a
-  terminal.
-- `systemd-run` with `--pipe` or `--pty`. `systemd-run` with such an
+- **A service of the user manager for the supervisor.** Its output goes
+  to the journal. A parent that follows the log and shows it can show
+  the progress of Docker only in the plain mode, and not in the mode for
+  a terminal.
+- **`systemd-run` with `--pipe` or `--pty`.** `systemd-run` with such an
   option waits until the service ends, so `start` cannot return when the
   workspace is ready.
-- Replacing the process of normalbox with `systemd-run --scope` by
-  `execve(2)`. After the `execve(2)`, the process is `systemd-run`, so
+- **Replacing the process of normalbox with `systemd-run --scope` by
+  `execve(2)`.** After the `execve(2)`, the process is `systemd-run`, so
   normalbox cannot receive the error when the scope is not created, and
-  the user sees only the error text of systemd. The lock of the workspace
-  is a lock on an open file description, so the `execve(2)` would also
-  have to pass its file descriptor to the command.
+  the user sees only the error text of systemd. The lock of the
+  workspace is a lock on an open file description, so the `execve(2)`
+  would also have to pass its file descriptor to the command.
   systemd-run(1) of systemd v257.13 does not state that the command
   inherits the file descriptors.
-- The supervisor as a child of `systemd-run --scope`. It receives the
-  error, but `start`, which uses a fork and a pipe for the ready state,
-  would need a new process and a way to pass its conditions.
-- `KillMode=mixed`. systemd.kill(5) defines that this mode sends SIGTERM
-  to the main process, and a scope has no main process. So no process
-  receives SIGTERM, and every process receives SIGKILL.
+- **The supervisor as a child of `systemd-run --scope`.** It receives
+  the error, but `start`, which uses a fork and a pipe for the ready
+  state, would need a new process and a way to pass its conditions.
+- **`KillMode=mixed`.** systemd.kill(5) defines that this mode sends
+  SIGTERM to the main process, and a scope has no main process. So no
+  process receives SIGTERM, and every process receives SIGKILL.

@@ -45,8 +45,8 @@ the kernel of the host.
 - Python 3.11 or later with PyYAML (`python3-yaml` on Debian and Ubuntu).
 - systemd with the user manager, and the session bus of the user
   (`dbus-user-session` on Debian and Ubuntu).
-- Docker Engine with the Compose and Buildx plugins. The containers run
-  on this daemon without privileges.
+- Docker Engine with the plugins Docker Compose and Docker Buildx. The
+  containers run on this daemon without privileges.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
   the window of the app through `powershell.exe`.
 - In WSL, `wsl.exe` and `setpriv` of util-linux. The tools start a

@@ -8,7 +8,8 @@ of a flavor.
 ## What the container gets
 
 - The CLI of VS Code.
-- The extension of normalbox that "The harness" describes.
+- The harness, which is the extension that normalbox installs in VS
+  Code. "The harness" describes it.
 - The extensions that the integrations add, and the extensions in
   `extensions` of the flavor. The server installs them when it starts.
 - The volumes `~/.vscode/cli` and `~/.vscode-server`.
