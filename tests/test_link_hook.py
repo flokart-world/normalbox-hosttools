@@ -687,7 +687,7 @@ class OpenInDefaultBrowserSystemdTest(ScopeTestCase):
         child.end()
         # The scope is gone only when no process of it remains.
         user_scopes.wait_until_scope_is_gone(
-            self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
+            name=self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
         )
 
 

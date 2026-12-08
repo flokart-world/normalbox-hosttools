@@ -197,7 +197,7 @@ class UserScopeSystemdTest(ScopeTestCase):
         self.assertRegex(second.result, f"^{self.name} already exists")
         first.end()
         user_scopes.wait_until_scope_is_gone(
-            self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
+            name=self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
         )
         self.assertEqual(self.enter_child().result, "entered")
 
@@ -206,7 +206,7 @@ class UserScopeSystemdTest(ScopeTestCase):
         self.assertEqual(child.result, "entered")
         user_scopes.stop_scope(self.name)
         user_scopes.wait_until_scope_is_gone(
-            self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
+            name=self.name, timeout_in_seconds=SYSTEMD_TIMEOUT_IN_SECONDS
         )
         self.assertEqual(child.wait(), -signal.SIGTERM)
 
