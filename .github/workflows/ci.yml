@@ -10,11 +10,26 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # The tests run with Python 3.11 of Debian bookworm, which is the
-    # target-version of ruff in pyproject.toml. Node.js 18.20.4 of bookworm
-    # cannot load normalbox/proxy/bearer.js as an ES module, so the job runs
-    # in the image of Node.js on bookworm.
-    container: node:26-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Python 3.11 of bookworm is the target-version of ruff in
+          # pyproject.toml. Node.js 18.20.4 of bookworm cannot load
+          # normalbox/proxy/bearer.js as an ES module, so the job runs in the
+          # image of Node.js on Debian.
+          - debian: bookworm
+            image: node:26-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
+            windows-test: skip
+          # The tests of the bridge run in the mode compat on trixie, because
+          # the mode was checked with Wine 10.0 of trixie.
+          - debian: trixie
+            image: node:26-trixie@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a
+            windows-test: compat
+    name: check (${{ matrix.debian }})
+    container: ${{ matrix.image }}
+    env:
+      NORMALBOX_WINDOWS_TEST: ${{ matrix.windows-test }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       - name: Install PyYAML and uv
@@ -26,7 +41,71 @@ jobs:
           # The tests must run with python3 of the system, which has PyYAML,
           # so only uv and uvx of the venv go into the path.
           ln -s /opt/uv/bin/uv /opt/uv/bin/uvx /usr/local/bin/
-      - run: scripts/check.sh
-        # The job has neither Windows nor Wine.
+      - name: Install the tools of the mode compat
+        if: matrix.windows-test == 'compat'
         env:
+          # The mode compat was checked with PowerShell 7.4.6.
+          PWSH_VERSION: 7.4.6
+          PWSH_SHA256: 6f6015203c47806c5cc444c19d8ed019695e610fbd948154264bf9ca8e157561
+          # Wine 10.0 of trixie looks for the MSI of Wine Mono 9.4.0 by its
+          # name.
+          WINE_MONO_VERSION: 9.4.0
+          WINE_MONO_SHA256: cf6173ae94b79e9de13d9a74cdb2560a886fc3d271f9489acb1cfdbd961cacb2
+        run: |
+          # PowerShell 7.4.6 exits at its start without ICU, and libicu76 is
+          # the ICU of trixie.
+          apt-get install -y --no-install-recommends mono-mcs wine wine64 libicu76
+          curl -fsSL -o /tmp/pwsh.tar.gz \
+            "https://github.com/PowerShell/PowerShell/releases/download/v${PWSH_VERSION}/powershell-${PWSH_VERSION}-linux-x64.tar.gz"
+          echo "${PWSH_SHA256}  /tmp/pwsh.tar.gz" | sha256sum -c -
+          mkdir -p /opt/microsoft/powershell
+          tar -xzf /tmp/pwsh.tar.gz -C /opt/microsoft/powershell
+          # The archive does not mark pwsh as executable.
+          chmod +x /opt/microsoft/powershell/pwsh
+          ln -s /opt/microsoft/powershell/pwsh /usr/local/bin/pwsh
+          mono_msi="/usr/share/wine/mono/wine-mono-${WINE_MONO_VERSION}-x86.msi"
+          mkdir -p /usr/share/wine/mono
+          curl -fsSL -o "$mono_msi" \
+            "https://dl.winehq.org/wine/wine-mono/${WINE_MONO_VERSION}/wine-mono-${WINE_MONO_VERSION}-x86.msi"
+          echo "${WINE_MONO_SHA256}  $mono_msi" | sha256sum -c -
+          # The tests need Wine Mono in the prefix, and Wine installs it from
+          # /usr/share/wine/mono when it creates the prefix.
+          WINEDEBUG=-all wineboot --init
+          wineserver --wait
+      - run: scripts/check.sh
+
+  docker:
+    # The job runs on the runner and not in a container, because the runner
+    # has a Docker daemon that can run a privileged container, which
+    # tests/systemd/run.sh needs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Install PyYAML
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-yaml
+      - name: Run the tests with Docker
+        env:
+          NORMALBOX_DOCKER_TESTS: "1"
           NORMALBOX_WINDOWS_TEST: skip
+        run: python3 -m unittest discover -s tests -t .
+      - name: Run the tests of the systemd user manager
+        run: tests/systemd/run.sh
+
+  windows:
+    # The mode native runs the bridge with csc.exe and powershell.exe of
+    # Windows, through the interop of WSL.
+    runs-on: windows-latest
+    steps:
+      # The files must keep the line ends of the repository, as on Linux.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
+        with:
+          distribution: Debian-13
+          wsl-version: 2
+          additional-packages: python3 python3-yaml
+      - name: Run the tests of the bridge
+        shell: wsl-bash {0}
+        run: NORMALBOX_WINDOWS_TEST=native python3 -m unittest tests.test_chrome_bridge_on_windows

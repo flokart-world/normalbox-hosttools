@@ -5,7 +5,12 @@ env NORMALBOX_WINDOWS_TEST=<mode> scripts/check.sh
 ```
 
 `scripts/check.sh` runs ruff, shellcheck and the tests.
-`.github/workflows/ci.yml` runs the script on GitHub Actions.
+
+The tests that build images or run containers need
+`NORMALBOX_DOCKER_TESTS=1` and a Docker daemon. Without the variable, they
+are skipped.
+
+`.github/workflows/ci.yml` runs these checks on GitHub Actions.
 
 The tests of the scopes of the systemd user manager need
 `NORMALBOX_SYSTEMD_TESTS=1`, the user manager and the session bus. Each
