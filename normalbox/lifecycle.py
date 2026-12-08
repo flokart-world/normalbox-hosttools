@@ -469,9 +469,9 @@ def _request_own_stop() -> None:
 
 
 def _watch_box(*, ws: Workspace, report_warning: Callable[[str], None]) -> None:
-    """Checks the box of `ws` until a stop request ends the call, and warns 1 time when it stops.
+    """Checks the box of `ws` until a stop request ends the call, and warns once when it stops.
 
-    A failure of the check becomes a warning too, 1 time for each kind.
+    A failure of the check becomes a warning too, once for each kind.
     """
     reported: set[str] = set()
     while True:

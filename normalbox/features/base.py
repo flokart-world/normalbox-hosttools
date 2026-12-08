@@ -210,7 +210,7 @@ class App(ABC):
     def token_url(self, *, port: int, token: str) -> str:
         """Returns the URL that gives `token` to the app on `port` of the host.
 
-        The browser opens the URL 1 time before the window, so that its
+        The browser opens the URL once before the window, so that its
         profile keeps the token for the window.
         """
 

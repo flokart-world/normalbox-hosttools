@@ -252,7 +252,7 @@ class SupervisorContext:
         `request_stop` must start the stop of the workspace, and that stop must
         call SupervisorContext.stop. Otherwise each stop request waits for its
         reply without an end. The context calls `request_stop` from a thread of
-        its server, and calls it 1 time at most. The caller calls stop, and not
+        its server, and calls it at most once. The caller calls stop, and not
         this class, because the caller must prepare the process for the stop
         first. For example, it ignores the stop signals, so that the cleanup
         runs to the end.

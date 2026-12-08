@@ -1,12 +1,12 @@
 # normalbox-hosttools
 
-This repository holds the host tools of normalbox. The tools are the
-command `bin/normalbox` and the files of this repository that the command
-uses, such as the layers of the images and the seccomp profile.
+This repository holds the host tools of normalbox. The tools consist of
+the command `bin/normalbox` and the files of this repository that the
+command uses, such as the layers of the images and the seccomp profile.
 
-normalbox runs the programs of a workspace, such as an AI agent, and an
-app in 1 container, which is called the box. The app is the program that
-the user operates in a browser window on the host, such as VS Code
+normalbox runs a workspace in 1 container, which is called the box. The
+box runs the programs of the workspace and an app. The app is the program
+that the user operates in a browser window on the host, such as VS Code
 (`code serve-web`). The app therefore reaches the host only through the
 browser, which treats the page as untrusted.
 
@@ -37,8 +37,7 @@ these rules:
 
 - Linux, including WSL2 on Windows.
 
-normalbox needs no hypervisor such as KVM, because the containers share
-the kernel of the host.
+normalbox needs no hypervisor such as KVM.
 
 ## Requirements on the host
 

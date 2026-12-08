@@ -19,9 +19,9 @@ goes.
 ## Check of the box
 
 The supervisor checks every 30 seconds whether the box runs. When the box
-has stopped, the supervisor warns 1 time. The workspace does not stop
-then, and `restart` starts the box again. When the check itself fails, the
-supervisor warns 1 time for each kind of failure. "Warnings" in
+has stopped, the supervisor warns once. The workspace does not stop then,
+and `restart` starts the box again. When the check itself fails, the
+supervisor warns once for each kind of failure. "Warnings" in
 [commands.md](commands.md) describes where the warnings go.
 
 ## Cleanup
@@ -53,10 +53,9 @@ scope `normalbox-<name>.scope`, because the Docker daemon runs them. So
 when the Docker daemon keeps running after the stop of the user manager,
 the containers that remain after such a failure and the programs in the
 box keep running until the next `start` or `stop` of the workspace
-removes them. A
-session must stay open while the workspace runs, or lingering must be
-enabled, so that the stop of the user manager does not end the
-supervisor.
+removes them. A session must stay open while the workspace runs, or
+lingering must be enabled, so that the stop of the user manager does not
+end the supervisor.
 
 The files of the run, such as the lock and the socket of the supervisor,
 are in `$XDG_RUNTIME_DIR`. The manual page of `pam_systemd` states that
@@ -101,5 +100,6 @@ distributions and the virtual machine. The page does not state whether
 the bridge or its standard input ends. So a window of Chrome of Windows
 can stay open after `wsl --shutdown`.
 
-A window of the app that stays open after the supervisor ends must be
-closed, because no link hook handles its links.
+When a window of the app stays open after the supervisor ends, the user
+must close the window as soon as the user finds it, because no link hook
+handles its links.

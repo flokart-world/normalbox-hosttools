@@ -333,7 +333,7 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
 
     def _release_lock(self) -> None:
         # A failed bind runs both server_close and the cleanup of the
-        # constructor, so this method can run 2 times.
+        # constructor, so this method can run twice.
         if self._lock_fd is not None:
             os.close(self._lock_fd)
             self._lock_fd = None

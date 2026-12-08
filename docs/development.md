@@ -5,8 +5,7 @@ env NORMALBOX_WINDOWS_TEST=<mode> scripts/check.sh
 ```
 
 `scripts/check.sh` runs ruff, shellcheck and the tests.
-`.github/workflows/ci.yml` runs the script on the mirror of this
-repository on GitHub.
+`.github/workflows/ci.yml` runs the script on GitHub Actions.
 
 The tests of the scopes of the systemd user manager need
 `NORMALBOX_SYSTEMD_TESTS=1`, the user manager and the session bus. Each

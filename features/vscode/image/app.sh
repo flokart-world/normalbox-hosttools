@@ -28,8 +28,7 @@ report_problem() {
 record_dir=$HOME/.vscode-server/normalbox
 record_path=$record_dir/configured-extensions
 
-# Prints each line of $1 in lower case, and skips the empty lines.
-print_lowercase_lines() {
+print_nonempty_lines_in_lowercase() {
     local line
     while IFS= read -r line; do
         if [ -n "$line" ]; then
@@ -42,27 +41,22 @@ contains_line() {
     [[ $'\n'$1$'\n' == *$'\n'"$2"$'\n'* ]]
 }
 
-# Prints the ids of the configured extensions in lower case, 1 per line. The
-# ids are compared in lower case, because the configuration can write an id
-# in another case than the list of the CLI.
 print_configured_extension_ids() {
     local configured_extension configured_extension_ids=
     for configured_extension in $extensions; do
         configured_extension_ids+=${configured_extension%@*}$'\n'
     done
-    print_lowercase_lines "$configured_extension_ids"
+    # The ids are compared in lower case, because the configuration can
+    # write an id in another case than the list of the CLI.
+    print_nonempty_lines_in_lowercase "$configured_extension_ids"
 }
 
-# Prints the ids of the installed extensions in lower case, 1 per line.
-# Fails when the CLI cannot list them.
 print_installed_extension_ids() {
     local list_output
     list_output=$("$server_cli" --list-extensions) || return 1
-    print_lowercase_lines "$list_output"
+    print_nonempty_lines_in_lowercase "$list_output"
 }
 
-# Prints the record, which write_record wrote in lower case. Fails when the
-# record exists and cannot be read.
 read_record() {
     if [ -e "$record_path" ]; then
         cat "$record_path"
@@ -70,13 +64,12 @@ read_record() {
 }
 
 # Uninstalls each extension that the image or the configuration installed
-# and no longer lists. The recorded ids $1 of the last start list the
-# extensions that the configuration was responsible for.
+# and no longer lists.
 remove_dropped_extensions() {
     local recorded_extension_ids=$1 kept_extension_ids installed_extension_id_lines
     local installed_extension_id lowercase_harness_id publisher
     local -a installed_extension_ids
-    lowercase_harness_id=$(print_lowercase_lines "$harness_id")
+    lowercase_harness_id=$(print_nonempty_lines_in_lowercase "$harness_id")
     publisher=${lowercase_harness_id%%.*}
     kept_extension_ids=$lowercase_harness_id
     # A configured extension is kept, because a failed install would leave
@@ -105,9 +98,6 @@ remove_dropped_extensions() {
     done
 }
 
-# Prints each of the recorded ids $1 whose extension is still installed, 1
-# per line. Prints all the recorded ids when the installed extensions cannot
-# be listed.
 print_installed_recorded_extension_ids() {
     local recorded_extension_ids=$1 installed_extension_ids installed_extension_id
     if ! installed_extension_ids=$(print_installed_extension_ids); then
@@ -126,7 +116,6 @@ print_installed_recorded_extension_ids() {
     done <<<"$installed_extension_ids"
 }
 
-# Replaces the record with the ids in $1, 1 per line.
 write_record() {
     local id new_record_text=
     while IFS= read -r id; do
