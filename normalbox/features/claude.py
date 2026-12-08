@@ -7,9 +7,8 @@ from pathlib import Path
 from types import MappingProxyType
 
 from .. import HOSTTOOLS_ROOT
-from ..configuration_scope import ConfigurationScope, check_no_configuration
 from ..json_values import parse_json_object
-from ..parsing import MappingReader
+from ..parsing import MappingReader, parse_path
 from ..realm import Realm
 from .base import (
     BindMount,
@@ -50,6 +49,23 @@ DEFAULT_GLOBAL_SETTINGS: Mapping[str, object] = MappingProxyType(
         "installMethod": "native",
     }
 )
+
+
+@dataclass(frozen=True, kw_only=True)
+class ClaudeGlobalConfiguration:
+    # The directory on the host whose CLAUDE.md and projects the container
+    # shares.
+    config_dir: Path | None = None
+
+
+def _parse_global_configuration(value: object, *, context: str) -> ClaudeGlobalConfiguration:
+    defaults = ClaudeGlobalConfiguration()
+    with MappingReader(context=context, value=value) as reader:
+        return ClaudeGlobalConfiguration(
+            config_dir=reader.optional(
+                key="config_dir", parse=parse_path, default=defaults.config_dir
+            ),
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -118,35 +134,42 @@ def _workspace_projects_dir_name(container_root: str) -> str:
 class ClaudeContainerRecipe(ContainerRecipe):
     """The volume of the state of Claude Code, and the files that the host shares with it."""
 
-    def __init__(self, config_dir_handle: EnvHandle) -> None:
-        self._config_dir_handle = config_dir_handle
+    def __init__(
+        self, *, configuration: ClaudeGlobalConfiguration, container_config_dir_handle: EnvHandle
+    ) -> None:
+        self._configuration = configuration
+        self._container_config_dir_handle = container_config_dir_handle
 
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
         """Returns the volume of ~/.claude and CLAUDE_CONFIG_DIR, with the files of the host.
 
-        When the host has a home, the container also gets the directory of
-        the transcripts of the workspace in ~/.claude/projects, and CLAUDE.md
-        when the home has it. Without a home, a warning takes their place.
+        When the configuration in the global scope has config_dir, which is a
+        directory on the host, the container also gets the directory of the
+        transcripts of the workspace in projects of that directory, and
+        CLAUDE.md when that directory has it. Without config_dir, a warning
+        takes their place.
         """
-        config_dir = f"{spec.container_home}/.claude"
+        host_config_dir = self._configuration.config_dir
+        container_config_dir = f"{spec.container_home}/.claude"
         env = {
             # Claude Code 2.1.337 keeps .claude.json in this directory instead
             # of the home directory. The home directory is not a volume, so
             # its content is lost when the container is removed.
-            self._config_dir_handle: config_dir
+            self._container_config_dir_handle: container_config_dir
         }
-        volumes = {_VOLUME_NAME: config_dir}
-        if spec.host_home is None:
+        volumes = {_VOLUME_NAME: container_config_dir}
+        if host_config_dir is None:
             return ContainerContribution(
                 env=env,
                 volumes=volumes,
                 warnings=(
-                    f"the host has no home, so {_INSTRUCTIONS_FILE_NAME} and"
-                    f" {_PROJECTS_DIR_NAME} of Claude Code are not shared",
+                    f"feature {_NAME} has no config_dir in the global scope, so"
+                    f" {_INSTRUCTIONS_FILE_NAME} and {_PROJECTS_DIR_NAME} of Claude Code are"
+                    " not shared",
                 ),
             )
         bind_mounts = []
-        instructions = spec.host_home / ".claude" / _INSTRUCTIONS_FILE_NAME
+        instructions = host_config_dir / _INSTRUCTIONS_FILE_NAME
         if instructions.is_file():
             # The file is mounted read-only, because an attacker in the box who
             # writes it could give instructions to the AI of every other
@@ -154,7 +177,7 @@ class ClaudeContainerRecipe(ContainerRecipe):
             bind_mounts.append(
                 BindMount(
                     source=instructions,
-                    target=f"{config_dir}/{_INSTRUCTIONS_FILE_NAME}",
+                    target=f"{container_config_dir}/{_INSTRUCTIONS_FILE_NAME}",
                     read_only=True,
                 )
             )
@@ -164,13 +187,11 @@ class ClaudeContainerRecipe(ContainerRecipe):
         # workspace, such as the working directory of a `claude -p` run, stay
         # in the volume of ~/.claude, and the host does not receive them.
         workspace_projects_dir_name = _workspace_projects_dir_name(spec.container_root)
-        shared_projects_dir = (
-            spec.host_home / ".claude" / _PROJECTS_DIR_NAME / workspace_projects_dir_name
-        )
+        shared_projects_dir = host_config_dir / _PROJECTS_DIR_NAME / workspace_projects_dir_name
         bind_mounts.append(
             BindMount(
                 source=shared_projects_dir,
-                target=f"{config_dir}/{_PROJECTS_DIR_NAME}/{workspace_projects_dir_name}",
+                target=f"{container_config_dir}/{_PROJECTS_DIR_NAME}/{workspace_projects_dir_name}",
             )
         )
         return ContainerContribution(
@@ -192,14 +213,18 @@ class ClaudeFlavorScopedFeature(FlavorScopedFeature):
         return ClaudeImageLayer(self.configuration)
 
     def container_recipe(self) -> ContainerRecipe:
-        return ClaudeContainerRecipe(self.global_scoped_feature.config_dir_handle)
+        return ClaudeContainerRecipe(
+            configuration=self.global_scoped_feature.configuration,
+            container_config_dir_handle=self.global_scoped_feature.container_config_dir_handle,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
 class ClaudeGlobalScopedFeature(GlobalScopedFeature):
-    """The feature claude in the global scope, where it takes no configuration."""
+    """The feature claude with its configuration in the global scope."""
 
-    config_dir_handle: EnvHandle
+    configuration: ClaudeGlobalConfiguration
+    container_config_dir_handle: EnvHandle
 
     def scope_to_flavor(self, *, config: object, context: str) -> ClaudeFlavorScopedFeature:
         return ClaudeFlavorScopedFeature(
@@ -217,17 +242,15 @@ class ClaudeUnscopedFeature(UnscopedFeature):
     allowed_initiators = frozenset({Realm.HOST, Realm.GUEST})
 
     def __init__(self, reservation: EnvReservation) -> None:
-        self._config_dir_handle = reservation.reserve(_CONFIG_DIR_VAR)
+        self._container_config_dir_handle = reservation.reserve(_CONFIG_DIR_VAR)
 
     def scope_globally(self, *, config: object, context: str) -> ClaudeGlobalScopedFeature:
-        """Returns the feature in the global scope.
+        """Returns the feature with the configuration `config` in the global scope.
 
-        Raises CommandError when `config` is not an empty mapping, because
-        the feature takes no configuration in the global scope.
+        Raises CommandError when `config` is not a valid configuration.
         """
-        check_no_configuration(
-            config, context=context, feature_name=_NAME, scope=ConfigurationScope.GLOBAL
-        )
         return ClaudeGlobalScopedFeature(
-            unscoped_feature=self, config_dir_handle=self._config_dir_handle
+            unscoped_feature=self,
+            configuration=_parse_global_configuration(config, context=context),
+            container_config_dir_handle=self._container_config_dir_handle,
         )

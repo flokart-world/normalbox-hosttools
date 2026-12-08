@@ -6,8 +6,9 @@ this file. The tools read it only when the current user owns it and no
 other user can write it.
 
 ```yaml
-home: /home/me/normalbox-home   # shared files of the user
 configurations:                 # settings of the features for the whole host
+  claude:
+    config_dir: /home/me/normalbox-claude
   dind:
     root: /run/dockerbot        # parent of the per-workspace DinD directories
   git:
@@ -43,7 +44,6 @@ workspaces:
 
 | Key | Use |
 |---|---|
-| `home` | Optional. A directory with the files of the user that the feature `claude` shares with the container. See [features/claude.md](features/claude.md). |
 | `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. See "Features" and "Settings of the features". |
 | `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See "Flavors". |
 | `upstreams` | Optional. Named services that the credential proxy relays to. See "Upstreams". |

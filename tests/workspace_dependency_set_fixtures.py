@@ -33,6 +33,18 @@ VSCODE_ONLY_DEPENDENCY_SET = select_dependency_set(BUILTIN_REGISTRY, feature_nam
 CLAUDE_DEPENDENCY_SET = select_dependency_set(BUILTIN_REGISTRY, feature_names={"vscode", "claude"})
 
 
+def claude_dependency_set(config_dir: Path) -> DependencySet:
+    """Returns the dependency set of vscode and claude.
+
+    `config_dir` is the config_dir of claude in the global scope.
+    """
+    return select_dependency_set(
+        BUILTIN_REGISTRY,
+        feature_names={"vscode", "claude"},
+        configs={"claude": {"config_dir": str(config_dir)}},
+    )
+
+
 def dind_dependency_set(dind_root: Path) -> DependencySet:
     """Returns the dependency set of vscode and dind.
 

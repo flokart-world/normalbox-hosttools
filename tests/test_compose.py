@@ -42,6 +42,7 @@ from tests.trust_fixtures import BUILTIN_TRUST, scope_registry_globally
 from tests.workspace_dependency_set_fixtures import (
     CLAUDE_DEPENDENCY_SET,
     VSCODE_ONLY_DEPENDENCY_SET,
+    claude_dependency_set,
     dind_dependency_set,
     select_dependency_set,
 )
@@ -50,14 +51,16 @@ BUILTIN_ENV_NAMES = frozenset(entry.env_name for entry in BUILTIN_REGISTRY.env_l
 APP = FakeApp()
 
 
+FAKE_HOST_DIRECTORY = Path("/host/fake")
+
+
 def _fake_contribution(*, spec, env_handle):
-    if spec.host_home is None:
-        return ContainerContribution(warnings=("fake.conf is not shared",))
     return ContainerContribution(
         env={env_handle: f"{spec.container_root} {spec.container_home}"},
         volumes={"fake": f"{spec.container_home}/.fake"},
-        bind_mounts=(BindMount(source=spec.host_home / "fake", target="/fake", read_only=True),),
-        host_directories=(spec.host_home / "fake",),
+        bind_mounts=(BindMount(source=FAKE_HOST_DIRECTORY, target="/fake", read_only=True),),
+        host_directories=(FAKE_HOST_DIRECTORY,),
+        warnings=("fake.conf is not shared",),
     )
 
 
@@ -163,7 +166,6 @@ class BuildPlanTest(unittest.TestCase):
         workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
         feature_registry=BUILTIN_REGISTRY,
         ws=None,
-        host_home=None,
     ):
         """Returns the draft of a run of `ws` on a host with the features of `feature_registry`."""
         return build_plan_draft(
@@ -173,7 +175,6 @@ class BuildPlanTest(unittest.TestCase):
             app=APP,
             trust=Trust(
                 global_scoped_feature_registry=scope_registry_globally(feature_registry),
-                home=host_home,
             ),
             port=47100,
         )
@@ -261,10 +262,16 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(environment["CLAUDE_CONFIG_DIR"], "/home/vscode/.claude")
 
     def test_a_run_without_claude_has_no_volume_and_no_mount_of_claude_code(self):
-        home = self.base / "home"
-        (home / ".claude").mkdir(parents=True)
-        (home / ".claude" / "CLAUDE.md").write_text("x")
-        plan = self.build(host_home=home)
+        claude_config_dir = self.base / "claude"
+        claude_config_dir.mkdir()
+        (claude_config_dir / "CLAUDE.md").write_text("x")
+        plan = self.build(
+            workspace_dependency_set=select_dependency_set(
+                BUILTIN_REGISTRY,
+                feature_names={"vscode"},
+                configs={"claude": {"config_dir": str(claude_config_dir)}},
+            )
+        )
         self.assertEqual(
             set(plan.document["volumes"]),
             {"normalbox-ws-vscode-cli", "normalbox-ws-vscode-server"},
@@ -291,10 +298,11 @@ class BuildPlanTest(unittest.TestCase):
         self.build(ws=self.workspace(callback_origins=frozenset({"https://a.example"})))
         self.assertEqual(self.select_nginx_image.call_count, 0)
 
-    def test_missing_home_warns_of_the_files_of_claude_code_with_claude(self):
+    def test_missing_config_dir_of_claude_warns_of_the_files_of_claude_code(self):
         warnings = self.build(workspace_dependency_set=CLAUDE_DEPENDENCY_SET).warnings
         self.assertIn(
-            "the host has no home, so CLAUDE.md and projects of Claude Code are not shared",
+            "feature claude has no config_dir in the global scope, so CLAUDE.md and projects of"
+            " Claude Code are not shared",
             warnings,
         )
 
@@ -362,7 +370,7 @@ class BuildPlanTest(unittest.TestCase):
             RESERVED_ENV_NAMES | BUILTIN_ENV_NAMES,
         )
 
-    def draft_with_fake_feature(self, *, factory=FakeUnscopedFeature, host_home=None):
+    def draft_with_fake_feature(self, *, factory=FakeUnscopedFeature):
         """Returns the draft of a run with vscode and the feature that `factory` creates."""
         registry = FeatureRegistry(
             feature_factories=[VscodeUnscopedFeature, factory], integrations=[]
@@ -371,12 +379,10 @@ class BuildPlanTest(unittest.TestCase):
             config=GuestConfig(user="dev"),
             workspace_dependency_set=select_dependency_set(registry, feature_names=registry),
             feature_registry=registry,
-            host_home=host_home,
         )
 
     def test_container_gets_the_contributions_of_the_recipes_of_the_features(self):
-        home = self.base / "home"
-        plan = self.finish(self.draft_with_fake_feature(host_home=home))
+        plan = self.finish(self.draft_with_fake_feature())
         box = plan.document["services"]["box"]
         self.assertEqual(box["environment"]["FAKE_VAR"], "/workspaces/ws /home/dev")
         self.assertEqual(
@@ -387,10 +393,15 @@ class BuildPlanTest(unittest.TestCase):
             box["volumes"],
         )
         self.assertIn(
-            {"type": "bind", "source": str(home / "fake"), "target": "/fake", "read_only": True},
+            {
+                "type": "bind",
+                "source": str(FAKE_HOST_DIRECTORY),
+                "target": "/fake",
+                "read_only": True,
+            },
             box["volumes"],
         )
-        self.assertEqual(plan.host_directories, (home / "fake",))
+        self.assertEqual(plan.host_directories, (FAKE_HOST_DIRECTORY,))
 
     def test_the_warnings_of_a_recipe_reach_the_plan(self):
         warnings = self.finish(self.draft_with_fake_feature()).warnings
@@ -470,40 +481,39 @@ class BuildPlanTest(unittest.TestCase):
         ):
             self.draft_with_fake_feature(factory=factory)
 
-    def test_shares_claude_md_of_the_host_home_read_only(self):
-        home = self.base / "home"
-        (home / ".claude").mkdir(parents=True)
-        (home / ".claude" / "CLAUDE.md").write_text("x")
-        (home / ".claude" / "projects" / "-workspaces-other").mkdir(parents=True)
-        plan = self.build(workspace_dependency_set=CLAUDE_DEPENDENCY_SET, host_home=home)
+    def test_shares_claude_md_of_the_config_dir_of_claude_read_only(self):
+        claude_config_dir = self.base / "claude"
+        (claude_config_dir / "projects" / "-workspaces-other").mkdir(parents=True)
+        (claude_config_dir / "CLAUDE.md").write_text("x")
+        plan = self.build(workspace_dependency_set=claude_dependency_set(claude_config_dir))
         mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
         self.assertTrue(mounts["/home/vscode/.claude/CLAUDE.md"]["read_only"])
 
-    def test_shares_no_file_of_ssh_or_git_in_the_host_home(self):
+    def test_shares_no_file_of_ssh_or_git_beside_the_config_dir_of_claude(self):
         home = self.base / "home"
         (home / ".ssh").mkdir(parents=True)
         for name in ("known_hosts", "config", "id_ed25519"):
             (home / ".ssh" / name).write_text("x")
         (home / ".gitconfig").write_text("x")
-        plan = self.build(host_home=home)
+        plan = self.build(workspace_dependency_set=claude_dependency_set(home / ".claude"))
         sources = [mount["source"] for mount in plan.document["services"]["box"]["volumes"]]
         self.assertFalse(any(source.startswith(str(home / ".ssh")) for source in sources))
         self.assertNotIn(str(home / ".gitconfig"), sources)
         self.assertEqual(plan.warnings, ())
 
     def test_shares_only_the_projects_dir_of_the_workspace(self):
-        home = self.base / "home"
-        plan = self.build(workspace_dependency_set=CLAUDE_DEPENDENCY_SET, host_home=home)
+        claude_config_dir = self.base / "claude"
+        plan = self.build(workspace_dependency_set=claude_dependency_set(claude_config_dir))
         mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
         project_dir = mounts["/home/vscode/.claude/projects/-workspaces-ws"]
         self.assertNotIn("read_only", project_dir)
         sources = {mount["source"] for mount in mounts.values()}
-        self.assertNotIn(str(home / ".claude" / "projects"), sources)
-        self.assertNotIn(str(home / ".claude"), sources)
-        self.assertEqual(project_dir["source"], str(home / ".claude/projects/-workspaces-ws"))
-        self.assertEqual(plan.host_directories, (home / ".claude/projects/-workspaces-ws",))
+        self.assertNotIn(str(claude_config_dir / "projects"), sources)
+        self.assertNotIn(str(claude_config_dir), sources)
+        self.assertEqual(project_dir["source"], str(claude_config_dir / "projects/-workspaces-ws"))
+        self.assertEqual(plan.host_directories, (claude_config_dir / "projects/-workspaces-ws",))
         # The plan only describes the directory, and write_plan creates it.
-        self.assertFalse(home.exists())
+        self.assertFalse(claude_config_dir.exists())
 
     def test_a_workspace_without_dind_needs_no_configuration_of_dind(self):
         draft = build_plan_draft(

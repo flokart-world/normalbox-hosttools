@@ -9,12 +9,12 @@ cannot be the `app` of a flavor.
 
 - Claude Code, which the image installs as the Unix user of the container.
 - The volume `~/.claude`. `CLAUDE_CONFIG_DIR` is set to this directory.
-- When `trust.yaml` has `home`, the following file and directory of
-  `home`:
-  - `.claude/CLAUDE.md`, which is mounted read-only.
-  - The directory for the workspace in `.claude/projects/`, which holds
-    the transcripts of Claude Code in the workspace. The directories for
-    the other workspaces are not mounted.
+- When the global scope has the setting `config_dir`, the following file
+  and directory of that directory on the host:
+  - `CLAUDE.md`, which is mounted read-only.
+  - The directory for the workspace in `projects/`, which holds the
+    transcripts of Claude Code in the workspace. The directories for the
+    other workspaces are not mounted.
 
 The installer of Claude Code puts `claude` in `~/.local/bin`. The
 Dockerfile of the workspace must include that directory in `PATH`.
@@ -26,7 +26,13 @@ the newest release.
 
 ## Settings
 
-The feature accepts settings only in the flavor scope.
+The global scope accepts this setting:
+
+| Setting | Use |
+|---|---|
+| `config_dir` | Optional. A directory on the host whose `CLAUDE.md` and `projects/` the container shares. Without it, the tools warn that the container does not share them. |
+
+The flavor scope accepts these settings:
 
 | Setting | Use |
 |---|---|

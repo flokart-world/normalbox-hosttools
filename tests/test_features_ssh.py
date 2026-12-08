@@ -192,7 +192,6 @@ class SshContainerRecipeTest(unittest.TestCase):
                 workspace_name="my-ws",
                 container_root="/workspaces/my-ws",
                 container_home="/home/dev",
-                host_home=None,
                 integrations=(),
             )
         )

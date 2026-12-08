@@ -77,7 +77,6 @@ class DindContainerRecipeTest(DindTestCase):
                 workspace_name=workspace_name,
                 container_root=f"/workspaces/{workspace_name}",
                 container_home="/home/dev",
-                host_home=None,
                 integrations=(),
             )
         )

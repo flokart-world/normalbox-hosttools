@@ -50,7 +50,6 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
                 workspace_name="ws",
                 container_root="/workspaces/ws",
                 container_home="/home/dev",
-                host_home=None,
                 integrations=(),
             )
         )

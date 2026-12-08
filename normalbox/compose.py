@@ -225,12 +225,10 @@ def build_plan_draft(
     run. The container gets the contributions of the container recipes of
     these features. The recipes get these integrations. The box runs `app`.
 
-    `trust` gives `home`, the directory on the host that holds the shared
-    files of the user. The recipes also get `home`. The ledger of the
-    global scoped features of `trust` gives the feature and the name of each
-    handle of an environment variable. The ledger holds also the handles of
-    the features outside `workspace_dependency_set`, because the names of
-    all of them are reserved against config.yaml in every run.
+    The ledger of the global scoped features of `trust` gives the feature and
+    the name of each handle of an environment variable. The ledger holds also
+    the handles of the features outside `workspace_dependency_set`, because
+    the names of all of them are reserved against config.yaml in every run.
     The app is published on 127.0.0.1:`port`. The call issues a new proxy
     token and reads the secrets of the requested upstreams to check them,
     but uses no network and changes no file.
@@ -257,7 +255,6 @@ def build_plan_draft(
         workspace_name=ws.name,
         container_root=ws.container_root,
         container_home=f"/home/{config.user}",
-        host_home=trust.home,
         integrations=workspace_dependency_set.integrations,
     )
     host_env = {

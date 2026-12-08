@@ -1,8 +1,9 @@
 flavors:
   default:
     app: vscode
-home: ~/devcontainer-home
 configurations:
+  claude:
+    config_dir: ~/devcontainer-home/.claude
   dind:
     root: /run/dockerbot
   git:

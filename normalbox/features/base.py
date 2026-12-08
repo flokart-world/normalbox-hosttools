@@ -103,8 +103,6 @@ class RecipeSpec:
     workspace_name: str
     container_root: str
     container_home: str
-    # The directory on the host that holds the shared files of the user.
-    host_home: Path | None
     integrations: tuple[Integration, ...]
 
 

@@ -123,7 +123,6 @@ class WorkspaceGrant:
 class Trust:
     """The grants of the host, and its features with their configurations in the global scope."""
 
-    home: Path | None = None
     global_scoped_feature_registry: GlobalScopedFeatureRegistry
     workspaces: Mapping[str, WorkspaceGrant] = field(default_factory=dict)
 
@@ -297,7 +296,6 @@ def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
         context=TRUST_FILE_NAME,
         required=set(),
         optional={
-            "home",
             "configurations",
             "upstreams",
             "callback_sites",
@@ -306,7 +304,6 @@ def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
         },
     )
 
-    home = document.get("home")
     configs = document.get("configurations")
     global_scoped_feature_registry = GlobalScopedFeatureRegistry(
         feature_registry=feature_registry,
@@ -346,7 +343,6 @@ def parse_trust(data: bytes, *, feature_registry: FeatureRegistry) -> Trust:
             )
         owners[grant.path] = grant.name
     return Trust(
-        home=None if home is None else parse_path(home, context="home"),
         global_scoped_feature_registry=global_scoped_feature_registry,
         workspaces=workspaces,
     )

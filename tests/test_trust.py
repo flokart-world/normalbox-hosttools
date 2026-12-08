@@ -13,6 +13,7 @@ from normalbox.features.base import (
     GlobalScopedFeature,
     UnscopedFeature,
 )
+from normalbox.features.claude import ClaudeGlobalConfiguration
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.git import GitGlobalConfiguration, GitName
 from normalbox.features.ssh import SshGlobalConfiguration
@@ -99,6 +100,7 @@ class TempDirTest(unittest.TestCase):
 # The configurations in the global scope that the built-in features get
 # when trust.yaml gives them none.
 _EMPTY_GLOBAL_CONFIGURATIONS = {
+    "claude": ClaudeGlobalConfiguration(),
     "dind": DindGlobalConfiguration(root=MissingKey(context="configurations.dind", key="root")),
     "git": GitGlobalConfiguration(system=MissingKey(context="configurations.git", key="system")),
     "ssh": SshGlobalConfiguration(agents=MissingKey(context="configurations.ssh", key="agents")),
@@ -115,7 +117,6 @@ class ParseTrustTest(unittest.TestCase):
         trust = parse_trust(b"", feature_registry=BUILTIN_REGISTRY)
         self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_REGISTRY))
         self.assertEqual(_global_configurations(trust), _EMPTY_GLOBAL_CONFIGURATIONS)
-        self.assertIsNone(trust.home)
         self.assertEqual(trust.workspaces, {})
 
     def test_a_configuration_of_a_feature_that_the_host_tools_do_not_have_is_ignored(self):
@@ -143,10 +144,12 @@ class ParseTrustTest(unittest.TestCase):
 
     def test_parses_every_section(self):
         trust = parse_trust(FULL, feature_registry=BUILTIN_REGISTRY)
-        self.assertEqual(trust.home, Path("/home/person/devcontainer-home"))
         self.assertEqual(
             _global_configurations(trust),
             {
+                "claude": ClaudeGlobalConfiguration(
+                    config_dir=Path("/home/person/devcontainer-home/.claude")
+                ),
                 "dind": DindGlobalConfiguration(root=Path("/run/dockerbot")),
                 "git": GitGlobalConfiguration(
                     system={
@@ -272,27 +275,17 @@ class ParseTrustTest(unittest.TestCase):
 
         origin_error = "origin of callback_site site must be an https origin"
         cases = {
-            "not valid YAML": (b"home: [\n", "not valid YAML"),
-            "not UTF-8": (b"home: \xff\n", "trust.yaml is not UTF-8"),
+            "not valid YAML": (b"workspaces: [\n", "not valid YAML"),
+            "not UTF-8": (b"workspaces: \xff\n", "trust.yaml is not UTF-8"),
             "not a mapping": (yaml_document(["a"]), "trust.yaml must be a mapping"),
             "unknown key": (
                 yaml_document({"mounts": ["/"]}),
                 "trust.yaml has unknown keys: 'mounts'",
             ),
-            "relative home": (yaml_document({"home": "home"}), "home must be an absolute path"),
-            "home with dot dot": (
-                yaml_document({"home": "/a/../b"}),
-                "home must be an absolute path",
+            "home": (
+                yaml_document({"home": "/h"}),
+                "trust.yaml has unknown keys: 'home'",
             ),
-            "home with trailing slash": (
-                yaml_document({"home": "/a/"}),
-                "home must be an absolute path",
-            ),
-            "home with a leading double slash": (
-                yaml_document({"home": "//a"}),
-                "home must be an absolute path without '.', '..', '//' or a '/' at the end",
-            ),
-            "home not a string": (yaml_document({"home": ["/a"]}), "home must be a path"),
             "dind_root": (
                 yaml_document({"dind_root": "/run"}),
                 "trust.yaml has unknown keys: 'dind_root'",
@@ -306,9 +299,17 @@ class ParseTrustTest(unittest.TestCase):
                 r"^configurations\.dind must be a mapping$",
             ),
             "configuration of a feature without one in the global scope": (
-                yaml_document({"configurations": {"claude": {"model": "opus"}}}),
-                r"configurations\.claude is not allowed, because feature claude has no settings"
+                yaml_document({"configurations": {"vscode": {"cooldown": "3d"}}}),
+                r"configurations\.vscode is not allowed, because feature vscode has no settings"
                 " in the global scope",
+            ),
+            "unknown key in the configuration of claude": (
+                yaml_document({"configurations": {"claude": {"model": "opus"}}}),
+                r"configurations\.claude has unknown keys: 'model'",
+            ),
+            "relative config_dir of claude": (
+                yaml_document({"configurations": {"claude": {"config_dir": ".claude"}}}),
+                r"configurations\.claude\.config_dir must be an absolute path",
             ),
             "relative root of dind": (
                 yaml_document({"configurations": {"dind": {"root": "run"}}}),
@@ -596,11 +597,16 @@ class LoadTrustTest(TempDirTest):
         self.addCleanup(patcher.stop)
 
     def test_loads_the_file_of_the_user(self):
-        self.write(yaml_document({"home": "/h"}), name="config/normalbox/trust.yaml", mode=0o644)
-        self.assertEqual(load_trust(BUILTIN_REGISTRY).home, Path("/h"))
+        self.write(
+            yaml_document({"configurations": {"claude": {"config_dir": "/c"}}}),
+            name="config/normalbox/trust.yaml",
+            mode=0o644,
+        )
+        claude = load_trust(BUILTIN_REGISTRY).global_scoped_feature_registry["claude"]
+        self.assertEqual(claude.configuration.config_dir, Path("/c"))
 
     def test_rejects_a_file_of_another_user(self):
-        self.write(yaml_document({"home": "/h"}), name="config/normalbox/trust.yaml", mode=0o644)
+        self.write(yaml_document({}), name="config/normalbox/trust.yaml", mode=0o644)
         # A test cannot create a file of another user without privileges, so
         # the current user takes another uid instead.
         with (
@@ -611,7 +617,7 @@ class LoadTrustTest(TempDirTest):
 
     def test_rejects_a_file_that_others_can_write(self):
         for mode in (0o664, 0o646):
-            self.write(yaml_document({"home": "/h"}), name="config/normalbox/trust.yaml", mode=mode)
+            self.write(yaml_document({}), name="config/normalbox/trust.yaml", mode=mode)
             with self.subTest(oct(mode)), self.assertRaisesRegex(CommandError, "mode bits 0022"):
                 load_trust(BUILTIN_REGISTRY)
 
