@@ -42,7 +42,7 @@ def _build_namespace_rule(*, name: str, denied: int) -> dict:
         "names": [name],
         "action": "SCMP_ACT_ALLOW",
         "args": [{"index": 0, "value": denied, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}],
-        "comment": "normalbox: for the sandbox of Chromium, see normalbox/seccomp.py.",
+        "comment": "normalbox: the sandbox of Chromium needs user, PID and network namespaces.",
     }
 
 
