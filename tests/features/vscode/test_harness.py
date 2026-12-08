@@ -12,7 +12,7 @@ from xml.etree import ElementTree
 from normalbox.features.vscode import harness
 from tests import TESTS_ROOT
 
-_RUNNER_DIR = TESTS_ROOT / "features_vscode_harness"
+_RUNNER_DIR = TESTS_ROOT / "features" / "vscode" / "harness"
 
 _RUNNER = _RUNNER_DIR / "runner.js"
 

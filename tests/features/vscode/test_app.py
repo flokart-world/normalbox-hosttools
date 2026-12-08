@@ -23,7 +23,7 @@ IMAGE_DOCKERFILE = dev_user_dockerfile(
 # request and the install of the last extension.
 STUB_WAIT_IN_SEC = 60
 RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
-STUB_DIR = TESTS_ROOT / "features_vscode_app"
+STUB_DIR = TESTS_ROOT / "features" / "vscode" / "app"
 STUB_CODE = (STUB_DIR / "code").read_text().replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
 STUB_CURL = (STUB_DIR / "curl").read_text()
 RECORD_NAME = "configured-extensions"

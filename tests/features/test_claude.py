@@ -129,7 +129,7 @@ class ClaudeImageLayerTest(unittest.TestCase):
             )
 
 
-BASE_IMAGE_CONTEXT = TESTS_ROOT / "features_claude" / "base-image"
+BASE_IMAGE_CONTEXT = TESTS_ROOT / "features" / "claude" / "base-image"
 BASE_DOCKERFILE = dev_user_dockerfile(
     "COPY curl /usr/local/bin/curl",
     "COPY install.sh /usr/local/lib/fake-install.sh",

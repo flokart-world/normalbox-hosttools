@@ -164,7 +164,7 @@ class FormatGitconfigTest(unittest.TestCase):
         )
         self.assertEqual(
             content,
-            (TESTS_ROOT / "features_git" / "grouped.gitconfig").read_text(),
+            (TESTS_ROOT / "features" / "git" / "grouped.gitconfig").read_text(),
         )
 
     def test_the_content_does_not_depend_on_the_order_of_the_names(self):
