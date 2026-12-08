@@ -483,6 +483,11 @@ def _run_headless_chrome(*, launcher: ChromeLauncher, page_url: str) -> None:
         if process.poll() is None:
             process.kill()
             process.wait()
+    # Headless Chrome exits with 21 (CHROME_RESULT_CODE_PROFILE_IN_USE) while
+    # a Chrome of the profile runs, because the running Chrome drops the
+    # request of a headless Chrome (ProcessSingletonNotificationCallback in
+    # chrome/browser/chrome_browser_main.cc at the tags 158.0.8127.107 and
+    # 159.0.8154.33).
     if status != 0:
         raise CommandError(f"headless {launcher.executable} exited with status {status}")
 
@@ -565,9 +570,7 @@ def set_up_profile(*, launcher: ChromeLauncher, app: App, port: int, token: str)
     respond, so the return does not prove that the profile stored the token.
     In such a case, the only sign is the error of the app in the window.
 
-    The launch page stays, because a running Chrome of the same profile can
-    get the request of headless Chrome (the ProcessSingleton of Chromium) and
-    open the page later. The caller must remove the page with
+    The launch page stays, and the caller must remove the page with
     remove_launch_page when the app stops.
     """
     ws = launcher.ws
@@ -578,6 +581,8 @@ def set_up_profile(*, launcher: ChromeLauncher, app: App, port: int, token: str)
         path=page,
         mode=PRIVATE_FILE_MODE,
     )
+    # TODO: Remove the launch page when headless Chrome exits, because no
+    # Chrome opens the page later.
     try:
         _run_headless_chrome(launcher=launcher, page_url=launcher.to_file_url(page))
     except BaseException:
@@ -605,11 +610,12 @@ def start_chrome_with_link_hook(
     the profile runs, the started Chrome gives the request of the window to
     it and exits, and the hook of the running Chrome handles the links of the
     window. Otherwise the started Chrome opens the window with its own hook.
-    When both Chromes had the pipe, Chrome 158.0.8127.107 on Linux gave the
-    window to the running Chrome, and the started Chrome exited with 0. On
-    WSL, only 1 browser process of Chrome 159.0.8154.33 of Windows with the
-    pipe remained after the second window opened. This suggests that Chrome
-    of Windows also gave the window to the running Chrome.
+    The source of Chromium at the tags 158.0.8127.107 and 159.0.8154.33 shows
+    the handoff (chrome/app/chrome_main_delegate.cc) and the exit status 0
+    (chrome/app/chrome_main.cc). On WSL, only 1 browser process of Chrome
+    159.0.8154.33 of Windows with the pipe remained after the second window
+    opened. This suggests that Chrome of Windows also gave the window to the
+    running Chrome.
     """
     window_url = app.window_url(port)
     piped_chrome = launcher.start_with_pipe(_build_app_switch(window_url))
