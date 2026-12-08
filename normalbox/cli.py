@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import __version__, browser, exit_statuses, lifecycle, workspace_lock
+from . import browser, exit_statuses, lifecycle, read_version, workspace_lock
 from .builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from .errors import CommandError
 from .features.base import GlobalScopedFeatureRegistry
@@ -484,7 +484,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Starts and stops a workspace, opens windows of its app, and forwards"
         " its ports to the host.",
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {read_version()}")
     workspace_parser = argparse.ArgumentParser(add_help=False)
     workspace_parser.add_argument("dir", help="the directory of the workspace")
     subparsers = parser.add_subparsers(required=True)
