@@ -116,3 +116,9 @@ the kernel of the host.
 - [docs/design.md](docs/design.md): the threat model, the risks that
   normalbox accepts, and the alternatives that it did not take.
 - [docs/development.md](docs/development.md): the tests and the checks.
+
+## License
+
+The host tools are under the MIT License in [LICENSE](LICENSE).
+`seccomp/docker-default.json` is a file of Moby, and is under the Apache
+License 2.0 in [seccomp/LICENSE](seccomp/LICENSE).

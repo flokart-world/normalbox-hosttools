@@ -201,6 +201,7 @@ class CliTest(WorkspaceTestCase):
                 cli, "send_request_to_supervisor", side_effect=cli.SupervisorUnreachable
             ),
             mock.patch.object(workspace_lock, "lock_is_free", return_value=True),
+            mock.patch.object(lifecycle, "find_leftover", return_value=None),
             mock.patch.object(lifecycle, "start_daemon", return_value=None) as start_daemon,
         ):
             self.assertEqual(
@@ -672,6 +673,7 @@ class CliTest(WorkspaceTestCase):
             return None
 
         with (
+            mock.patch.object(lifecycle, "find_leftover", return_value=None),
             mock.patch.object(lifecycle, "start_daemon", side_effect=start_daemon),
             mock.patch.object(lifecycle, "_run_supervisor", return_value=0) as run_supervisor,
         ):
@@ -730,7 +732,10 @@ class CliTest(WorkspaceTestCase):
 
         # The fork is real, so that the child really shares the descriptor
         # of the lock.
-        with mock.patch.object(lifecycle, "_run_supervisor", side_effect=run_supervisor):
+        with (
+            mock.patch.object(lifecycle, "find_leftover", return_value=None),
+            mock.patch.object(lifecycle, "_run_supervisor", side_effect=run_supervisor),
+        ):
             self.assertEqual(
                 cli._start(
                     self.ws,

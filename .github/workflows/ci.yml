@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # The tests run with Python 3.11 of Debian bookworm, which is the
+    # target-version of ruff in pyproject.toml. Node.js 18.20.4 of bookworm
+    # cannot load proxy/bearer.js as an ES module, so the job runs in the
+    # image of Node.js on bookworm.
+    container: node:26-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Install PyYAML and uv
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3-yaml python3-venv
+          python3 -m venv /opt/uv
+          /opt/uv/bin/pip install uv==0.13.13
+          # The tests must run with python3 of the system, which has PyYAML,
+          # so only uv and uvx of the venv go into the path.
+          ln -s /opt/uv/bin/uv /opt/uv/bin/uvx /usr/local/bin/
+      - run: scripts/check.sh
+        # The job has neither Windows nor Wine.
+        env:
+          NORMALBOX_WINDOWS_TEST: skip

@@ -1,11 +1,12 @@
 # Tests and checks
 
 ```
-env NORMALBOX_WINDOWS_TEST=<mode> python3 -m unittest discover -s tests -t .
-uvx ruff check . && uvx ruff format --check .
-uvx --from shellcheck-py shellcheck image/entrypoint.sh features/vscode/image/app.sh \
-    tests/systemd/run.sh
+env NORMALBOX_WINDOWS_TEST=<mode> scripts/check.sh
 ```
+
+`scripts/check.sh` runs ruff, shellcheck and the tests.
+`.github/workflows/ci.yml` runs the script on the mirror of this
+repository on GitHub.
 
 The tests of the scopes of the systemd user manager need
 `NORMALBOX_SYSTEMD_TESTS=1`, the user manager and the session bus. Each
