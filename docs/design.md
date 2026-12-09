@@ -206,9 +206,12 @@ following:
 - **Pinned releases of VS Code and of nginx.** A pinned release does not
   receive the fixes of vulnerabilities.
 - **Pinning or updating the image of BuildKit in normalbox.** normalbox
-  does neither. Docker Buildx chooses the image that the builder runs,
-  and Buildx v0.39.1 chose the tag `moby/buildkit:buildx-stable-1`. It
-  was not checked when Buildx pulls a newer image of this tag.
+  does neither. Docker Buildx chooses the image that the builder runs.
+  The documentation of the `docker-container` driver of Buildx
+  (https://docs.docker.com/build/builders/drivers/docker-container/)
+  states that Buildx pulls the image when a build runs. normalbox
+  removes the container of the builder after each build, so each build
+  starts a new container from the image that Buildx pulls.
 - **A minimum age of the releases that a run uses.** The minimum age
   would make a run wait until a malicious release is withdrawn, but it
   would not work for the following reasons:
