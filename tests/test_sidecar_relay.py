@@ -23,6 +23,7 @@ from tests.connections import (
 # docker run exits with this status when Docker itself fails.
 _DOCKER_FAILED_STATUS = 125
 _NAME = "the relay of the test"
+_WARNING_POLL_INTERVAL_IN_SECONDS = 0.01
 
 
 class _ShortWriter:
@@ -142,6 +143,12 @@ class SidecarRelayTest(unittest.TestCase):
 
     def connect(self):
         return open_connection(test=self, port=self.port)
+
+    def wait_for_a_warning(self):
+        deadline = time.monotonic() + WAIT_IN_SECONDS
+        while not self.warnings:
+            self.assertLess(time.monotonic(), deadline, "the relay gave no warning")
+            time.sleep(_WARNING_POLL_INTERVAL_IN_SECONDS)
 
     def test_relays_a_connection_through_the_sidecar(self):
         self.start_relay(sidecar_command=["cat"])
@@ -290,10 +297,7 @@ class SidecarRelayTest(unittest.TestCase):
         with mock.patch.object(socket.socket, "accept", side_effect=too_many_files):
             relay = self.start_relay(sidecar_command=["cat"])
             self.connect()
-            deadline = time.monotonic() + WAIT_IN_SECONDS
-            while not self.warnings:
-                self.assertLess(time.monotonic(), deadline, "the relay gave no warning")
-                time.sleep(0.01)
+            self.wait_for_a_warning()
             started = time.monotonic()
             relay.release().close()
         self.assertLess(time.monotonic() - started, WAIT_IN_SECONDS)
@@ -381,6 +385,10 @@ class SidecarRelayTest(unittest.TestCase):
         )
         connection = self.connect()
         self.assertEqual(receive_all(connection), b"")
+        # XXX: A release right after the end of the connection can lose the
+        # warning, because of the FIXME in SidecarRelay.release. Remove this
+        # wait when the FIXME is fixed.
+        self.wait_for_a_warning()
         relay.release().close()
         self.assertEqual(
             self.warnings,

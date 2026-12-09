@@ -375,7 +375,17 @@ class SidecarRelay:
         with self._lock:
             host_port = self._host_port._move()
             self._stopped.set()
-            # A sidecar that has ended by itself still warns of its status.
+            # FIXME: A sidecar that has ended by itself must still warn of its
+            # exit status. But poll() returns None in the following times:
+            # - After the sidecar has closed its output, and before its exit
+            #   status can be read (exit_files and exit_notify in do_exit of
+            #   kernel/exit.c at d06ce6f1eb5eeffd4ebcfde345dc34a98131d106).
+            # - While the forwarder waits for the sidecar in Popen.wait
+            #   (_internal_poll of subprocess in Python 3.13.5).
+            # A release at such a time counts the sidecar as ended by the
+            # release, so its warning is lost. A fix can decide by the exit
+            # status whether SIGTERM ended the sidecar. Before the fix, check
+            # the exit statuses that docker exec and docker run give at SIGTERM.
             sidecars = [sidecar for sidecar in self._sidecars if sidecar.poll() is None]
             self._sidecars_ended_by_release.update(sidecars)
             forwarders = list(self._forwarders)
