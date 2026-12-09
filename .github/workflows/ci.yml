@@ -79,6 +79,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-yaml
+      # With the value 1 of kernel.apparmor_restrict_unprivileged_userns,
+      # AppArmor restricts a user namespace that an "unprivileged
+      # unconfined" process creates. The following page stated this on
+      # 2026-12-10:
+      # https://gitlab.com/apparmor/apparmor/-/wikis/unprivileged_userns_restriction
+      # A runner with Ubuntu 26.04.1 had the value 1. docs/rootless.md of
+      # BuildKit v0.35.1 asks for the value 0 on Ubuntu 24.04 or later,
+      # and tests of the egress limits of the DinD create a user
+      # namespace as a Unix user without privileges.
+      - name: Set kernel.apparmor_restrict_unprivileged_userns to 0
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run the tests with Docker
         env:
           NORMALBOX_DOCKER_TESTS: "1"
