@@ -39,6 +39,13 @@ following:
 - The host runs systemd with the user manager.
 - The app runs in the box, and the user operates it in a window of
   Chrome in app mode.
+- The supervisor can connect to the address of the box in a bridge
+  network of Docker. The app gateway needs this connection.
+- Chrome sends each connection of the profile of the workspace to the
+  proxy that normalbox starts it with, which is the app gateway.
+
+  "What was checked" in [app-gateway.md](app-gateway.md) states which
+  parts of these 2 assumptions were checked.
 
 ### What normalbox does not protect
 
@@ -68,10 +75,46 @@ following:
 - While a relay of a callback runs, any program or page on the host can
   reach the program in the box that listens on the port.
 - Any program on the host can connect to a forwarded port, and so can
-  any page that a browser on the host shows. A page of a forwarded port
-  can read and change the cookies of the other ports of `127.0.0.1` in
-  the browser that shows the page. The user forwards each port
+  any page that a browser on the host shows. The user forwards each port
   explicitly with `forward`.
+- A forwarded port and the port of a relay of a callback are ports of
+  `127.0.0.1` of the host, and a program in the box answers on them. An
+  attacker can make the default browser load a page from such a port, for
+  example with a URL that the link hook gives to `xdg-open`, or with a
+  redirect from a public site. In the default browser, that page has the
+  host name `localhost` or `127.0.0.1`. A browser separates cookies by
+  the host name and not by the port (section 8.5 of RFC 6265), and a
+  site in the rules of `SameSite` cookies does not include the port
+  ("same site" in the HTML standard). So the attacker can do the
+  following with the other services of that host name that the user is
+  signed in to in the default browser:
+  - Read their cookies, including the cookies with `HttpOnly`, because
+    the browser sends them with each request to the port.
+  - Set and change their cookies.
+  - Send requests that carry their cookies, including the cookies with
+    `SameSite`, to a service on another port. The page cannot read the
+    response of another origin, but the service acts on the request. The
+    page can read a WebSocket of a service that does not check the
+    `Origin` header.
+
+  The app has no such port, because the box publishes no port. A relay
+  of a callback exists only for a workspace that `trust.yaml` grants a
+  callback site to, and only while a program in the box listens on the
+  port.
+- Any program in the network namespace of the supervisor can connect to
+  the address of the box in the network of Docker, as the app gateway
+  does. On a Linux host, that includes a page in any browser of the
+  host. This is so for each port that a program in the box listens on at
+  that address, such as the port of the app. So an attacker can make the
+  default browser load a page from the box at
+  `http://<address>:<port>/`. The host name of that page is the address,
+  so the cookies and the site of `localhost` do not apply to it. "What
+  was checked" in [app-gateway.md](app-gateway.md) states what was not
+  checked about such a page.
+- A page of the profile can connect to any port of a public address
+  through the app gateway. normalbox does not limit the destinations of
+  the box either, so a limit of the ports in the gateway alone would not
+  stop an attacker.
 - An attacker can do on a Git hosting service, such as GitLab, whatever
   the keys in the ssh-agent that the flavor chooses allow. So the agent
   must hold only the keys of the services that the programs in the box
@@ -258,6 +301,29 @@ following:
 
 ### The app
 
+- **A published port of Docker for the app.** The app would be a port
+  of `127.0.0.1` of the host, with the consequences that "Accepted
+  risks" lists for a forwarded port. An attacker can always make the
+  default browser load a page from the port of the app, but a forwarded
+  port exists only when the user creates it.
+- **A link hook that refuses the URLs of the loopback interface.** The
+  hook does not see a redirect in the default browser. An attacker can
+  give the hook the URL of a public site, and that site can redirect the
+  browser to a port of `127.0.0.1`.
+- **A sidecar for the connections of the window to the app.** The relay
+  of a callback starts a container for each connection. 1 load of the
+  workbench of VS Code 1.149.1 made about 100 connections to the app.
+- **A setting that allows a private address to the profile.** No use of
+  the profile needs such an address so far.
+- **An existing proxy program in place of the app gateway, such as Squid
+  or tinyproxy.** normalbox does not add a proxy program to the
+  requirements on the host. The gateway also needs only a small part of
+  what such a program does. A page of the box can send requests to the
+  proxy, so each other part of the program adds code that can have a
+  vulnerability in the reach of an attacker. The code of the gateway is
+  in that reach too, so the gateway accepts only 2 forms of a request
+  and relays 1 request on each connection. No existing program was
+  tried.
 - **Changes to the files of the Chrome profile, such as `Preferences`.**
   Chrome manages these files, and their form can change between
   releases.

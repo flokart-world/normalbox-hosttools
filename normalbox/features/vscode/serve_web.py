@@ -1,34 +1,30 @@
-import urllib.error
-import urllib.request
+import http.client
+
+from ...app_endpoint import AppEndpoint
 
 _REQUEST_TIMEOUT_IN_SECONDS = 5
 
 
-def server_url(*, port: int, host: str = "localhost") -> str:
-    return f"http://{host}:{port}/"
+def token_url(*, endpoint: AppEndpoint, token: str) -> str:
+    return f"{endpoint.app_url}?tkn={token}"
 
 
-def token_url(*, port: int, token: str, host: str = "localhost") -> str:
-    return f"{server_url(port=port, host=host)}?tkn={token}"
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def responds(*, port: int, token: str) -> bool:
-    opener = urllib.request.build_opener(_NoRedirect)
+def _get_status(*, endpoint: AppEndpoint, url: str) -> int:
+    """Returns the status of a GET request for `url` of the app, without following a redirect."""
+    connection = http.client.HTTPConnection(
+        *endpoint.gateway_socket_address, timeout=_REQUEST_TIMEOUT_IN_SECONDS
+    )
     try:
-        # The check uses the address that the port is published on, because
-        # localhost can resolve to ::1 first.
-        status = opener.open(
-            token_url(port=port, token=token, host="127.0.0.1"),
-            timeout=_REQUEST_TIMEOUT_IN_SECONDS,
-        ).status
-    except urllib.error.HTTPError as http_error:
-        status = http_error.code
-    except OSError:
+        connection.request("GET", url)
+        return connection.getresponse().status
+    finally:
+        connection.close()
+
+
+def responds(*, endpoint: AppEndpoint, token: str) -> bool:
+    try:
+        status = _get_status(endpoint=endpoint, url=token_url(endpoint=endpoint, token=token))
+    except (OSError, http.client.HTTPException):
         return False
     # On VS Code 1.148.0, serve-web returned 202 while it downloaded the
     # server, and then a redirect to the workbench.

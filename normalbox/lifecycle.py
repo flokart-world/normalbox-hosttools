@@ -1,3 +1,5 @@
+import ipaddress
+import json
 import os
 import shutil
 import signal
@@ -20,14 +22,17 @@ from . import (
     workspace_lock,
     wsl_interop,
 )
+from .app_endpoint import AppEndpoint
+from .app_gateway import AppGateway
 from .build_environment import prepare_build_environment
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import (
+    capture_checked,
     capture_compose,
     compose_project_has_containers_or_networks,
     run_compose,
 )
-from .compose import build_plan_draft, remove_plan_files, write_plan
+from .compose import APP_PORT, build_plan_draft, remove_plan_files, write_plan
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .errors import CommandError
 from .feature_record import (
@@ -203,6 +208,31 @@ def _open_box_process(ws: Workspace) -> BoxProcess:
     )
 
 
+def _inspect_box_ip_address(ws: Workspace) -> str:
+    """Returns the address of the box in the network of the project."""
+    networks_json = capture_checked(
+        [
+            "docker",
+            "inspect",
+            "--format",
+            "{{json .NetworkSettings.Networks}}",
+            "--",
+            _require_box_id(ws),
+        ],
+        timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
+    )
+    try:
+        networks = json.loads(networks_json)
+        # The project has 1 network, and the gateway needs the address
+        # that the host reaches the box at.
+        (network,) = networks.values()
+        return str(ipaddress.ip_address(network["IPAddress"]))
+    except (ValueError, KeyError):
+        raise CommandError(
+            f"Docker did not give 1 address of the box: {networks_json.strip()}"
+        ) from None
+
+
 def _save_box_log(ws: Workspace) -> Path:
     log = capture_compose(
         project=ws.project,
@@ -220,22 +250,58 @@ def _save_box_log(ws: Workspace) -> Path:
     return path
 
 
-def _wait_ready(*, ws: Workspace, app: App, port: int, token: str) -> None:
+def _save_box_log_for_report(ws: Workspace) -> str:
+    """Saves the log of the box, and returns a note.
+
+    The note tells where the log is, or why the log cannot be saved.
+    """
+    # A stopped box is the reason for the error, and the cleanup after the
+    # error removes the container and its log.
+    try:
+        return f"See its log in {_save_box_log(ws)}"
+    except CommandError as save_error:
+        return f"Its log cannot be saved: {save_error}"
+
+
+def _build_stopped_box_error(log_note: str) -> CommandError:
+    return CommandError(f"the container stopped. {log_note}")
+
+
+def _start_gateway(
+    *, ws: Workspace, endpoint: AppEndpoint, warn: Callable[[str], None]
+) -> AppGateway:
+    """Returns the running app gateway of a run of `ws`.
+
+    The containers of the run must have started. Raises CommandError when the
+    box has stopped, when Docker gives no address of the box, or when the
+    gateway cannot listen.
+    """
+    try:
+        box_ip_address = _inspect_box_ip_address(ws)
+    except CommandError:
+        # A box that stopped has no address.
+        if not _box_running(ws):
+            raise _build_stopped_box_error(_save_box_log_for_report(ws)) from None
+        raise
+    return AppGateway(
+        endpoint=endpoint, box_app_socket_address=(box_ip_address, APP_PORT), warn=warn
+    )
+
+
+def _wait_ready(*, ws: Workspace, app: App, token: str, gateway: AppGateway) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_IN_SECONDS
     say("waiting for the app")
     while time.monotonic() < deadline:
-        if app.responds(port=port, token=token):
+        if app.responds(endpoint=gateway.endpoint, token=token):
             return
         if not _box_running(ws):
-            # The cleanup removes the container and its log, so the log is
-            # saved first.
-            try:
-                log_note = f"See its log in {_save_box_log(ws)}"
-            except CommandError as save_error:
-                log_note = f"Its log cannot be saved: {save_error}"
-            raise CommandError(f"the container stopped. {log_note}")
+            raise _build_stopped_box_error(_save_box_log_for_report(ws))
         time.sleep(_READY_POLL_INTERVAL_IN_SECONDS)
-    raise CommandError("the app did not start in time")
+    # A host on which the gateway does not reach the address of the box gives
+    # the same result as a slow app, so the error tells the difference.
+    connect_error = gateway.find_app_connect_error()
+    gateway_note = "" if connect_error is None else f". The app gateway {connect_error}"
+    raise CommandError(f"the app did not start in time{gateway_note}")
 
 
 def _run_stop_script(ws: Workspace) -> None:
@@ -472,7 +538,7 @@ class StartSpec:
     trust: Trust
     config: GuestConfig
     workspace_dependency_set: DependencySet
-    port: int
+    gateway_port: int
     rebuild: bool
 
     @property
@@ -484,15 +550,20 @@ class StartSpec:
 
 
 def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
-    ws, trust, config, port, app = spec.ws, spec.trust, spec.config, spec.port, spec.app
+    ws, trust, config, app = spec.ws, spec.trust, spec.config, spec.app
+    endpoint = ws.app_endpoint(gateway_port=spec.gateway_port)
     _install_signal_handlers()
     context: SupervisorContext | None = None
     relays: CallbackRelayRegistry | None = None
     forward_registry: ForwardRegistry | None = None
+    gateway: AppGateway | None = None
     ready = False
     try:
         context = SupervisorContext(
-            ws=ws, port=port, request_stop=_request_own_stop, print_warning=warn
+            ws=ws,
+            gateway_port=endpoint.gateway_port,
+            request_stop=_request_own_stop,
+            print_warning=warn,
         )
         token = ws.issue_token()
         draft = build_plan_draft(
@@ -501,7 +572,6 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             workspace_dependency_set=spec.workspace_dependency_set,
             app=app,
             trust=trust,
-            port=port,
         )
         plan = draft.finish(select_nginx_image=select_nginx_image)
         for warning in plan.warnings:
@@ -521,13 +591,14 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         run_compose(
             project=ws.project, args=["-f", str(compose_file), "up", "-d", "--remove-orphans"]
         )
-        _wait_ready(ws=ws, app=app, port=port, token=token)
+        gateway = _start_gateway(ws=ws, endpoint=endpoint, warn=context.warn)
+        _wait_ready(ws=ws, app=app, token=token, gateway=gateway)
         if browser.is_wsl():
             # The window of the app must stay open after the terminal of
             # the start closes. The search of Chrome also starts programs of
             # Windows.
             wsl_interop.start_interop_keeper()
-        launcher = browser.prepare_launcher(ws)
+        launcher = browser.prepare_launcher(ws, endpoint=endpoint)
         forward_registry = ForwardRegistry(
             project=ws.project,
             find_box_id=lambda: _require_box_id(ws),
@@ -544,7 +615,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
                 warn=context.warn,
             )
             before_open = relays.start_relay_for
-        browser.set_up_profile(launcher=launcher, app=app, port=port, token=token)
+        browser.set_up_profile(launcher=launcher, app=app, token=token)
         context.enter_running(
             launcher=launcher,
             app=app,
@@ -553,7 +624,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         )
         completion.move_output_and_report_ready()
         ready = True
-        say(f"{ws.name} is ready on 127.0.0.1:{port}")
+        say(f"{ws.name} is ready. Its app gateway is {endpoint.gateway_url}")
         _watch_box(ws=ws, report_warning=context.warn)
     except (_StopRequested, KeyboardInterrupt):
         say("stopping", file=sys.stderr)
@@ -572,8 +643,17 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             relays_closed = relays is None or _run_cleanup_step(
                 relays.close, description="close the relays of the callbacks"
             )
+            gateway_closed = gateway is None or _run_cleanup_step(
+                gateway.close, description="close the app gateway"
+            )
             cleaned = _cleanup(ws, features=spec.workspace_dependency_set.global_scoped_features)
-            return cleaned and forwards_closed and relays_closed and _remove_record(ws)
+            return (
+                cleaned
+                and forwards_closed
+                and relays_closed
+                and gateway_closed
+                and _remove_record(ws)
+            )
 
         all_steps_succeeded = (
             close_connections_and_clean_up()

@@ -54,7 +54,7 @@ These ways are outside rule 1.
 | Way | Handling | Checked with |
 |---|---|---|
 | A link of a scheme other than http and https, such as mailto | Chrome gives it to the handler of the scheme on the host. A page can do this once without an action, and then once for each input. The first one is accepted. | Chrome 158 on Linux, and the first one on Windows |
-| `<link rel=prefetch>`, `fetch()` and other requests that are not documents | The request reaches the site from the profile. See "Responses that a page might show later". | Chrome 158 on Linux |
+| `<link rel=prefetch>`, `fetch()` and other requests that are not documents | The request reaches the site from the profile when the site has a public address. The app gateway refuses the other addresses. See [app-gateway.md](app-gateway.md) and "Responses that a page might show later". | Chrome 158 on Linux |
 | Speculation rules (prerender and prefetch) | Chrome made no request. | Chrome 158 on Linux |
 
 ## Ways that open a new page

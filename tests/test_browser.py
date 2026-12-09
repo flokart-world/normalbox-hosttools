@@ -14,14 +14,18 @@ from normalbox import browser, chrome_bridge
 from normalbox.errors import CommandError
 from normalbox.workspace import Workspace
 from tests import TESTS_ROOT
-from tests.app_fixtures import FakeApp
+from tests.app_fixtures import ENDPOINT, GATEWAY_PORT, FakeApp
 from tests.grant_fixtures import make_grant
 
 TOKEN = "0123456789abcdef"
-PORT = 47100
 APP = FakeApp()
-TOKEN_URL = APP.token_url(port=PORT, token=TOKEN)
-APP_URL = APP.window_url(PORT)
+TOKEN_URL = APP.token_url(endpoint=ENDPOINT, token=TOKEN)
+APP_URL = APP.window_url(ENDPOINT)
+GATEWAY_ARGS = [
+    f"--proxy-server=http://127.0.0.1:{GATEWAY_PORT}",
+    "--proxy-bypass-list=<-loopback>",
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+]
 PROFILE_SETUP_ARGS = [
     "--headless",
     "--accept-lang=en-US",
@@ -206,7 +210,6 @@ class BrowserTest(unittest.TestCase):
         return browser.start_chrome_with_link_hook(
             launcher=launcher,
             app=APP,
-            port=PORT,
             before_open=self.before_open,
             warn=self.warnings.append,
         )
@@ -230,8 +233,8 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser, "is_wsl", return_value=wsl),
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
-            launcher = browser.prepare_launcher(self.ws)
-            browser.set_up_profile(launcher=launcher, app=APP, port=PORT, token=TOKEN)
+            launcher = browser.prepare_launcher(self.ws, endpoint=ENDPOINT)
+            browser.set_up_profile(launcher=launcher, app=APP, token=TOKEN)
             self.start_window(launcher).wait()
         return popen
 
@@ -266,6 +269,7 @@ class BrowserTest(unittest.TestCase):
             "--no-first-run",
             "--no-default-browser-check",
             "--deny-permission-prompts",
+            *GATEWAY_ARGS,
         ]
         self.assertEqual(
             self.commands(popen),
@@ -293,6 +297,7 @@ class BrowserTest(unittest.TestCase):
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--deny-permission-prompts",
+                *GATEWAY_ARGS,
                 *PROFILE_SETUP_ARGS,
                 page_url,
             ],
@@ -317,7 +322,7 @@ class BrowserTest(unittest.TestCase):
             _decode_bridge_data(script=script, name="ChromeArgumentsBase64").decode(),
             '"--user-data-dir=D:\\p q\\normalbox\\my-ws" --no-first-run'
             " --no-default-browser-check --deny-permission-prompts"
-            f" --app={APP_URL}",
+            f" {' '.join(GATEWAY_ARGS)} --app={APP_URL}",
         )
         self.assertEqual(
             gzip.decompress(_decode_bridge_data(script=script, name="BridgeSourceGzipBase64")),
@@ -476,7 +481,7 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser, "is_wsl", return_value=False),
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
-            self.start_window(browser.prepare_launcher(self.ws)).wait()
+            self.start_window(browser.prepare_launcher(self.ws, endpoint=ENDPOINT)).wait()
         self.assertEqual(
             [command[-2:] for command in self.commands(popen)],
             [[f"--app={APP_URL}", "--remote-debugging-pipe"]],

@@ -1,42 +1,41 @@
+import http.client
 import http.server
 import threading
 import unittest
-import urllib.error
 from unittest import mock
 
+from normalbox.app_endpoint import AppEndpoint
 from normalbox.features.vscode import serve_web
-
-
-def _response(status):
-    response = mock.Mock()
-    response.status = status
-    return response
+from tests.app_fixtures import ENDPOINT
 
 
 class ServeWebRespondsTest(unittest.TestCase):
     def test_responds_only_when_the_server_is_ready(self):
         cases = {
-            "workbench": (_response(200), True),
-            "redirect to the workbench": (urllib.error.HTTPError("", 302, "", {}, None), True),
-            "server download": (_response(202), False),
-            "wrong token": (urllib.error.HTTPError("", 403, "", {}, None), False),
-            "no listener": (ConnectionRefusedError(), False),
+            "workbench": (200, True),
+            "redirect to the workbench": (302, True),
+            "server download": (202, False),
+            "wrong token": (403, False),
+            "refused by the gateway": (502, False),
+            "no gateway": (ConnectionRefusedError(), False),
+            "an answer that is not HTTP": (http.client.BadStatusLine("x"), False),
         }
         for label, (result, expected) in cases.items():
-            opener = mock.Mock()
-            opener.open.side_effect = [result]
             with (
                 self.subTest(label),
-                mock.patch.object(serve_web.urllib.request, "build_opener", return_value=opener),
+                mock.patch.object(serve_web, "_get_status", side_effect=[result]) as get_status,
             ):
-                self.assertEqual(serve_web.responds(port=47100, token="t"), expected)
+                self.assertEqual(serve_web.responds(endpoint=ENDPOINT, token="t"), expected)
+                get_status.assert_called_once_with(
+                    endpoint=ENDPOINT, url="http://my-ws.localhost/?tkn=t"
+                )
 
-    def test_responds_to_a_redirect_without_following_it(self):
-        requests = []
+    def test_asks_the_gateway_as_a_proxy_without_following_a_redirect(self):
+        request_lines = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                requests.append(self.path)
+                request_lines.append(self.requestline)
                 self.send_response(302)
                 self.send_header("Location", "/workbench")
                 self.end_headers()
@@ -46,12 +45,16 @@ class ServeWebRespondsTest(unittest.TestCase):
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         self.addCleanup(server.server_close)
-        thread = threading.Thread(target=server.serve_forever)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
-        self.assertTrue(serve_web.responds(port=server.server_address[1], token="t"))
-        self.assertEqual(requests, ["/?tkn=t"])
+        endpoint = AppEndpoint(app_host="my-ws.localhost", gateway_port=server.server_address[1])
+        # The environment of a user often names localhost in this variable.
+        # The request for the app must still go to the gateway.
+        with mock.patch.dict("os.environ", {"no_proxy": "localhost", "NO_PROXY": "localhost"}):
+            self.assertTrue(serve_web.responds(endpoint=endpoint, token="t"))
+        self.assertEqual(request_lines, ["GET http://my-ws.localhost/?tkn=t HTTP/1.1"])
 
 
 if __name__ == "__main__":

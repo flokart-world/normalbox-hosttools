@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from normalbox.app_endpoint import AppEndpoint
 from normalbox.errors import CommandError
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
@@ -128,12 +129,18 @@ class WorkspaceTest(unittest.TestCase):
         self.ws.remove_token()
         self.assertFalse(self.ws.token_path.exists())
 
-    def test_port_is_kept_in_the_state_dir(self):
-        port = self.ws.reserve_port()
+    def test_the_endpoint_of_the_app_has_a_host_name_under_localhost(self):
+        self.assertEqual(
+            self.ws.app_endpoint(gateway_port=47100),
+            AppEndpoint(app_host="my-ws.localhost", gateway_port=47100),
+        )
+
+    def test_port_of_the_gateway_is_kept_in_the_state_dir(self):
+        port = self.ws.reserve_gateway_port()
         self.assertEqual(
             (self.base / "state" / "normalbox" / "my-ws" / "port").read_text(), f"{port}\n"
         )
-        self.assertEqual(self.ws.reserve_port(), port)
+        self.assertEqual(self.ws.reserve_gateway_port(), port)
 
 
 if __name__ == "__main__":

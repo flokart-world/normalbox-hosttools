@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
+from ..app_endpoint import AppEndpoint
 from ..errors import CommandError
 from ..parsing import entry_context
 from ..realm import Realm
@@ -196,20 +197,20 @@ class App(ABC):
         """Returns the command in the container that starts the app."""
 
     @abstractmethod
-    def window_url(self, port: int) -> str:
-        """Returns the URL that the window opens for the app on `port` of the host."""
+    def window_url(self, endpoint: AppEndpoint) -> str:
+        """Returns the URL that the window opens for the app at `endpoint`."""
 
     @abstractmethod
-    def token_url(self, *, port: int, token: str) -> str:
-        """Returns the URL that gives `token` to the app on `port` of the host.
+    def token_url(self, *, endpoint: AppEndpoint, token: str) -> str:
+        """Returns the URL that gives `token` to the app at `endpoint`.
 
         The browser opens the URL once before the window, so that its
         profile keeps the token for the window.
         """
 
     @abstractmethod
-    def responds(self, *, port: int, token: str) -> bool:
-        """Returns whether the app on `port` of the host accepts `token` and can show the window."""
+    def responds(self, *, endpoint: AppEndpoint, token: str) -> bool:
+        """Returns whether the app at `endpoint` accepts `token` and can show the window."""
 
 
 @dataclass(frozen=True, kw_only=True)

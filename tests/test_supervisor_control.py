@@ -235,7 +235,7 @@ class ControlTest(unittest.TestCase):
         message = {
             "state": "running",
             "app_name": "vscode",
-            "port": 47100,
+            "gateway_port": 47100,
             "started_at": None,
             "chrome_running": True,
             "warnings": {"count": 1, "last": "the relay cannot start"},
@@ -244,7 +244,7 @@ class ControlTest(unittest.TestCase):
         reply = supervisor_control.StatusReply(
             state=supervisor_control.WorkspaceState.RUNNING,
             app_name="vscode",
-            port=47100,
+            gateway_port=47100,
             started_at=None,
             chrome_running=True,
             warnings=supervisor_control.WarningSummary(count=1, last="the relay cannot start"),

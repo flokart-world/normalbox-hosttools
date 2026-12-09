@@ -11,7 +11,7 @@ from normalbox.feature_record import feature_record_path, write_feature_record
 from normalbox.forward import Forward, ForwardChange
 from normalbox.supervisor_control import StatusReply
 from normalbox.workspace import Workspace
-from tests.app_fixtures import mock_app, registry_with_app
+from tests.app_fixtures import ENDPOINT, mock_app, registry_with_app
 from tests.flavor_fixtures import make_flavor
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
@@ -26,7 +26,7 @@ def _status_message(state, **fields):
     return {
         "state": state,
         "app_name": "fake-app",
-        "port": 47100,
+        "gateway_port": 47100,
         "started_at": None,
         "chrome_running": False,
         "warnings": {"count": 0, "last": None},
@@ -375,12 +375,15 @@ class CliTest(WorkspaceTestCase):
             self.assertEqual(
                 cli._status(ws=self.ws, global_scoped_feature_registry=registry_with_app(app)), 0
             )
-        app.responds.assert_called_once_with(port=47100, token=self.ws.token_path.read_text())
+        app.responds.assert_called_once_with(
+            endpoint=ENDPOINT, token=self.ws.token_path.read_text()
+        )
         self.assertEqual(
-            stdout.getvalue().splitlines()[:7],
+            stdout.getvalue().splitlines()[:8],
             [
                 "my-ws: running",
-                "  app: 127.0.0.1:47100 (does not respond)",
+                "  app: does not respond",
+                "  app gateway: http://127.0.0.1:47100",
                 "  running since: 2026-12-01T00:00:00+00:00",
                 "  Chrome: running",
                 "  forward: 127.0.0.1:5432 -> 5432",
@@ -543,7 +546,9 @@ class CliTest(WorkspaceTestCase):
         status = StatusReply.from_message(_status_message("running"))
         self.assertEqual(
             cli._describe_app(
-                ws=self.ws, status=status, global_scoped_feature_registry=registry_with_app(app)
+                ws=self.ws,
+                status=status,
+                global_scoped_feature_registry=registry_with_app(app),
             ),
             "responds",
         )
@@ -567,7 +572,9 @@ class CliTest(WorkspaceTestCase):
         app = mock_app()
         self.assertEqual(
             cli._describe_app(
-                ws=self.ws, status=status, global_scoped_feature_registry=registry_with_app(app)
+                ws=self.ws,
+                status=status,
+                global_scoped_feature_registry=registry_with_app(app),
             ),
             "no token",
         )

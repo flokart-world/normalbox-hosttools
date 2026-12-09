@@ -133,7 +133,7 @@ def _start(
             flavor=ws.grant.flavor,
             requested_names=config.features,
         ),
-        port=ws.reserve_port(),
+        gateway_port=ws.reserve_gateway_port(),
         rebuild=rebuild,
     )
     status = _retry_after_lock_release(
@@ -232,7 +232,8 @@ def _describe_app(
         return "no token"
     except OSError as read_error:
         return f"cannot read the token: {read_error}"
-    return "responds" if app.responds(port=status.port, token=token) else "does not respond"
+    endpoint = ws.app_endpoint(gateway_port=status.gateway_port)
+    return "responds" if app.responds(endpoint=endpoint, token=token) else "does not respond"
 
 
 def _describe_stopped(ws: Workspace) -> str:
@@ -251,7 +252,8 @@ def _print_status(
     app_description = _describe_app(
         ws=ws, status=status, global_scoped_feature_registry=global_scoped_feature_registry
     )
-    print(f"  app: 127.0.0.1:{status.port} ({app_description})")
+    print(f"  app: {app_description}")
+    print(f"  app gateway: {ws.app_endpoint(gateway_port=status.gateway_port).gateway_url}")
     if status.started_at is not None:
         print(f"  running since: {status.started_at}")
     print(f"  Chrome: {'running' if status.chrome_running else 'not running'}")

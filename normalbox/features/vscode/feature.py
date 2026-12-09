@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
+from ...app_endpoint import AppEndpoint
 from ...configuration_scope import ConfigurationScope, check_no_configuration
 from ...feature_selection import parse_unchecked_feature_names
 from ...json_values import parse_json_object
@@ -86,14 +87,14 @@ class VscodeApp(App):
     def command(self) -> tuple[str, ...]:
         return (_APP_SCRIPT,)
 
-    def window_url(self, port: int) -> str:
-        return serve_web.server_url(port=port)
+    def window_url(self, endpoint: AppEndpoint) -> str:
+        return endpoint.app_url
 
-    def token_url(self, *, port: int, token: str) -> str:
-        return serve_web.token_url(port=port, token=token)
+    def token_url(self, *, endpoint: AppEndpoint, token: str) -> str:
+        return serve_web.token_url(endpoint=endpoint, token=token)
 
-    def responds(self, *, port: int, token: str) -> bool:
-        return serve_web.responds(port=port, token=token)
+    def responds(self, *, endpoint: AppEndpoint, token: str) -> bool:
+        return serve_web.responds(endpoint=endpoint, token=token)
 
 
 class VscodeIntegration(Integration):

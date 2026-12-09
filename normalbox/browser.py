@@ -1,9 +1,8 @@
 """Opens the app in a window of Chrome in app mode, with a profile per workspace.
 
-Each workspace gets its own profile. VS Code 1.148.0 sets its token
-cookie without HttpOnly, and cookies are not separated by port.
-In a shared profile, the page of one workspace could read the token of
-another workspace.
+Each workspace gets its own profile. A Chrome that starts with a profile in
+use gives its request to the Chrome that runs, as start_chrome_with_link_hook
+describes, and that Chrome has the proxy of 1 workspace.
 
 Other users of the host can read the arguments of a process. So Chrome
 must get the URL that gives the token to the app only from a page that
@@ -36,6 +35,7 @@ from pathlib import Path, PureWindowsPath
 from typing import IO, Self
 
 from . import HOSTTOOLS_DIR_NAME, chrome_bridge, wsl_interop
+from .app_endpoint import AppEndpoint
 from .devtools_pipe import CommandSender, Message
 from .errors import CommandError
 from .features.base import App
@@ -332,6 +332,7 @@ class ChromeLauncher:
     """
 
     ws: Workspace
+    endpoint: AppEndpoint
     executable: str
     user_data_dir: str
     cwd: str | None
@@ -349,6 +350,16 @@ class ChromeLauncher:
             # no permission. The switch also denies the other permissions that
             # need a prompt, such as notifications.
             "--deny-permission-prompts",
+            f"--proxy-server={self.endpoint.gateway_url}",
+            # Without this rule, Chrome uses no proxy for a name under
+            # localhost ("Proxy support in Chrome",
+            # https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md).
+            # The name of the app is such a name.
+            "--proxy-bypass-list=<-loopback>",
+            # An HTTP proxy relays no UDP packet, so WebRTC would send its
+            # UDP packets without the gateway, also to the loopback interface
+            # of the host.
+            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
             *args,
         ]
 
@@ -383,7 +394,7 @@ def _with_hint(*, error: CommandError, variable: str) -> CommandError:
     return CommandError(f"{error}. Set {variable}.")
 
 
-def _prepare_wsl_launcher(ws: Workspace) -> ChromeLauncher:
+def _prepare_wsl_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLauncher:
     reader = _WindowsVariableReader()
     executable = os.environ.get(_CHROME_VAR)
     if not executable:
@@ -414,6 +425,7 @@ def _prepare_wsl_launcher(ws: Workspace) -> ChromeLauncher:
         )
     return ChromeLauncher(
         ws=ws,
+        endpoint=endpoint,
         executable=executable,
         user_data_dir=f"{root}\\{ws.name}",
         cwd=wsl_interop.start_directory_of(executable),
@@ -422,7 +434,7 @@ def _prepare_wsl_launcher(ws: Workspace) -> ChromeLauncher:
     )
 
 
-def _prepare_native_launcher(ws: Workspace) -> ChromeLauncher:
+def _prepare_native_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLauncher:
     executable = os.environ.get(_CHROME_VAR) or next(
         (path for path in map(shutil.which, _LINUX_CHROMES) if path), None
     )
@@ -433,6 +445,7 @@ def _prepare_native_launcher(ws: Workspace) -> ChromeLauncher:
     make_private_directory(profile)
     return ChromeLauncher(
         ws=ws,
+        endpoint=endpoint,
         executable=executable,
         user_data_dir=os.fspath(profile),
         cwd=None,
@@ -441,12 +454,15 @@ def _prepare_native_launcher(ws: Workspace) -> ChromeLauncher:
     )
 
 
-def prepare_launcher(ws: Workspace) -> ChromeLauncher:
+def prepare_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLauncher:
     """Returns the launcher of the Chrome of this platform with the profile of `ws`.
 
-    On WSL, the search starts cmd.exe for each variable of Windows that it reads.
+    Each Chrome of the launcher opens the app at `endpoint`. On WSL, the
+    search starts cmd.exe for each variable of Windows that it reads.
     """
-    return _prepare_wsl_launcher(ws) if is_wsl() else _prepare_native_launcher(ws)
+    if is_wsl():
+        return _prepare_wsl_launcher(ws, endpoint=endpoint)
+    return _prepare_native_launcher(ws, endpoint=endpoint)
 
 
 def _run_headless_chrome(*, launcher: ChromeLauncher, page_url: str) -> None:
@@ -558,10 +574,10 @@ class ChromeWithLinkHook:
             raise
 
 
-def set_up_profile(*, launcher: ChromeLauncher, app: App, port: int, token: str) -> None:
-    """Gives `token` to `app` on `port` in the profile of `launcher`, through headless Chrome.
+def set_up_profile(*, launcher: ChromeLauncher, app: App, token: str) -> None:
+    """Gives `token` to `app` in the profile of `launcher`, through headless Chrome.
 
-    `token` must be the token that `app` on `port` accepts. The function
+    `token` must be the token that `app` at the endpoint of `launcher` accepts. The function
     returns when headless Chrome exits with 0, and start_chrome_with_link_hook then
     opens the app without the token. Headless Chrome 158 on Linux also
     exited with 0 when the page was missing and when the app did not
@@ -575,7 +591,7 @@ def set_up_profile(*, launcher: ChromeLauncher, app: App, port: int, token: str)
     page = launch_page_path(ws)
     make_private_directory(page.parent)
     write_atomically(
-        _render_launch_page(app.token_url(port=port, token=token)),
+        _render_launch_page(app.token_url(endpoint=launcher.endpoint, token=token)),
         path=page,
         mode=PRIVATE_FILE_MODE,
     )
@@ -592,13 +608,12 @@ def start_chrome_with_link_hook(
     *,
     launcher: ChromeLauncher,
     app: App,
-    port: int,
     before_open: Callable[[str], None],
     warn: Callable[[str], None],
 ) -> ChromeWithLinkHook:
-    """Starts Chrome with `launcher` and a window that shows `app` on `port`, and hooks its links.
+    """Starts Chrome with `launcher` and a window that shows `app`, and hooks its links.
 
-    set_up_profile must have run with `launcher`, `app` and `port`. `before_open`
+    set_up_profile must have run with `launcher` and `app`. `before_open`
     receives each URL that the link hook opens in the default browser, as
     start_link_hook describes.
 
@@ -616,7 +631,7 @@ def start_chrome_with_link_hook(
     WSL, only 1 browser process of Chrome 159.0.8154.33 of Windows with the
     pipe remained after the second window opened.
     """
-    window_url = app.window_url(port)
+    window_url = app.window_url(launcher.endpoint)
     piped_chrome = launcher.start_with_pipe(_build_app_switch(window_url))
     try:
         send_command = start_link_hook(

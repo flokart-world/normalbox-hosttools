@@ -23,6 +23,7 @@ from normalbox.features.vscode.feature import (
 from normalbox.features.vscode.release import VscodeRelease
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
+from tests.app_fixtures import ENDPOINT
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import (
     RELEASE,
@@ -174,13 +175,15 @@ class VscodeAppTest(unittest.TestCase):
 
     def test_the_urls_are_those_of_serve_web(self):
         app = VscodeApp()
-        self.assertEqual(app.window_url(47100), "http://localhost:47100/")
-        self.assertEqual(app.token_url(port=47100, token="t"), "http://localhost:47100/?tkn=t")
+        self.assertEqual(app.window_url(ENDPOINT), "http://my-ws.localhost/")
+        self.assertEqual(
+            app.token_url(endpoint=ENDPOINT, token="t"), "http://my-ws.localhost/?tkn=t"
+        )
 
-    def test_the_check_of_the_response_gives_the_port_and_the_token_to_serve_web(self):
+    def test_the_check_of_the_response_gives_the_endpoint_and_the_token_to_serve_web(self):
         with mock.patch.object(serve_web, "responds", return_value=True) as responds:
-            self.assertTrue(VscodeApp().responds(port=47100, token="t"))
-        responds.assert_called_once_with(port=47100, token="t")
+            self.assertTrue(VscodeApp().responds(endpoint=ENDPOINT, token="t"))
+        responds.assert_called_once_with(endpoint=ENDPOINT, token="t")
 
 
 class VscodeContainerRecipeTest(unittest.TestCase):

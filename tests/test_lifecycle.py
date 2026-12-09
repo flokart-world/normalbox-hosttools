@@ -26,7 +26,7 @@ from normalbox.guest_config import GuestConfig
 from normalbox.realm import Realm
 from normalbox.trust import parse_trust
 from normalbox.workspace import Workspace
-from tests.app_fixtures import mock_app
+from tests.app_fixtures import ENDPOINT, GATEWAY_PORT, mock_app
 from tests.feature_fixtures import BareGlobalScopedFeature, BareUnscopedFeature, create_feature
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
@@ -42,6 +42,7 @@ from tests.yaml_fixtures import yaml_document
 _CALLBACK_ORIGINS = frozenset({"https://claude.ai"})
 _SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
 _BUILD_ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
+_BOX_IP_ADDRESS = "172.18.0.2"
 
 
 def _context_class(*, events=None, stop_result=None):
@@ -86,6 +87,7 @@ def _feature_with_cleanup(*, feature_name, calls, error=None):
 class _RunMocks(NamedTuple):
     app: mock.Mock
     responds: mock.Mock
+    context_class: mock.Mock
     context: mock.Mock
     launcher: mock.Mock
     set_up_profile: mock.Mock
@@ -93,6 +95,7 @@ class _RunMocks(NamedTuple):
     start_interop_keeper: mock.Mock
     browser_steps: mock.Mock
     build_plan_draft: mock.Mock
+    gateway_class: mock.Mock
 
 
 class LifecycleTest(WorkspaceTestCase):
@@ -136,7 +139,6 @@ class LifecycleTest(WorkspaceTestCase):
     def start_spec(
         self,
         *,
-        port=47100,
         rebuild=False,
         workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
         app=None,
@@ -155,7 +157,7 @@ class LifecycleTest(WorkspaceTestCase):
             trust=trust or BUILTIN_TRUST,
             config=GuestConfig(),
             workspace_dependency_set=workspace_dependency_set,
-            port=port,
+            gateway_port=GATEWAY_PORT,
             rebuild=rebuild,
         )
 
@@ -165,7 +167,7 @@ class LifecycleTest(WorkspaceTestCase):
             trust=BUILTIN_TRUST,
             config=GuestConfig(),
             workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
-            port=47100,
+            gateway_port=GATEWAY_PORT,
             rebuild=False,
         )
         self.assertIsInstance(spec.app, VscodeApp)
@@ -600,6 +602,8 @@ class LifecycleTest(WorkspaceTestCase):
         workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
         callback_registry_class=None,
         forward_registry_class=None,
+        gateway_class=None,
+        app=None,
         status=0,
         events=None,
         profile_error=None,
@@ -607,13 +611,15 @@ class LifecycleTest(WorkspaceTestCase):
         trust=None,
     ) -> _RunMocks:
         events = [] if events is None else events
+        gateway_class = gateway_class or mock.Mock()
+        gateway_class.return_value.endpoint = ENDPOINT
         context_class = _context_class(events=events)
         context = context_class.return_value
         context.enter_running.side_effect = lambda **kwargs: events.append("running")
         completion = mock.Mock()
         completion.move_output_and_report_ready.side_effect = lambda: events.append("ready")
 
-        def set_up_profile(*, launcher, app, port, token):
+        def set_up_profile(*, launcher, app, token):
             events.append("profile")
             if profile_error is not None:
                 raise profile_error
@@ -639,7 +645,7 @@ class LifecycleTest(WorkspaceTestCase):
             return completed()
 
         browser_steps = mock.Mock()
-        app = mock_app(responds=True)
+        app = app or mock_app(responds=True)
         with (
             mock.patch.object(
                 lifecycle, "build_plan_draft", return_value=draft
@@ -659,6 +665,10 @@ class LifecycleTest(WorkspaceTestCase):
                 lifecycle, "CallbackRelayRegistry", callback_registry_class or mock.Mock()
             ),
             mock.patch.object(lifecycle, "ForwardRegistry", forward_registry_class or mock.Mock()),
+            # The real gateway listens on a port of the host, and the real
+            # function asks Docker for the address.
+            mock.patch.object(lifecycle, "AppGateway", gateway_class) as gateway,
+            mock.patch.object(lifecycle, "_inspect_box_ip_address", return_value=_BOX_IP_ADDRESS),
             mock.patch("subprocess.run", side_effect=run_command) as run,
         ):
             browser_steps.attach_mock(prepare_launcher, "prepare_launcher")
@@ -666,7 +676,6 @@ class LifecycleTest(WorkspaceTestCase):
             self.assertEqual(
                 lifecycle._run_supervisor(
                     spec=self.start_spec(
-                        port=self.ws.reserve_port(),
                         rebuild=rebuild,
                         workspace_dependency_set=workspace_dependency_set,
                         app=app,
@@ -679,6 +688,7 @@ class LifecycleTest(WorkspaceTestCase):
         return _RunMocks(
             app=app,
             responds=app.responds,
+            context_class=context_class,
             context=context,
             launcher=prepare_launcher.return_value,
             set_up_profile=set_up_profile_mock,
@@ -686,6 +696,7 @@ class LifecycleTest(WorkspaceTestCase):
             start_interop_keeper=start_interop_keeper,
             browser_steps=browser_steps,
             build_plan_draft=build_plan_draft,
+            gateway_class=gateway,
         )
 
     def test_the_supervisor_on_wsl_starts_the_keeper_of_the_interop_server_before_the_launcher(
@@ -696,7 +707,7 @@ class LifecycleTest(WorkspaceTestCase):
             mocks.browser_steps.mock_calls,
             [
                 mock.call.start_interop_keeper(),
-                mock.call.prepare_launcher(self.ws),
+                mock.call.prepare_launcher(self.ws, endpoint=ENDPOINT),
             ],
         )
 
@@ -731,10 +742,11 @@ class LifecycleTest(WorkspaceTestCase):
         # The cleanup removes the token file, so the token comes from the
         # check that the app responds.
         token = mocks.responds.call_args.kwargs["token"]
-        port = self.ws.reserve_port()
+        mocks.responds.assert_called_once_with(endpoint=ENDPOINT, token=token)
         mocks.set_up_profile.assert_called_once_with(
-            launcher=mocks.launcher, app=mocks.app, port=port, token=token
+            launcher=mocks.launcher, app=mocks.app, token=token
         )
+        self.assertEqual(mocks.context_class.call_args.kwargs["gateway_port"], GATEWAY_PORT)
         mocks.context.enter_running.assert_called_once_with(
             launcher=mocks.launcher,
             app=mocks.app,
@@ -818,8 +830,10 @@ class LifecycleTest(WorkspaceTestCase):
         )
         registry.close.assert_called_once_with()
 
-    def test_a_start_closes_the_forwards_and_the_relays_before_the_cleanup(self):
+    def test_a_start_closes_the_forwards_the_relays_and_the_gateway_before_the_cleanup(self):
         events = []
+        gateway_class = mock.Mock()
+        gateway_class.return_value.close.side_effect = lambda: events.append("close gateway")
         callback_registry_class = mock.Mock()
         callback_registry_class.return_value.close.side_effect = lambda: events.append(
             "close relays"
@@ -838,12 +852,103 @@ class LifecycleTest(WorkspaceTestCase):
                 relays_callbacks=True,
                 callback_registry_class=callback_registry_class,
                 forward_registry_class=forward_registry_class,
+                gateway_class=gateway_class,
                 events=events,
             )
         self.assertEqual(
-            events[-5:],
-            ["stop", "close forwards", "close relays", "cleanup", ("cleanup returns", True)],
+            events[-6:],
+            [
+                "stop",
+                "close forwards",
+                "close relays",
+                "close gateway",
+                "cleanup",
+                ("cleanup returns", True),
+            ],
         )
+
+    def test_the_gateway_connects_the_app_to_the_box_before_the_wait_for_the_app(self):
+        events = []
+        gateway_class = mock.Mock()
+        gateway_class.side_effect = lambda **kwargs: (
+            events.append("gateway") or gateway_class.return_value
+        )
+        app = mock_app(responds=True)
+        app.responds.side_effect = lambda **kwargs: events.append("responds") or True
+        self.run_with_plan(gateway_class=gateway_class, events=events, app=app)
+        self.assertEqual(events[:2], ["gateway", "responds"])
+        arguments = gateway_class.call_args.kwargs
+        self.assertEqual(
+            (arguments["endpoint"], arguments["box_app_socket_address"]),
+            (ENDPOINT, (_BOX_IP_ADDRESS, 8000)),
+        )
+
+    def test_a_run_reports_a_gateway_that_cannot_listen(self):
+        gateway_class = mock.Mock(
+            side_effect=CommandError("cannot listen on http://127.0.0.1:47100")
+        )
+        with self.assertRaisesRegex(CommandError, "cannot listen on http://127.0.0.1:47100"):
+            self.run_with_plan(gateway_class=gateway_class)
+
+    def test_a_run_reports_a_gateway_that_cannot_close(self):
+        gateway_class = mock.Mock()
+        gateway_class.return_value.close.side_effect = OSError("close failed")
+        self.run_with_plan(gateway_class=gateway_class, status=1)
+        self.assertIn("cannot close the app gateway: close failed", self.stderr.getvalue())
+        self.assertTrue(feature_record_path(self.ws).exists())
+
+    def test_the_address_of_the_box_comes_from_its_network(self):
+        networks = {"normalbox-my-ws_default": {"IPAddress": "172.18.0.2", "Gateway": "172.18.0.1"}}
+        results = [completed(stdout="box-id\n"), completed(stdout=json.dumps(networks) + "\n")]
+        with mock.patch("subprocess.run", side_effect=results) as run:
+            self.assertEqual(lifecycle._inspect_box_ip_address(self.ws), "172.18.0.2")
+        self.assertEqual(
+            run.call_args.args[0],
+            ["docker", "inspect", "--format", "{{json .NetworkSettings.Networks}}", "--", "box-id"],
+        )
+
+    def test_reports_a_box_without_1_address(self):
+        cases = {
+            "no network": {},
+            "2 networks": {"a": {"IPAddress": "172.18.0.2"}, "b": {"IPAddress": "172.19.0.2"}},
+            "no address": {"a": {"IPAddress": ""}},
+            "no address field": {"a": {}},
+        }
+        for label, networks in cases.items():
+            results = [completed(stdout="box-id\n"), completed(stdout=json.dumps(networks))]
+            with (
+                self.subTest(label),
+                mock.patch("subprocess.run", side_effect=results),
+                self.assertRaisesRegex(CommandError, "^Docker did not give 1 address of the box: "),
+            ):
+                lifecycle._inspect_box_ip_address(self.ws)
+
+    def test_a_box_that_stopped_before_it_gave_its_address_gets_its_log_saved(self):
+        log = self.ws.state_dir / "box.log"
+        # The box does not run for the address and for the check, and then
+        # the log is read.
+        results = [completed(stdout=""), completed(stdout=""), completed(stdout="box failed\n")]
+        with (
+            mock.patch("subprocess.run", side_effect=results),
+            mock.patch.object(lifecycle, "AppGateway") as gateway_class,
+            self.assertRaisesRegex(CommandError, f"^the container stopped. See its log in {log}$"),
+        ):
+            lifecycle._start_gateway(ws=self.ws, endpoint=ENDPOINT, warn=mock.Mock())
+        self.assertEqual(log.read_text(), "box failed\n")
+        gateway_class.assert_not_called()
+
+    def test_reports_an_address_that_docker_cannot_give_while_the_box_runs(self):
+        results = [
+            completed(stdout="box-id\n"),
+            completed(returncode=1, stderr="no such object"),
+            completed(stdout="box-id\n"),
+        ]
+        with (
+            mock.patch("subprocess.run", side_effect=results),
+            mock.patch.object(lifecycle, "AppGateway"),
+            self.assertRaisesRegex(CommandError, "docker inspect .* failed with status 1"),
+        ):
+            lifecycle._start_gateway(ws=self.ws, endpoint=ENDPOINT, warn=mock.Mock())
 
     def test_a_run_reports_forwards_that_cannot_close(self):
         forward_registry_class = mock.Mock()
@@ -1262,6 +1367,11 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
         self.assertIn("cannot remove the builder: docker buildx rm failed", self.stderr.getvalue())
 
+    def make_gateway_that_reaches_the_app(self):
+        gateway = mock.Mock(endpoint=ENDPOINT)
+        gateway.find_app_connect_error.return_value = None
+        return gateway
+
     def test_wait_ready_saves_the_log_of_a_stopped_box(self):
         results = [completed(stdout=""), completed(stdout="box failed\n")]
         log = self.ws.state_dir / "box.log"
@@ -1269,7 +1379,12 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", side_effect=results) as run,
             self.assertRaisesRegex(CommandError, f"the container stopped. See its log in {log}"),
         ):
-            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(
+                ws=self.ws,
+                app=mock_app(responds=False),
+                token="t",
+                gateway=self.make_gateway_that_reaches_the_app(),
+            )
         self.assertEqual(run.call_args.args[0][4:], ["logs", "--no-color", "box"])
         self.assertEqual(run.call_args.kwargs["errors"], "replace")
         self.assertTrue(run.call_args.kwargs["start_new_session"])
@@ -1284,7 +1399,12 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", side_effect=results),
             self.assertRaisesRegex(CommandError, "Its log cannot be saved: cannot write"),
         ):
-            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(
+                ws=self.ws,
+                app=mock_app(responds=False),
+                token="t",
+                gateway=self.make_gateway_that_reaches_the_app(),
+            )
 
     def test_wait_ready_reports_a_log_that_cannot_be_saved(self):
         results = [completed(stdout=""), completed(returncode=1, stderr="no such service")]
@@ -1292,7 +1412,12 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", side_effect=results),
             self.assertRaisesRegex(CommandError, "Its log cannot be saved: .*no such service"),
         ):
-            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(
+                ws=self.ws,
+                app=mock_app(responds=False),
+                token="t",
+                gateway=self.make_gateway_that_reaches_the_app(),
+            )
 
     def test_wait_ready_reports_a_failure_of_compose(self):
         failed = completed(returncode=1, stderr="daemon is down")
@@ -1300,16 +1425,41 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch("subprocess.run", return_value=failed),
             self.assertRaisesRegex(CommandError, "daemon is down"),
         ):
-            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(
+                ws=self.ws,
+                app=mock_app(responds=False),
+                token="t",
+                gateway=self.make_gateway_that_reaches_the_app(),
+            )
 
-    def test_wait_ready_gives_up_at_the_deadline(self):
+    def wait_ready_until_the_deadline(self, gateway):
         with (
             mock.patch("subprocess.run", return_value=completed(stdout="id\n")),
             mock.patch.object(lifecycle.time, "monotonic", side_effect=[0, 0, 601]),
             mock.patch.object(lifecycle.time, "sleep"),
-            self.assertRaisesRegex(CommandError, "did not start in time"),
         ):
-            lifecycle._wait_ready(ws=self.ws, app=mock_app(responds=False), port=47100, token="t")
+            lifecycle._wait_ready(
+                ws=self.ws,
+                app=mock_app(responds=False),
+                token="t",
+                gateway=gateway,
+            )
+
+    def test_wait_ready_gives_up_at_the_deadline(self):
+        with self.assertRaisesRegex(CommandError, "^the app did not start in time$"):
+            self.wait_ready_until_the_deadline(self.make_gateway_that_reaches_the_app())
+
+    def test_wait_ready_tells_at_the_deadline_that_the_gateway_does_not_reach_the_app(self):
+        gateway = mock.Mock(endpoint=ENDPOINT)
+        gateway.find_app_connect_error.return_value = (
+            "cannot connect to the app at 172.18.0.2:8000: timed out"
+        )
+        with self.assertRaisesRegex(
+            CommandError,
+            "^the app did not start in time. The app gateway cannot connect to the app at"
+            " 172.18.0.2:8000: timed out$",
+        ):
+            self.wait_ready_until_the_deadline(gateway)
 
 
 if __name__ == "__main__":

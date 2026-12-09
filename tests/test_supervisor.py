@@ -12,9 +12,9 @@ from normalbox import supervisor, supervisor_control
 from normalbox.errors import CommandError
 from normalbox.forward import Forward, ForwardChange, ForwardRegistry
 from normalbox.workspace import Workspace
+from tests.app_fixtures import GATEWAY_PORT
 from tests.grant_fixtures import make_grant
 
-PORT = 47100
 _FORWARD = Forward(host_port=8080, box_port=3000)
 _CHANGE = ForwardChange(forwards_to_create=(_FORWARD,))
 _TIMEOUT_IN_SEC = 5
@@ -51,7 +51,7 @@ class SupervisorContextTest(unittest.TestCase):
     def make_context(self):
         made = supervisor.SupervisorContext(
             ws=self.ws,
-            port=PORT,
+            gateway_port=GATEWAY_PORT,
             request_stop=self.request_stop,
             print_warning=self.warnings.append,
         )
@@ -136,13 +136,13 @@ class SupervisorContextTest(unittest.TestCase):
         self.assertTrue(self.context.stop(clean_up))
         return answers
 
-    def test_reports_the_state_and_the_port(self):
+    def test_reports_the_state_and_the_port_of_the_gateway(self):
         self.assertEqual(
             self.request("status"),
             {
                 "state": "starting",
                 "app_name": "vscode",
-                "port": PORT,
+                "gateway_port": GATEWAY_PORT,
                 "started_at": None,
                 "chrome_running": False,
                 "warnings": {"count": 0, "last": None},
@@ -163,7 +163,6 @@ class SupervisorContextTest(unittest.TestCase):
         self.start_window.assert_called_once_with(
             launcher=self.launcher,
             app=self.app,
-            port=PORT,
             before_open=self.before_open,
             warn=self.context.warn,
         )
@@ -395,7 +394,10 @@ class SupervisorContextTest(unittest.TestCase):
         (supervisor_control.control_socket_path(other) / "entry").write_text("")
         with self.assertRaisesRegex(CommandError, "cannot listen on .*control.sock"):
             supervisor.SupervisorContext(
-                ws=other, port=PORT, request_stop=mock.Mock(), print_warning=mock.Mock()
+                ws=other,
+                gateway_port=GATEWAY_PORT,
+                request_stop=mock.Mock(),
+                print_warning=mock.Mock(),
             )
 
 
@@ -403,9 +405,7 @@ class ChromeRegistryTest(unittest.TestCase):
     def test_refuses_to_open_after_close_all(self):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
         registry = supervisor._ChromeRegistry(ws=ws, warn=mock.Mock())
-        registry.accept_windows(
-            launcher=mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock()
-        )
+        registry.accept_windows(launcher=mock.Mock(), app=mock.Mock(), before_open=mock.Mock())
         self.assertTrue(registry.close_all())
         with (
             mock.patch.object(supervisor.browser, "start_chrome_with_link_hook") as start_window,
@@ -418,9 +418,7 @@ class ChromeRegistryTest(unittest.TestCase):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
         warnings = []
         registry = supervisor._ChromeRegistry(ws=ws, warn=warnings.append)
-        registry.accept_windows(
-            launcher=mock.Mock(), app=mock.Mock(), port=PORT, before_open=mock.Mock()
-        )
+        registry.accept_windows(launcher=mock.Mock(), app=mock.Mock(), before_open=mock.Mock())
         chrome = _FakeChrome()
 
         def start_window(*args, **kwargs):

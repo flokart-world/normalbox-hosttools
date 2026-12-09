@@ -127,7 +127,7 @@ class StatusReply(_Reply):
     state: WorkspaceState
     # The name of the feature whose app the run started.
     app_name: str
-    port: int
+    gateway_port: int
     started_at: str | None
     chrome_running: bool
     warnings: WarningSummary

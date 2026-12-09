@@ -1,9 +1,9 @@
 """Builds the Compose project of a workspace.
 
-The mounts, capabilities, devices and published ports of the containers
-come only from this module and from the features of the host. A workspace
-cannot add any of them, because a container on the rootful daemon could then
-reach the host.
+The mounts, capabilities and devices of the containers come only from this
+module and from the features of the host. A workspace cannot add a mount, a
+capability or a device, because a container on the rootful daemon could then
+reach the host. No container publishes a port.
 """
 
 import copy
@@ -195,7 +195,6 @@ def build_plan_draft(
     workspace_dependency_set: DependencySet,
     app: App,
     trust: Trust,
-    port: int,
 ) -> PlanDraft:
     """Returns the draft of the plan of the Compose project of a run of `ws`.
 
@@ -274,7 +273,6 @@ def build_plan_draft(
         "user": config.user,
         "working_dir": ws.container_root,
         "security_opt": [f"seccomp={seccomp_profile_path(ws)}"],
-        "ports": [f"127.0.0.1:{port}:{APP_PORT}"],
         "volumes": volumes,
         "tmpfs": [_BOX_TMPFS],
         # A program in the box that waits for a callback on port 0 gets a port

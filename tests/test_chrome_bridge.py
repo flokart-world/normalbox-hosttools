@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from normalbox import browser, chrome_bridge
+from normalbox.app_endpoint import AppEndpoint
 from normalbox.errors import CommandError
 from normalbox.workspace import Workspace
 from tests.grant_fixtures import make_grant
@@ -13,6 +14,8 @@ LONG_PATH_LENGTH = 260
 LONG_PATH = "C:\\" + "p" * (LONG_PATH_LENGTH - len("C:\\"))
 # A port with the most digits, so that the command line is the longest.
 FIVE_DIGIT_PORT = 65535
+# The longest name of a workspace, which has 63 characters.
+LONG_HOST = "w" * 63 + ".localhost"
 
 
 class _CommandRecorder:
@@ -33,13 +36,14 @@ class CommandLengthTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base:
             launcher = browser.ChromeLauncher(
                 ws=Workspace(make_grant(name="ws", path=Path(base).resolve())),
+                endpoint=AppEndpoint(app_host=LONG_HOST, gateway_port=FIVE_DIGIT_PORT),
                 executable=LONG_PATH,
                 user_data_dir=LONG_PATH,
                 cwd=None,
                 to_file_url=Path.as_uri,
                 chrome_class=_CommandRecorder,
             )
-            launcher.start_with_pipe(browser._build_app_switch(FIVE_DIGIT_PORT))
+            launcher.start_with_pipe(browser._build_app_switch(launcher.endpoint.app_url))
         chrome_path, *chrome_arguments = _CommandRecorder.command
         chrome_bridge.build_powershell_command(
             powershell=LONG_PATH,

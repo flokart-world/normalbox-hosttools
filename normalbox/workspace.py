@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import tokens
+from .app_endpoint import AppEndpoint
 from .errors import CommandError
 from .files import (
     CopyQuota,
@@ -51,6 +52,10 @@ class Workspace:
     def project(self) -> str:
         return f"normalbox-{self.name}"
 
+    def app_endpoint(self, *, gateway_port: int) -> AppEndpoint:
+        """Returns the endpoint of the app for a run whose app gateway uses `gateway_port`."""
+        return AppEndpoint(app_host=f"{self.name}.localhost", gateway_port=gateway_port)
+
     @property
     def state_dir(self) -> Path:
         return hosttools_state_dir() / self.name
@@ -97,5 +102,5 @@ class Workspace:
     def remove_token(self) -> None:
         tokens.remove_token(self.runtime_dir)
 
-    def reserve_port(self) -> int:
+    def reserve_gateway_port(self) -> int:
         return reserve_port(hosttools_state_dir=make_hosttools_state_dir(), name=self.name)

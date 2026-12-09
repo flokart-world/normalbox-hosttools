@@ -8,7 +8,10 @@ normalbox runs a workspace in 1 container, which is called the box. The
 box runs the programs of the workspace and an app. The app is the program
 that the user operates in a browser window on the host, such as VS Code
 (`code serve-web`). The app therefore reaches the host only through the
-browser, which treats the page as untrusted.
+browser, which treats the page as untrusted. normalbox starts that
+browser with its app gateway as the proxy.
+[docs/app-gateway.md](docs/app-gateway.md) states which destinations the
+gateway refuses, and what was checked.
 
 normalbox is named after the normal suit of the Universal Century, the
 timeline in which the TV anime *Mobile Suit Gundam* (Nippon Sunrise, 1979)
@@ -21,8 +24,8 @@ does not mean that the container is not isolated.
 ## Where to run the tools
 
 The tools decide the settings of the container, such as mounts,
-capabilities, the seccomp profile and published ports. An attacker in the
-box who can change the tools can therefore escape the container. Follow
+capabilities and the seccomp profile. An attacker in the box who can
+change the tools can therefore escape the container. Follow
 these rules:
 
 - Run the tools only from a clone that no program in a box can write. Do
@@ -106,6 +109,8 @@ normalbox needs no hypervisor such as KVM.
   workspace, and how normalbox cleans up after a run.
 - [docs/trust.md](docs/trust.md): `trust.yaml`, the features, the flavors
   and the settings of the features.
+- [docs/app-gateway.md](docs/app-gateway.md): the proxy that connects
+  the window to the app, and the destinations that it refuses.
 - [docs/link-hook.md](docs/link-hook.md): how the pages of the app are
   kept on the app, and the callbacks of sign-ins.
 - [docs/sidecar.md](docs/sidecar.md): the containers that relay

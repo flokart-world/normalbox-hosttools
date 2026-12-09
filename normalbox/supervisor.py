@@ -86,13 +86,12 @@ class _ChromeRegistry:
         *,
         launcher: browser.ChromeLauncher,
         app: App,
-        port: int,
         before_open: Callable[[str], None],
     ) -> None:
 
         def start_window() -> browser.ChromeWithLinkHook:
             return browser.start_chrome_with_link_hook(
-                launcher=launcher, app=app, port=port, before_open=before_open, warn=self._warn
+                launcher=launcher, app=app, before_open=before_open, warn=self._warn
             )
 
         with self._chromes_lock:
@@ -147,7 +146,7 @@ class SupervisorContext:
         return StatusReply(
             state=state,
             app_name=self._ws.grant.flavor.app_name,
-            port=self._port,
+            gateway_port=self._gateway_port,
             started_at=started_at,
             chrome_running=self._chrome_registry.any_running(),
             warnings=warnings,
@@ -229,7 +228,7 @@ class SupervisorContext:
         self,
         *,
         ws: Workspace,
-        port: int,
+        gateway_port: int,
         request_stop: Callable[[], None],
         print_warning: Callable[[str], None],
     ) -> None:
@@ -244,7 +243,7 @@ class SupervisorContext:
         runs to the end.
         """
         self._ws = ws
-        self._port = port
+        self._gateway_port = gateway_port
         self._request_stop = request_stop
         self._print_warning = print_warning
         self._warning_lock = threading.Lock()
@@ -287,9 +286,7 @@ class SupervisorContext:
 
         The profile of `launcher` must hold the token that `app` accepts.
         """
-        self._chrome_registry.accept_windows(
-            launcher=launcher, app=app, port=self._port, before_open=before_open
-        )
+        self._chrome_registry.accept_windows(launcher=launcher, app=app, before_open=before_open)
         with self._state_lock:
             self._started_at = datetime.now(UTC)
             self._state = WorkspaceState.RUNNING

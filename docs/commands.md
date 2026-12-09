@@ -11,7 +11,8 @@ bin/normalbox --version
 
 `<dir>` is the directory of a workspace that `trust.yaml` registers. A
 running workspace has a supervisor, which is a process on the host that
-holds the containers, Chrome and the relays of the workspace.
+holds the containers, Chrome, the app gateway and the relays of the
+workspace.
 [supervisor.md](supervisor.md) describes the supervisor.
 
 ## Warnings
@@ -38,7 +39,8 @@ does the following steps:
 
 1. Builds the image of the workspace from `.normalbox/Dockerfile`, and
    adds the layers of the features to it.
-2. Starts the containers and waits until the app responds.
+2. Starts the containers and the app gateway, and waits until the app
+   responds. [app-gateway.md](app-gateway.md) describes the gateway.
 3. Gives the token of the app to a Chrome profile for this workspace.
 
 Ctrl+C or closing the terminal during these steps stops the start, and the
@@ -90,9 +92,9 @@ the options of `start`.
 ## status
 
 `status <dir>` shows whether the workspace runs. For a running workspace,
-it also shows whether the app responds, whether Chrome runs, 1 line for
-each forward of a port, the warnings of the supervisor and the path of
-`supervisor.log`.
+it also shows whether the app responds, the port of the app gateway,
+whether Chrome runs, 1 line for each forward of a port, the warnings of
+the supervisor and the path of `supervisor.log`.
 
 For a workspace that does not run, `status` shows what a run that failed
 left. See "stop".
@@ -137,12 +139,12 @@ Every program on the host can connect to a forwarded port, and so can
 every page that a browser on the host shows. A port must be forwarded only
 when the service on the port may be reached in this way.
 
-A forward of a port that serves web pages has another risk. Section 8.5
-of RFC 6265 states that cookies do not provide isolation by port. So a
-page of a forwarded port can read and change the cookies of the other
-ports of `127.0.0.1` in the browser that shows the page. Such a page must
-be opened only in a browser that keeps no cookies of another service on
-`127.0.0.1`.
+A forward of a port that serves web pages has another risk. An attacker
+in the box can make the default browser load a page from the port.
+"Accepted risks" in [design.md](design.md) lists what that page can do
+with the cookies of the other services on `127.0.0.1` and on `localhost`.
+So such a port must be forwarded only when the default browser keeps no
+sign-in of another service on these host names.
 
 ## Exit statuses
 

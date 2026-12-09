@@ -165,7 +165,6 @@ class BuildPlanTest(unittest.TestCase):
             trust=Trust(
                 global_scoped_feature_registry=scope_registry_globally(unscoped_feature_registry),
             ),
-            port=47100,
         )
 
     def finish(self, draft, *, select_nginx_image=None):
@@ -194,9 +193,13 @@ class BuildPlanTest(unittest.TestCase):
             timezone.write_text("Asia/Tokyo\n")
             self.assertIn(mount, self.build().document["services"]["box"]["volumes"])
 
-    def test_app_is_published_only_on_loopback(self):
-        box = self.build().document["services"]["box"]
-        self.assertEqual(box["ports"], ["127.0.0.1:47100:8000"])
+    def test_no_service_publishes_a_port(self):
+        # Only the app gateway reaches the app, at the address of the box.
+        config = GuestConfig(upstreams=("rxkv",))
+        plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
+        self.assertEqual(plan.document["services"].keys(), {"box", "proxy"})
+        for service in plan.document["services"].values():
+            self.assertNotIn("ports", service)
 
     def test_box_has_a_new_tmp_at_each_start(self):
         box = self.build().document["services"]["box"]
@@ -322,10 +325,9 @@ class BuildPlanTest(unittest.TestCase):
         box = self.build().document["services"]["box"]
         self.assertEqual(box["environment"]["NORMALBOX_VSCODE_EXTENSIONS"], "")
 
-    def test_box_listens_on_the_port_that_is_published(self):
+    def test_box_listens_on_the_port_that_the_gateway_connects_to(self):
         box = self.build().document["services"]["box"]
         self.assertEqual(box["environment"]["NORMALBOX_APP_PORT"], "8000")
-        self.assertEqual(box["ports"], ["127.0.0.1:47100:8000"])
 
     def test_rejects_env_that_sets_a_name_of_the_host_tools_or_of_a_feature(self):
         # The run has no claude, but claude can set its name in another run.
@@ -510,7 +512,6 @@ class BuildPlanTest(unittest.TestCase):
             workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
             app=APP,
             trust=BUILTIN_TRUST,
-            port=47100,
         )
         box = self.finish(draft).document["services"]["box"]
         self.assertNotIn("DOCKER_HOST", box["environment"])

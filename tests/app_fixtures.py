@@ -1,9 +1,13 @@
 from unittest import mock
 
+from normalbox.app_endpoint import AppEndpoint
 from normalbox.features.base import App, UnscopedFeatureRegistry
 from normalbox.realm import Realm
 from tests.feature_fixtures import BareUnscopedFeature
 from tests.trust_fixtures import scope_registry_globally
+
+GATEWAY_PORT = 47100
+ENDPOINT = AppEndpoint(app_host="my-ws.localhost", gateway_port=GATEWAY_PORT)
 
 
 class FakeApp(App):
@@ -12,13 +16,13 @@ class FakeApp(App):
     def command(self):
         return ("/usr/local/bin/fake-app", "--fake")
 
-    def window_url(self, port):
-        return f"http://localhost:{port}/window/"
+    def window_url(self, endpoint):
+        return f"{endpoint.app_url}window/"
 
-    def token_url(self, *, port, token):
-        return f"http://localhost:{port}/token/{token}"
+    def token_url(self, *, endpoint, token):
+        return f"{endpoint.app_url}token/{token}"
 
-    def responds(self, *, port, token):
+    def responds(self, *, endpoint, token):
         raise AssertionError("the test checks no response")
 
 
