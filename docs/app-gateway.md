@@ -64,6 +64,17 @@ proxy (RFC 9112, section 3.2):
 - A request with an `http` URL as its target (absolute-form). The
   gateway sends the request to the destination, and relays the response.
   It relays 1 request on each connection, and then ends the connection.
+  The gateway does not pass the field `Proxy-Authenticate` of a response
+  on. A response with the status 407 carries a challenge of a proxy in
+  this field (RFC 9110, section 15.5.8). The gateway asks for no
+  authentication, so only a destination sends the field, and a page of
+  the box chooses the destination. The design document "HTTP
+  authentication" of Chromium
+  (https://www.chromium.org/developers/design-documents/http-authentication/)
+  states that Chrome uses the credentials of the user of the host for a
+  challenge from a proxy, and for a challenge from a server only when
+  the server is in a list of permitted servers. It was not checked what
+  Chrome does with a challenge from a proxy.
 - `CONNECT` with a host and a port. The gateway connects to the
   destination, and relays the bytes of both directions. Chrome
   158.0.8127.107 used `CONNECT` for `https` and for the WebSockets of

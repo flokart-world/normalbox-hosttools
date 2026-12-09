@@ -406,6 +406,15 @@ class AppGatewayTest(unittest.TestCase):
         self.assertEqual(response.status, 502)
         self.assertIn(b"my-ws.localhost gave no response", body)
 
+    def test_does_not_pass_a_challenge_of_a_proxy_from_a_destination_on(self):
+        self.app.response = (
+            b"HTTP/1.1 407 Proxy Authentication Required\r\n"
+            b"Proxy-Authenticate: Negotiate\r\nContent-Length: 0\r\n\r\n"
+        )
+        response, _ = self.request("GET", f"http://{_APP_HOST}/")
+        self.assertEqual(response.status, 407)
+        self.assertIsNone(response.getheader("Proxy-Authenticate"))
+
     def test_refuses_a_request_whose_body_has_no_valid_length(self):
         cases = {
             "Transfer-Encoding: chunked": 501,
