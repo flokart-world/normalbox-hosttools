@@ -102,14 +102,13 @@ following:
     DevToolsPipeHandler closes the browser", commit position 827457,
     https://chromium-review.googlesource.com/c/chromium/src/+/2536354).
   - On WSL, when the virtual machine of WSL stops, for example at
-    `wsl --shutdown`. The supervisor stops with the virtual machine, so
-    the window closes only when WSL ends the bridge or its standard input.
+    `wsl --shutdown`. The window closes when the bridge or its standard
+    input ends. The source of WSL does not show that either of them ends
+    when the virtual machine stops. So it is not known whether the window
+    always closes.
     In a check with WSL 3.0.5.0, the window closed at `wsl --shutdown`.
-    But the source of WSL does not show which way ends the bridge at
-    `wsl --shutdown`, so it is not known whether the window always closes.
     "Risk of a window of the app that stays open" in
-    [supervisor.md](supervisor.md) describes these ways, and a case in
-    which the window stays open.
+    [supervisor.md](supervisor.md) describes the details.
 
 ## Images and volumes
 
