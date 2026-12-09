@@ -67,6 +67,10 @@ following:
   the clipboard.
 - A link of an external scheme that the user allows in the dialog of
   Chrome.
+- A credential that the user puts in the box, such as the sign-in of
+  Claude Code. An attacker can read it and use it.
+- The availability of the host. normalbox sets no limit on the memory,
+  the processes or the disk space that the containers of a run use.
 
 ## Accepted risks
 
@@ -80,6 +84,14 @@ following:
   for a check.
 - A page can open 1 link of an external scheme, such as mailto, without
   an action of the user.
+- normalbox does not stop a download that a page of the app starts
+  without an action of the user. Section 4.6.6 of the HTML standard,
+  "Downloading resources", lets a browser stop a download that can be
+  hostile, and that section has no step that requires an action of the
+  user. It was not checked whether Chrome stops such a download. If
+  Chrome does not stop it, a file with the content that the page chooses
+  appears in the directory where Chrome saves the downloads of the
+  profile.
 - While a relay of a callback runs, any program or page on the host can
   reach the program in the box that listens on the port.
 - Any program on the host can connect to a forwarded port, and so can
@@ -136,6 +148,31 @@ following:
   the keys in the ssh-agent that the flavor chooses allow. So the agent
   must hold only the keys of the services that the programs in the box
   may use.
+- The box gets the socket of the ssh-agent, and normalbox does not
+  filter the requests to the agent. The protocol of the agent has
+  requests that add a key, that remove the keys, and that lock the agent
+  with a passphrase (sections 5.2, 5.4 and 5.7 of RFC 9987). So an
+  attacker can stop the user from using the agent in the following
+  ways:
+  - The attacker removes the keys. The user must then add the keys
+    again.
+  - The attacker locks the agent with a passphrase that the user does
+    not know. A locked agent signs nothing until a client unlocks it
+    with the same passphrase, so the user cannot unlock it.
+- An attacker can do on an upstream whatever the secret of the upstream
+  allows. The proxy adds the secret to each request that carries the
+  token for the proxy, and the box has the token. So a secret must allow
+  only what the programs in the box may do.
+- The seccomp profile of the box lets a program create user, PID and
+  network namespaces, because the sandbox of Chromium needs them. The
+  default profile of Docker Engine 29.10.1 lets only a program with the
+  capability `SYS_ADMIN` create a namespace, and the box does not have
+  that capability. A program has every capability in a user namespace
+  that it creates (`user_namespaces(7)`). So it can use the parts of the
+  kernel that need a capability in such a namespace, such as netfilter
+  in a network namespace of its own. An attacker in the box can use a
+  vulnerability in these parts. An attacker in a container with the
+  default profile cannot use it.
 - The seccomp profile of the box denies sockets of vsock, but the steps
   of a build run under the seccomp profile that BuildKit chooses. It was
   not checked whether a step of a build can open a socket of vsock.
@@ -147,6 +184,44 @@ following:
   and the hooks in `.git/hooks` or in the directory of `core.hooksPath`.
   So git that runs on the host in the directory of the workspace can run
   a program of the attacker on the host.
+
+  The same applies to each other program on the host that takes
+  commands or settings from the files of the workspace, for example a
+  build tool that runs the scripts of the workspace, or an editor or an
+  AI agent that reads its settings from the directory of the workspace.
+  Each such program decides whether it asks the user first.
+- An attacker is root in the box, and the box mounts the directory of
+  the workspace from the host. The daemon is rootful, so a file that
+  root of the box creates there belongs to root of the host. Root of the
+  box also has the capability `MKNOD`. So an attacker can create the
+  following in the directory of the workspace:
+  - A file of root with the set-user-ID bit. A program on the host that
+    runs this file runs it as root.
+  - A device node, such as the node of a disk of the host, with a mode
+    that lets each user open it.
+
+  An attacker in the box cannot run or open them on the host. However,
+  a program of the attacker that runs on the host as the user, for
+  example through git on the host, becomes root with such a file.
+  The mount options `nosuid` and `nodev` make a file system ignore both
+  (`mount(8)`). So the file system that holds the directory of a
+  workspace should have these 2 options.
+- normalbox pins no release of the entries of the following list, and
+  does not check a release before its use. A pull or a build takes the
+  release that the publisher gives at that time. So a malicious release
+  of an entry runs where the entry states:
+  - The image `nginx:alpine` of Docker Hub runs as the credential
+    proxy, which holds the secrets of the upstreams.
+  - The image of BuildKit that Docker Buildx chooses runs as the
+    builder, in a privileged container.
+  - The image `alpine:3` of Docker Hub and its packages run in the
+    container that loads the egress limits, as root with the capability
+    `NET_ADMIN`, and in the sidecars.
+  - The tools that the features install in the image of the workspace,
+    such as VS Code and Claude Code, run in the box.
+
+  "Releases" in "Alternatives not taken" states why normalbox does not
+  pin a release.
 - The components that normalbox relies on, such as Chrome and WSL, do
   not guarantee that a window of the app closes when the supervisor ends.
   No link hook handles the pages of a window that stays open, so a page of
@@ -258,8 +333,9 @@ following:
 
 ### Releases
 
-- **Pinned releases of VS Code and of nginx.** A pinned release does not
-  receive the fixes of vulnerabilities.
+- **Pinned releases of the programs and the images that a run uses,
+  such as VS Code and nginx.** A pinned release does not receive the
+  fixes of vulnerabilities.
 - **Pinning or updating the image of BuildKit in normalbox.** normalbox
   does neither. Docker Buildx chooses the image that the builder runs.
   The documentation of the `docker-container` driver of Buildx
