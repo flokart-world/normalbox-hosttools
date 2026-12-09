@@ -30,13 +30,13 @@ following:
 - The box shares the kernel with the host.
 - The containers of a run have no privileges, and they run on the
   rootful Docker Engine of the host. The only exception is each container
-  that loads the egress limits. It runs as root with the capability
-  `NET_ADMIN` and no other capability, runs only `nft`, and ends after
-  the load. An attacker can be root in the box, with the capabilities
-  that Docker keeps by default, without `NET_RAW`.
+  that loads the egress limits. [egress.md](egress.md) describes the
+  limits. The container runs as root with the capability `NET_ADMIN` and
+  no other capability, runs only `nft`, and ends after the load. An
+  attacker can be root in the box, with the capabilities that Docker
+  keeps by default, without `NET_RAW`.
 - The kernel of the host supports nftables with the hook `egress` of the
-  family `netdev`. [egress.md](egress.md) describes the egress limits,
-  which need it.
+  family `netdev`. The egress limits need this hook.
 - A builder of the workspace builds the image of the workspace. The
   builder is a rootless BuildKit in a container on that daemon, and the
   container exists only during a build. The container is not privileged,
@@ -50,10 +50,10 @@ following:
 - The host runs systemd with the user manager.
 - The app runs in the box, and the user operates it in a window of
   Chrome in app mode.
-- The supervisor can connect to the address of the box in a bridge
-  network of Docker. The app gateway needs this connection.
 - Chrome sends each connection of the profile of the workspace to the
   proxy that normalbox starts it with, which is the app gateway.
+- The supervisor can connect to the address of the box in a bridge
+  network of Docker. The app gateway needs this connection.
 
   "What was checked" in [app-gateway.md](app-gateway.md) states which
   parts of these 2 assumptions were checked.
@@ -101,25 +101,30 @@ following:
 - Any program on the host can connect to a forwarded port, and so can
   any page that a browser on the host shows. The user forwards each port
   explicitly with `forward`.
-- A forwarded port and the port of a relay of a callback are ports of
-  `127.0.0.1` of the host, and a program in the box answers on them. An
-  attacker can make the default browser load a page from such a port, for
-  example with a URL that the link hook gives to `xdg-open`, or with a
-  redirect from a public site. In the default browser, that page has the
-  host name `localhost` or `127.0.0.1`. A browser separates cookies by
-  the host name and not by the port (section 8.5 of RFC 6265), and a
-  site in the rules of `SameSite` cookies does not include the port
-  ("same site" in the HTML standard). So the attacker can do the
-  following with the other services of that host name that the user is
-  signed in to in the default browser:
+- Through a forwarded port or the port of a relay of a callback, an
+  attacker can do the following with the services on the other ports of
+  `localhost` and `127.0.0.1` that the user is signed in to in the
+  default browser:
   - Read their cookies, including the cookies with `HttpOnly`, because
-    the browser sends them with each request to the port.
+    the browser sends them with each request to such a port.
   - Set and change their cookies.
   - Send requests that carry their cookies, including the cookies with
     `SameSite`, to a service on another port. The page cannot read the
     response of another origin, but the service acts on the request. The
     page can read a WebSocket of a service that does not check the
     `Origin` header.
+
+  The attacker can do so for the following reason. Each of these 2 kinds
+  of port is a port of `127.0.0.1` of the host, and a program in the box
+  answers on the port. The attacker can make the default browser load a
+  page from the port, for example with a URL that the link hook gives to
+  `xdg-open`, or with a redirect from a public site. In the default
+  browser, that page has the host name `localhost` or `127.0.0.1`. A
+  browser separates cookies by the host name and not by the port
+  (section 8.5 of RFC 6265), and a site in the rules of `SameSite`
+  cookies does not include the port ("same site" in the HTML standard).
+  So the page shares its cookies and its site with the services on the
+  other ports of that host name.
 
   The app has no such port, because the box publishes no port. A relay
   of a callback exists only for a workspace that `trust.yaml` grants a
@@ -135,13 +140,15 @@ following:
   so the cookies and the site of `localhost` do not apply to it. "What
   was checked" in [app-gateway.md](app-gateway.md) states what was not
   checked about such a page.
-- On WSL, the window of the app is a window of Chrome on Windows. Chrome
-  on Windows answers a challenge of the scheme `Negotiate` or `NTLM`
-  from a server with the credentials of the user of Windows, without a
-  question to the user, when the server is permitted. The source of
-  Chromium at the commit 03768130ff041b65ae5b9ec12e4f1902756ffb44, which
-  is the tag 158.0.8127.107, states the following about the permitted
-  servers:
+- On WSL, when Chrome on Windows permits the app as a server, an
+  attacker can receive an answer that Chrome computes from the
+  credentials of the user of Windows. The window of the app is a window
+  of Chrome on Windows, and the attacker controls the app. So the app can
+  send a challenge of the scheme `Negotiate` or `NTLM` to Chrome, and
+  Chrome answers the challenge of a permitted server without a question
+  to that user. The source of Chromium at the commit
+  03768130ff041b65ae5b9ec12e4f1902756ffb44, which is the tag
+  158.0.8127.107, states the following about the permitted servers:
   - The policy `AuthServerAllowlist` of Chrome lists them. Without the
     policy, Chrome answers only a server that it detects as a server of
     the intranet (the description of the policy in
@@ -155,9 +162,8 @@ following:
     (`net/http/url_security_manager_win.cc`). The settings of Windows
     give each zone its policy.
 
-  An attacker controls the app, so the app can send such a challenge,
-  and the attacker gets the answer. Windows places a site in the zone
-  "Local Intranet" by the following rules ("The Intranet Zone",
+  Windows places a site in the zone "Local Intranet" by the following
+  rules ("The Intranet Zone",
   https://learn.microsoft.com/en-us/archive/blogs/ieinternals/the-intranet-zone):
   - The host name of the site has no period. The name of the app has a
     period, so this rule does not apply to the app.
@@ -188,31 +194,35 @@ following:
   the keys in the ssh-agent that the flavor chooses allow. So the agent
   must hold only the keys of the services that the programs in the box
   may use.
-- The box gets the socket of the ssh-agent, and normalbox does not
-  filter the requests to the agent. The protocol of the agent has
-  requests that add a key, that remove the keys, and that lock the agent
-  with a passphrase (sections 5.2, 5.4 and 5.7 of RFC 9987). So an
-  attacker can stop the user from using the agent in the following
-  ways:
+- An attacker can prevent the user from using the ssh-agent in the
+  following ways:
   - The attacker removes the keys. The user must then add the keys
     again.
   - The attacker locks the agent with a passphrase that the user does
     not know. A locked agent signs nothing until a client unlocks it
     with the same passphrase, so the user cannot unlock it.
+
+  The attacker can do so because the box gets the socket of the agent,
+  and normalbox does not filter the requests to the agent. The protocol
+  of the agent has requests that add a key, that remove the keys, and
+  that lock the agent with a passphrase (sections 5.2, 5.4 and 5.7 of
+  RFC 9987).
 - An attacker can do on an upstream whatever the secret of the upstream
   allows. The proxy adds the secret to each request that carries the
   token for the proxy, and the box has the token. So a secret must allow
   only what the programs in the box may do.
-- The seccomp profile of the box lets a program create user, PID and
-  network namespaces, because the sandbox of Chromium needs them. The
-  default profile of Docker Engine 29.10.1 lets only a program with the
+- An attacker in the box can use a vulnerability in the parts of the
+  kernel that need a capability in a user namespace, such as netfilter
+  in a network namespace. The seccomp profile of the box lets a program
+  create user, PID and network namespaces, because the sandbox of
+  Chromium needs them. A program has every capability in a user
+  namespace that it creates (`user_namespaces(7)`), so a program in the
+  box has the capabilities that these parts need in a user namespace of
+  its own. If the box had the default seccomp profile of Docker, an
+  attacker in the box could not use such a vulnerability, because that
+  profile of Docker Engine 29.10.1 lets only a program with the
   capability `SYS_ADMIN` create a namespace, and the box does not have
-  that capability. A program has every capability in a user namespace
-  that it creates (`user_namespaces(7)`). So it can use the parts of the
-  kernel that need a capability in such a namespace, such as netfilter
-  in a network namespace of its own. An attacker in the box can use a
-  vulnerability in these parts. An attacker in a container with the
-  default profile cannot use it.
+  that capability.
 - An attacker can write the files of the workspace, because the box
   mounts the directory of the workspace from the host. git on the host
   runs the command of `core.fsmonitor` in `.git/config` of the workspace,
@@ -225,22 +235,21 @@ following:
   build tool that runs the scripts of the workspace, or an editor or an
   AI agent that reads its settings from the directory of the workspace.
   Each such program decides whether it asks the user first.
-- An attacker is root in the box, and the box mounts the directory of
-  the workspace from the host. The daemon is rootful, so a file that
-  root of the box creates there belongs to root of the host. Root of the
-  box also has the capability `MKNOD`. So an attacker can create the
-  following in the directory of the workspace:
+- An attacker is root in the box. When the attacker also runs a program
+  on the host as the user, for example through git on the host, the
+  attacker can become root on the host. This is possible because the box
+  mounts the directory of the workspace from the host. The daemon is
+  rootful, so a file that root of the box creates there belongs to root
+  of the host. Root of the box also has the capability `MKNOD`. So the
+  attacker can create the following in the directory of the workspace:
   - A file of root with the set-user-ID bit. A program on the host that
     runs this file runs it as root.
   - A device node, such as the node of a disk of the host, with a mode
     that lets each user open it.
 
-  An attacker in the box cannot run or open them on the host. However,
-  a program of the attacker that runs on the host as the user, for
-  example through git on the host, becomes root with such a file. The
-  mount options `nosuid` and `nodev` make a file system ignore both
-  (`mount(8)`). So the file system that holds the directory of a
-  workspace should have these 2 options.
+  The mount options `nosuid` and `nodev` make a file system ignore the
+  set-user-ID bit and the device nodes (`mount(8)`). So the file system
+  that holds the directory of a workspace should have these 2 options.
 - normalbox pins no release of the entries of the following list, and
   does not check a release before its use. A pull or a build takes the
   release that the publisher gives at that time. So a malicious release

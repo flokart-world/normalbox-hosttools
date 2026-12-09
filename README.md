@@ -49,10 +49,9 @@ normalbox needs no hypervisor such as KVM.
 - Docker Engine with the plugins Docker Compose and Docker Buildx. The
   containers of a run have no privileges on this daemon, except the
   containers that load the egress limits ([docs/egress.md](docs/egress.md)).
-  The builder of the image of a workspace is a rootless BuildKit in a
-  container that exists only during a build.
-  "Requirements" in [docs/builder.md](docs/builder.md) states what it
-  needs from the daemon and the kernel.
+  "Requirements" in [docs/builder.md](docs/builder.md) states what the
+  builder of the image of a workspace needs from the daemon and the
+  kernel.
 - A kernel that supports nftables with the hook `egress` of the family
   `netdev`.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start

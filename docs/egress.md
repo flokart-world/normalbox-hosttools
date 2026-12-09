@@ -114,15 +114,6 @@ capability `NET_ADMIN` in that namespace. normalbox loads the rules with
 `nft` in a container that joins the namespace, runs as root, and has only
 this capability. The container ends after the load.
 
-That container and the network holder run the `normalbox-egress` image,
-which every workspace shares. The image is the `alpine:3` image with the
-package `nftables` of Alpine Linux. Each `start` builds it first, and the
-build pulls the newest `alpine:3` image. So `start` fails when the
-registry cannot be reached. A build reuses its cache until the `alpine:3`
-image changes, and `--rebuild` builds the image without the cache. The
-sidecars run another image, which [sidecar.md](sidecar.md) describes, so
-a container with `NET_ADMIN` has no program of the sidecars.
-
 For the box, the steps are as follows:
 
 1. `start` starts the network holder and the credential proxy. The
@@ -138,6 +129,16 @@ the rules cannot be loaded, the box does not start.
 For the builder, `start` starts the container of the builder, loads the
 rules, and then runs the build. When the rules cannot be loaded, the
 build does not run.
+
+The network holder and the container that loads the rules run the
+`normalbox-egress` image, which every workspace shares. The image is the
+`alpine:3` image with the package `nftables` of Alpine Linux. Each
+`start` builds it first, and the build pulls the newest `alpine:3` image.
+So `start` fails when the registry cannot be reached. A build reuses its
+cache until the `alpine:3` image changes, and `--rebuild` builds the
+image without the cache. The sidecars run another image, so a container
+with `NET_ADMIN` has no program of the sidecars. [sidecar.md](sidecar.md)
+describes the image of the sidecars.
 
 An attacker cannot remove the rules, for the following reasons:
 

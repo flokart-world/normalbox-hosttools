@@ -32,6 +32,15 @@ A workspace does not start when `<root>/<name>` does not exist.
 Each cleanup of the workspace stops the containers that remain on the
 DinD, after `stop.sh`.
 
+## The egress limits
+
+The egress limits of normalbox do not cover the containers on the DinD.
+[egress.md](../egress.md) describes the limits. A program in the box
+starts such a container through the socket, and the setup of the host
+decides what the container reaches. [dind-host.md](../dind-host.md)
+describes a setup of the host that limits the destinations of these
+containers.
+
 ## When the cleanup cannot reach the DinD
 
 The cleanup fails when it cannot reach the DinD through the socket. This
