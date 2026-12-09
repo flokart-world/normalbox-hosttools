@@ -422,14 +422,22 @@ class BuildOnBuilderTest(unittest.TestCase):
             self.build(_BASE_DOCKERFILE + f"RUN {connect}\n")
         self.build(_BASE_DOCKERFILE + "RUN nc -w 20 example.com 80 < /dev/null\n")
 
-    def test_a_build_step_cannot_open_a_packet_socket(self):
-        open_socket = 'python -c "import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)"'
+    def assert_a_build_step_cannot_open_a_socket(self, *, family, socket_type):
+        open_socket = (
+            f'python -c "import socket; socket.socket(socket.{family}, socket.{socket_type})"'
+        )
         self.build(
             "FROM python:3-alpine\n"
             'ARG HOST_UID\nRUN adduser -D -u "$HOST_UID" dev\n'
             f"RUN {open_socket} 2>&1 | grep PermissionError\n",
             limits_egress=False,
         )
+
+    def test_a_build_step_cannot_open_a_packet_socket(self):
+        self.assert_a_build_step_cannot_open_a_socket(family="AF_PACKET", socket_type="SOCK_RAW")
+
+    def test_a_build_step_cannot_open_a_socket_of_vsock(self):
+        self.assert_a_build_step_cannot_open_a_socket(family="AF_VSOCK", socket_type="SOCK_STREAM")
 
     def test_a_build_step_cannot_create_a_user_namespace(self):
         self.build(_BASE_DOCKERFILE + 'RUN unshare -U true 2>&1 | grep "Operation not permitted"\n')

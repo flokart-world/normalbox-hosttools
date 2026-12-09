@@ -243,4 +243,3 @@ The following was not checked:
   packet was sent over IPv6.
 - A kernel without nftables, or without the hook `egress`.
 - `ping` in a box without `NET_RAW` on a rootful daemon.
-- What a container on a DinD reaches.

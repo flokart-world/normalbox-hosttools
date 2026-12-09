@@ -60,7 +60,7 @@ changes:
   create a socket with the system call `socketcall`, and the rules
   cannot check the family of that socket. Without the 32-bit ABIs, the
   profile is meant to stop each program of a 32-bit ABI. "What was
-  checked" states that this was not checked.
+  checked" states the check of this for the ABI i386.
   [dind-host.md](dind-host.md) describes what a container can reach over
   vsock on WSL.
 - It allows the system calls `clone`, `keyctl`, `mount`, `pivot_root`,
@@ -85,22 +85,25 @@ profile of BuildKit alone does not stop the socket of vsock from
 ## Requirements
 
 - A container of the daemon must have the IDs 100000 to 165535, because
-  the image maps the IDs of a build step to them. The daemon of "What
-  was checked" ran in a container of a rootless daemon, and its
-  containers did not have these IDs.
+  the image maps the IDs of a build step to them. The containers of the
+  first daemon of "What was checked" did not have these IDs.
 - The kernel must let a Unix user without privileges create a user
   namespace. The rootless document lists the settings that some
   distributions need for this, such as
-  `kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu 24.04. It
-  was not checked whether the builder needs these settings.
+  `kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu 24.04 or
+  later. "What was checked" states the result of this setting on Ubuntu
+  26.04.1.
 
 ## What was checked
 
-The following was checked with Docker Engine 29.10.1, Docker Buildx
-v0.39.1 and BuildKit v0.35.1 on Linux 6.18.58.1-microsoft-standard-WSL2.
-The daemon ran in a container of a rootless daemon, as
-[dind-host.md](dind-host.md) describes. The image of the check was the
-image of BuildKit with other subordinate IDs, which fit that daemon.
+The following was checked on the following daemons.
+
+The first daemon was Docker Engine 29.10.1 with Docker Buildx v0.39.1 on
+Linux 6.18.58.1-microsoft-standard-WSL2. It ran in a container of a
+rootless daemon, as [dind-host.md](dind-host.md) describes, under a
+filter that ends each program of a 32-bit ABI. The image of the check
+was the image of BuildKit v0.35.1 with other subordinate IDs, which fit
+that daemon.
 
 - A build with a cache mount ran, and Docker got the image.
 - BuildKit did not start with the default seccomp profile of Docker.
@@ -111,13 +114,38 @@ image of BuildKit with other subordinate IDs, which fit that daemon.
 - A build step could not open a packet socket, could not create a user
   namespace or a mount namespace, could not mount a file system, and
   could not set the host name.
+- A program in a build step got the error `EPERM` when it opened a
+  socket of vsock.
 - A build also ran without `systempaths=unconfined`.
+
+The second daemon was Docker Engine 29.10.0 with Docker Buildx v0.39.0
+on Linux 6.18.58.1-microsoft-standard-WSL2 for x86-64. It was not
+rootless. The image of the check was the image of BuildKit v0.35.1
+without a change.
+
+- In a container with the default seccomp profile of Docker, a program
+  of the ABI i386 exited with the status 0.
+- In a build step, the shell reported the status 159 for the same
+  program. The status is 128 plus 31, which is the number of the signal
+  `SIGSYS` on x86-64.
+
+The third daemon was the daemon of a runner of GitHub Actions with the
+image `ubuntu-26.04` of the version 20261129.15.1. The list of the
+software of that image names Ubuntu 26.04.1, Linux 7.0.0-1020-azure,
+Docker Engine 29.4.2 and Docker Buildx 0.39.1. The image of the check
+was the image of BuildKit v0.35.1 without a change.
+
+- With the value 1 of `kernel.apparmor_restrict_unprivileged_userns`,
+  which the runner had at its start, the container of the builder exited
+  at its start.
+- With the value 0, a build with a cache mount ran, and Docker got the
+  image. A build step could not open a packet socket, could not create a
+  user namespace, and could not connect to a private address.
 
 The following was not checked:
 
-- A daemon whose containers have the IDs 100000 to 165535, and the
-  image with its own subordinate IDs.
-- A host with AppArmor.
-- Whether the profile stops a program of a 32-bit ABI and a socket of
-  vsock. The rootless daemon of the check ran under a filter that denies
-  both.
+- A socket of vsock on a daemon whose containers can open one without
+  a seccomp profile. On the first daemon, a program in a container with
+  `seccomp=unconfined` got the error `EAFNOSUPPORT` for that socket.
+- A 32-bit ABI other than i386, such as x32 of x86-64 and the 32-bit
+  ABI of arm64.

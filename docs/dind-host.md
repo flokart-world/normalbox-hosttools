@@ -222,7 +222,6 @@ remove the drop-in that selects the filter.
    The following was not checked:
 
    - A boot of that host with the rules.
-
    - A program that `dockerbot` runs with the set-user-ID bit of another
      user. Such a program can open a socket whose user the rules do not
      select.
