@@ -128,6 +128,9 @@ without a change.
 - In a build step, the shell reported the status 159 for the same
   program. The status is 128 plus 31, which is the number of the signal
   `SIGSYS` on x86-64.
+- A program in a container with `seccomp=unconfined` opened a socket of
+  vsock.
+- A program in a build step could not open a socket of vsock.
 
 The third daemon was the daemon of a runner of GitHub Actions with the
 image `ubuntu-26.04` of the version 20261129.15.1. The list of the
@@ -144,8 +147,5 @@ was the image of BuildKit v0.35.1 without a change.
 
 The following was not checked:
 
-- A socket of vsock on a daemon whose containers can open one without
-  a seccomp profile. On the first daemon, a program in a container with
-  `seccomp=unconfined` got the error `EAFNOSUPPORT` for that socket.
 - A 32-bit ABI other than i386, such as x32 of x86-64 and the 32-bit
   ABI of arm64.
