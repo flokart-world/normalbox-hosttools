@@ -53,7 +53,6 @@ class Workspace:
         return f"normalbox-{self.name}"
 
     def app_endpoint(self, *, gateway_port: int) -> AppEndpoint:
-        """Returns the endpoint of the app for a run whose app gateway uses `gateway_port`."""
         return AppEndpoint(app_host=f"{self.name}.localhost", gateway_port=gateway_port)
 
     @property

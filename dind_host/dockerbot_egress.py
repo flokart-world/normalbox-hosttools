@@ -1,4 +1,6 @@
 #!/usr/bin/python3 -I
+# The program runs as root, so it must import only the modules of the
+# system.
 """Holds the rules of nftables that limit the destinations of the packets of dockerbot."""
 
 import ipaddress

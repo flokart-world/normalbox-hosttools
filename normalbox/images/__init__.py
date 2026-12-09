@@ -62,8 +62,6 @@ def write_bake_file(
     The build must run inside the `with` block, because it reads the files
     of the layers from a temporary directory that the block removes.
     """
-    # Not UID, because bash sets UID itself and ignores a value from the
-    # environment.
     targets: dict[str, dict] = {
         BASE_TARGET: {
             "context": str(context_dir),

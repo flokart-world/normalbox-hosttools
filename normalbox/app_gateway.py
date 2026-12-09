@@ -166,7 +166,6 @@ class _Connector:
         self._refusal_reporter = _RefusalReporter(warn)
 
     def find_app_connect_error(self) -> str | None:
-        """Tries a connection to the app, and returns why it failed, or None when it succeeded."""
         try:
             socket.create_connection(
                 self._box_app_socket_address, timeout=_CONNECT_TIMEOUT_IN_SECONDS

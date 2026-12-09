@@ -88,7 +88,7 @@ class DockerbotEgressTest(unittest.TestCase):
 
     def _connect(self, port, *, user, prefix=()):
         """Returns the outcome of a connection of `user` to `port` of the peer."""
-        command = ("python3", "-I", _CONNECT_SCRIPT, self.peer_address, str(port))
+        command = ("python3", _CONNECT_SCRIPT, self.peer_address, str(port))
         return self._run(*prefix, *command, user=user).stdout
 
     def _connect_behind_slirp4netns(self, *, user):

@@ -80,7 +80,6 @@ def capture_checked(
     env: Mapping[str, str] | None = None,
     input_text: str | None = None,
 ) -> str:
-    """Returns the output of `command`, which gets `input_text` as its input."""
     return _run_command(
         command,
         cwd=cwd,

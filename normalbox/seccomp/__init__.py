@@ -62,8 +62,8 @@ _ADDED_RULES = [
 
 # The system calls that rootless BuildKit needs and that the default profile
 # of Docker does not allow to a container without the capability SYS_ADMIN.
-# With a profile that lacked any 1 of them, BuildKit v0.35.1 did not start
-# or did not run a build step.
+# For each of them, BuildKit v0.35.1 did not start or did not run a build
+# step with a profile that lacked it.
 _BUILDER_SYSCALLS = [
     "clone",
     "keyctl",
@@ -100,7 +100,6 @@ def build_box_profile() -> dict:
 
 
 def build_builder_profile() -> dict:
-    """Returns the profile of the container that runs rootless BuildKit."""
     profile = _load_native_profile()
     profile["syscalls"].append({"names": list(_BUILDER_SYSCALLS), "action": "SCMP_ACT_ALLOW"})
     return profile

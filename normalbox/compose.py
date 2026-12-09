@@ -84,7 +84,6 @@ class PlanDraft:
     def finish(
         self, *, select_nginx_image: Callable[[], str], network_holder_image_id: str
     ) -> ProjectPlan:
-        """Returns the plan, in which the network holder runs `network_holder_image_id`."""
         document = copy.deepcopy(self._plan.document)
         services = document["services"]
         services[NETWORK_HOLDER_SERVICE]["image"] = network_holder_image_id
