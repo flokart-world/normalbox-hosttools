@@ -22,6 +22,15 @@ of the container that `config.yaml` names. That Unix user must have the
 uid of the Unix user of the host. The build gets the uid and the gid of
 the Unix user of the host as the build args `HOST_UID` and `HOST_GID`.
 
+The build does not use the configuration of your Docker client, because
+an attacker in the box can write the Dockerfile. So the build has the
+following limits:
+- It cannot pull an image that needs the credentials of a registry, such
+  as the credentials that `docker login` stores.
+- It does not get the proxy settings of `config.json` as build args.
+
+The build uses the daemon of your current Docker context.
+
 ## config.yaml
 
 `config.yaml` accepts only these keys:

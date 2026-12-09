@@ -31,6 +31,14 @@ class CommandsTest(unittest.TestCase):
         output = commands.capture_checked(["sh", "-c", "ps -o sid= -p $$"])
         self.assertNotEqual(int(output), os.getsid(0))
 
+    def test_replaces_the_environment_with_the_given_one(self):
+        output_file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "output"
+        commands.run_checked(
+            ["/bin/sh", "-c", f"env > {output_file}"], env={"ONLY_VARIABLE": "value"}
+        )
+        self.assertIn("ONLY_VARIABLE=value", output_file.read_text().splitlines())
+        self.assertNotIn("HOME=", output_file.read_text())
+
     def test_passes_the_given_descriptors(self):
         read_fd, write_fd = os.pipe()
         self.addCleanup(os.close, read_fd)

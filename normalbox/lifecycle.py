@@ -18,6 +18,7 @@ from . import (
     workspace_lock,
     wsl_interop,
 )
+from .build_environment import prepare_build_environment
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import (
     capture_compose,
@@ -67,6 +68,7 @@ _BOX_LOG_FILE_NAME = "box.log"
 _SUPERVISOR_LOG_FILE_NAME = "supervisor.log"
 _BOX_CHECK_INTERVAL_IN_SECONDS = 30
 _BUILD_CONTEXT_PREFIX = ".context-"
+_BUILD_DOCKER_CONFIG_PREFIX = ".docker-config-"
 _DOCKERFILE_NAME = "Dockerfile"
 _STOP_SCRIPT_NAME = "stop.sh"
 _BOX_SERVICE = "box"
@@ -147,19 +149,26 @@ def _build_images(
         dockerfile = context_dir / _DOCKERFILE_NAME
         if not dockerfile.is_file():
             raise CommandError(f"{ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME} does not exist")
-        with layer_build_commands(
-            ws=ws,
-            config=config,
-            image_layers=image_layers,
-            no_cache=rebuild,
-        ) as layer_commands:
+        with (
+            layer_build_commands(
+                ws=ws,
+                config=config,
+                image_layers=image_layers,
+                no_cache=rebuild,
+            ) as layer_commands,
+            tempfile.TemporaryDirectory(
+                dir=ws.runtime_dir, prefix=_BUILD_DOCKER_CONFIG_PREFIX
+            ) as docker_config_dir,
+        ):
+            environment = prepare_build_environment(config_dir=Path(docker_config_dir))
             run_checked(
                 base_build_command(
                     ws=ws, dockerfile=dockerfile, context_dir=context_dir, no_cache=rebuild
-                )
+                ),
+                env=environment,
             )
             for command in layer_commands:
-                run_checked(command)
+                run_checked(command, env=environment)
 
 
 def _running_box_id(ws: Workspace) -> str | None:
@@ -247,14 +256,17 @@ def _run_stop_script(ws: Workspace) -> None:
     run_compose(project=ws.project, args=args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS)
 
 
-def _remove_build_contexts(ws: Workspace) -> None:
-    # A run that is killed during the build leaves its copy.
+def _remove_build_leftovers(ws: Workspace) -> None:
+    # A run that is killed during the build leaves its copy of the build
+    # context and the configuration directory of its builds.
     for context_dir in ws.runtime_dir.glob(f"{_BUILD_CONTEXT_PREFIX}*"):
         # The copy keeps the modes of the directories, and rmtree cannot
         # empty a directory without the write permission.
         for directory, _, _ in os.walk(context_dir):
             os.chmod(directory, PRIVATE_DIR_MODE)
         shutil.rmtree(context_dir)
+    for docker_config_dir in ws.runtime_dir.glob(f"{_BUILD_DOCKER_CONFIG_PREFIX}*"):
+        shutil.rmtree(docker_config_dir)
 
 
 def _run_cleanup_step(step: Callable[[], None], *, description: str) -> bool:
@@ -311,7 +323,7 @@ def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
         ("remove the files of the run", lambda: remove_plan_files(ws)),
         ("remove the token", ws.remove_token),
         ("remove the launch page", lambda: browser.remove_launch_page(ws)),
-        ("remove the copies of the build context", lambda: _remove_build_contexts(ws)),
+        ("remove the leftovers of the builds", lambda: _remove_build_leftovers(ws)),
     ]
     steps.append((f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws)))
     cleanup_spec = CleanupSpec(

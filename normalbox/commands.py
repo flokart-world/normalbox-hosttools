@@ -1,4 +1,5 @@
 import subprocess
+from collections.abc import Mapping
 
 from .errors import CommandError
 
@@ -18,11 +19,13 @@ def _run_command(
     timeout_in_seconds: float | None,
     capture: bool,
     pass_fds: tuple[int, ...],
+    env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
     try:
         result = subprocess.run(
             command,
             cwd=cwd,
+            env=env,
             timeout=timeout_in_seconds,
             capture_output=capture,
             text=capture,
@@ -52,9 +55,15 @@ def run_checked(
     cwd: str | None = None,
     timeout_in_seconds: float | None = None,
     pass_fds: tuple[int, ...] = (),
+    env: Mapping[str, str] | None = None,
 ) -> None:
     _run_command(
-        command, cwd=cwd, timeout_in_seconds=timeout_in_seconds, capture=False, pass_fds=pass_fds
+        command,
+        cwd=cwd,
+        timeout_in_seconds=timeout_in_seconds,
+        capture=False,
+        pass_fds=pass_fds,
+        env=env,
     )
 
 

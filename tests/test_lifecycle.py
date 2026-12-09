@@ -40,6 +40,7 @@ from tests.yaml_fixtures import yaml_document
 
 _CALLBACK_ORIGINS = frozenset({"https://claude.ai"})
 _SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
+_BUILD_ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
 
 
 def _layer_build_commands(command):
@@ -109,12 +110,24 @@ class LifecycleTest(WorkspaceTestCase):
                 lifecycle, "compose_project_has_containers_or_networks", return_value=True
             )
         )
+        # The real function asks Docker for the endpoint of the daemon.
+        self.build_config_dirs = []
+        self.enterContext(
+            mock.patch.object(
+                lifecycle, "prepare_build_environment", side_effect=self.prepare_build_environment
+            )
+        )
+
+    def prepare_build_environment(self, *, config_dir):
+        self.build_config_dirs.append(config_dir)
+        return _BUILD_ENVIRONMENT
 
     def write_run_files(self):
         self.ws.issue_token()
         browser.launch_page_path(self.ws).write_text("page")
         compose_file_path(self.ws).write_text("{}")
         (self.ws.runtime_dir / ".context-old").mkdir()
+        (self.ws.runtime_dir / ".docker-config-old" / "buildx").mkdir(parents=True)
 
     def make_features_with_dind_socket(self):
         dind_dir = self.base / "dind" / "my-ws"
@@ -368,6 +381,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertFalse(browser.launch_page_path(self.ws).exists())
         self.assertFalse(compose_file_path(self.ws).exists())
         self.assertFalse((self.ws.runtime_dir / ".context-old").exists())
+        self.assertFalse((self.ws.runtime_dir / ".docker-config-old").exists())
         self.assertIn("cannot remove the containers", self.stderr.getvalue())
 
     def test_cleanup_continues_when_a_removal_fails(self):
@@ -1233,6 +1247,28 @@ class LifecycleTest(WorkspaceTestCase):
             self.build_images(rebuild=False)
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[1:], [["docker", "build", "1"], ["docker", "build", "2"]])
+
+    def test_each_build_gets_the_environment_of_the_builds(self):
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        layer = _layer_build_commands(["docker", "build", "layer"])
+        config_dirs_during_the_builds = []
+
+        def build(command, **kwargs):
+            config_dirs_during_the_builds.append(self.build_config_dirs[0].is_dir())
+            return completed()
+
+        with (
+            mock.patch("subprocess.run", side_effect=build) as run,
+            mock.patch.object(lifecycle, "layer_build_commands", layer),
+        ):
+            self.build_images(rebuild=False)
+        self.assertEqual(
+            [call.kwargs["env"] for call in run.call_args_list], [_BUILD_ENVIRONMENT] * 2
+        )
+        (config_dir,) = self.build_config_dirs
+        self.assertEqual(config_dir.parent, self.ws.runtime_dir)
+        self.assertEqual(config_dirs_during_the_builds, [True, True])
+        self.assertFalse(config_dir.exists())
 
     def test_rebuild_builds_both_images_without_the_cache(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
