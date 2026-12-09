@@ -30,17 +30,17 @@ NATIVE_MODE = "native"
 COMPAT_MODE = "compat"
 SKIP_MODE = "skip"
 
-BRIDGE_TEST_DIR = TESTS_ROOT / "chrome_bridge"
+BRIDGE_TEST_DIR = TESTS_ROOT / "chrome_bridge_on_windows"
 # The status of a bridge that fails itself, as $BridgeFailureStatus of
-# chrome-bridge.ps1 and BridgeFailureStatus of chrome_bridge/bridge-host.cs.
+# chrome-bridge.ps1 and BridgeFailureStatus of bridge-host.cs.
 BRIDGE_FAILURE_STATUS = 1
-# ExitStatus and CloseStatus of chrome_bridge/fake-chrome.cs.
+# ExitStatus and CloseStatus of fake-chrome.cs.
 FAKE_CHROME_EXIT_STATUS = 42
 FAKE_CHROME_CLOSE_STATUS = 43
 # TerminationStatus of chrome-bridge.cs, the status of a Chrome that the bridge
 # ends.
 TERMINATED_CHROME_STATUS = 2
-# AbortStatus of chrome_bridge/bridge-host.cs.
+# AbortStatus of bridge-host.cs.
 ABORTED_HOST_STATUS = 3
 BRIDGE_SOURCE_NAME = chrome_bridge.BRIDGE_SOURCE_PATH.name
 BRIDGE_LIBRARY = "bridge.dll"
@@ -52,25 +52,25 @@ LAYOUT_SOURCE = "layout.cs"
 LAYOUT_PROGRAM = "layout.exe"
 WAIT_PROCESS_SOURCE = "wait-process.cs"
 WAIT_PROCESS_PROGRAM = "wait-process.exe"
-# The file whose creation makes chrome_bridge/bridge-host.cs end its own process.
+# The file whose creation makes bridge-host.cs end its own process.
 HOST_ABORT_FILE = "abort-host"
 # More than the buffer of a pipe of Windows, so that a write of the bridge to
 # a fake Chrome that stalls waits.
 STALLED_INPUT_SIZE = 1 << 20
-# The wait of chrome_bridge/wait-process.cs for the end of the fake Chrome.
+# The wait of wait-process.cs for the end of the fake Chrome.
 PROCESS_END_TIMEOUT_IN_MS = 10000
-# StillRunningStatus of chrome_bridge/wait-process.cs.
+# StillRunningStatus of wait-process.cs.
 STILL_RUNNING_STATUS = 1
 FAKE_BRIDGE_FILE = "fake-bridge.ps1"
 # Runs FAKE_BRIDGE_FILE as a script block, because the execution policy can
-# block a script file (chrome_bridge.py). setUp copies the file from chrome_bridge/
-# into the work directory, where PowerShell starts. The fake stays out of the
-# command line, so that the command line of a test differs from the command
-# line of normalbox only by this line.
+# block a script file (normalbox/chrome_bridge/__init__.py). setUp copies the
+# file from BRIDGE_TEST_DIR into the work directory, where PowerShell starts.
+# The fake stays out of the command line, so that the command line of a test
+# differs from the command line of normalbox only by this line.
 FAKE_BRIDGE_SCRIPT = (
     f". ([scriptblock]::Create([System.IO.File]::ReadAllText('{FAKE_BRIDGE_FILE}')))\n"
 )
-# The fake bridge of chrome_bridge/fake-bridge.cs returns this status.
+# fake-bridge.cs returns this status.
 FAKE_BRIDGE_STATUS = 7
 # The arguments have a space, a quote and backslashes before a quote and at
 # the end, so that the tests check how CommandLineToArgvW reads the quoting
@@ -277,7 +277,7 @@ class ChromeBridgeTest(unittest.TestCase):
         return started.process.wait(timeout=_TIMEOUT_IN_SEC)
 
     def assert_process_runs(self, pid: str) -> None:
-        """Checks that chrome_bridge/wait-process.cs finds the process `pid` running.
+        """Checks that wait-process.cs finds the process `pid` running.
 
         The check makes sure that a later assert_process_ends of `pid` can
         fail.
