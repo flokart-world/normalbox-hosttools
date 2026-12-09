@@ -621,7 +621,6 @@ class LifecycleTest(WorkspaceTestCase):
             )
 
         def run_command(command, **kwargs):
-            # The build of the sidecar image writes the ID of the image.
             if "--iidfile" in command:
                 Path(command[command.index("--iidfile") + 1]).write_text(_SIDECAR_IMAGE_ID)
             if command[1] == "compose" and "up" in command:

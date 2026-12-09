@@ -57,16 +57,14 @@ HOST_ABORT_FILE = "abort-host"
 # More than the buffer of a pipe of Windows, so that a write of the bridge to
 # a fake Chrome that stalls waits.
 STALLED_INPUT_SIZE = 1 << 20
-# The wait of wait-process.cs for the end of the fake Chrome.
 PROCESS_END_TIMEOUT_IN_MS = 10000
 # StillRunningStatus of wait-process.cs.
 STILL_RUNNING_STATUS = 1
 FAKE_BRIDGE_FILE = "fake-bridge.ps1"
 # Runs FAKE_BRIDGE_FILE as a script block, because the execution policy can
-# block a script file (normalbox/chrome_bridge/__init__.py). setUp copies the
-# file from BRIDGE_TEST_DIR into the work directory, where PowerShell starts.
-# The fake stays out of the command line, so that the command line of a test
-# differs from the command line of normalbox only by this line.
+# block a script file (normalbox/chrome_bridge/__init__.py). The fake stays
+# out of the command line, so that the command line of a test differs from the
+# command line of normalbox only by this line.
 FAKE_BRIDGE_SCRIPT = (
     f". ([scriptblock]::Create([System.IO.File]::ReadAllText('{FAKE_BRIDGE_FILE}')))\n"
 )

@@ -78,7 +78,7 @@ supervisor tries to clean up, but the cleanup can fail. When the host
 ends the processes of normalbox before the cleanup ends, for example with
 a forced stop, nothing cleans up. "Cleanup" describes what happens then.
 
-## Chrome
+## Risk of a window of the app that stays open
 
 On Linux, the supervisor starts Chrome with a DevTools pipe. Chrome
 158.0.8127.107 closed its windows and exited when the supervisor was
@@ -111,8 +111,12 @@ ways that end the bridge or its standard input:
 The source does not show which of these ways ends the bridge at
 `wsl --shutdown`. It also does not show whether a pending read from an
 hvsocket returns when the virtual machine is forced to stop. So normalbox
-closes such a window only as a best effort, and a window can stay open
-after `wsl --shutdown`.
+closes the windows of the app at `wsl --shutdown` only as a best effort.
+For example, a window of the app stays open in the following case. The
+bridge is not in the job of the WSL service. The `wsl.exe` or
+`wslhost.exe` of the thread keeps running after the virtual machine
+stops, and the read of the thread does not return. Then the pipe stays
+open, and the bridge and Chrome keep running after `wsl --shutdown`.
 
 When a window of the app stays open after the supervisor ends, the user
 must close the window as soon as the user finds it, because no link hook

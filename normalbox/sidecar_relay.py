@@ -335,7 +335,6 @@ class SidecarRelay:
         self._sidecars: set[subprocess.Popen] = set()
         self._sidecars_ended_by_release: set[subprocess.Popen] = set()
         self._forwarders: set[threading.Thread] = set()
-        # None when the relay cannot start.
         self._acceptor: _Acceptor | None = None
         try:
             wake_reader, wake_writer = socket.socketpair()

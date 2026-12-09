@@ -29,12 +29,7 @@ def _build_command_prefix(*, name: str, build_args: dict[str, str], no_cache: bo
 def base_build_command(
     *, ws: Workspace, dockerfile: Path, context_dir: Path, no_cache: bool
 ) -> list[str]:
-    """Returns the command that builds the base image of `ws` from `dockerfile`.
-
-    The build gets the uid and the gid of the current process as the build
-    args HOST_UID and HOST_GID, so that the Dockerfile can give its Unix user
-    the ids of the Unix user of the host.
-    """
+    """Returns the command that builds the base image of `ws` from `dockerfile`."""
     # Not UID, because bash sets UID itself and ignores a value from the
     # environment.
     build_args = {"HOST_UID": str(os.getuid()), "HOST_GID": str(os.getgid())}
@@ -58,10 +53,8 @@ def layer_build_commands(
 ) -> Iterator[list[list[str]]]:
     """Gives the commands that build the image of the container of `ws`, in order.
 
-    The commands build each of `image_layers` in order, on the base image or
-    on the layer before it, and then the layer of the host tools on the last
-    one. The layer of the host tools requires that the Unix user that
-    `config` names has the uid of the current process.
+    The last command builds the layer of the host tools, which requires that
+    the Unix user that `config` names has the uid of the current process.
 
     The commands must run inside the `with` block, because they read the
     files of the builds from a temporary directory that the block removes.

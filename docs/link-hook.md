@@ -72,7 +72,7 @@ to `xdg-open`.
 | A new tab, such as one that the user opens with Ctrl+T in a browser window of the profile | The hook closes the tab, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Target.createTarget`, and on Windows with Ctrl+T |
 | A URL typed in the address bar of a browser window that the user opens with "Open in browser window" in the menu of the title bar of the window of the app | The hook closes the window, and gives the URL to `xdg-open` without a warning. The window of the app stays. | Chrome 158 on Windows |
 | A new page whose event `Target.targetCreated` arrives after the paused request of the page | The hook asks Chrome with `Target.getTargetInfo` whether the frame of the request is a page. | The unit tests only |
-| A link dropped on a page that cancels neither of the events `dragover` and `drop`, or cancels only 1 of them | Chrome opens the URL in a new page, and does not navigate the page. The hook closes the new page, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Input.dispatchDragEvent` and the hook, for each of the 3 cases in app mode, and for a page that cancels neither event in a tab |
+| A link dropped on a page that cancels neither of the events `dragover` and `drop`, or cancels only one of them | Chrome opens the URL in a new page, and does not navigate the page. The hook closes the new page, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Input.dispatchDragEvent` and the hook, for each of the 3 cases in app mode, and for a page that cancels neither event in a tab |
 
 A page that cancels both `dragover` and `drop` receives the dropped link.
 With Chrome 158 on Linux and `Input.dispatchDragEvent`, Chrome opened no

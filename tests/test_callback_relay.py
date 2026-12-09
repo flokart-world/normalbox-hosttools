@@ -115,7 +115,6 @@ class HasListenerOnTablesTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        # The directory represents the directory of the process in /proc.
         self.proc_dir = Path(tmp.name)
         (self.proc_dir / "net").mkdir()
 
@@ -273,8 +272,6 @@ class OpenBoxProcessTest(unittest.TestCase):
         open_fds = os.listdir("/proc/self/fd")
         with self.assertRaisesRegex(CommandError, "the container c0ffee stopped or restarted"):
             self.open_with_pids(self.child.pid, self.child.pid + 1)
-        # The directory of the process that the container no longer has is
-        # closed.
         self.assertEqual(os.listdir("/proc/self/fd"), open_fds)
 
     def test_closes_the_directory_when_the_second_inspection_fails(self):
@@ -345,8 +342,6 @@ class CallbackRelayTest(unittest.TestCase):
         return open_connection(test=self, port=self.port)
 
     def test_relays_a_connection_through_the_sidecar(self):
-        # cat represents the sidecar, and the program in the box echoes the
-        # request.
         relay = self.start_relay(["cat"])
         connection = self.connect()
         connection.sendall(b"GET /callback?code=1 HTTP/1.1\r\n\r\n")
@@ -420,7 +415,6 @@ class CallbackRelayTest(unittest.TestCase):
         relay._close_lock = _SignalingLock()
         later_close.start()
         self.assertTrue(at_the_lock.wait(WAIT_IN_SECONDS))
-        # The first close holds the lock, so the later close cannot pass it.
         self.assertTrue(close_lock.locked())
         self.assertTrue(later_close.is_alive())
         first_close_may_end.set()
@@ -784,10 +778,7 @@ class SidecarOnDockerTest(unittest.TestCase):
 
     def setUp(self):
         self.port, self.eof_port = free_ports(2)
-        # nginx listens as the program in the box, on 127.0.0.1 and on the
-        # port that the relay binds on the host. The pattern matches the
-        # default.conf of nginx:alpine 1.31.10. On the other port, nc reads
-        # each connection to its end, and then answers and closes it.
+        # The pattern matches the default.conf of nginx:alpine 1.31.10.
         listen = f"s/listen  *80;/listen 127.0.0.1:{self.port};/"
         answer_after_the_end = (
             f"while true; do nc -l -s 127.0.0.1 -p {self.eof_port}"

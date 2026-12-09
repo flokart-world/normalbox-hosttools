@@ -180,9 +180,8 @@ ENDLESS_START_SCRIPT = "sleep 600\n"
     "set NORMALBOX_DOCKER_TESTS=1 to build images with Docker and the network",
 )
 class BuildLayerTest(unittest.TestCase):
-    # The builds of the class by their arguments. A test only reads an image
-    # and runs containers from it, so the tests share 1 build for the same
-    # arguments.
+    # A test only reads an image and runs containers from it, so the tests
+    # share 1 build for the same arguments.
     _builds: dict[tuple, LayerBuild]
 
     @classmethod

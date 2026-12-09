@@ -244,8 +244,6 @@ class _FdPipedChrome(_ChromeWithDevToolsPipe):
                 os.dup2(chrome_write, _CHROME_WRITE_FD)
 
             try:
-                # The fds 3 and 4 are kept, because the child closes the other
-                # fds after map_pipe.
                 process = subprocess.Popen(
                     [*command, _PIPE_SWITCH],
                     stdin=subprocess.DEVNULL,
@@ -611,11 +609,12 @@ def start_chrome_with_link_hook(
     it and exits, and the hook of the running Chrome handles the links of the
     window. Otherwise the started Chrome opens the window with its own hook.
     The source of Chromium at the tags 158.0.8127.107 and 159.0.8154.33 shows
-    the handoff (chrome/app/chrome_main_delegate.cc) and the exit status 0
-    (chrome/app/chrome_main.cc). On WSL, only 1 browser process of Chrome
-    159.0.8154.33 of Windows with the pipe remained after the second window
-    opened. This suggests that Chrome of Windows also gave the window to the
-    running Chrome.
+    this behavior on Linux and on Windows. The started Chrome gives the
+    request to the running Chrome (chrome/browser/process_singleton_posix.cc
+    and chrome/browser/process_singleton_win.cc), and exits with the status 0
+    (chrome/app/chrome_main_delegate.cc and chrome/app/chrome_main.cc). On
+    WSL, only 1 browser process of Chrome 159.0.8154.33 of Windows with the
+    pipe remained after the second window opened.
     """
     window_url = app.window_url(port)
     piped_chrome = launcher.start_with_pipe(_build_app_switch(window_url))

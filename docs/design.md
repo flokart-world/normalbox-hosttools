@@ -84,8 +84,11 @@ following:
   the app in it can load any site in the profile of the workspace. The
   guarantee is missing in the following cases:
   - On Linux, when the supervisor is killed, for example with SIGKILL.
-    The supervisor starts Chrome with a DevTools pipe, and only the
-    supervisor holds the file descriptors of the other side of the pipe.
+    The window closes only by a behavior of Chrome, and a later release of
+    Chrome can change this behavior. Chrome 158.0.8127.107 on Linux closed
+    its windows and exited after the supervisor was killed. The supervisor
+    starts Chrome with a DevTools pipe, and only the supervisor holds the
+    file descriptors of the other side of the pipe.
     When the supervisor is killed, the kernel closes these file
     descriptors, and the pipe is disconnected. In the source of Chromium
     at the tag 158.0.8127.107, Chrome runs
@@ -98,16 +101,15 @@ following:
     the browser is left, so the browser shuts down normally ("Disconnected
     DevToolsPipeHandler closes the browser", commit position 827457,
     https://chromium-review.googlesource.com/c/chromium/src/+/2536354).
-    Chrome 158.0.8127.107 on Linux closed its windows and exited after
-    the supervisor was killed. A later release of Chrome can change this
-    behavior.
-  - On WSL, at `wsl --shutdown`. The bridge makes Chrome exit when its
-    standard input ends. In a check with WSL 3.0.5.0, the window closed
-    at `wsl --shutdown`. "Chrome" in [supervisor.md](supervisor.md)
-    describes the ways in the source of WSL that can end the bridge or
-    its input. The source does not show which way acts at
-    `wsl --shutdown`, so it is not known whether the window always
-    closes.
+  - On WSL, when the virtual machine of WSL stops, for example at
+    `wsl --shutdown`. The supervisor stops with the virtual machine, so
+    the window closes only when WSL ends the bridge or its standard input.
+    In a check with WSL 3.0.5.0, the window closed at `wsl --shutdown`.
+    But the source of WSL does not show which way ends the bridge at
+    `wsl --shutdown`, so it is not known whether the window always closes.
+    "Risk of a window of the app that stays open" in
+    [supervisor.md](supervisor.md) describes these ways, and a case in
+    which the window stays open.
 
 ## Images and volumes
 

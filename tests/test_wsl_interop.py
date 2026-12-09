@@ -27,8 +27,7 @@ _FAKE_DIR = TESTS_ROOT / "wsl_interop"
 _FAKE_WSL = (_FAKE_DIR / "fake-wsl.sh").read_text()
 _FAKE_SETPRIV = (_FAKE_DIR / "fake-setpriv.sh").read_text()
 
-# Starts the keeper in a process that the test can kill, and prints the
-# WSL_INTEROP that the start sets.
+# Starts the keeper in a process that the test can kill.
 _KEEPER_OWNER_SCRIPT = (
     "import os,time;"
     "from normalbox import wsl_interop;"

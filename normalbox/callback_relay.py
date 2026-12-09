@@ -50,7 +50,7 @@ def find_callback_port(*, url: str, origins: Set[str]) -> int | None:
         for _, value in parse_qsl(urlsplit(url).query)
         if (port := _parse_callback_port(value)) is not None
     }
-    # The page sends the browser to only 1 of the ports, and nothing tells
+    # The page sends the browser to only one of the ports, and nothing tells
     # which one.
     return ports.pop() if len(ports) == 1 else None
 

@@ -155,8 +155,6 @@ class ForwardRegistryTest(unittest.TestCase):
         self.enterContext(
             mock.patch.object(forward.sidecar_containers, "remove_sidecars", self.remove_sidecars)
         )
-        # The command answers with the sidecar and the box port, and keeps
-        # the connection open until its end.
         self.enterContext(
             mock.patch.object(
                 forward,
@@ -548,7 +546,6 @@ class ForwardOnDockerTest(unittest.TestCase):
     def setUp(self):
         self.box_port = 3000
         self.project = f"normalbox-test-{os.getpid()}"
-        # nc reads each connection to its end, and then answers and closes it.
         self.box_id = _run_docker(
             "run",
             "-d",

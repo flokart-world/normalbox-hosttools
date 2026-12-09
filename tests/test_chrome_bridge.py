@@ -11,7 +11,7 @@ from tests.grant_fixtures import make_grant
 # be longer.
 LONG_PATH_LENGTH = 260
 LONG_PATH = "C:\\" + "p" * (LONG_PATH_LENGTH - len("C:\\"))
-# A port of 5 digits, the most digits that a port has.
+# A port with the most digits, so that the command line is the longest.
 FIVE_DIGIT_PORT = 65535
 
 

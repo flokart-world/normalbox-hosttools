@@ -49,9 +49,7 @@ class GitGlobalConfiguration:
 
 
 def _split_name(name: str) -> GitName | None:
-    # The section ends at the first '.' and the variable starts after the last
-    # '.', so the subsection may have '.', as in
-    # url.https://example.com/.insteadOf.
+    # A subsection may have '.', as in url.https://example.com/.insteadOf.
     section, dot, rest = name.partition(".")
     middle, last_dot, variable = rest.rpartition(".")
     subsection = middle if last_dot else None

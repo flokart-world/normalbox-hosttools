@@ -16,13 +16,10 @@ jobs:
         include:
           # Python 3.11 of bookworm is the target-version of ruff in
           # pyproject.toml. Node.js 18.20.4 of bookworm cannot load
-          # normalbox/proxy/bearer.js as an ES module, so the job runs in the
-          # image of Node.js on Debian.
+          # normalbox/proxy/bearer.js as an ES module.
           - debian: bookworm
             image: node:26-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
             windows-test: skip
-          # The tests of the bridge run in the mode compat on trixie, because
-          # the mode was checked with Wine 10.0 of trixie.
           - debian: trixie
             image: node:26-trixie@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a
             windows-test: compat
@@ -30,9 +27,8 @@ jobs:
     container: ${{ matrix.image }}
     env:
       NORMALBOX_WINDOWS_TEST: ${{ matrix.windows-test }}
-      # The home directory of a container job belongs to the user of the
-      # runner, and Wine refuses to create its prefix in a directory that
-      # another user owns.
+      # In a container job, Wine refused the default prefix in HOME with the
+      # error "'/github/home' is not owned by you".
       WINEPREFIX: /root/.wine
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -64,7 +60,6 @@ jobs:
           echo "${PWSH_SHA256}  /tmp/pwsh.tar.gz" | sha256sum -c -
           mkdir -p /opt/microsoft/powershell
           tar -xzf /tmp/pwsh.tar.gz -C /opt/microsoft/powershell
-          # The archive does not mark pwsh as executable.
           chmod +x /opt/microsoft/powershell/pwsh
           ln -s /opt/microsoft/powershell/pwsh /usr/local/bin/pwsh
           mono_msi="/usr/share/wine/mono/wine-mono-${WINE_MONO_VERSION}-x86.msi"
@@ -72,16 +67,11 @@ jobs:
           curl -fsSL -o "$mono_msi" \
             "https://dl.winehq.org/wine/wine-mono/${WINE_MONO_VERSION}/wine-mono-${WINE_MONO_VERSION}-x86.msi"
           echo "${WINE_MONO_SHA256}  $mono_msi" | sha256sum -c -
-          # The tests need Wine Mono in the prefix, and Wine installs it from
-          # /usr/share/wine/mono when it creates the prefix.
           WINEDEBUG=-all wineboot --init
           wineserver --wait
       - run: scripts/check.sh
 
   docker:
-    # The job runs on the runner and not in a container, because the runner
-    # has a Docker daemon that can run a privileged container, which
-    # tests/systemd/run.sh needs.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -98,11 +88,11 @@ jobs:
         run: tests/systemd/run.sh
 
   windows:
-    # The mode native runs the bridge with csc.exe and powershell.exe of
-    # Windows, through the interop of WSL.
     runs-on: windows-latest
     steps:
-      # The files must keep the line ends of the repository, as on Linux.
+      # Git for Windows sets core.autocrlf to true by default
+      # (installer/install.iss of git-for-windows/build-extra). The tests
+      # must run the files .cs and .ps1 with the same line ends as on Linux.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0

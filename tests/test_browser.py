@@ -98,7 +98,6 @@ class _FakeWindows:
         raise AssertionError(f"unexpected command: {command}")
 
 
-# The status of a process that SIGKILL ends.
 KILLED_STATUS = -9
 
 

@@ -144,8 +144,6 @@ class SidecarRelayTest(unittest.TestCase):
         return open_connection(test=self, port=self.port)
 
     def test_relays_a_connection_through_the_sidecar(self):
-        # cat represents the sidecar, and the program in the box echoes the
-        # request.
         self.start_relay(sidecar_command=["cat"])
         connection = self.connect()
         connection.sendall(b"GET /page?query=1 HTTP/1.1\r\n\r\n")
@@ -312,7 +310,6 @@ class SidecarRelayTest(unittest.TestCase):
     def test_release_stops_waiting_for_a_sidecar_that_does_not_end(self):
         self.enterContext(mock.patch.object(sidecar_relay, "_RELEASE_WAIT_IN_SECONDS", 0.1))
         ended = Path(self.enterContext(tempfile.TemporaryDirectory())) / "ended"
-        # The sidecar ignores SIGTERM, and ends when the test creates the file.
         relay = self.start_relay(
             sidecar_command=[
                 "sh",

@@ -23,9 +23,9 @@ function Add-Type {
     # setUp of test_chrome_bridge_on_windows.py copies fake-bridge.cs into the
     # directory where PowerShell starts.
     $fakeBridge = [System.IO.File]::ReadAllText('fake-bridge.cs')
-    # The real ChromeBridge gets another name, and the fake ChromeBridge is
-    # compiled together with it. A compile error of the real bridge still
-    # fails the script, and the script uses the real ChromeCommand.
+    # The fake is compiled together with the real bridge, so that a compile
+    # error of the real bridge still fails the script, and the script uses the
+    # real ChromeCommand.
     Microsoft.PowerShell.Utility\Add-Type -TypeDefinition (
         $TypeDefinition.Replace('public static class ChromeBridge', 'public static class RealChromeBridge') +
         "`n" + $fakeBridge

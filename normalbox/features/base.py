@@ -132,12 +132,7 @@ class ContainerContribution:
 
 
 class ContainerRecipe(ABC):
-    """A recipe of what a feature adds to the container in each run.
-
-    A recipe adds environment variables, volumes and mounts to the
-    container. It also gives the directories on the host that the mounts
-    need, and warnings to the user.
-    """
+    """A recipe of what a feature adds to the container in each run."""
 
     @abstractmethod
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:

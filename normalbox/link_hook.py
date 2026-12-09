@@ -318,9 +318,8 @@ def open_in_default_browser(url: str, *, warn: Callable[[str], None]) -> None:
             stderr=subprocess.PIPE,
             text=True,
             errors="replace",
-            # xdg-open starts in a new session, apart from the terminal of
-            # normalbox, and the browser that it starts stays in that session.
-            # So Ctrl+C in the terminal of normalbox does not stop the browser.
+            # Ctrl+C in the terminal of normalbox must not stop the browser
+            # that xdg-open starts.
             start_new_session=True,
         )
     except OSError as start_error:

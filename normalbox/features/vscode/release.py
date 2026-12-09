@@ -64,6 +64,5 @@ def _fetch_newest_commit() -> str:
 
 def select_vscode_release() -> VscodeRelease:
     commit = _fetch_newest_commit()
-    # The release names the CLI of the same commit, because the CLI and the
-    # server must use the same commit.
+    # The CLI and the server must use the same commit.
     return VscodeRelease(commit=commit, cli_sha256=_fetch_cli_sha256(commit))

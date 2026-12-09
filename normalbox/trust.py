@@ -106,10 +106,9 @@ class Trust:
         for grant in self.workspaces.values():
             if os.fspath(grant.path) == real:
                 return grant
-        # The loop above found no exact match, so a registered path whose
-        # real path matches must contain a symbolic link. The check runs here
-        # and not in the parser, so the mistake stops only the workspace that
-        # has it.
+        # A registered path whose real path matches must contain a symbolic
+        # link. The check runs here and not in the parser, so the mistake
+        # stops only the workspace that has it.
         for grant in self.workspaces.values():
             if os.path.realpath(grant.path) == real:
                 raise CommandError(

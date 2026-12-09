@@ -199,10 +199,10 @@ def build_plan_draft(
 ) -> PlanDraft:
     """Returns the draft of the plan of the Compose project of a run of `ws`.
 
-    The ledger of the global scoped features of `trust` gives the feature and
-    the name of each handle of an environment variable. The ledger holds also
-    the handles of the features outside `workspace_dependency_set`, because
-    the names of all of them are reserved against config.yaml in every run.
+    The ledger of the global scoped features of `trust` holds the handles of
+    all these features, including the features outside
+    `workspace_dependency_set`, because the names of all of them are
+    reserved against config.yaml in every run.
     The call issues a new proxy token and reads the secrets of the requested
     upstreams to check them, but uses no network and changes no file.
     """
