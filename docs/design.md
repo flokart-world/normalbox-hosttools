@@ -131,6 +131,42 @@ following:
   so the cookies and the site of `localhost` do not apply to it. "What
   was checked" in [app-gateway.md](app-gateway.md) states what was not
   checked about such a page.
+- On WSL, the window of the app is a window of Chrome on Windows. Chrome
+  on Windows answers a challenge of the scheme `Negotiate` or `NTLM`
+  from a server with the credentials of the user of Windows, without a
+  question to the user, when the server is permitted. The source of
+  Chromium at the commit 03768130ff041b65ae5b9ec12e4f1902756ffb44, which
+  is the tag 158.0.8127.107, states the following about the permitted
+  servers:
+  - The policy `AuthServerAllowlist` of Chrome lists them. Without the
+    policy, Chrome answers only a server that it detects as a server of
+    the intranet (the description of the policy in
+    `components/policy/resources/templates/policy_definitions/HTTPAuthentication/AuthServerAllowlist.yaml`).
+  - On Windows, Chrome asks Windows for the policy of the action
+    `URLACTION_CREDENTIALS_USE` for the URL. Chrome answers when that
+    policy is `URLPOLICY_CREDENTIALS_SILENT_LOGON_OK`. Chrome also
+    answers when that policy is
+    `URLPOLICY_CREDENTIALS_CONDITIONAL_PROMPT` and Windows places the
+    URL in the zone "Local Machine" or "Local Intranet"
+    (`net/http/url_security_manager_win.cc`). The settings of Windows
+    give each zone its policy.
+
+  An attacker controls the app, so the app can send such a challenge,
+  and the attacker gets the answer. Windows places a site in the zone
+  "Local Intranet" by the following rules ("The Intranet Zone",
+  https://learn.microsoft.com/en-us/archive/blogs/ieinternals/the-intranet-zone):
+  - The host name of the site has no period. The name of the app has a
+    period, so this rule does not apply to the app.
+  - The user or an administrator maps the site to the zone.
+  - The proxy settings of Windows bypass the proxy for the site, with a
+    fixed list or with a script.
+
+  These rules place the app in that zone only when a setting of the
+  user or of an administrator does so, for example a mapping or a bypass
+  of the proxy for `*.localhost`. The checked documents do not state
+  where Windows places a name under `localhost`, and this was not
+  checked on Windows, so Windows can place the app in that zone for
+  another reason. normalbox does not read these settings.
 - A page of the profile can connect to any port of a public address
   through the app gateway. The egress limits let the box connect to any
   port of a public address too, so a limit of the ports in the gateway
@@ -423,6 +459,13 @@ following:
   workbench of VS Code 1.149.1 made about 100 connections to the app.
 - **A setting that allows a private address to the profile.** No use of
   the profile needs such an address so far.
+- **Removing the challenges of the schemes `Negotiate` and `NTLM` from
+  the responses in the app gateway.** The gateway reads only the
+  responses to the requests with an `http` URL. The WebSockets of the
+  app use a tunnel to the app, and the gateway does not read the bytes
+  of a tunnel. It was not checked whether Chrome answers a challenge in
+  a tunnel, so it is not known whether the removal would stop an
+  attacker.
 - **An existing proxy program in place of the app gateway, such as Squid
   or tinyproxy.** normalbox does not add a proxy program to the
   requirements on the host. The gateway also needs only a small part of
