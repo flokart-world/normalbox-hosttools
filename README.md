@@ -48,9 +48,12 @@ normalbox needs no hypervisor such as KVM.
 - systemd with the user manager, and the session bus of the user
   (`dbus-user-session` on Debian and Ubuntu).
 - Docker Engine with the plugins Docker Compose and Docker Buildx. The
-  containers of a run have no privileges on this daemon. The builder of
-  the image of a workspace is a privileged container that exists only
-  during a build.
+  containers of a run have no privileges on this daemon, except the
+  containers that load the egress limits ([docs/egress.md](docs/egress.md)).
+  The builder of the image of a workspace is a privileged container that
+  exists only during a build.
+- A kernel that supports nftables with the hook `egress` of the family
+  `netdev`.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
   the window of the app through `powershell.exe`.
 - In WSL, `wsl.exe` and `setpriv` of util-linux. The tools start a
@@ -111,6 +114,8 @@ normalbox needs no hypervisor such as KVM.
   and the settings of the features.
 - [docs/app-gateway.md](docs/app-gateway.md): the proxy that connects
   the window to the app, and the destinations that it refuses.
+- [docs/egress.md](docs/egress.md): the limits of the addresses that
+  the box and the builds connect to.
 - [docs/link-hook.md](docs/link-hook.md): how the pages of the app are
   kept on the app, and the callbacks of sign-ins.
 - [docs/sidecar.md](docs/sidecar.md): the containers that relay

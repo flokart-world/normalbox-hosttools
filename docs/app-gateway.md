@@ -37,8 +37,11 @@ run in Chrome on the host. Without the gateway, 2 things follow:
 The app of the workspace `<name>` has the URL `http://<name>.localhost/`.
 No name service knows that the name means the box. The gateway connects
 port 80 of the name to the port of the app at the address of the box in
-the network of the Compose project. Docker gives the box its address when
-the box starts, so the gateway starts after the containers.
+the network of the Compose project. The box runs in the network namespace
+of the network holder, so this address is the address of the network
+holder. [egress.md](egress.md) describes the network holder. Docker
+gives the address when the container starts, so the gateway starts after
+the containers.
 
 The name is under `localhost` for the following reasons:
 
@@ -79,22 +82,9 @@ checked, and does not resolve the name again. So a name service cannot
 give a public address for the check and another address for the
 connection.
 
-An address is public when it meets all of the following conditions:
-
-- The special-purpose address registries of IANA do not exclude it from
-  global routing.
-- It is not a multicast address.
-- It is not an address of `64:ff9b::/96`. Such an address holds an IPv4
-  address, which could be a private one.
-
-So the gateway refuses the following addresses, among others:
-
-- The loopback addresses, `127.0.0.0/8` and `::1`.
-- The private addresses, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
-  and `fc00::/7`.
-- The link-local addresses, `169.254.0.0/16` and `fe80::/10`. The
-  metadata service of a cloud provider has such an address.
-- The shared address space of carrier-grade NAT, `100.64.0.0/10`.
+"Public addresses" in [egress.md](egress.md) defines a public address.
+The loopback addresses, the private addresses and the link-local
+addresses are not public.
 
 So a connection that Chrome sends to the gateway cannot reach a site
 that has a private address. normalbox has no setting that allows such a
@@ -151,7 +141,9 @@ The following was not checked:
 
 - A connection from the supervisor to the address of a box in a network
   of Docker. The tests ran in a container that does not reach such an
-  address.
+  address. A container of the same network got an answer from a program
+  in a namespace with the egress limits. See "What was checked" in
+  [egress.md](egress.md).
 - A window in app mode, and Chrome of Windows on WSL.
 - VS Code with extensions.
 - Whether Chrome has a way other than WebRTC to connect without the

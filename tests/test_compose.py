@@ -51,6 +51,7 @@ BUILTIN_ENV_NAMES = frozenset(
     entry.env_name for entry in BUILTIN_UNSCOPED_REGISTRY.env_ledger.values()
 )
 APP = FakeApp()
+_NETWORK_HOLDER_IMAGE_ID = "sha256:" + "5" * 64
 
 
 FAKE_HOST_DIRECTORY = Path("/host/fake")
@@ -168,7 +169,10 @@ class BuildPlanTest(unittest.TestCase):
         )
 
     def finish(self, draft, *, select_nginx_image=None):
-        return draft.finish(select_nginx_image=select_nginx_image or self.select_nginx_image)
+        return draft.finish(
+            select_nginx_image=select_nginx_image or self.select_nginx_image,
+            network_holder_image_id=_NETWORK_HOLDER_IMAGE_ID,
+        )
 
     def build(self, config=None, **draft_options):
         return self.finish(self.draft(config=config, **draft_options))
@@ -197,7 +201,7 @@ class BuildPlanTest(unittest.TestCase):
         # Only the app gateway reaches the app, at the address of the box.
         config = GuestConfig(upstreams=("rxkv",))
         plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
-        self.assertEqual(plan.document["services"].keys(), {"box", "proxy"})
+        self.assertEqual(plan.document["services"].keys(), {"box", "network-holder", "proxy"})
         for service in plan.document["services"].values():
             self.assertNotIn("ports", service)
 
@@ -205,15 +209,36 @@ class BuildPlanTest(unittest.TestCase):
         box = self.build().document["services"]["box"]
         self.assertEqual(box["tmpfs"], ["/tmp:size=2g,mode=1777,exec"])
 
-    def test_box_takes_its_ports_from_the_callback_ports(self):
+    def test_box_runs_in_the_network_namespace_of_the_network_holder(self):
         box = self.build().document["services"]["box"]
-        self.assertEqual(box["sysctls"], {"net.ipv4.ip_local_port_range": "20000 29999"})
+        self.assertEqual(box["network_mode"], "service:network-holder")
+        self.assertEqual(box["depends_on"], ["network-holder"])
+
+    def test_the_network_holder_only_sleeps_without_privileges(self):
+        holder = self.build().document["services"]["network-holder"]
+        self.assertEqual(
+            holder,
+            {
+                "image": _NETWORK_HOLDER_IMAGE_ID,
+                "command": ["sleep", "inf"],
+                "init": True,
+                "user": "65534:65534",
+                "cap_drop": ["ALL"],
+                "security_opt": ["no-new-privileges"],
+                "read_only": True,
+                "sysctls": {"net.ipv4.ip_local_port_range": "20000 29999"},
+            },
+        )
 
     def test_box_has_no_extra_privileges(self):
         box = self.build().document["services"]["box"]
-        for key in ("privileged", "cap_add", "devices", "network_mode", "pid", "ipc"):
+        for key in ("privileged", "cap_add", "devices", "sysctls", "pid", "ipc"):
             with self.subTest(key):
                 self.assertNotIn(key, box)
+
+    def test_box_cannot_open_a_packet_socket(self):
+        box = self.build().document["services"]["box"]
+        self.assertEqual(box["cap_drop"], ["NET_RAW"])
 
     def test_box_runs_with_the_seccomp_profile(self):
         plan = self.build()
@@ -541,7 +566,7 @@ class BuildPlanTest(unittest.TestCase):
         services = plan.document["services"]
         proxy = services["proxy"]
         self.assertEqual(proxy["networks"]["default"]["aliases"], ["rxkv"])
-        self.assertEqual(services["box"]["depends_on"], ["proxy"])
+        self.assertEqual(services["box"]["depends_on"], ["network-holder", "proxy"])
         self.assertEqual(
             proxy["volumes"],
             [
@@ -623,11 +648,15 @@ class BuildPlanTest(unittest.TestCase):
             self.build(GuestConfig(upstreams=("gitlab",)))
 
     def test_rejects_an_upstream_with_the_name_of_a_service(self):
-        ws = self.workspace(upstreams={"box": self.upstream("box")})
-        with self.assertRaisesRegex(
-            CommandError, "must not have the name of a service of normalbox: box"
-        ):
-            self.build(GuestConfig(upstreams=("box",)), ws=ws)
+        for name in ("box", "network-holder", "proxy"):
+            ws = self.workspace(upstreams={name: self.upstream(name)})
+            with (
+                self.subTest(name),
+                self.assertRaisesRegex(
+                    CommandError, f"must not have the name of a service of normalbox: {name}$"
+                ),
+            ):
+                self.build(GuestConfig(upstreams=(name,)), ws=ws)
 
 
 class WritePlanTest(unittest.TestCase):

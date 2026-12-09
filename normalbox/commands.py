@@ -22,12 +22,14 @@ def _run_command(
     capture: bool,
     pass_fds: tuple[int, ...],
     env: Mapping[str, str] | None = None,
+    input_text: str | None = None,
 ) -> subprocess.CompletedProcess:
     try:
         result = subprocess.run(
             command,
             cwd=cwd,
             env=env,
+            input=input_text,
             timeout=timeout_in_seconds,
             capture_output=capture,
             text=capture,
@@ -76,7 +78,9 @@ def capture_checked(
     timeout_in_seconds: float | None = None,
     pass_fds: tuple[int, ...] = (),
     env: Mapping[str, str] | None = None,
+    input_text: str | None = None,
 ) -> str:
+    """Returns the output of `command`, which gets `input_text` as its input."""
     return _run_command(
         command,
         cwd=cwd,
@@ -84,6 +88,7 @@ def capture_checked(
         capture=True,
         pass_fds=pass_fds,
         env=env,
+        input_text=input_text,
     ).stdout
 
 

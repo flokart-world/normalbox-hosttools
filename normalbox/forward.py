@@ -3,20 +3,12 @@ import threading
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass
 
-from . import sidecar_containers, sidecar_relay
+from . import shared_image, sidecar_containers, sidecar_relay
 from .commands import capture_checked
 from .errors import CommandError
 
 PORT_FIRST = 1
 PORT_LAST = 65535
-# The idle process keeps the sidecar in the network namespace of the box
-# until the registry removes the sidecar, so it must run until then. The
-# manual of GNU coreutils states that `sleep inf` sleeps indefinitely:
-# https://www.gnu.org/software/coreutils/manual/html_node/sleep-invocation.html
-# The image runs the sleep of BusyBox 1.37.0. Its usage text does not state
-# `inf`, but sleep_main() handles `inf` for compatibility with GNU sleep:
-# https://github.com/vda-linux/busybox_mirror/blob/be7d1b7b1701d225379bc1665487ed0871b592a5/coreutils/sleep.c#L86-L89
-_IDLE_COMMAND = ("sleep", "inf")
 _DOCKER_TIMEOUT_IN_SECONDS = 30
 
 
@@ -76,7 +68,7 @@ def _build_exec_command(*, sidecar_id: str, box_port: int) -> list[str]:
         # of the command when the option is absent:
         # https://docs.docker.com/reference/cli/docker/container/exec/
         "--user",
-        sidecar_containers.SIDECAR_USER,
+        shared_image.NOBODY_USER,
         sidecar_id,
         *sidecar_relay.build_connect_command(port=box_port),
     ]
@@ -90,7 +82,7 @@ def _start_sidecar(*, box_id: str, project: str, image: str) -> str:
             "-d",
             *sidecar_containers.build_sidecar_options(box_id=box_id, project=project),
             image,
-            *_IDLE_COMMAND,
+            *shared_image.IDLE_COMMAND,
         ],
         timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS,
     )

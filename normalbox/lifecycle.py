@@ -15,6 +15,8 @@ from pathlib import Path
 from . import (
     browser,
     builder,
+    egress,
+    egress_image,
     exit_statuses,
     sidecar_containers,
     sidecar_image,
@@ -32,7 +34,16 @@ from .commands import (
     compose_project_has_containers_or_networks,
     run_compose,
 )
-from .compose import APP_PORT, build_plan_draft, remove_plan_files, write_plan
+from .compose import (
+    APP_PORT,
+    BOX_SERVICE,
+    NETWORK_HOLDER_SERVICE,
+    PROXY_SERVICE,
+    ProjectPlan,
+    build_plan_draft,
+    remove_plan_files,
+    write_plan,
+)
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .errors import CommandError
 from .feature_record import (
@@ -77,7 +88,6 @@ _BUILD_CONTEXT_PREFIX = ".context-"
 _BUILD_DOCKER_CONFIG_PREFIX = ".docker-config-"
 _DOCKERFILE_NAME = "Dockerfile"
 _STOP_SCRIPT_NAME = "stop.sh"
-_BOX_SERVICE = "box"
 # The wait covers the exit of the processes that remain in the scope after
 # the lock is released, such as the supervisor itself. A process that stays
 # longer is a leftover, and the error names the scope.
@@ -152,6 +162,7 @@ def _build_images(
     config: GuestConfig,
     image_layers: Sequence[ImageLayer],
     rebuild: bool,
+    egress_image_id: str,
 ) -> None:
     # The Docker client follows a symbolic link in the path of the build
     # context and of the Dockerfile (Docker Buildx v0.39.1), and an attacker in
@@ -179,27 +190,45 @@ def _build_images(
                 bake_file=bake_file,
                 discard_state=rebuild,
                 environment=environment,
+                restrict_egress=lambda container_name: egress.restrict_builder_egress(
+                    container=container_name,
+                    image=egress_image_id,
+                    timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
+                ),
             )
 
 
-def _running_box_id(ws: Workspace) -> str | None:
+def _running_service_id(ws: Workspace, service: str) -> str | None:
     output = capture_compose(
         project=ws.project,
-        args=["ps", "-q", "--status", "running", _BOX_SERVICE],
+        args=["ps", "-q", "--status", "running", service],
         timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
     return output.strip() or None
 
 
 def _box_running(ws: Workspace) -> bool:
-    return _running_box_id(ws) is not None
+    return _running_service_id(ws, BOX_SERVICE) is not None
+
+
+def _require_service_id(ws: Workspace, service: str, *, description: str) -> str:
+    """Returns the ID of the running container of `service`.
+
+    Raises CommandError that names the container as `description` when no
+    such container runs.
+    """
+    container_id = _running_service_id(ws, service)
+    if container_id is None:
+        raise CommandError(f"{description} does not run")
+    return container_id
 
 
 def _require_box_id(ws: Workspace) -> str:
-    container_id = _running_box_id(ws)
-    if container_id is None:
-        raise CommandError("the box does not run")
-    return container_id
+    return _require_service_id(ws, BOX_SERVICE, description="the box")
+
+
+def _require_network_holder_id(ws: Workspace) -> str:
+    return _require_service_id(ws, NETWORK_HOLDER_SERVICE, description="the network holder")
 
 
 def _open_box_process(ws: Workspace) -> BoxProcess:
@@ -208,8 +237,8 @@ def _open_box_process(ws: Workspace) -> BoxProcess:
     )
 
 
-def _inspect_box_ip_address(ws: Workspace) -> str:
-    """Returns the address of the box in the network of the project."""
+def _inspect_ip_address(container_id: str) -> egress.IpAddress:
+    """Returns the address of the container `container_id` in the network of the project."""
     networks_json = capture_checked(
         [
             "docker",
@@ -217,26 +246,48 @@ def _inspect_box_ip_address(ws: Workspace) -> str:
             "--format",
             "{{json .NetworkSettings.Networks}}",
             "--",
-            _require_box_id(ws),
+            container_id,
         ],
         timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
     try:
         networks = json.loads(networks_json)
-        # The project has 1 network, and the gateway needs the address
-        # that the host reaches the box at.
+        # The project has 1 network.
         (network,) = networks.values()
-        return str(ipaddress.ip_address(network["IPAddress"]))
+        return ipaddress.ip_address(network["IPAddress"])
     except (ValueError, KeyError):
         raise CommandError(
-            f"Docker did not give 1 address of the box: {networks_json.strip()}"
+            f"Docker did not give 1 address of the container {container_id}:"
+            f" {networks_json.strip()}"
         ) from None
+
+
+def _start_containers(*, ws: Workspace, plan: ProjectPlan, egress_image_id: str) -> None:
+    """Starts the containers of `plan`, with the egress limits in the namespace of the box."""
+    compose_file = write_plan(plan, ws=ws)
+    up = ["-f", str(compose_file), "up", "-d", "--remove-orphans"]
+    # The limits must be in the network namespace before the box starts, and
+    # they name the address of the proxy.
+    has_proxy = plan.proxy_config is not None
+    services_before_box = [NETWORK_HOLDER_SERVICE, *([PROXY_SERVICE] if has_proxy else [])]
+    run_compose(project=ws.project, args=[*up, *services_before_box])
+    allowed_addresses = []
+    if has_proxy:
+        proxy_id = _require_service_id(ws, PROXY_SERVICE, description="the proxy")
+        allowed_addresses.append(_inspect_ip_address(proxy_id))
+    egress.restrict_box_egress(
+        container=_require_network_holder_id(ws),
+        image=egress_image_id,
+        allowed_addresses=allowed_addresses,
+        timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
+    )
+    run_compose(project=ws.project, args=up)
 
 
 def _save_box_log(ws: Workspace) -> Path:
     log = capture_compose(
         project=ws.project,
-        args=["logs", "--no-color", _BOX_SERVICE],
+        args=["logs", "--no-color", BOX_SERVICE],
         timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
     path = ws.state_dir / _BOX_LOG_FILE_NAME
@@ -272,19 +323,15 @@ def _start_gateway(
 ) -> AppGateway:
     """Returns the running app gateway of a run of `ws`.
 
-    The containers of the run must have started. Raises CommandError when the
-    box has stopped, when Docker gives no address of the box, or when the
-    gateway cannot listen.
+    The containers of the run must have started. Raises CommandError when
+    Docker gives no address of the network holder, or when the gateway cannot
+    listen.
     """
-    try:
-        box_ip_address = _inspect_box_ip_address(ws)
-    except CommandError:
-        # A box that stopped has no address.
-        if not _box_running(ws):
-            raise _build_stopped_box_error(_save_box_log_for_report(ws)) from None
-        raise
+    # The box listens in the network namespace of the network holder, so the
+    # host reaches the app at the address of the network holder.
+    holder_ip_address = _inspect_ip_address(_require_network_holder_id(ws))
     return AppGateway(
-        endpoint=endpoint, box_app_socket_address=(box_ip_address, APP_PORT), warn=warn
+        endpoint=endpoint, box_app_socket_address=(str(holder_ip_address), APP_PORT), warn=warn
     )
 
 
@@ -313,7 +360,7 @@ def _run_stop_script(ws: Workspace) -> None:
     args = [
         "exec",
         "-T",
-        _BOX_SERVICE,
+        BOX_SERVICE,
         "bash",
         "-c",
         'if [ -f "$1" ]; then cd "$2" && bash "$1"; fi',
@@ -573,7 +620,10 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             app=app,
             trust=trust,
         )
-        plan = draft.finish(select_nginx_image=select_nginx_image)
+        egress_image_id = egress_image.build(no_cache=spec.rebuild)
+        plan = draft.finish(
+            select_nginx_image=select_nginx_image, network_holder_image_id=egress_image_id
+        )
         for warning in plan.warnings:
             warn(warning)
         _build_images(
@@ -581,16 +631,14 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             config=config,
             image_layers=spec.workspace_dependency_set.image_layers,
             rebuild=spec.rebuild,
+            egress_image_id=egress_image_id,
         )
         lazy_sidecar_image = sidecar_image.LazySidecarImage(no_cache=spec.rebuild)
         # The image must be on the host before a callback arrives. The forwards
         # build it when the user first creates a forward.
         sidecar_image_id = lazy_sidecar_image.get_id() if ws.grant.callback_origins else None
         write_feature_record(ws=ws, names=spec.workspace_dependency_set.feature_names)
-        compose_file = write_plan(plan, ws=ws)
-        run_compose(
-            project=ws.project, args=["-f", str(compose_file), "up", "-d", "--remove-orphans"]
-        )
+        _start_containers(ws=ws, plan=plan, egress_image_id=egress_image_id)
         gateway = _start_gateway(ws=ws, endpoint=endpoint, warn=context.warn)
         _wait_ready(ws=ws, app=app, token=token, gateway=gateway)
         if browser.is_wsl():

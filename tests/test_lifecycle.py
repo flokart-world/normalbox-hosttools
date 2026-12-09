@@ -1,4 +1,5 @@
 import io
+import ipaddress
 import json
 import os
 import socket
@@ -41,8 +42,9 @@ from tests.yaml_fixtures import yaml_document
 
 _CALLBACK_ORIGINS = frozenset({"https://claude.ai"})
 _SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
+_EGRESS_IMAGE_ID = "sha256:" + "e" * 64
 _BUILD_ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
-_BOX_IP_ADDRESS = "172.18.0.2"
+_HOLDER_IP_ADDRESS = ipaddress.ip_address("172.18.0.2")
 
 
 def _context_class(*, events=None, stop_result=None):
@@ -96,6 +98,7 @@ class _RunMocks(NamedTuple):
     browser_steps: mock.Mock
     build_plan_draft: mock.Mock
     gateway_class: mock.Mock
+    start_containers: mock.Mock
 
 
 class LifecycleTest(WorkspaceTestCase):
@@ -178,6 +181,7 @@ class LifecycleTest(WorkspaceTestCase):
             config=GuestConfig(),
             image_layers=(),
             rebuild=rebuild,
+            egress_image_id=_EGRESS_IMAGE_ID,
         )
 
     def start(self, *, if_lock_taken_by_other=None, leftover=None):
@@ -638,11 +642,18 @@ class LifecycleTest(WorkspaceTestCase):
             )
 
         def run_command(command, **kwargs):
-            if "--iidfile" in command:
+            if "normalbox-sidecar" in command:
+                events.append("sidecar image")
                 Path(command[command.index("--iidfile") + 1]).write_text(_SIDECAR_IMAGE_ID)
-            if command[1] == "compose" and "up" in command:
-                self.record_at_up = read_feature_record(self.ws)
+            if "normalbox-egress" in command:
+                Path(command[command.index("--iidfile") + 1]).write_text(_EGRESS_IMAGE_ID)
+            if command[4:] == ["ps", "-q", "--status", "running", "network-holder"]:
+                return completed(stdout="holder-id\n")
             return completed()
+
+        def start_containers(**kwargs):
+            self.record_at_container_start = read_feature_record(self.ws)
+            events.append("containers")
 
         browser_steps = mock.Mock()
         app = app or mock_app(responds=True)
@@ -650,7 +661,9 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch.object(
                 lifecycle, "build_plan_draft", return_value=draft
             ) as build_plan_draft,
-            mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
+            mock.patch.object(
+                lifecycle, "_start_containers", side_effect=start_containers
+            ) as start_containers_mock,
             mock.patch.object(lifecycle.browser, "is_wsl", return_value=wsl),
             mock.patch.object(lifecycle.browser, "prepare_launcher") as prepare_launcher,
             mock.patch.object(
@@ -668,7 +681,7 @@ class LifecycleTest(WorkspaceTestCase):
             # The real gateway listens on a port of the host, and the real
             # function asks Docker for the address.
             mock.patch.object(lifecycle, "AppGateway", gateway_class) as gateway,
-            mock.patch.object(lifecycle, "_inspect_box_ip_address", return_value=_BOX_IP_ADDRESS),
+            mock.patch.object(lifecycle, "_inspect_ip_address", return_value=_HOLDER_IP_ADDRESS),
             mock.patch("subprocess.run", side_effect=run_command) as run,
         ):
             browser_steps.attach_mock(prepare_launcher, "prepare_launcher")
@@ -697,6 +710,7 @@ class LifecycleTest(WorkspaceTestCase):
             browser_steps=browser_steps,
             build_plan_draft=build_plan_draft,
             gateway_class=gateway,
+            start_containers=start_containers_mock,
         )
 
     def test_the_supervisor_on_wsl_starts_the_keeper_of_the_interop_server_before_the_launcher(
@@ -756,6 +770,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(
             events,
             [
+                "containers",
                 "profile",
                 "running",
                 "ready",
@@ -768,7 +783,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(
             [call.args[0][4:] for call in compose_calls],
             [
-                ["-f", "/run/compose.json", "up", "-d", "--remove-orphans"],
+                ["ps", "-q", "--status", "running", "network-holder"],
                 ["ps", "-q", "--status", "running", "box"],
                 ["down", "--remove-orphans"],
             ],
@@ -777,35 +792,55 @@ class LifecycleTest(WorkspaceTestCase):
             self.assertEqual(call.kwargs["cwd"], "/")
         self.assertFalse(self.ws.token_path.exists())
         self.assertNotIn("pull", [call.args[0][1] for call in run.call_args_list])
-        self.assertEqual(self.record_at_up, VSCODE_ONLY_DEPENDENCY_SET.feature_names)
+        self.assertEqual(self.record_at_container_start, VSCODE_ONLY_DEPENDENCY_SET.feature_names)
         self.assertFalse(feature_record_path(self.ws).exists())
 
     def test_a_start_does_not_enter_running_when_the_profile_cannot_get_the_token(self):
         events = []
         with self.assertRaisesRegex(CommandError, "headless chrome failed"):
             self.run_with_plan(events=events, profile_error=CommandError("headless chrome failed"))
-        self.assertEqual(events, ["profile", "stop", ("cleanup returns", True)])
+        self.assertEqual(events, ["containers", "profile", "stop", ("cleanup returns", True)])
 
     def run_commands(self, **kwargs):
         return [call.args[0] for call in self.run_with_plan(**kwargs).run.call_args_list]
 
-    def find_sidecar_build(self, commands):
+    def find_build(self, commands, tag):
         return next(
             position
             for position, command in enumerate(commands)
-            if command[:2] == ["docker", "build"] and "normalbox-sidecar" in command
+            if command[:2] == ["docker", "build"] and tag in command
         )
 
-    def test_a_run_builds_the_sidecar_image_before_the_box_starts(self):
-        commands = self.run_commands(relays_callbacks=True)
-        build_position = self.find_sidecar_build(commands)
-        up_position = commands.index(next(command for command in commands if "up" in command))
-        self.assertLess(build_position, up_position)
-        self.assertNotIn("--no-cache", commands[build_position])
+    def test_the_plan_and_the_start_of_the_containers_get_the_egress_image_of_the_run(self):
+        mocks = self.run_with_plan()
+        commands = [call.args[0] for call in mocks.run.call_args_list]
+        self.assertNotIn("--no-cache", commands[self.find_build(commands, "normalbox-egress")])
+        draft = mocks.build_plan_draft.return_value
+        self.assertEqual(draft.finish.call_args.kwargs["network_holder_image_id"], _EGRESS_IMAGE_ID)
+        mocks.start_containers.assert_called_once_with(
+            ws=self.ws, plan=draft.finish.return_value, egress_image_id=_EGRESS_IMAGE_ID
+        )
+
+    def test_rebuild_builds_the_egress_image_without_the_cache(self):
+        commands = self.run_commands(rebuild=True)
+        self.assertIn("--no-cache", commands[self.find_build(commands, "normalbox-egress")])
+
+    def test_the_containers_start_after_the_build_of_the_images_of_the_workspace(self):
+        events = []
+        self.builder.build_image.side_effect = lambda ws, **kwargs: events.append("images")
+        self.run_with_plan(events=events)
+        self.assertEqual(events[:2], ["images", "containers"])
+
+    def test_a_run_builds_the_sidecar_image_before_the_containers_start(self):
+        events = []
+        mocks = self.run_with_plan(relays_callbacks=True, events=events)
+        self.assertEqual(events[:2], ["sidecar image", "containers"])
+        commands = [call.args[0] for call in mocks.run.call_args_list]
+        self.assertNotIn("--no-cache", commands[self.find_build(commands, "normalbox-sidecar")])
 
     def test_rebuild_builds_the_sidecar_image_without_the_cache(self):
         commands = self.run_commands(relays_callbacks=True, rebuild=True)
-        self.assertIn("--no-cache", commands[self.find_sidecar_build(commands)])
+        self.assertIn("--no-cache", commands[self.find_build(commands, "normalbox-sidecar")])
 
     def test_a_run_without_callback_sites_builds_no_sidecar_image(self):
         commands = self.run_commands()
@@ -876,11 +911,11 @@ class LifecycleTest(WorkspaceTestCase):
         app = mock_app(responds=True)
         app.responds.side_effect = lambda **kwargs: events.append("responds") or True
         self.run_with_plan(gateway_class=gateway_class, events=events, app=app)
-        self.assertEqual(events[:2], ["gateway", "responds"])
+        self.assertEqual(events[:3], ["containers", "gateway", "responds"])
         arguments = gateway_class.call_args.kwargs
         self.assertEqual(
             (arguments["endpoint"], arguments["box_app_socket_address"]),
-            (ENDPOINT, (_BOX_IP_ADDRESS, 8000)),
+            (ENDPOINT, (str(_HOLDER_IP_ADDRESS), 8000)),
         )
 
     def test_a_run_reports_a_gateway_that_cannot_listen(self):
@@ -897,17 +932,39 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertIn("cannot close the app gateway: close failed", self.stderr.getvalue())
         self.assertTrue(feature_record_path(self.ws).exists())
 
-    def test_the_address_of_the_box_comes_from_its_network(self):
+    def test_the_gateway_connects_to_the_address_of_the_network_holder(self):
+        with (
+            mock.patch("subprocess.run", return_value=completed(stdout="holder-id\n")) as run,
+            mock.patch.object(
+                lifecycle, "_inspect_ip_address", return_value=_HOLDER_IP_ADDRESS
+            ) as inspect_ip_address,
+            mock.patch.object(lifecycle, "AppGateway") as gateway_class,
+        ):
+            gateway = lifecycle._start_gateway(ws=self.ws, endpoint=ENDPOINT, warn=mock.Mock())
+        self.assertIs(gateway, gateway_class.return_value)
+        self.assertEqual(
+            run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "network-holder"]
+        )
+        inspect_ip_address.assert_called_once_with("holder-id")
+
+    def test_the_address_of_a_container_comes_from_its_network(self):
         networks = {"normalbox-my-ws_default": {"IPAddress": "172.18.0.2", "Gateway": "172.18.0.1"}}
-        results = [completed(stdout="box-id\n"), completed(stdout=json.dumps(networks) + "\n")]
-        with mock.patch("subprocess.run", side_effect=results) as run:
-            self.assertEqual(lifecycle._inspect_box_ip_address(self.ws), "172.18.0.2")
+        result = completed(stdout=json.dumps(networks) + "\n")
+        with mock.patch("subprocess.run", return_value=result) as run:
+            self.assertEqual(lifecycle._inspect_ip_address("holder-id"), _HOLDER_IP_ADDRESS)
         self.assertEqual(
             run.call_args.args[0],
-            ["docker", "inspect", "--format", "{{json .NetworkSettings.Networks}}", "--", "box-id"],
+            [
+                "docker",
+                "inspect",
+                "--format",
+                "{{json .NetworkSettings.Networks}}",
+                "--",
+                "holder-id",
+            ],
         )
 
-    def test_reports_a_box_without_1_address(self):
+    def test_reports_a_container_without_1_address(self):
         cases = {
             "no network": {},
             "2 networks": {"a": {"IPAddress": "172.18.0.2"}, "b": {"IPAddress": "172.19.0.2"}},
@@ -915,40 +972,115 @@ class LifecycleTest(WorkspaceTestCase):
             "no address field": {"a": {}},
         }
         for label, networks in cases.items():
-            results = [completed(stdout="box-id\n"), completed(stdout=json.dumps(networks))]
             with (
                 self.subTest(label),
-                mock.patch("subprocess.run", side_effect=results),
-                self.assertRaisesRegex(CommandError, "^Docker did not give 1 address of the box: "),
+                mock.patch("subprocess.run", return_value=completed(stdout=json.dumps(networks))),
+                self.assertRaisesRegex(
+                    CommandError, "^Docker did not give 1 address of the container holder-id: "
+                ),
             ):
-                lifecycle._inspect_box_ip_address(self.ws)
+                lifecycle._inspect_ip_address("holder-id")
 
-    def test_a_box_that_stopped_before_it_gave_its_address_gets_its_log_saved(self):
-        log = self.ws.state_dir / "box.log"
-        # The box does not run for the address and for the check, and then
-        # the log is read.
-        results = [completed(stdout=""), completed(stdout=""), completed(stdout="box failed\n")]
+    def start_containers(self, *, proxy_config, run, restrict_box_egress):
         with (
-            mock.patch("subprocess.run", side_effect=results),
-            mock.patch.object(lifecycle, "AppGateway") as gateway_class,
-            self.assertRaisesRegex(CommandError, f"^the container stopped. See its log in {log}$"),
+            mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
+            mock.patch("subprocess.run", run),
+            mock.patch.object(lifecycle.egress, "restrict_box_egress", restrict_box_egress),
         ):
-            lifecycle._start_gateway(ws=self.ws, endpoint=ENDPOINT, warn=mock.Mock())
-        self.assertEqual(log.read_text(), "box failed\n")
-        gateway_class.assert_not_called()
+            lifecycle._start_containers(
+                ws=self.ws,
+                plan=mock.Mock(proxy_config=proxy_config),
+                egress_image_id=_EGRESS_IMAGE_ID,
+            )
 
-    def test_reports_an_address_that_docker_cannot_give_while_the_box_runs(self):
-        results = [
-            completed(stdout="box-id\n"),
-            completed(returncode=1, stderr="no such object"),
-            completed(stdout="box-id\n"),
-        ]
-        with (
-            mock.patch("subprocess.run", side_effect=results),
-            mock.patch.object(lifecycle, "AppGateway"),
-            self.assertRaisesRegex(CommandError, "docker inspect .* failed with status 1"),
-        ):
-            lifecycle._start_gateway(ws=self.ws, endpoint=ENDPOINT, warn=mock.Mock())
+    def test_the_box_starts_after_the_egress_limits_are_in_its_network_namespace(self):
+        run = mock.Mock(side_effect=[completed(), completed(stdout="holder-id\n"), completed()])
+        command_counts_at_the_limits = []
+        restrict_box_egress = mock.Mock(
+            side_effect=lambda **kwargs: command_counts_at_the_limits.append(run.call_count)
+        )
+        self.start_containers(proxy_config=None, run=run, restrict_box_egress=restrict_box_egress)
+        up = ["-f", "/run/compose.json", "up", "-d", "--remove-orphans"]
+        self.assertEqual(
+            [call.args[0][4:] for call in run.call_args_list],
+            [
+                [*up, "network-holder"],
+                ["ps", "-q", "--status", "running", "network-holder"],
+                up,
+            ],
+        )
+        self.assertEqual(command_counts_at_the_limits, [2])
+        restrict_box_egress.assert_called_once_with(
+            container="holder-id",
+            image=_EGRESS_IMAGE_ID,
+            allowed_addresses=[],
+            timeout_in_seconds=30,
+        )
+
+    def test_the_egress_limits_allow_the_address_of_the_proxy(self):
+        networks = {"normalbox-my-ws_default": {"IPAddress": "172.18.0.3"}}
+        run = mock.Mock(
+            side_effect=[
+                completed(),
+                completed(stdout="proxy-id\n"),
+                completed(stdout=json.dumps(networks)),
+                completed(stdout="holder-id\n"),
+                completed(),
+            ]
+        )
+        restrict_box_egress = mock.Mock()
+        self.start_containers(
+            proxy_config="server {}", run=run, restrict_box_egress=restrict_box_egress
+        )
+        self.assertEqual(
+            run.call_args_list[0].args[0][4:],
+            ["-f", "/run/compose.json", "up", "-d", "--remove-orphans", "network-holder", "proxy"],
+        )
+        self.assertEqual(
+            restrict_box_egress.call_args.kwargs["allowed_addresses"],
+            [ipaddress.ip_address("172.18.0.3")],
+        )
+
+    def test_the_box_does_not_start_when_the_egress_limits_cannot_be_loaded(self):
+        run = mock.Mock(side_effect=[completed(), completed(stdout="holder-id\n")])
+        restrict_box_egress = mock.Mock(side_effect=CommandError("nft failed"))
+        with self.assertRaisesRegex(CommandError, "^nft failed$"):
+            self.start_containers(
+                proxy_config=None, run=run, restrict_box_egress=restrict_box_egress
+            )
+        self.assertEqual(run.call_count, 2)
+
+    def test_the_box_does_not_start_when_the_network_holder_does_not_run(self):
+        run = mock.Mock(side_effect=[completed(), completed()])
+        restrict_box_egress = mock.Mock()
+        with self.assertRaisesRegex(CommandError, "^the network holder does not run$"):
+            self.start_containers(
+                proxy_config=None, run=run, restrict_box_egress=restrict_box_egress
+            )
+        restrict_box_egress.assert_not_called()
+        self.assertEqual(run.call_count, 2)
+
+    def test_the_box_does_not_start_when_the_proxy_does_not_run(self):
+        run = mock.Mock(side_effect=[completed(), completed()])
+        restrict_box_egress = mock.Mock()
+        with self.assertRaisesRegex(CommandError, "^the proxy does not run$"):
+            self.start_containers(
+                proxy_config="server {}", run=run, restrict_box_egress=restrict_box_egress
+            )
+        restrict_box_egress.assert_not_called()
+        self.assertEqual(run.call_count, 2)
+
+    def test_the_builder_gets_the_egress_limits_of_a_builder(self):
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        self.build_images(rebuild=False)
+        restrict_builder_egress = self.builder.build_image.call_args.kwargs["restrict_egress"]
+        with mock.patch.object(lifecycle.egress, "restrict_builder_egress") as restrict_egress:
+            restrict_builder_egress("builder-container")
+        restrict_egress.assert_called_once_with(
+            container="builder-container",
+            image=_EGRESS_IMAGE_ID,
+            timeout_in_seconds=30,
+        )
 
     def test_a_run_reports_forwards_that_cannot_close(self):
         forward_registry_class = mock.Mock()

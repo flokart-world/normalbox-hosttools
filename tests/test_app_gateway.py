@@ -19,44 +19,6 @@ _POLL_INTERVAL_IN_SECONDS = 0.01
 _REQUEST_FOR_APP = f"GET http://{_APP_HOST}/ HTTP/1.1\r\n\r\n".encode()
 
 
-class IsPublicAddressTest(unittest.TestCase):
-    def test_accepts_only_a_global_unicast_address(self):
-        cases = {
-            "93.184.216.34": True,
-            "8.8.8.8": True,
-            "2606:4700:4700::1111": True,
-            "0.0.0.0": False,
-            "10.1.2.3": False,
-            "100.64.0.1": False,
-            "127.0.0.1": False,
-            "127.8.8.8": False,
-            "169.254.169.254": False,
-            "172.16.0.1": False,
-            "172.31.255.255": False,
-            "192.168.1.1": False,
-            "198.18.0.1": False,
-            "224.0.0.1": False,
-            "255.255.255.255": False,
-            "::": False,
-            "::1": False,
-            "::ffff:127.0.0.1": False,
-            "::ffff:10.0.0.1": False,
-            "ff0e::1": False,
-            "224.0.1.1": False,
-            "64:ff9b::7f00:1": False,
-            "2001::1": False,
-            "2001:db8::1": False,
-            "2002:7f00:1::1": False,
-            "fc00::1": False,
-            "fd12:3456::1": False,
-            "fe80::1": False,
-            "ff02::1": False,
-        }
-        for text, expected in cases.items():
-            with self.subTest(text):
-                self.assertIs(app_gateway.is_public_address(ipaddress.ip_address(text)), expected)
-
-
 class _Tunnel(NamedTuple):
     connection: socket.socket
     reader: BufferedReader

@@ -11,27 +11,15 @@ _WAIT_IN_SECONDS = 10
 
 
 class BuildTest(unittest.TestCase):
-    def test_pulls_the_base_and_tags_the_shared_image(self):
-        command = sidecar_image.build_command(image_id_file=Path("/t/id"), no_cache=False)
-        self.assertEqual(command[:3], ["docker", "build", "--pull"])
-        self.assertNotIn("--no-cache", command)
-        self.assertEqual(command[command.index("--iidfile") + 1], "/t/id")
-        self.assertEqual(command[command.index("-t") + 1], "normalbox-sidecar")
-        self.assertEqual(
-            Path(command[-1]), HOSTTOOLS_ROOT / "normalbox" / "sidecar_image" / "image"
+    def test_builds_the_image_of_the_sidecars(self):
+        with mock.patch.object(sidecar_image.shared_image, "build") as build:
+            image_id = sidecar_image.build(no_cache=True)
+        self.assertIs(image_id, build.return_value)
+        build.assert_called_once_with(
+            context=HOSTTOOLS_ROOT / "normalbox" / "sidecar_image" / "image",
+            tag="normalbox-sidecar",
+            no_cache=True,
         )
-
-    def test_rebuild_does_not_use_the_cache(self):
-        command = sidecar_image.build_command(image_id_file=Path("/t/id"), no_cache=True)
-        self.assertIn("--no-cache", command)
-
-    def test_returns_the_id_that_the_build_wrote(self):
-        def run(command, **kwargs):
-            Path(command[command.index("--iidfile") + 1]).write_text("sha256:" + "e" * 64)
-            return completed()
-
-        with mock.patch("subprocess.run", side_effect=run):
-            self.assertEqual(sidecar_image.build(no_cache=False), "sha256:" + "e" * 64)
 
 
 class _ObservedLock:

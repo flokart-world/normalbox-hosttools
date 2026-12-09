@@ -1,9 +1,11 @@
 """Builds the Compose project of a workspace.
 
-The mounts, capabilities and devices of the containers come only from this
-module and from the features of the host. A workspace cannot add a mount, a
-capability or a device, because a container on the rootful daemon could then
-reach the host. No container publishes a port.
+The mounts, capabilities and devices of the services of the project come only
+from this module and from the features of the host. A workspace cannot add a
+mount, a capability or a device, because a container on the rootful daemon
+could then reach the host. No service of the project publishes a port or has
+a capability that Docker does not keep by default. The containers that load
+the egress limits are not services of the project, and they have NET_ADMIN.
 """
 
 import copy
@@ -13,7 +15,7 @@ from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import callback_relay, proxy, seccomp, tokens
+from . import callback_relay, proxy, seccomp, shared_image, tokens
 from .errors import CommandError
 from .features.base import App, DependencySet, EnvEntry, EnvHandle, RecipeSpec
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
@@ -27,13 +29,14 @@ COMPOSE_FILE_NAME = "compose.json"
 PROXY_CONFIG_FILE_NAME = "proxy.conf"
 SECCOMP_PROFILE_FILE_NAME = "seccomp.json"
 
-_BOX_SERVICE = "box"
+BOX_SERVICE = "box"
+NETWORK_HOLDER_SERVICE = "network-holder"
 # A new /tmp at each start of the box removes the files of the previous run,
 # such as the sockets of programs that stopped. Docker 29.10.1 mounted a tmpfs
 # with noexec when the options did not include exec, but tests in the box write
 # stub programs into a temporary directory and run them.
 _BOX_TMPFS = "/tmp:size=2g,mode=1777,exec"
-_PROXY_SERVICE = "proxy"
+PROXY_SERVICE = "proxy"
 _TOKEN_TARGET = "/run/normalbox/token"
 _TIMEZONE_FILE = "/etc/timezone"
 
@@ -68,21 +71,25 @@ class ProjectPlan:
 
 @dataclass(frozen=True)
 class PlanDraft:
-    """A plan that does not yet name the image of the proxy.
+    """A plan that does not yet name the images of the proxy and of the network holder.
 
-    Selecting the image of the proxy needs the network, so it is a step of
-    its own after the draft, and a mistake in the configuration is reported
-    without the network.
+    Selecting the image of the proxy needs the network, and the image of the
+    network holder needs a build. So they are a step of their own after the
+    draft, and a mistake in the configuration is reported without them.
     """
 
     # The plan is private, because its document cannot start the containers.
     _plan: ProjectPlan
 
-    def finish(self, *, select_nginx_image: Callable[[], str]) -> ProjectPlan:
+    def finish(
+        self, *, select_nginx_image: Callable[[], str], network_holder_image_id: str
+    ) -> ProjectPlan:
+        """Returns the plan, in which the network holder runs `network_holder_image_id`."""
         document = copy.deepcopy(self._plan.document)
         services = document["services"]
-        if _PROXY_SERVICE in services:
-            services[_PROXY_SERVICE]["image"] = select_nginx_image()
+        services[NETWORK_HOLDER_SERVICE]["image"] = network_holder_image_id
+        if PROXY_SERVICE in services:
+            services[PROXY_SERVICE]["image"] = select_nginx_image()
         return replace(self._plan, document=document)
 
 
@@ -157,7 +164,7 @@ def _build_workspace_env(*, config: GuestConfig, proxy_token: str | None) -> dic
 def _build_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
     # An upstream becomes a host name in the network of the project.
     names = [upstream.name for upstream in upstreams]
-    clashing = sorted({_BOX_SERVICE, _PROXY_SERVICE} & set(names))
+    clashing = sorted({BOX_SERVICE, NETWORK_HOLDER_SERVICE, PROXY_SERVICE} & set(names))
     if clashing:
         raise CommandError(
             f"upstreams must not have the name of a service of normalbox: {', '.join(clashing)}"
@@ -185,6 +192,29 @@ def _build_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> d
             *secret_mounts,
         ],
         "networks": {"default": {"aliases": names}},
+    }
+
+
+def _build_network_holder_service() -> dict:
+    return {
+        "command": list(shared_image.IDLE_COMMAND),
+        "init": True,
+        "user": shared_image.NOBODY_USER,
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges"],
+        "read_only": True,
+        # A program in the box that waits for a callback on port 0 gets a port
+        # in the range of the callback ports. Claude Code 2.1.337 calls
+        # `listen(0, "127.0.0.1")` for the callback of its sign-in. The range
+        # also limits the source ports of the connections that the box opens.
+        # When the box closes a connection first, the port stays in TIME_WAIT
+        # for 60 seconds, so such connections to 1 destination are limited to
+        # about 160 per second.
+        "sysctls": {
+            "net.ipv4.ip_local_port_range": (
+                f"{callback_relay.CALLBACK_PORT_FIRST} {callback_relay.CALLBACK_PORT_LAST}"
+            )
+        },
     }
 
 
@@ -275,29 +305,24 @@ def build_plan_draft(
         "security_opt": [f"seccomp={seccomp_profile_path(ws)}"],
         "volumes": volumes,
         "tmpfs": [_BOX_TMPFS],
-        # A program in the box that waits for a callback on port 0 gets a port
-        # in the range of the callback ports. Claude Code 2.1.337 calls
-        # `listen(0, "127.0.0.1")` for the callback of its sign-in. The range
-        # also limits the source ports of the connections that the box opens.
-        # When the box closes a connection first, the port stays in TIME_WAIT
-        # for 60 seconds, so such connections to 1 destination are limited to
-        # about 160 per second.
-        "sysctls": {
-            "net.ipv4.ip_local_port_range": (
-                f"{callback_relay.CALLBACK_PORT_FIRST} {callback_relay.CALLBACK_PORT_LAST}"
-            )
-        },
+        # A packet socket needs NET_RAW, and it sends a frame without the
+        # rules of the egress limits of the box.
+        "cap_drop": ["NET_RAW"],
+        # The network namespace of the box belongs to the network holder, so
+        # that the egress limits are in the namespace before the box starts.
+        "network_mode": f"service:{NETWORK_HOLDER_SERVICE}",
+        "depends_on": [NETWORK_HOLDER_SERVICE],
     }
-    services = {_BOX_SERVICE: box}
+    services = {BOX_SERVICE: box, NETWORK_HOLDER_SERVICE: _build_network_holder_service()}
 
     upstreams = ws.grant.select_upstreams(config.upstreams)
     proxy_token = None
     proxy_config = None
     if upstreams:
-        services[_PROXY_SERVICE] = _build_proxy_service(ws=ws, upstreams=upstreams)
+        services[PROXY_SERVICE] = _build_proxy_service(ws=ws, upstreams=upstreams)
         proxy_token = tokens.generate_token()
         proxy_config = proxy.build_config(upstreams=upstreams, proxy_token=proxy_token)
-        box["depends_on"] = [_PROXY_SERVICE]
+        box["depends_on"].append(PROXY_SERVICE)
 
     box["environment"] = {
         **_build_workspace_env(config=config, proxy_token=proxy_token),

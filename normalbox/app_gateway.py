@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from .app_endpoint import AppEndpoint
 from .errors import CommandError
+from .public_addresses import is_public_address
 
 _DEFAULT_HTTP_PORT = 80
 # A connection that sends no request must release its thread.
@@ -49,9 +50,6 @@ _HOP_BY_HOP_FIELDS = frozenset(
         "upgrade",
     }
 )
-# An address of this block holds an IPv4 address (RFC 6052), which could be a
-# private one, and is_global of ipaddress is true for the block.
-_NAT64_NETWORK = ipaddress.IPv6Network("64:ff9b::/96")
 
 
 class _ClientEndedRequest(Exception):
@@ -65,17 +63,6 @@ class _RequestError(Exception):
         super().__init__(explanation)
         self.status = status
         self.explanation = explanation
-
-
-def is_public_address(ip_address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """Returns whether the gateway connects to `ip_address` for a destination other than the app."""
-    return (
-        ip_address.is_global
-        # is_global is true for a multicast address with a global scope, and
-        # such an address names no single host.
-        and not ip_address.is_multicast
-        and ip_address not in _NAT64_NETWORK
-    )
 
 
 def _resolve(*, host: str, port: int) -> list[str]:

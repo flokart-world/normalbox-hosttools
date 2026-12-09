@@ -29,7 +29,14 @@ following:
 
 - The box shares the kernel with the host.
 - The containers of a run have no privileges, and they run on the
-  rootful Docker Engine of the host.
+  rootful Docker Engine of the host. The only exception is each container
+  that loads the egress limits. It runs as root with the capability
+  `NET_ADMIN` and no other capability, runs only `nft`, and ends after
+  the load. An attacker can be root in the box, with the capabilities
+  that Docker keeps by default, without `NET_RAW`.
+- The kernel of the host supports nftables with the hook `egress` of the
+  family `netdev`. [egress.md](egress.md) describes the egress limits,
+  which need it.
 - A builder of the workspace builds the image of the workspace. The
   builder is a BuildKit in a privileged container on that daemon, and the
   container exists only during a build. The builder does not grant the
@@ -52,7 +59,8 @@ following:
 - A vulnerability of the kernel.
 - A vulnerability of the browser, because the browser is the last
   boundary.
-- Data that leaves through a granted upstream or a granted site.
+- Data that leaves the box. A program in the box can send data to any
+  public address, to a granted upstream, and in a lookup of a name.
 - What the user handles in the app, such as an open file or a secret
   that the user types in the terminal. An attacker can see it.
 - What the user takes out of the browser, such as a downloaded file or
@@ -112,18 +120,22 @@ following:
   was checked" in [app-gateway.md](app-gateway.md) states what was not
   checked about such a page.
 - A page of the profile can connect to any port of a public address
-  through the app gateway. normalbox does not limit the destinations of
-  the box either, so a limit of the ports in the gateway alone would not
-  stop an attacker.
+  through the app gateway. The egress limits let the box connect to any
+  port of a public address too, so a limit of the ports in the gateway
+  alone would not stop an attacker.
+- The egress limits do not cover the containers on the DinD of a
+  workspace with the feature `dind`. An attacker in the box starts such
+  a container, and the network of the DinD decides what it reaches.
+  "What the limits do not cover" in [egress.md](egress.md) lists this
+  and the other paths.
+- The box resolves each name that the host resolves, including a name
+  of the LAN, and a build step can send any packet to port 53 of the
+  name servers of the host. "Names" in [egress.md](egress.md) states the
+  reasons.
 - An attacker can do on a Git hosting service, such as GitLab, whatever
   the keys in the ssh-agent that the flavor chooses allow. So the agent
   must hold only the keys of the services that the programs in the box
   may use.
-- A step of a build can connect to the LAN and to a service of the host
-  that listens on an address other than loopback, because the container
-  of the builder is on the default bridge network of Docker. Buildx
-  v0.39.1 put the container on that network. The connections themselves
-  were not checked.
 - The seccomp profile of the box denies sockets of vsock, but the steps
   of a build run under the seccomp profile that BuildKit chooses. It was
   not checked whether a step of a build can open a socket of vsock.
@@ -298,6 +310,26 @@ following:
   Claude Code of another workspace runs as a command.
 - **`ssh-add -h`.** The keys in the agent are already limited to the
   hosts that the programs in the box may use.
+
+### The network of the box
+
+- **A setting that allows a private address to the box.** An example of
+  its use is a Git server of the LAN that the box reaches over SSH. No
+  workspace needs such an address so far. An upstream of the credential
+  proxy can already have a private address.
+- **An internal network of Docker for the box.** Such a network has no
+  route to a public address either, and the programs in the box need
+  public sites, such as package registries.
+- **The capability `NET_RAW` for the box.** "The rules of the box" and
+  "The rules of the builder" in [egress.md](egress.md) state why the box
+  runs without it.
+- **Rules in the network namespace of the host.** They need root on the
+  host, and the user who runs normalbox needs only the access to Docker.
+- **An exception in the rules for the DNS servers that the embedded DNS
+  server of Docker forwards to.** The checked pages of the Docker
+  documentation do not state where a container shows these servers.
+  "Names" in [egress.md](egress.md) states when the rules reject the
+  lookups.
 
 ### The app
 

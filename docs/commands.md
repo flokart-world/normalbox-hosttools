@@ -40,7 +40,9 @@ does the following steps:
 1. Builds the image of the workspace from `.normalbox/Dockerfile`, and
    adds the layers of the features to it.
 2. Starts the containers and the app gateway, and waits until the app
-   responds. [app-gateway.md](app-gateway.md) describes the gateway.
+   responds. The box starts after the egress limits are in its network
+   namespace. [egress.md](egress.md) describes the limits, and
+   [app-gateway.md](app-gateway.md) describes the gateway.
 3. Gives the token of the app to a Chrome profile for this workspace.
 
 Ctrl+C or closing the terminal during these steps stops the start, and the

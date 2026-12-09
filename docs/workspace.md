@@ -33,6 +33,8 @@ exists only during the build. The build has the following limits:
 - It cannot pull an image that needs the credentials of a registry, such
   as the credentials that `docker login` stores.
 - It cannot connect to a service on the loopback interface of the host.
+- It cannot send a packet to an address that is not public, except to
+  port 53 of the name servers of the host. See [egress.md](egress.md).
 - It does not get the proxy settings of `config.json` as build args.
 
 The builder keeps the cache of the builds of the workspace in a volume

@@ -1,9 +1,9 @@
 from collections.abc import Sequence
 
 from .commands import capture_checked, run_checked
+from .joined_containers import build_joined_container_options
+from .shared_image import NOBODY_USER
 
-# The user and the group nobody of Alpine Linux, on which the image is based.
-SIDECAR_USER = "65534:65534"
 _PROJECT_LABEL = "world.flokart.normalbox.project"
 
 
@@ -13,6 +13,7 @@ def build_sidecar_options(*, box_id: str, project: str) -> list[str]:
         # list the sidecars of a project.
         "--label",
         f"{_PROJECT_LABEL}={project}",
+        *build_joined_container_options(box_id),
         # The output of the sidecar carries the data of the connections,
         # which can hold secrets.
         "--log-driver",
@@ -21,15 +22,8 @@ def build_sidecar_options(*, box_id: str, project: str) -> list[str]:
         # deliver to it a signal that it does not handle. A sidecar is ended
         # with SIGTERM.
         "--init",
-        "--network",
-        f"container:{box_id}",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "--read-only",
         "--user",
-        SIDECAR_USER,
+        NOBODY_USER,
     ]
 
 
