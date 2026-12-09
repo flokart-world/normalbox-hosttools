@@ -2,7 +2,7 @@ import hashlib
 import json
 import unittest
 
-from normalbox.seccomp import DOCKER_DEFAULT_PROFILE, build_profile
+from normalbox.seccomp import DOCKER_DEFAULT_PROFILE, build_box_profile, build_builder_profile
 
 # The digest of the file of github.com/moby/profiles v0.3.0, which has no
 # newline at the end.
@@ -16,7 +16,7 @@ def rules_for(*, profile, name):
 class BuildProfileTest(unittest.TestCase):
     def setUp(self):
         self.docker_default = json.loads(DOCKER_DEFAULT_PROFILE.read_text())
-        self.profile = build_profile()
+        self.profile = build_box_profile()
 
     def test_docker_default_is_kept_unchanged(self):
         # The copy has a newline at the end, because the pre-commit hook of
@@ -69,6 +69,42 @@ class BuildProfileTest(unittest.TestCase):
             rule["args"][0]["value"] for rule in rules_for(profile=self.profile, name="personality")
         }
         self.assertIn(0x40000, values)
+
+
+class BuildBuilderProfileTest(unittest.TestCase):
+    def setUp(self):
+        self.docker_default = json.loads(DOCKER_DEFAULT_PROFILE.read_text())
+        self.profile = build_builder_profile()
+
+    def test_keeps_only_the_native_abi_of_each_architecture(self):
+        self.assertEqual(self.profile["archMap"], build_box_profile()["archMap"])
+
+    def test_adds_1_rule_after_the_rules_of_docker(self):
+        docker_rules = self.docker_default["syscalls"]
+        self.assertEqual(self.profile["defaultAction"], "SCMP_ACT_ERRNO")
+        self.assertEqual(
+            self.profile["syscalls"],
+            [
+                *docker_rules,
+                {
+                    "names": [
+                        "clone",
+                        "keyctl",
+                        "mount",
+                        "pivot_root",
+                        "sethostname",
+                        "setns",
+                        "umount2",
+                        "unshare",
+                    ],
+                    "action": "SCMP_ACT_ALLOW",
+                },
+            ],
+        )
+
+    def test_each_call_returns_a_profile_of_its_own(self):
+        build_builder_profile()["syscalls"][-1]["names"].append("bpf")
+        self.assertEqual(build_builder_profile(), self.profile)
 
 
 if __name__ == "__main__":

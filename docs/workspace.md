@@ -24,9 +24,10 @@ the Unix user of the host as the build args `HOST_UID` and `HOST_GID`.
 
 An attacker in the box can write the Dockerfile. So the build runs on a
 builder of the workspace, and it does not use the configuration of your
-Docker client. The builder is a BuildKit that Docker Buildx starts in a
-container on the daemon of your current Docker context. The container
-exists only during the build. The build has the following limits:
+Docker client. The builder is a rootless BuildKit in a container on the
+daemon of your current Docker context. The container exists only during
+the build. [builder.md](builder.md) describes the builder. The build has
+the following limits:
 - It cannot use an image that only the daemon has, such as an image that
   you built with `docker build`. The build pulls each image from a
   registry.
@@ -36,6 +37,9 @@ exists only during the build. The build has the following limits:
 - It cannot send a packet to an address that is not public, except to
   port 53 of the name servers of the host. See [egress.md](egress.md).
 - It does not get the proxy settings of `config.json` as build args.
+- It cannot use a user or a group with an ID above 65536.
+- The seccomp profile of the builder is meant to stop a program of a
+  32-bit ABI. See "The seccomp profile" in [builder.md](builder.md).
 
 The builder keeps the cache of the builds of the workspace in a volume
 that only this builder uses. The cache holds the layers and the cache

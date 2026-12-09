@@ -336,7 +336,7 @@ def build_plan_draft(
     return PlanDraft(
         ProjectPlan(
             document=document,
-            seccomp_profile=seccomp.build_profile(),
+            seccomp_profile=seccomp.build_box_profile(),
             proxy_config=proxy_config,
             host_directories=tuple(host_directories),
             warnings=tuple(warnings),

@@ -1,6 +1,6 @@
-"""Builds the seccomp profile of the box.
+"""Builds the seccomp profiles of the box and of the builder.
 
-The profile is the default profile of Docker with the changes below. That
+Each profile is the default profile of Docker with the changes below. That
 profile allows only the system calls that it lists, so a system call that
 a later kernel adds stays denied.
 
@@ -60,19 +60,47 @@ _ADDED_RULES = [
 ]
 
 
-def build_profile() -> dict:
+# The system calls that rootless BuildKit needs and that the default profile
+# of Docker does not allow to a container without the capability SYS_ADMIN.
+# With a profile that lacked any 1 of them, BuildKit v0.35.1 did not start
+# or did not run a build step.
+_BUILDER_SYSCALLS = [
+    "clone",
+    "keyctl",
+    "mount",
+    "pivot_root",
+    "sethostname",
+    "setns",
+    "umount2",
+    "unshare",
+]
+
+
+def _load_native_profile() -> dict:
     profile = json.loads(DOCKER_DEFAULT_PROFILE.read_text())
     # The rules of socket deny AF_VSOCK. libseccomp 2.6.0 also applies them
     # to socketcall(SYS_SOCKET) of the 32-bit ABIs of x86 and MIPS and of
     # the 31-bit ABI of s390, but replaces the check of the family with the
     # check of SYS_SOCKET (abi_rule_add in src/syscalls.c), because
-    # socketcall passes the family through a pointer. The box needs no ABI
-    # other than the native one, so the profile keeps only the native ABI of
-    # each architecture.
+    # socketcall passes the family through a pointer. Neither the box nor
+    # the builder needs an ABI other than the native one, so the profile
+    # keeps only the native ABI of each architecture.
     #
     # FIXME: The 64-bit ABI of s390x also has socketcall, and libseccomp
     # converts the rules in the same way there. So the profile does not
     # prevent the creation of an AF_VSOCK socket on s390x.
     profile["archMap"] = [{**arch, "subArchitectures": None} for arch in profile["archMap"]]
+    return profile
+
+
+def build_box_profile() -> dict:
+    profile = _load_native_profile()
     profile["syscalls"] += copy.deepcopy(_ADDED_RULES)
+    return profile
+
+
+def build_builder_profile() -> dict:
+    """Returns the profile of the container that runs rootless BuildKit."""
+    profile = _load_native_profile()
+    profile["syscalls"].append({"names": list(_BUILDER_SYSCALLS), "action": "SCMP_ACT_ALLOW"})
     return profile

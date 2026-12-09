@@ -1469,6 +1469,15 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(config_dirs_during_the_build, [True])
         self.assertFalse(config_dir.exists())
 
+    def test_the_build_runs_on_the_builder_image_that_the_pull_returns(self):
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        self.builder.pull_builder_image.return_value = "pulled-image-id"
+        self.build_images(rebuild=False)
+        self.builder.pull_builder_image.assert_called_once_with(environment=_BUILD_ENVIRONMENT)
+        self.assertEqual(
+            self.builder.build_image.call_args.kwargs["builder_image"], "pulled-image-id"
+        )
+
     def test_only_a_rebuild_discards_the_state_of_the_builder(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
         for rebuild in (False, True):

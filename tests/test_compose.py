@@ -33,7 +33,7 @@ from normalbox.features.vscode.feature import VscodeUnscopedFeature
 from normalbox.guest_config import GeneratedSource, GuestConfig
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
-from normalbox.seccomp import build_profile
+from normalbox.seccomp import build_box_profile
 from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
 from tests.app_fixtures import FakeApp
@@ -245,7 +245,7 @@ class BuildPlanTest(unittest.TestCase):
         box = plan.document["services"]["box"]
         profile_path = self.base / "run" / "normalbox" / "ws" / "seccomp.json"
         self.assertEqual(box["security_opt"], [f"seccomp={profile_path}"])
-        self.assertEqual(plan.seccomp_profile, build_profile())
+        self.assertEqual(plan.seccomp_profile, build_box_profile())
 
     def test_box_mounts_the_token_read_only(self):
         box = self.build().document["services"]["box"]

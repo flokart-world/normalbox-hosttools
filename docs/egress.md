@@ -79,13 +79,12 @@ packet socket in the namespace of the box, which programs such as
 
 ## The rules of the builder
 
-A build step has the capabilities that BuildKit gives it, and normalbox
-does not control them. A build step on BuildKit v0.35.1 opened a packet
-socket. So the rules of the builder apply to each frame
-that leaves through a network device of the namespace, in the hook
-`egress` of the family `netdev` of nftables. They drop a frame with a
-packet whose destination is not a public address, with the following
-exceptions:
+The rules of the builder apply to each frame that leaves through a
+network device of the namespace, in the hook `egress` of the family
+`netdev` of nftables. So they also apply to a frame from a packet
+socket, and they do not depend on the capabilities of a build step. They
+drop a frame with a packet whose destination is not a public address,
+with the following exceptions:
 
 - A packet to port 53 of a name server in `/etc/resolv.conf` of the
   container.
@@ -143,8 +142,10 @@ An attacker cannot remove the rules, for the following reasons:
   namespace of its own. Its capabilities there apply to the new network
   namespace, and not to the namespace of the box
   (`user_namespaces(7)`).
-- A build of a workspace cannot run a privileged step. See
-  "Assumptions" in [design.md](design.md).
+- The container of the builder has only the capabilities `SETUID` and
+  `SETGID`. A build step has its capabilities in the user namespace of
+  BuildKit, and they do not apply to the network namespace of the
+  container (`user_namespaces(7)`). See [builder.md](builder.md).
 
 ## Names
 
@@ -233,10 +234,6 @@ With the rules of the builder:
   packet socket did not reach another container of the network. The
   result was the same when the packet socket sent the frame without the
   queue of the device (`PACKET_QDISC_BYPASS`).
-- On a builder with the flag `--oci-worker-net=bridge`, which normalbox
-  does not set, each build step had an address of its own. The step could
-  not connect to another container of the default bridge network, and it
-  could not resolve a name.
 
 The following was not checked:
 

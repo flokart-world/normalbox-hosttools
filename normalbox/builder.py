@@ -1,23 +1,32 @@
 """Runs the builds of a workspace on a builder that only this workspace uses.
 
 An attacker in the box can write the Dockerfile of the workspace. The
-builder is a BuildKit that runs in a container. So a build is isolated from
-the network namespace and the images of the daemon of Docker, and from the
-cache mounts of the builds of the other workspaces. The network namespace of
-the container gets the egress limits before the build.
+builder is a rootless BuildKit that runs in a container without privileges.
+So a build is isolated from the network namespace and the images of the
+daemon of Docker, and from the cache mounts of the builds of the other
+workspaces. The network namespace of the container gets the egress limits
+before the build.
 """
 
+import json
+import tempfile
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from pathlib import Path
 
+from . import seccomp
 from .commands import UNWRITABLE_CWD, capture_checked, run_checked
 from .errors import CommandError
 from .images import IMAGE_TARGET, BakeFile
 from .log import warn
 from .workspace import Workspace
 
-_DRIVER = "docker-container"
-# The limit of each command that neither builds nor starts the builder.
+# The tag moves with each release of BuildKit.
+_IMAGE = "moby/buildkit:rootless"
+# docs/rootless.md of BuildKit v0.35.1 states that the image declares a
+# volume at this path.
+_STATE_DIR = "/home/user/.local/share/buildkit"
+_SECCOMP_PROFILE_FILE_NAME = "seccomp.json"
+# The limit of each command that neither pulls nor builds.
 _COMMAND_TIMEOUT_IN_SECONDS = 300
 
 
@@ -25,38 +34,78 @@ def _builder_name(ws: Workspace) -> str:
     return ws.project
 
 
-def _register(ws: Workspace, *, environment: Mapping[str, str]) -> None:
-    # Buildx v0.39.1 did not start the container at this command. It
-    # started the container when a later command needed it.
-    capture_checked(
-        ["docker", "buildx", "create", "--name", _builder_name(ws), "--driver", _DRIVER],
+def _container_name(ws: Workspace) -> str:
+    return f"{ws.project}-builder"
+
+
+def _state_volume_name(ws: Workspace) -> str:
+    return f"{ws.project}-builder-state"
+
+
+def pull_builder_image(*, environment: Mapping[str, str]) -> str:
+    """Pulls the image of rootless BuildKit, and returns the ID of the pulled image."""
+    run_checked(["docker", "pull", _IMAGE], env=environment)
+    return capture_checked(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", _IMAGE],
         env=environment,
         timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
-    )
+    ).strip()
 
 
-def _start(ws: Workspace, *, environment: Mapping[str, str]) -> None:
-    # The start can pull the image of BuildKit, so it has no time limit.
-    capture_checked(
-        ["docker", "buildx", "inspect", "--bootstrap", _builder_name(ws)], env=environment
-    )
+def _run_command(ws: Workspace, *, builder_image: str, seccomp_profile: Path) -> list[str]:
+    return [
+        "docker",
+        "run",
+        "--detach",
+        "--name",
+        _container_name(ws),
+        "--security-opt",
+        f"seccomp={seccomp_profile}",
+        # "Containerized deployment" in docs/rootless.md of BuildKit v0.35.1
+        # requires these 2 options, for the mounts of the snapshots and for
+        # the /proc of each build step.
+        "--security-opt",
+        "apparmor=unconfined",
+        "--security-opt",
+        "systempaths=unconfined",
+        "--cap-drop",
+        "ALL",
+        # newuidmap and newgidmap of the image write the ID maps of the user
+        # namespace of BuildKit with these 2 capabilities. Without them,
+        # BuildKit v0.35.1 did not start.
+        "--cap-add",
+        "SETUID",
+        "--cap-add",
+        "SETGID",
+        "--volume",
+        f"{_state_volume_name(ws)}:{_STATE_DIR}",
+        builder_image,
+    ]
 
 
-def _container_name(ws: Workspace) -> str:
-    # Buildx v0.39.1 gave the first node of a builder the name of the builder
-    # with the suffix 0, and gave the container of a node the name of the
-    # node with this prefix.
-    return f"buildx_buildkit_{_builder_name(ws)}0"
+def _start(ws: Workspace, *, builder_image: str, environment: Mapping[str, str]) -> None:
+    # The Docker client reads the profile during the command.
+    with tempfile.TemporaryDirectory() as profile_dir:
+        seccomp_profile = Path(profile_dir) / _SECCOMP_PROFILE_FILE_NAME
+        seccomp_profile.write_text(json.dumps(seccomp.build_builder_profile()))
+        capture_checked(
+            _run_command(ws, builder_image=builder_image, seccomp_profile=seccomp_profile),
+            env=environment,
+            timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
+        )
 
 
-def _remove_registered(ws: Workspace, *, keep_state: bool, environment: Mapping[str, str]) -> None:
+def _register(ws: Workspace, *, environment: Mapping[str, str]) -> None:
     capture_checked(
         [
             "docker",
             "buildx",
-            "rm",
-            *(["--keep-state"] if keep_state else []),
+            "create",
+            "--name",
             _builder_name(ws),
+            "--driver",
+            "remote",
+            f"docker-container://{_container_name(ws)}",
         ],
         env=environment,
         timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
@@ -67,35 +116,26 @@ def remove_builder(ws: Workspace, *, environment: Mapping[str, str]) -> None:
     """Removes the container of the builder of `ws`, and keeps the state of the builder.
 
     The state holds the cache of the builds. Succeeds when no container
-    exists. `environment` must have a configuration directory that does not
-    record the builder.
+    exists.
     """
-    # Buildx v0.39.1 removed only a builder that the configuration
-    # directory recorded, and it found the container by the name of the
-    # builder.
-    _register(ws, environment=environment)
-    _remove_registered(ws, keep_state=True, environment=environment)
+    capture_checked(
+        ["docker", "rm", "--force", _container_name(ws)],
+        env=environment,
+        timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
+    )
 
 
 def _discard_state(ws: Workspace, *, environment: Mapping[str, str]) -> None:
-    """Removes the state of the builder of `ws`.
-
-    `environment` must have a configuration directory that records the
-    builder.
-    """
-    # Buildx v0.39.1 removed the state only together with a container that
-    # existed, so the container is started first.
-    _start(ws, environment=environment)
-    _remove_registered(ws, keep_state=False, environment=environment)
+    capture_checked(
+        ["docker", "volume", "rm", "--force", _state_volume_name(ws)],
+        env=environment,
+        timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
+    )
 
 
 def _remove_after_failure(ws: Workspace, *, environment: Mapping[str, str]) -> None:
     try:
-        # The command that failed can be the one that removed the record of
-        # the builder.
-        with suppress(CommandError):
-            _register(ws, environment=environment)
-        _remove_registered(ws, keep_state=True, environment=environment)
+        remove_builder(ws, environment=environment)
     except CommandError as removal_error:
         # The error of the build is the one that the user must see.
         warn(f"cannot remove the builder: {removal_error}")
@@ -120,6 +160,7 @@ def _bake_command(ws: Workspace, *, bake_file: BakeFile) -> list[str]:
 def build_image(
     ws: Workspace,
     *,
+    builder_image: str,
     bake_file: BakeFile,
     discard_state: bool,
     environment: Mapping[str, str],
@@ -127,32 +168,32 @@ def build_image(
 ) -> None:
     """Builds the image of the container of `ws` on the builder of `ws`.
 
-    The container of the builder is privileged, so the call tries to
-    remove it before it returns or raises. When the removal fails, the
-    container can stay. The call then raises the error of the removal, or
-    warns when it already raises another error. The state of the builder
-    holds the layer cache and the cache mounts of the earlier builds. With
-    `discard_state`, the build starts without that state.
+    The builder is a container of `builder_image`, which must be an image
+    of rootless BuildKit. The call tries to remove the container before it
+    returns or raises. When the removal fails, the container can stay. The
+    call then raises the error of the removal, or warns when it already
+    raises another error. The state of the builder holds the layer cache
+    and the cache mounts of the earlier builds. With `discard_state`, the
+    build starts without that state.
 
     The call gives `restrict_egress` the name of the container of the
     builder before the build. `restrict_egress` must limit the destinations
     of the network namespace of that container, or raise CommandError.
 
-    `environment` must have a configuration directory that does not record
-    the builder.
+    `environment` must have a configuration directory that records no
+    builder.
     """
-    _register(ws, environment=environment)
+    # A run that was killed during a build leaves the container, and the
+    # container uses the state.
+    remove_builder(ws, environment=environment)
+    if discard_state:
+        _discard_state(ws, environment=environment)
     try:
-        if discard_state:
-            _discard_state(ws, environment=environment)
-            _register(ws, environment=environment)
-        # Buildx v0.39.1 started the container at the first command that
-        # needed it. Without this start, that command is the build, and the
-        # steps of the build would run without the limits.
-        _start(ws, environment=environment)
+        _start(ws, builder_image=builder_image, environment=environment)
         restrict_egress(_container_name(ws))
+        _register(ws, environment=environment)
         run_checked(_bake_command(ws, bake_file=bake_file), cwd=UNWRITABLE_CWD, env=environment)
     except BaseException:
         _remove_after_failure(ws, environment=environment)
         raise
-    _remove_registered(ws, keep_state=True, environment=environment)
+    remove_builder(ws, environment=environment)

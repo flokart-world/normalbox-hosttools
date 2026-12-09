@@ -187,6 +187,7 @@ def _build_images(
         ):
             builder.build_image(
                 ws,
+                builder_image=builder.pull_builder_image(environment=environment),
                 bake_file=bake_file,
                 discard_state=rebuild,
                 environment=environment,
@@ -462,7 +463,7 @@ def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
     # leaves them.
     steps.append(("remove the sidecars", lambda: _remove_sidecars(ws)))
     # A run that is killed during the build leaves the container of the
-    # builder. That container is privileged.
+    # builder.
     steps.append(("remove the builder", lambda: _remove_builder(ws)))
     steps.append(("remove the containers", lambda: _remove_containers(ws)))
     results = [_run_cleanup_step(step, description=description) for description, step in steps]

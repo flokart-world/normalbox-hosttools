@@ -38,11 +38,15 @@ following:
   family `netdev`. [egress.md](egress.md) describes the egress limits,
   which need it.
 - A builder of the workspace builds the image of the workspace. The
-  builder is a BuildKit in a privileged container on that daemon, and the
-  container exists only during a build. The builder does not grant the
-  entitlement `security.insecure` of BuildKit, so a build of a workspace
-  cannot run a privileged step. "Dockerfile" in
-  [workspace.md](workspace.md) states what a build cannot reach.
+  builder is a rootless BuildKit in a container on that daemon, and the
+  container exists only during a build. The container is not privileged,
+  but it has a seccomp profile that allows more system calls than the
+  default profile of Docker, and it has neither the AppArmor profile nor
+  the masked paths of Docker. [builder.md](builder.md) describes the
+  container. The builder does not grant the entitlement
+  `security.insecure` of BuildKit, so a build of a workspace cannot run
+  a privileged step. "Dockerfile" in [workspace.md](workspace.md) states
+  what a build cannot reach.
 - The host runs systemd with the user manager.
 - The app runs in the box, and the user operates it in a window of
   Chrome in app mode.
@@ -209,11 +213,6 @@ following:
   in a network namespace of its own. An attacker in the box can use a
   vulnerability in these parts. An attacker in a container with the
   default profile cannot use it.
-- The seccomp profile of the box denies sockets of vsock, but the steps
-  of a build run under the seccomp profile that BuildKit chooses. It was
-  not checked whether a step of a build can open a socket of vsock.
-  [dind-host.md](dind-host.md) describes what a container can reach over
-  vsock on WSL.
 - An attacker can write the files of the workspace, because the box
   mounts the directory of the workspace from the host. git on the host
   runs the command of `core.fsmonitor` in `.git/config` of the workspace,
@@ -248,8 +247,8 @@ following:
   of an entry runs where the entry states:
   - The image `nginx:alpine` of Docker Hub runs as the credential
     proxy, which holds the secrets of the upstreams.
-  - The image of BuildKit that Docker Buildx chooses runs as the
-    builder, in a privileged container.
+  - The image `moby/buildkit:rootless` of Docker Hub runs as the
+    builder.
   - The image `alpine:3` of Docker Hub and its packages run in the
     container that loads the egress limits, as root with the capability
     `NET_ADMIN`, and in the sidecars.
@@ -359,8 +358,13 @@ following:
     has the images of the other workspaces.
   - A cache mount of `RUN --mount=type=cache` is shared by every build on
     the daemon that names the same id.
-- **A builder that stays while the workspace runs.** The container of the
-  builder is privileged, so it exists only during a build.
+- **A builder that stays while the workspace runs.** No program uses the
+  builder between 2 builds.
+- **The `docker-container` driver of Docker Buildx.** Buildx v0.39.1
+  started BuildKit in a privileged container with this driver. normalbox
+  starts the container itself, so that the container gets the
+  capabilities and the seccomp profile that [builder.md](builder.md)
+  states.
 - **`--no-cache` for `--rebuild`.** The state of the builder holds more
   than the layers, such as the cache mounts, and an attacker can write
   them in 1 build for a later build to read. `--rebuild` discards the
@@ -372,13 +376,6 @@ following:
 - **Pinned releases of the programs and the images that a run uses,
   such as VS Code and nginx.** A pinned release does not receive the
   fixes of vulnerabilities.
-- **Pinning or updating the image of BuildKit in normalbox.** normalbox
-  does neither. Docker Buildx chooses the image that the builder runs.
-  The documentation of the `docker-container` driver of Buildx
-  (https://docs.docker.com/build/builders/drivers/docker-container/)
-  states that Buildx pulls the image when a build runs. normalbox
-  removes the container of the builder after each build, so each build
-  starts a new container from the image that Buildx pulls.
 - **A minimum age of the releases that a run uses.** The minimum age
   would make a run wait until a malicious release is withdrawn, but it
   would not work for the following reasons:
