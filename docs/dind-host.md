@@ -14,6 +14,13 @@ configurations:
     root: /run/dockerbot
 ```
 
+A container on a DinD sends its packets through the rootless daemon,
+and not through the network namespace of the box. So the egress limits
+of normalbox, which [egress.md](egress.md) describes, do not apply to
+it. The step that installs the egress limits of `dockerbot` limits the
+destinations of the packets of `dockerbot` on the host instead, which
+include the packets of these containers.
+
 The setup needs systemd, and Docker Engine from the apt repository of
 Docker. The commands use `sudo`. Paste each block of commands separately,
 because `sudo` reads the pasted lines that follow it as its input.
@@ -22,26 +29,27 @@ On WSL, the setup has the following risks. The steps that are marked
 "On WSL" restrict them.
 
 - A container on a DinD can connect to Windows over vsock, because vsock
-  is not bound to a network namespace. The seccomp filter of step 6
-  covers every process that the rootless daemon starts, which includes
-  the DinD containers and the containers on them.
+  is not bound to a network namespace. The seccomp filter of
+  `dockerd-seccomp` covers every process that the rootless daemon
+  starts, which includes the DinD containers and the containers on them.
 - A program that escapes to `dockerbot` can run Windows programs and
-  read the Windows drives. Steps 5 and 10 deny these to `dockerbot`.
+  read the Windows drives. The ACL of `/run/WSL` and the mount options
+  of the Windows drives deny these to `dockerbot`.
 
-The filter of step 6 does not cover a program that escapes to
+The filter of `dockerd-seccomp` does not cover a program that escapes to
 `dockerbot`. Such a program can start a process outside the rootless
 daemon, for example through the user manager of `dockerbot`. It can also
-remove the drop-in of step 7 that selects the filter.
+remove the drop-in that selects the filter.
 
 ## Steps
 
 1. Install the packages:
 
    ```bash
-   sudo apt-get install -y uidmap dbus-user-session docker-ce-rootless-extras acl slirp4netns
+   sudo apt-get install -y uidmap dbus-user-session docker-ce-rootless-extras acl slirp4netns nftables python3-nftables
    ```
 
-   On WSL, also install the package for step 6:
+   On WSL, also install the package for `dockerd-seccomp`:
 
    ```bash
    sudo apt-get install -y python3-seccomp
@@ -62,7 +70,156 @@ remove the drop-in of step 7 that selects the filter.
    sudo usermod --add-subuids 300000-365535 --add-subgids 300000-365535 dockerbot
    ```
 
-3. Make the user manager of `dockerbot` run without a login, so that the
+3. Install the egress limits of `dockerbot`. The program
+   `dockerbot-egress` holds rules of nftables in the network namespace
+   of the host. The rules reject each packet from a socket of `dockerbot`
+   to an address that is not public. Run the following commands in the
+   clone of this repository that the host runs the tools from. The first
+   2 commands install the program and the systemd unit that runs it:
+
+   ```bash
+   sudo install -D -m 0755 dind_host/dockerbot_egress.py /usr/local/libexec/dockerbot-egress
+   ```
+
+   ```bash
+   sudo install -D -m 0644 dind_host/dockerbot-egress.service /etc/systemd/system/dockerbot-egress.service
+   ```
+
+   An update of the clone does not change the installed files. Run the
+   `install` commands of this step again, then
+   `sudo systemctl daemon-reload`, and then
+   `sudo systemctl restart dockerbot-egress`,
+   to install a new version. The restart also restarts the user manager
+   of `dockerbot`, and with it each DinD.
+
+   Bind the user manager of `dockerbot` to the unit:
+
+   ```bash
+   sudo install -D -m 0644 dind_host/user-manager-egress.conf /etc/systemd/system/user@$(id -u dockerbot).service.d/egress.conf
+   ```
+
+   Start the unit:
+
+   ```bash
+   sudo systemctl daemon-reload
+   ```
+
+   ```bash
+   sudo systemctl start dockerbot-egress
+   ```
+
+   The following commands check the rules:
+
+   ```bash
+   sudo nft list table inet dockerbot-egress
+   ```
+
+   ```bash
+   sudo -u dockerbot bash -c 'echo > /dev/tcp/127.0.0.1/9'
+   ```
+
+   ```bash
+   bash -c 'echo > /dev/tcp/127.0.0.1/9'
+   ```
+
+   The first command must print the table, with the UID of `dockerbot`
+   and the range of its subordinate UIDs in the chain `output`. The
+   second command must fail with `No route to host`, which is the error
+   of a rejected packet. The third command must fail with `Connection
+   refused` when no program listens on port 9, because the rules do not
+   apply to the other users.
+
+   The reasons for the parts are as follows:
+
+   - The rules select a packet by the user of its socket (`meta skuid`
+     in `nft(8)`). slirp4netns connects the network namespace of the
+     rootless daemon to the networks of the host, and it runs on the host
+     as a process of `dockerbot` ("user-mode networking" in
+     `slirp4netns(1)`). So the packets of the DinD containers, and of the
+     containers on them, leave the host from sockets of `dockerbot`.
+     The step that starts the DinD of each workspace checks this on the
+     host. The rules do not depend on the capabilities that these
+     containers have in their own network namespaces.
+   - A process in a user namespace of `dockerbot` can have a subordinate
+     UID of `dockerbot` (`newuidmap(1)`). So the rules also select these
+     UIDs, which the program reads from `/etc/subuid`.
+   - A public address is an address outside the networks of "Public
+     addresses" in [egress.md](egress.md). The program has its own copy
+     of these networks. The user who runs the tools can write the files
+     of normalbox, and a program of root must read only the files that
+     only root can write. A test compares the copy with the networks of
+     normalbox.
+   - The rules accept a packet to port 53 of each name server in
+     `/etc/resolv.conf` of the host, because such a server can have an
+     address that is not public. An example is the loopback address of
+     systemd-resolved, which the DNS server of slirp4netns reaches
+     ("FILTERING CONNECTIONS" in `slirp4netns(1)`). A container on a
+     DinD can therefore send any packet to port 53 of these servers.
+   - The rules have no exception for the answer to a connection that
+     another host opened. The setup publishes no port of the rootless
+     daemon, so no host connects to a program of `dockerbot`.
+   - The table has the flag `owner`. Only the process that created such
+     a table can change it, and the kernel removes the table when that
+     process ends (`nft(8)`). So a command that removes every table,
+     such as `nft flush ruleset`, keeps the rules. The rules exist
+     exactly while the program runs.
+   - The unit has the type `notify`, and the program sends the message
+     after it has loaded the rules. So systemd starts the user manager of
+     `dockerbot` after the rules exist. When the program cannot load the
+     rules, the user manager does not start, and no DinD runs.
+   - `BindsTo` makes systemd stop the user manager of `dockerbot`, and
+     with it each DinD, when the program ends. So no DinD runs without
+     the rules.
+   - The program reads `/etc/resolv.conf` and `/etc/subuid` again every
+     few seconds, and replaces the rules when the name servers or the
+     subordinate UIDs have changed. When it cannot read a file then, it
+     keeps the loaded rules, and it writes the error to the journal.
+   - root owns the program and the unit, so `dockerbot` cannot change
+     them or the rules. The rules also apply to a program that escapes
+     to `dockerbot`.
+
+   The following was checked in a container with systemd 257,
+   slirp4netns 1.2.1, and nftables 1.1.3 with its Python binding, on
+   Linux 6.18.58.1-microsoft-standard-WSL2. It was not checked with the
+   rootless daemon of this setup. The tests of the repository repeat a
+   part of these checks.
+
+   - A program in a network namespace behind slirp4netns, which ran as
+     `dockerbot`, connected to a public site, and resolved a name
+     through the DNS server of slirp4netns. Its connection to a
+     container at a private address ended with a timeout.
+   - A program of `dockerbot` on the host got `No route to host` from a
+     closed loopback port. A program of another user got `Connection
+     refused` from that port.
+   - A program with a subordinate UID of `dockerbot` could not connect
+     to the container at the private address. A program of root
+     connected to that container.
+   - A client at a private address got `Connection refused` from a
+     closed port of the host. The kernel sends that answer without a
+     socket.
+   - `nft flush ruleset` of root kept the table. `nft delete table` of
+     root failed with `Operation not permitted`.
+   - After the program was killed, the table was gone, and the user
+     manager of `dockerbot` was stopped.
+   - The user manager of `dockerbot` did not start when
+     `/etc/resolv.conf` had a name server that is not an IP address, and
+     when the line of `dockerbot` in `/etc/subuid` had 2 fields.
+   - After a boot, the unit was active before the user manager started.
+   - The program replaced the rules after a change of the name servers
+     and after a change of the subordinate UIDs. It kept the rules while
+     a file had a line that it could not read.
+   - `nft` refused a rule with the address `fe80::1%eth0`.
+
+   The following was not checked:
+
+   - A program that `dockerbot` runs with the set-user-ID bit of another
+     user. Such a program can open a socket whose user the rules do not
+     select.
+   - A network driver of RootlessKit other than slirp4netns.
+   - A packet over IPv6. The rules for IPv6 were loaded, but no packet
+     was sent over IPv6.
+
+4. Make the user manager of `dockerbot` run without a login, so that the
    DinD containers also start after a restart of the host:
 
    ```bash
@@ -73,7 +230,7 @@ remove the drop-in of step 7 that selects the filter.
    sudo systemctl start user@$(id -u dockerbot)
    ```
 
-4. Define a function that runs a command as `dockerbot` in its user
+5. Define a function that runs a command as `dockerbot` in its user
    session. Run this step as the user who runs the tools, and run it
    again in each new shell:
 
@@ -86,7 +243,7 @@ remove the drop-in of step 7 that selects the filter.
    }
    ```
 
-5. Create `/run/dockerbot` at each boot. The default ACL gives the user
+6. Create `/run/dockerbot` at each boot. The default ACL gives the user
    who runs the tools access to the directory of each workspace and to
    the socket in it:
 
@@ -124,15 +281,15 @@ remove the drop-in of step 7 that selects the filter.
    sudo systemd-tmpfiles --create /etc/tmpfiles.d/dockerbot.conf
    ```
 
-   This step must come before step 7. `dockerd-rootless.sh` of Docker
-   29.10.1 starts the daemon with the option `--copy-up=/run` of
-   RootlessKit, so the daemon
-   sees a copy of `/run` that is taken when it starts. A daemon that does
+   This step must come before the step that installs the rootless
+   daemon. `dockerd-rootless.sh` of Docker 29.10.1 starts the daemon
+   with the option `--copy-up=/run` of RootlessKit, so the daemon sees a
+   copy of `/run` that is taken when it starts. A daemon that does
    not see `/run/dockerbot` creates the directory in its copy when a DinD
    starts. The socket of the DinD is then in that copy, where the user
    who runs the tools cannot reach it.
 
-6. On WSL, install the program `dockerd-seccomp`, which starts `dockerd`
+7. On WSL, install the program `dockerd-seccomp`, which starts `dockerd`
    under the seccomp filter:
 
    ```bash
@@ -181,7 +338,7 @@ remove the drop-in of step 7 that selects the filter.
    - The programs in the containers cannot use io_uring, and 32-bit
      programs (the i386 and x32 ABIs) do not run there.
 
-7. Install the rootless daemon of `dockerbot`. On WSL, first run the
+8. Install the rootless daemon of `dockerbot`. On WSL, first run the
    following commands, which make the daemon start through
    `dockerd-seccomp`:
 
@@ -248,7 +405,7 @@ remove the drop-in of step 7 that selects the filter.
    - The fifth command calls `getpid` through the x32 ABI, which is the
      system call 39 with the bit `0x40000000`. It prints `159`.
 
-8. Install a systemd unit that runs the DinD of a workspace:
+9. Install a systemd unit that runs the DinD of a workspace:
 
    ```bash
    as_dockerbot bash -s <<'OUTER'
@@ -299,21 +456,39 @@ remove the drop-in of step 7 that selects the filter.
      `docker:dind` 29.10.1).
    - `dockerd` runs with `live-restore` disabled, which is its default.
 
-9. Start the DinD of each workspace. `<name>` is the name of the
-   workspace in `trust.yaml`:
+10. Start the DinD of each workspace. `<name>` is the name of the
+    workspace in `trust.yaml`:
 
-   ```bash
-   as_dockerbot systemctl --user enable --now dind@<name>
-   ```
+    ```bash
+    as_dockerbot systemctl --user enable --now dind@<name>
+    ```
 
-   The following command prints the ID of the DinD container when the
-   user who runs the tools can use the socket:
+    The following command prints the ID of the DinD container when the
+    user who runs the tools can use the socket:
 
-   ```bash
-   DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker info --format '{{.Name}}'
-   ```
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker info --format '{{.Name}}'
+    ```
 
-10. On WSL, make the Windows drives readable only by the user who runs
+    The following commands check the egress limits of `dockerbot` from
+    a container on the DinD. Run the first command in another terminal. It
+    serves an empty directory on port 8999 of each address of the host
+    until you end it:
+
+    ```bash
+    python3 -m http.server --directory "$(mktemp -d)" 8999
+    ```
+
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm busybox sh -c "wget -q -T 5 -O /dev/null http://example.com && echo public; wget -q -T 5 -O /dev/null http://$(hostname -I | cut -d' ' -f1):8999 && echo private"
+    ```
+
+    The second command connects to a public site, and then to the first
+    address of the host that `hostname -I` prints. When that address is
+    not public, the command must print `public` and must not print
+    `private`.
+
+11. On WSL, make the Windows drives readable only by the user who runs
     the tools. Without the option `metadata`, a file of a Windows drive
     has the same permission bits for the owner, the group and the other
     users, which WSL derives from the permissions of the Windows user.

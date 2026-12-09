@@ -177,9 +177,9 @@ following:
   alone would not stop an attacker.
 - The egress limits do not cover the containers on the DinD of a
   workspace with the feature `dind`. An attacker in the box starts such
-  a container, and the network of the DinD decides what it reaches.
-  "What the limits do not cover" in [egress.md](egress.md) lists this
-  and the other paths.
+  a container, and the setup of the host decides what it reaches. "What
+  the limits do not cover" in [egress.md](egress.md) lists this and the
+  other paths.
 - The box resolves each name that the host resolves, including a name
   of the LAN, and a build step can send any packet to port 53 of the
   name servers of the host. "Names" in [egress.md](egress.md) states the

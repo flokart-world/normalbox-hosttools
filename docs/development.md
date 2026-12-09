@@ -10,6 +10,10 @@ The tests that build images or run containers need
 `NORMALBOX_DOCKER_TESTS=1` and a Docker daemon. Without the variable, they
 are skipped.
 
+The tests of the egress limits of [dind-host.md](dind-host.md) run a
+privileged container with systemd, in which they install the program and
+the unit of `dind_host/`.
+
 The tests of the builder run the image `moby/buildkit:rootless`, which
 needs the IDs that "Requirements" in [builder.md](builder.md) states. On
 a daemon without them, set `NORMALBOX_TEST_BUILDKIT_IMAGE` to an image of

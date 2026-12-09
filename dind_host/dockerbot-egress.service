@@ -1,0 +1,6 @@
+[Unit]
+Description=Egress limits of dockerbot
+
+[Service]
+Type=notify
+ExecStart=/usr/local/libexec/dockerbot-egress

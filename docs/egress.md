@@ -179,8 +179,10 @@ port 53 of these servers.
 - The containers on the DinD of a workspace with the feature `dind`. A
   program in the box starts such a container through the socket of the
   DinD, and the packets of the container do not pass the namespace of
-  the box. The network of the DinD decides what such a container
-  reaches. [features/dind.md](features/dind.md) describes the feature.
+  the box. The setup of the host decides what such a container reaches.
+  The setup of [dind-host.md](dind-host.md) loads rules on the host for
+  this purpose, and states what was checked.
+  [features/dind.md](features/dind.md) describes the feature.
 - The connections of the credential proxy to its upstreams. An upstream
   can have a private address.
 - The connections that the app gateway opens for the profile. The
@@ -241,6 +243,4 @@ The following was not checked:
   packet was sent over IPv6.
 - A kernel without nftables, or without the hook `egress`.
 - `ping` in a box without `NET_RAW` on a rootful daemon.
-- What a container on a DinD reaches. In 1 case on the DinD that
-  [dind-host.md](dind-host.md) sets up, such a container reached a name
-  server at a private address.
+- What a container on a DinD reaches.
