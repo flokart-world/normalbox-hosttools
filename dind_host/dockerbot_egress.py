@@ -50,8 +50,10 @@ def parse_name_servers(resolv_conf_text):
     for line in resolv_conf_text.splitlines():
         words = line.split()
         if len(words) >= 2 and words[0] == "nameserver":
-            # nft of nftables 1.1.3 refused an address that ends with the
-            # name of an interface, as in fe80::1%eth0.
+            # A link-local IPv6 address can end with the name of an
+            # interface, as in fe80::1%eth0 (RFC 4007, section 11). The
+            # destination address of a packet does not carry the name, so the
+            # rule gets the address without the name.
             try:
                 name_servers.append(ipaddress.ip_address(words[1].partition("%")[0]))
             except ValueError:

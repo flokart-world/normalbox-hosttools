@@ -98,10 +98,12 @@ with the following exceptions:
 - The messages of IPv6 that the rules of the box also accept.
 
 These rules cannot tell the answer of a connection that another host
-opened from a new connection, because nftables 1.1.6 refused a rule with
-`ct state` in this hook. They fit the builder, because no host
-connects to the builder over the network. They do not fit the box,
-because the app gateway connects to the box.
+opened from a new connection, because Linux tracks connections only for
+a rule of the families `ip`, `ip6`, `inet` and `bridge`
+(`nf_ct_netns_get()` in `net/netfilter/nf_conntrack_proto.c` of Linux
+6.18), and these rules are of the family `netdev`. They fit the builder,
+because no host connects to the builder over the network. They do not
+fit the box, because the app gateway connects to the box.
 
 The rules cover the devices that the namespace has when `start` loads
 them. A program adds a device to the namespace only with `NET_ADMIN`

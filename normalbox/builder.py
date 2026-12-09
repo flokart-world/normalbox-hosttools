@@ -71,8 +71,9 @@ def _build_run_command(ws: Workspace, *, builder_image: str, seccomp_profile: Pa
         "--cap-drop",
         "ALL",
         # newuidmap and newgidmap of the image write the ID maps of the user
-        # namespace of BuildKit with these 2 capabilities. Without them,
-        # BuildKit v0.35.1 did not start.
+        # namespace of BuildKit. A process that maps an ID other than its own
+        # needs SETUID for the map of user IDs and SETGID for the map of group
+        # IDs in the parent user namespace (user_namespaces(7)).
         "--cap-add",
         "SETUID",
         "--cap-add",
@@ -148,8 +149,9 @@ def _build_bake_command(ws: Workspace, *, bake_file: BakeFile) -> list[str]:
         "bake",
         "--builder",
         _builder_name(ws),
-        # Buildx v0.39.1 refused a context outside the working directory
-        # without this permission.
+        # Bake reads a file outside the working directory only with this
+        # permission ("Allow extra privileged entitlement" in
+        # docs/reference/buildx_bake.md of Buildx v0.39.1).
         *(f"--allow=fs.read={directory}" for directory in bake_file.context_dirs),
         "-f",
         str(bake_file.path),

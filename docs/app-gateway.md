@@ -46,9 +46,13 @@ after the containers.
 The name is under `localhost` for the following reasons:
 
 - Chrome treats a page of such a name as a secure context, also with
-  `http`. On Chrome 158.0.8127.107, `isSecureContext` was true for
-  `http://test.localhost/`. VS Code uses features that need a secure
-  context, such as the clipboard.
+  `http`. The specification of secure contexts lets a browser treat an
+  origin whose host ends with `.localhost` as potentially trustworthy
+  (W3C, "Secure Contexts", Candidate Recommendation Draft of 2023-11-10,
+  section 3.1). `IsOriginPotentiallyTrustworthy()` in
+  `net/base/is_potentially_trustworthy.cc` of Chromium 158.0.8127.107
+  returns true for such an origin. VS Code uses features that need a
+  secure context, such as the clipboard.
 - RFC 6761 reserves the names under `localhost` for the loopback
   interface. So a program that does not use the gateway does not reach
   the app by the name.
@@ -76,9 +80,13 @@ proxy (RFC 9112, section 3.2):
   describes the challenges from a server. It was not checked what Chrome
   does with a challenge from a proxy.
 - `CONNECT` with a host and a port. The gateway connects to the
-  destination, and relays the bytes of both directions. Chrome
-  158.0.8127.107 used `CONNECT` for `https` and for the WebSockets of
-  the app.
+  destination, and relays the bytes of both directions. Chrome uses
+  `CONNECT` for an `https` URL ("Proxy support in Chrome" of Chromium
+  158.0.8127.107,
+  https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.107/net/docs/proxy.md).
+  RFC 6455 (section 4.1) states that a client that opens a WebSocket
+  through a proxy should ask the proxy for a TCP connection to the
+  server, and shows `CONNECT` as the example.
 
 A client that uses the gateway as a web server sends only the path as
 the target (origin-form), and the gateway answers 400. So a page in the

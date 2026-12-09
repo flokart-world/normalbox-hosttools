@@ -352,8 +352,8 @@ class ChromeLauncher:
             "--deny-permission-prompts",
             f"--proxy-server={self.endpoint.gateway_url}",
             # Without this rule, Chrome uses no proxy for a name under
-            # localhost ("Proxy support in Chrome",
-            # https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md).
+            # localhost ("Proxy support in Chrome" of Chromium 158.0.8127.107,
+            # https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.107/net/docs/proxy.md).
             # The name of the app is such a name.
             "--proxy-bypass-list=<-loopback>",
             # An HTTP proxy relays no UDP packet, so WebRTC would send its

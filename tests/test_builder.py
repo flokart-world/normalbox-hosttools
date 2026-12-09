@@ -303,8 +303,10 @@ class BuildOnBuilderTest(unittest.TestCase):
         self.helper_calls = self.base / "helper-calls"
         helper_dir = self.base / "bin"
         helper_dir.mkdir()
-        # With an empty configuration, Docker 29.10.1 ran the helper
-        # docker-credential-pass when PATH had the program pass.
+        # With an empty configuration, docker uses the helper
+        # docker-credential-pass when PATH has the helper and the program pass
+        # ("Default behavior" in docs/reference/commandline/login.md of
+        # Docker CLI v29.10.1).
         for name in ("pass", "docker-credential-pass"):
             program = helper_dir / name
             program.write_text(f"#!/bin/sh\necho called >> {self.helper_calls}\nexit 1\n")

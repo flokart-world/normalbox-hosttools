@@ -361,19 +361,24 @@ following:
   the Dockerfile of the workspace, and a build on the daemon gives the
   Dockerfile the following things:
   - `ADD <url>` fetches the URL in the network namespace of the daemon.
-    On Docker 29.10.1, a build read a service on the loopback interface
-    of the host in this way.
+    The default driver of Buildx "uses the BuildKit server components
+    built directly into the Docker Engine"
+    (https://docs.docker.com/build/builders/drivers/docker/), and
+    BuildKit fetches the URL in its own process (`source/http/source.go`
+    of BuildKit v0.35.1, which `go.mod` of Docker Engine 29.10.1 names).
+    So a build can read a service on the loopback interface of that
+    namespace.
   - `FROM` and `COPY --from` read each image of the daemon. The daemon
     has the images of the other workspaces.
   - A cache mount of `RUN --mount=type=cache` is shared by every build on
     the daemon that names the same id.
 - **A builder that stays while the workspace runs.** No program uses the
   builder between 2 builds.
-- **The `docker-container` driver of Docker Buildx.** Buildx v0.39.1
-  started BuildKit in a privileged container with this driver. normalbox
-  starts the container itself, so that the container gets the
-  capabilities and the seccomp profile that [builder.md](builder.md)
-  states.
+- **The `docker-container` driver of Docker Buildx.** The driver starts
+  BuildKit in a privileged container (`driver/docker-container/driver.go`
+  of Buildx v0.39.1). normalbox starts the container itself, so that the
+  container gets the capabilities and the seccomp profile that
+  [builder.md](builder.md) states.
 - **`--no-cache` for `--rebuild`.** The state of the builder holds more
   than the layers, such as the cache mounts, and an attacker can write
   them in 1 build for a later build to read. `--rebuild` discards the

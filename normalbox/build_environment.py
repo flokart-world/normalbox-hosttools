@@ -24,8 +24,10 @@ def _user_config_dir() -> Path:
 
 def _resolve_docker_host() -> str:
     # The configuration of the user selects the daemon with its current
-    # context. With an empty configuration directory and without DOCKER_HOST,
-    # Docker 29.10.1 used the default socket and not that context.
+    # context, and the configuration of the builds names no context. Without
+    # a context and without DOCKER_HOST, docker uses the default socket
+    # ("Specify daemon host" in docs/reference/commandline/docker.md of
+    # Docker CLI v29.10.1).
     host = capture_checked(
         ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
         timeout_in_seconds=_CONTEXT_INSPECT_TIMEOUT_IN_SECONDS,
@@ -43,13 +45,18 @@ def prepare_build_environment(*, config_dir: Path) -> dict[str, str]:
     """
     host = _resolve_docker_host()
     config = {
-        # With a configuration that names no registry and no credential
-        # store, Docker 29.10.1 asked the helper docker-credential-pass of
-        # PATH for the credentials of the registry of a pulled image. With
-        # this entry, it did not run the helper.
+        # With a configuration that names no credential store, docker uses
+        # the helper docker-credential-pass or docker-credential-secretservice
+        # of PATH ("Default behavior" in docs/reference/commandline/login.md
+        # of Docker CLI v29.10.1). LoadDefaultConfigFile() in
+        # cli/config/config.go of that version looks for the helper only when
+        # the configuration has no entry in "auths", no credential store and
+        # no credential helper. So this entry prevents the use of the helper.
         "auths": {_PLACEHOLDER_REGISTRY: {}},
         # The configuration directory of the user can hold the Buildx that
-        # the user installed. Docker 29.10.1 found a plugin through this key.
+        # the user installed. docker also looks for a plugin in the
+        # directories of this key (getPluginDirs() in
+        # cli-plugins/manager/manager.go of Docker CLI v29.10.1).
         "cliPluginsExtraDirs": [str(_user_config_dir() / _PLUGINS_DIR_NAME)],
     }
     (config_dir / _CONFIG_FILE_NAME).write_text(json.dumps(config))

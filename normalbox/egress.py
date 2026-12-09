@@ -47,9 +47,9 @@ def parse_name_servers(resolv_conf: str) -> tuple[IpAddress, ...]:
         if len(words) < 2 or words[0] != "nameserver":
             continue
         # A link-local IPv6 address can end with the name of an interface,
-        # as in fe80::1%eth0. nft of nftables 1.1.7 refused such an address
-        # in a rule with a syntax error, so the rule gets the address without
-        # the name.
+        # as in fe80::1%eth0 (RFC 4007, section 11). The destination address
+        # of a packet does not carry the name, so the rule gets the address
+        # without the name.
         address_text = words[1].partition("%")[0]
         try:
             name_servers.append(ipaddress.ip_address(address_text))
@@ -207,8 +207,10 @@ class _NamespaceRunner:
         )
 
     def read_name_servers(self) -> tuple[IpAddress, ...]:
-        # Docker 29.10.1 gave a container that joins the network namespace of
-        # another container the resolv.conf file of that container.
+        # A container that joins the network namespace of another container
+        # gets the resolv.conf file of that container
+        # (initializeNetworkingPaths() in daemon/container_operations_unix.go
+        # of Docker Engine 29.10.1).
         resolv_conf = self._run(["cat", _RESOLV_CONF], options=["--user", NOBODY_USER])
         return parse_name_servers(resolv_conf)
 
