@@ -2,7 +2,7 @@ from collections.abc import Sequence
 
 from .commands import capture_checked, run_checked
 from .joined_containers import build_joined_container_options
-from .shared_image import NOBODY_USER
+from .shared_images import NOBODY_USER
 
 _PROJECT_LABEL = "world.flokart.normalbox.project"
 

@@ -52,7 +52,7 @@ def pull_builder_image(*, environment: Mapping[str, str]) -> str:
     ).strip()
 
 
-def _run_command(ws: Workspace, *, builder_image: str, seccomp_profile: Path) -> list[str]:
+def _build_run_command(ws: Workspace, *, builder_image: str, seccomp_profile: Path) -> list[str]:
     return [
         "docker",
         "run",
@@ -89,7 +89,7 @@ def _start(ws: Workspace, *, builder_image: str, environment: Mapping[str, str])
         seccomp_profile = Path(profile_dir) / _SECCOMP_PROFILE_FILE_NAME
         seccomp_profile.write_text(json.dumps(seccomp.build_builder_profile()))
         capture_checked(
-            _run_command(ws, builder_image=builder_image, seccomp_profile=seccomp_profile),
+            _build_run_command(ws, builder_image=builder_image, seccomp_profile=seccomp_profile),
             env=environment,
             timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
         )
@@ -141,7 +141,7 @@ def _remove_after_failure(ws: Workspace, *, environment: Mapping[str, str]) -> N
         warn(f"cannot remove the builder: {removal_error}")
 
 
-def _bake_command(ws: Workspace, *, bake_file: BakeFile) -> list[str]:
+def _build_bake_command(ws: Workspace, *, bake_file: BakeFile) -> list[str]:
     return [
         "docker",
         "buildx",
@@ -192,7 +192,9 @@ def build_image(
         _start(ws, builder_image=builder_image, environment=environment)
         restrict_egress(_container_name(ws))
         _register(ws, environment=environment)
-        run_checked(_bake_command(ws, bake_file=bake_file), cwd=UNWRITABLE_CWD, env=environment)
+        run_checked(
+            _build_bake_command(ws, bake_file=bake_file), cwd=UNWRITABLE_CWD, env=environment
+        )
     except BaseException:
         _remove_after_failure(ws, environment=environment)
         raise

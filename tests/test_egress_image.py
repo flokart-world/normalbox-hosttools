@@ -6,7 +6,7 @@ from normalbox import HOSTTOOLS_ROOT, egress_image
 
 class BuildTest(unittest.TestCase):
     def test_builds_the_image_of_the_egress_limits(self):
-        with mock.patch.object(egress_image.shared_image, "build") as build:
+        with mock.patch.object(egress_image.shared_images, "build") as build:
             image_id = egress_image.build(no_cache=True)
         self.assertIs(image_id, build.return_value)
         build.assert_called_once_with(

@@ -102,6 +102,10 @@ class _RunMocks(NamedTuple):
 
 
 class LifecycleTest(WorkspaceTestCase):
+    def prepare_build_environment(self, *, config_dir):
+        self.build_config_dirs.append(config_dir)
+        return _BUILD_ENVIRONMENT
+
     def setUp(self):
         super().setUp()
         # Most tests clean up a project that has containers.
@@ -120,10 +124,6 @@ class LifecycleTest(WorkspaceTestCase):
 
         # The real functions run Docker Buildx.
         self.builder = self.enterContext(mock.patch.object(lifecycle, "builder"))
-
-    def prepare_build_environment(self, *, config_dir):
-        self.build_config_dirs.append(config_dir)
-        return _BUILD_ENVIRONMENT
 
     def write_run_files(self):
         self.ws.issue_token()
@@ -804,7 +804,7 @@ class LifecycleTest(WorkspaceTestCase):
     def run_commands(self, **kwargs):
         return [call.args[0] for call in self.run_with_plan(**kwargs).run.call_args_list]
 
-    def find_build(self, commands, tag):
+    def find_build(self, commands, *, tag):
         return next(
             position
             for position, command in enumerate(commands)
@@ -814,7 +814,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_the_plan_and_the_start_of_the_containers_get_the_egress_image_of_the_run(self):
         mocks = self.run_with_plan()
         commands = [call.args[0] for call in mocks.run.call_args_list]
-        self.assertNotIn("--no-cache", commands[self.find_build(commands, "normalbox-egress")])
+        self.assertNotIn("--no-cache", commands[self.find_build(commands, tag="normalbox-egress")])
         draft = mocks.build_plan_draft.return_value
         self.assertEqual(draft.finish.call_args.kwargs["network_holder_image_id"], _EGRESS_IMAGE_ID)
         mocks.start_containers.assert_called_once_with(
@@ -823,7 +823,7 @@ class LifecycleTest(WorkspaceTestCase):
 
     def test_rebuild_builds_the_egress_image_without_the_cache(self):
         commands = self.run_commands(rebuild=True)
-        self.assertIn("--no-cache", commands[self.find_build(commands, "normalbox-egress")])
+        self.assertIn("--no-cache", commands[self.find_build(commands, tag="normalbox-egress")])
 
     def test_the_containers_start_after_the_build_of_the_images_of_the_workspace(self):
         events = []
@@ -836,11 +836,11 @@ class LifecycleTest(WorkspaceTestCase):
         mocks = self.run_with_plan(relays_callbacks=True, events=events)
         self.assertEqual(events[:2], ["sidecar image", "containers"])
         commands = [call.args[0] for call in mocks.run.call_args_list]
-        self.assertNotIn("--no-cache", commands[self.find_build(commands, "normalbox-sidecar")])
+        self.assertNotIn("--no-cache", commands[self.find_build(commands, tag="normalbox-sidecar")])
 
     def test_rebuild_builds_the_sidecar_image_without_the_cache(self):
         commands = self.run_commands(relays_callbacks=True, rebuild=True)
-        self.assertIn("--no-cache", commands[self.find_build(commands, "normalbox-sidecar")])
+        self.assertIn("--no-cache", commands[self.find_build(commands, tag="normalbox-sidecar")])
 
     def test_a_run_without_callback_sites_builds_no_sidecar_image(self):
         commands = self.run_commands()

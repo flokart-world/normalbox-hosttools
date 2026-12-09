@@ -287,6 +287,14 @@ class BuildOnBuilderTest(unittest.TestCase):
         # The image has ncat, with which the peers listen.
         cls.ncat_image_id = sidecar_image.build(no_cache=False)
 
+    def remove_from_docker(self):
+        for command in (
+            ["docker", "rm", "-f", self.builder_container],
+            ["docker", "volume", "rm", self.state_volume],
+            ["docker", "rmi", "-f", images.image_name(self.ws)],
+        ):
+            subprocess.run(command, capture_output=True)
+
     def setUp(self):
         self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
@@ -307,14 +315,6 @@ class BuildOnBuilderTest(unittest.TestCase):
         self.builder_container = f"normalbox-{self.ws.name}-builder"
         self.state_volume = f"normalbox-{self.ws.name}-builder-state"
         self.addCleanup(self.remove_from_docker)
-
-    def remove_from_docker(self):
-        for command in (
-            ["docker", "rm", "-f", self.builder_container],
-            ["docker", "volume", "rm", self.state_volume],
-            ["docker", "rmi", "-f", images.image_name(self.ws)],
-        ):
-            subprocess.run(command, capture_output=True)
 
     def environment(self):
         config_dir = Path(tempfile.mkdtemp(dir=self.base))

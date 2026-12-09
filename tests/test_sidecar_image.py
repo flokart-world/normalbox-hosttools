@@ -12,7 +12,7 @@ _WAIT_IN_SECONDS = 10
 
 class BuildTest(unittest.TestCase):
     def test_builds_the_image_of_the_sidecars(self):
-        with mock.patch.object(sidecar_image.shared_image, "build") as build:
+        with mock.patch.object(sidecar_image.shared_images, "build") as build:
             image_id = sidecar_image.build(no_cache=True)
         self.assertIs(image_id, build.return_value)
         build.assert_called_once_with(

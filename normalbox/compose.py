@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import callback_relay, proxy, seccomp, shared_image, tokens
+from . import callback_relay, proxy, seccomp, shared_images, tokens
 from .errors import CommandError
 from .features.base import App, DependencySet, EnvEntry, EnvHandle, RecipeSpec
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
@@ -196,9 +196,9 @@ def _build_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> d
 
 def _build_network_holder_service() -> dict:
     return {
-        "command": list(shared_image.IDLE_COMMAND),
+        "command": list(shared_images.IDLE_COMMAND),
         "init": True,
-        "user": shared_image.NOBODY_USER,
+        "user": shared_images.NOBODY_USER,
         "cap_drop": ["ALL"],
         "security_opt": ["no-new-privileges"],
         "read_only": True,

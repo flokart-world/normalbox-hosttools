@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from normalbox import shared_image
+from normalbox import shared_images
 from tests.process_results import completed
 
 _CONTEXT = Path("/hosttools/image")
@@ -11,7 +11,7 @@ _TAG = "normalbox-test"
 
 class BuildTest(unittest.TestCase):
     def build_command(self, *, no_cache):
-        return shared_image.build_command(
+        return shared_images.build_command(
             context=_CONTEXT, tag=_TAG, image_id_file=Path("/t/id"), no_cache=no_cache
         )
 
@@ -31,7 +31,7 @@ class BuildTest(unittest.TestCase):
 
         with mock.patch("subprocess.run", side_effect=run):
             self.assertEqual(
-                shared_image.build(context=_CONTEXT, tag=_TAG, no_cache=False),
+                shared_images.build(context=_CONTEXT, tag=_TAG, no_cache=False),
                 "sha256:" + "e" * 64,
             )
 

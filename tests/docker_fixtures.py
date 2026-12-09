@@ -2,11 +2,9 @@
 
 import subprocess
 import unittest
-from pathlib import Path
 
 PEER_PORT = 9000
 DOCKER_TIMEOUT_IN_SECONDS = 60
-SEND_FRAME_SCRIPT = Path(__file__).parent / "send_frame.py"
 # A peer with this command prints each UDP payload that it receives.
 UDP_PEER_COMMAND = ("ncat", "-u", "-lk", str(PEER_PORT), "--recv-only")
 

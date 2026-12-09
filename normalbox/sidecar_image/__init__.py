@@ -1,7 +1,7 @@
 import threading
 from pathlib import Path
 
-from .. import shared_image
+from .. import shared_images
 
 CONTEXT = Path(__file__).parent / "image"
 TAG = "normalbox-sidecar"
@@ -9,7 +9,7 @@ TAG = "normalbox-sidecar"
 
 def build(*, no_cache: bool) -> str:
     """Builds the image, and returns its ID."""
-    return shared_image.build(context=CONTEXT, tag=TAG, no_cache=no_cache)
+    return shared_images.build(context=CONTEXT, tag=TAG, no_cache=no_cache)
 
 
 class LazySidecarImage:

@@ -29,9 +29,9 @@ class RefusalReporterTest(unittest.TestCase):
     def test_warns_once_of_each_destination_up_to_the_limit(self):
         warnings = []
         reporter = app_gateway._RefusalReporter(warnings.append)
-        first = app_gateway._Destination("127.0.0.1", 1)
-        second = app_gateway._Destination("127.0.0.1", 2)
-        third = app_gateway._Destination("10.0.0.1", 1)
+        first = app_gateway._Destination(host="127.0.0.1", port=1)
+        second = app_gateway._Destination(host="127.0.0.1", port=2)
+        third = app_gateway._Destination(host="10.0.0.1", port=1)
         with mock.patch.object(app_gateway, "_MAX_REFUSAL_WARNINGS", 2):
             for destination in (first, first, second, first, third, third):
                 reporter.warn_once(destination)
@@ -51,7 +51,7 @@ class ConnectorTest(unittest.TestCase):
     def setUp(self):
         self.warnings = []
         self.connector = app_gateway._Connector(
-            app_destination=app_gateway._Destination(_APP_HOST, 80),
+            app_destination=app_gateway._Destination(host=_APP_HOST, port=80),
             box_app_socket_address=("172.18.0.2", 8000),
             warn=self.warnings.append,
         )
@@ -68,7 +68,7 @@ class ConnectorTest(unittest.TestCase):
             ) as create_connection,
         ):
             connected = self.connector.open_connection(
-                app_gateway._Destination("public.example", 8080)
+                app_gateway._Destination(host="public.example", port=8080)
             )
         self.assertIs(connected, connection)
         resolve.assert_called_once_with(host="public.example", port=8080)
@@ -86,7 +86,9 @@ class ConnectorTest(unittest.TestCase):
                 app_gateway.socket, "create_connection", return_value=connection
             ) as create_connection,
         ):
-            connected = self.connector.open_connection(app_gateway._Destination(_APP_HOST, 80))
+            connected = self.connector.open_connection(
+                app_gateway._Destination(host=_APP_HOST, port=80)
+            )
         self.assertIs(connected, connection)
         resolve.assert_not_called()
         self.assertEqual(create_connection.call_args.args[0], ("172.18.0.2", 8000))
@@ -112,7 +114,9 @@ class ConnectorTest(unittest.TestCase):
             mock.patch.object(app_gateway.socket, "create_connection") as create_connection,
             self.assertRaises(app_gateway._RequestError) as raised,
         ):
-            self.connector.open_connection(app_gateway._Destination("rebind.example", 443))
+            self.connector.open_connection(
+                app_gateway._Destination(host="rebind.example", port=443)
+            )
         self.assertEqual(raised.exception.status, 403)
         create_connection.assert_not_called()
         self.assertEqual(
@@ -189,7 +193,7 @@ class AppGatewayTest(unittest.TestCase):
         )
         self.addCleanup(self.gateway.close)
 
-    def request(self, method, target, *, body=None, headers=None):
+    def request(self, target, *, method, body=None, headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=WAIT_IN_SECONDS)
         self.addCleanup(connection.close)
         connection.request(method, target, body=body, headers=headers or {})
@@ -202,7 +206,7 @@ class AppGatewayTest(unittest.TestCase):
         return connection
 
     def test_connects_the_host_name_of_the_app_to_the_app(self):
-        response, body = self.request("GET", f"http://{_APP_HOST}/path?a=1&b=2")
+        response, body = self.request(f"http://{_APP_HOST}/path?a=1&b=2", method="GET")
         self.assertEqual((response.status, body), (200, b"ok"))
         (request,) = self.app.requests
         self.assertEqual(request["line"], "GET /path?a=1&b=2 HTTP/1.1")
@@ -213,22 +217,22 @@ class AppGatewayTest(unittest.TestCase):
     def test_the_name_of_the_app_matches_without_regard_to_case_and_with_port_80(self):
         for target in ("http://MY-WS.LocalHost/", f"http://{_APP_HOST}:80/"):
             with self.subTest(target):
-                self.assertEqual(self.request("GET", target)[0].status, 200)
+                self.assertEqual(self.request(target, method="GET")[0].status, 200)
 
     def test_a_url_without_a_path_asks_for_the_root(self):
-        self.request("GET", f"http://{_APP_HOST}?a=1")
+        self.request(f"http://{_APP_HOST}?a=1", method="GET")
         self.assertEqual(self.app.requests[0]["line"], "GET /?a=1 HTTP/1.1")
 
     def test_passes_the_body_of_a_request_on(self):
-        self.request("POST", f"http://{_APP_HOST}/save", body=b"x" * 200_000)
+        self.request(f"http://{_APP_HOST}/save", method="POST", body=b"x" * 200_000)
         (request,) = self.app.requests
         self.assertEqual(request["line"], "POST /save HTTP/1.1")
         self.assertEqual(request["body"], b"x" * 200_000)
 
     def test_does_not_pass_the_fields_of_the_connection_on(self):
         self.request(
-            "GET",
             f"http://{_APP_HOST}/",
+            method="GET",
             headers={
                 "Connection": "keep-alive, X-Hop",
                 "X-Hop": "1",
@@ -248,7 +252,7 @@ class AppGatewayTest(unittest.TestCase):
             b"HTTP/1.1 302 Found\r\nLocation: /workbench\r\nSet-Cookie: a=1\r\n"
             b"Set-Cookie: b=2\r\nKeep-Alive: timeout=5\r\nContent-Length: 0\r\n\r\n"
         )
-        response, body = self.request("GET", f"http://{_APP_HOST}/?tkn=t")
+        response, body = self.request(f"http://{_APP_HOST}/?tkn=t", method="GET")
         self.assertEqual((response.status, response.reason, body), (302, "Found", b""))
         self.assertEqual(response.getheader("Location"), "/workbench")
         self.assertEqual(response.headers.get_all("Set-Cookie"), ["a=1", "b=2"])
@@ -265,7 +269,7 @@ class AppGatewayTest(unittest.TestCase):
         for label, app_response in cases.items():
             with self.subTest(label):
                 self.app.response = app_response
-                response, body = self.request("GET", f"http://{_APP_HOST}/")
+                response, body = self.request(f"http://{_APP_HOST}/", method="GET")
                 self.assertEqual(body, b"abcde")
                 self.assertEqual(response.getheader("Transfer-Encoding"), "chunked")
                 self.assertIsNone(response.getheader("Content-Length"))
@@ -282,13 +286,13 @@ class AppGatewayTest(unittest.TestCase):
             with self.subTest(label):
                 self.app.response = app_response
                 with self.assertRaises(http.client.IncompleteRead):
-                    self.request("GET", f"http://{_APP_HOST}/")
+                    self.request(f"http://{_APP_HOST}/", method="GET")
 
     def test_a_response_without_a_body_gets_no_chunks(self):
         for status_line in ("204 No Content", "304 Not Modified"):
             with self.subTest(status_line):
                 self.app.response = f"HTTP/1.1 {status_line}\r\n\r\n".encode()
-                response, body = self.request("GET", f"http://{_APP_HOST}/")
+                response, body = self.request(f"http://{_APP_HOST}/", method="GET")
                 self.assertIsNone(response.getheader("Transfer-Encoding"))
                 self.assertEqual(body, b"")
 
@@ -299,7 +303,7 @@ class AppGatewayTest(unittest.TestCase):
 
     def test_a_head_request_gets_no_body(self):
         self.app.response = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n"
-        response, body = self.request("HEAD", f"http://{_APP_HOST}/")
+        response, body = self.request(f"http://{_APP_HOST}/", method="HEAD")
         self.assertEqual(
             (response.status, response.getheader("Content-Length"), body), (200, "5", b"")
         )
@@ -318,7 +322,7 @@ class AppGatewayTest(unittest.TestCase):
     def test_refuses_the_request_of_a_client_that_uses_no_proxy(self):
         # The default browser sends this form when a page of the box sends
         # it to the port of the gateway.
-        response, body = self.request("GET", "/", headers={"Host": _APP_HOST})
+        response, body = self.request("/", method="GET", headers={"Host": _APP_HOST})
         self.assertEqual(response.status, 400)
         self.assertIn(b"accepts only the request of a client that uses it as a proxy", body)
         self.assertEqual(self.app.requests, [])
@@ -326,7 +330,7 @@ class AppGatewayTest(unittest.TestCase):
     def test_refuses_a_url_that_is_not_an_http_url(self):
         for target in ("https://example.com/", "ftp://example.com/", "http:///path", "//x/"):
             with self.subTest(target):
-                self.assertEqual(self.request("GET", target)[0].status, 400)
+                self.assertEqual(self.request(target, method="GET")[0].status, 400)
 
     def test_refuses_an_address_that_is_not_public(self):
         targets = (
@@ -337,7 +341,7 @@ class AppGatewayTest(unittest.TestCase):
         )
         for target in targets:
             with self.subTest(target):
-                self.assertEqual(self.request("GET", target)[0].status, 403)
+                self.assertEqual(self.request(target, method="GET")[0].status, 403)
         self.assertEqual(self.app.requests, [])
 
     def test_refuses_a_name_of_the_loopback_interface(self):
@@ -356,7 +360,7 @@ class AppGatewayTest(unittest.TestCase):
         with mock.patch.object(app_gateway, "_resolve", return_value=["127.0.0.1"]) as resolve:
             for name in names:
                 with self.subTest(name):
-                    response, _ = self.request("GET", f"http://{name}:{self.app.port}/")
+                    response, _ = self.request(f"http://{name}:{self.app.port}/", method="GET")
                     self.assertEqual(response.status, 403)
                     resolve.assert_called_with(host=name, port=self.app.port)
         self.assertEqual(self.app.requests, [])
@@ -365,7 +369,7 @@ class AppGatewayTest(unittest.TestCase):
         with mock.patch.object(
             app_gateway, "_resolve", return_value=["10.0.0.1", "127.0.0.1", "::1"]
         ):
-            response, body = self.request("GET", f"http://rebind.example:{self.app.port}/")
+            response, body = self.request(f"http://rebind.example:{self.app.port}/", method="GET")
         self.assertEqual(response.status, 403)
         self.assertIn(b"connects only to public addresses, and rebind.example has none", body)
         self.assertEqual(self.app.requests, [])
@@ -379,7 +383,7 @@ class AppGatewayTest(unittest.TestCase):
             mock.patch.object(app_gateway, "_resolve", resolve),
             mock.patch.object(app_gateway, "is_public_address", return_value=True) as is_public,
         ):
-            response, body = self.request("GET", f"http://public.example:{self.app.port}/x")
+            response, body = self.request(f"http://public.example:{self.app.port}/x", method="GET")
         self.assertEqual((response.status, body), (200, b"ok"))
         resolve.assert_called_once_with(host="public.example", port=self.app.port)
         is_public.assert_called_once_with(ipaddress.ip_address("127.0.0.1"))
@@ -387,7 +391,7 @@ class AppGatewayTest(unittest.TestCase):
 
     def test_reports_a_name_that_cannot_be_resolved_and_a_destination_that_refuses(self):
         with mock.patch.object(app_gateway, "_resolve", side_effect=socket.gaierror("no name")):
-            response, body = self.request("GET", "http://absent.example/")
+            response, body = self.request("http://absent.example/", method="GET")
         self.assertEqual(response.status, 502)
         self.assertIn(b"absent.example cannot be resolved", body)
         closed_port = free_port()
@@ -395,14 +399,14 @@ class AppGatewayTest(unittest.TestCase):
             mock.patch.object(app_gateway, "_resolve", return_value=["127.0.0.1"]),
             mock.patch.object(app_gateway, "is_public_address", return_value=True),
         ):
-            response, body = self.request("GET", f"http://down.example:{closed_port}/")
+            response, body = self.request(f"http://down.example:{closed_port}/", method="GET")
         self.assertEqual(response.status, 502)
         self.assertIn(b"cannot connect to down.example", body)
 
     def test_reports_a_destination_that_gives_no_response(self):
         self.app.response = b""
         self.app.close_after_response = True
-        response, body = self.request("GET", f"http://{_APP_HOST}/")
+        response, body = self.request(f"http://{_APP_HOST}/", method="GET")
         self.assertEqual(response.status, 502)
         self.assertIn(b"my-ws.localhost gave no response", body)
 
@@ -411,7 +415,7 @@ class AppGatewayTest(unittest.TestCase):
             b"HTTP/1.1 407 Proxy Authentication Required\r\n"
             b"Proxy-Authenticate: Negotiate\r\nContent-Length: 0\r\n\r\n"
         )
-        response, _ = self.request("GET", f"http://{_APP_HOST}/")
+        response, _ = self.request(f"http://{_APP_HOST}/", method="GET")
         self.assertEqual(response.status, 407)
         self.assertIsNone(response.getheader("Proxy-Authenticate"))
 
@@ -437,7 +441,7 @@ class AppGatewayTest(unittest.TestCase):
         self.assertEqual(self.app.requests, [])
 
     def test_refuses_a_method_that_it_does_not_relay(self):
-        self.assertEqual(self.request("TRACE", f"http://{_APP_HOST}/")[0].status, 501)
+        self.assertEqual(self.request(f"http://{_APP_HOST}/", method="TRACE")[0].status, 501)
 
     def open_tunnel(self, authority):
         connection = self.send_raw(

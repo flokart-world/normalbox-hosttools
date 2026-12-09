@@ -24,7 +24,7 @@ from .commands import capture_checked
 from .errors import CommandError
 from .joined_containers import build_joined_container_options
 from .public_addresses import NON_PUBLIC_NETWORKS
-from .shared_image import NOBODY_USER
+from .shared_images import NOBODY_USER
 
 IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -36,12 +36,12 @@ _NET_DEVICES_DIR = "/sys/class/net"
 _LOOPBACK_DEVICE = "lo"
 
 
-def parse_nameservers(resolv_conf: str) -> tuple[IpAddress, ...]:
+def parse_name_servers(resolv_conf: str) -> tuple[IpAddress, ...]:
     """Returns the addresses of the `nameserver` lines of the text of a resolv.conf file.
 
     Raises CommandError for a line whose value is not an IP address.
     """
-    nameservers = []
+    name_servers = []
     for line in resolv_conf.splitlines():
         words = line.split()
         if len(words) < 2 or words[0] != "nameserver":
@@ -52,13 +52,13 @@ def parse_nameservers(resolv_conf: str) -> tuple[IpAddress, ...]:
         # the name.
         address_text = words[1].partition("%")[0]
         try:
-            nameservers.append(ipaddress.ip_address(address_text))
+            name_servers.append(ipaddress.ip_address(address_text))
         except ValueError:
             raise CommandError(
                 f"{_RESOLV_CONF} of the container has a name server that is not an IP address:"
                 f" {words[1]}"
             ) from None
-    return tuple(nameservers)
+    return tuple(name_servers)
 
 
 def _format_set(items: Iterable[object]) -> str:
@@ -80,18 +80,18 @@ def _build_accept_rules(addresses: Sequence[IpAddress], *, port: int | None = No
 
 
 def _build_destination_rules(
-    *, allowed_addresses: Sequence[IpAddress], nameservers: Sequence[IpAddress], verdict: str
+    *, allowed_addresses: Sequence[IpAddress], name_servers: Sequence[IpAddress], verdict: str
 ) -> list[str]:
     """Returns the rules that give `verdict` to each packet to an address that is not public.
 
     The rules first accept a packet to each of `allowed_addresses`, and a
-    packet to port 53 of each of `nameservers`.
+    packet to port 53 of each of `name_servers`.
     """
     non_public_ipv4 = [network for network in NON_PUBLIC_NETWORKS if network.version == 4]
     non_public_ipv6 = [network for network in NON_PUBLIC_NETWORKS if network.version == 6]
     return [
         *_build_accept_rules(allowed_addresses),
-        *_build_accept_rules(nameservers, port=_DNS_PORT),
+        *_build_accept_rules(name_servers, port=_DNS_PORT),
         # A host finds its neighbors and its routers on an IPv6 link with
         # these messages, whose destinations are link-local and multicast
         # addresses (RFC 4861).
@@ -123,13 +123,13 @@ def _format_table(
 
 
 def build_box_ruleset(
-    *, allowed_addresses: Sequence[IpAddress], nameservers: Sequence[IpAddress]
+    *, allowed_addresses: Sequence[IpAddress], name_servers: Sequence[IpAddress]
 ) -> str:
     """Returns the rules of nftables for the network namespace of the box.
 
     The rules reject each packet that the IP stack of the namespace sends to
     an address that is not public. They accept a packet to each of
-    `allowed_addresses`, a packet to port 53 of each of `nameservers`, a
+    `allowed_addresses`, a packet to port 53 of each of `name_servers`, a
     packet on the loopback interface, a packet of a connection that another
     host opened, and the neighbor discovery messages of IPv6.
     """
@@ -143,7 +143,7 @@ def build_box_ruleset(
         "ct state established accept",
         *_build_destination_rules(
             allowed_addresses=allowed_addresses,
-            nameservers=nameservers,
+            name_servers=name_servers,
             # The program that sent the packet gets an error, and does not
             # wait for a timeout.
             verdict="reject with icmpx admin-prohibited",
@@ -152,12 +152,12 @@ def build_box_ruleset(
     return _format_table(family="inet", hook="output", rules=rules)
 
 
-def build_builder_ruleset(*, devices: Sequence[str], nameservers: Sequence[IpAddress]) -> str:
+def build_builder_ruleset(*, devices: Sequence[str], name_servers: Sequence[IpAddress]) -> str:
     """Returns the rules of nftables for the network namespace of the builder.
 
     The rules drop each frame that leaves the namespace through one of
     `devices` with a packet to an address that is not public. They accept a
-    packet to port 53 of each of `nameservers`, and the neighbor discovery
+    packet to port 53 of each of `name_servers`, and the neighbor discovery
     messages of IPv6.
     """
     return _format_table(
@@ -165,7 +165,7 @@ def build_builder_ruleset(*, devices: Sequence[str], nameservers: Sequence[IpAdd
         hook="egress",
         devices=devices,
         rules=_build_destination_rules(
-            allowed_addresses=(), nameservers=nameservers, verdict="drop"
+            allowed_addresses=(), name_servers=name_servers, verdict="drop"
         ),
     )
 
@@ -206,11 +206,11 @@ class _NamespaceRunner:
             timeout_in_seconds=self.timeout_in_seconds,
         )
 
-    def read_nameservers(self) -> tuple[IpAddress, ...]:
+    def read_name_servers(self) -> tuple[IpAddress, ...]:
         # Docker 29.10.1 gave a container that joins the network namespace of
         # another container the resolv.conf file of that container.
         resolv_conf = self._run(["cat", _RESOLV_CONF], options=["--user", NOBODY_USER])
-        return parse_nameservers(resolv_conf)
+        return parse_name_servers(resolv_conf)
 
     def read_devices(self) -> list[str]:
         """Returns the names of the network devices of the namespace, without the loopback one."""
@@ -245,7 +245,7 @@ def restrict_box_egress(
     )
     runner.load(
         build_box_ruleset(
-            allowed_addresses=allowed_addresses, nameservers=runner.read_nameservers()
+            allowed_addresses=allowed_addresses, name_servers=runner.read_name_servers()
         )
     )
 
@@ -261,5 +261,7 @@ def restrict_builder_egress(*, container: str, image: str, timeout_in_seconds: f
         container=container, image=image, timeout_in_seconds=timeout_in_seconds
     )
     runner.load(
-        build_builder_ruleset(devices=runner.read_devices(), nameservers=runner.read_nameservers())
+        build_builder_ruleset(
+            devices=runner.read_devices(), name_servers=runner.read_name_servers()
+        )
     )

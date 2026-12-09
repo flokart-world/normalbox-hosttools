@@ -59,7 +59,7 @@ class _ClientEndedRequest(Exception):
 class _RequestError(Exception):
     """Raised for a request that the gateway answers with an error."""
 
-    def __init__(self, status: HTTPStatus, explanation: str) -> None:
+    def __init__(self, *, status: HTTPStatus, explanation: str) -> None:
         super().__init__(explanation)
         self.status = status
         self.explanation = explanation
@@ -83,7 +83,9 @@ class _ForwardedRequest(NamedTuple):
 
 def _parse_authority(authority: str) -> _Destination:
     """Returns the destination that the target `authority` of a CONNECT request names."""
-    error = _RequestError(HTTPStatus.BAD_REQUEST, "The target of CONNECT must be host:port.")
+    error = _RequestError(
+        status=HTTPStatus.BAD_REQUEST, explanation="The target of CONNECT must be host:port."
+    )
     try:
         parts = urlsplit(f"//{authority}")
         port = parts.port
@@ -91,15 +93,17 @@ def _parse_authority(authority: str) -> _Destination:
         raise error from None
     if not parts.hostname or port is None or parts.path or parts.query or parts.username:
         raise error
-    return _Destination(parts.hostname, port)
+    return _Destination(host=parts.hostname, port=port)
 
 
 def _parse_http_url(url: str) -> _ForwardedRequest:
     """Returns what the gateway forwards for a request with the `http` URL `url` as its target."""
     error = _RequestError(
-        HTTPStatus.BAD_REQUEST,
-        "The app gateway of normalbox is a proxy, and accepts only the request of a client that"
-        " uses it as a proxy.",
+        status=HTTPStatus.BAD_REQUEST,
+        explanation=(
+            "The app gateway of normalbox is a proxy, and accepts only the request of a client"
+            " that uses it as a proxy."
+        ),
     )
     try:
         parts = urlsplit(url)
@@ -111,7 +115,9 @@ def _parse_http_url(url: str) -> _ForwardedRequest:
     if parts.scheme != "http" or not parts.hostname:
         raise error
     return _ForwardedRequest(
-        destination=_Destination(parts.hostname, _DEFAULT_HTTP_PORT if port is None else port),
+        destination=_Destination(
+            host=parts.hostname, port=_DEFAULT_HTTP_PORT if port is None else port
+        ),
         target=(parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
     )
 
@@ -189,7 +195,8 @@ class _Connector:
                 ip_addresses = _resolve(host=host, port=port)
             except (OSError, UnicodeError) as resolve_error:
                 raise _RequestError(
-                    HTTPStatus.BAD_GATEWAY, f"{host} cannot be resolved: {resolve_error}"
+                    status=HTTPStatus.BAD_GATEWAY,
+                    explanation=f"{host} cannot be resolved: {resolve_error}",
                 ) from None
             # The gateway connects to an address that it checked, and does
             # not resolve the name again. So the destination cannot change
@@ -202,9 +209,11 @@ class _Connector:
             if not socket_addresses:
                 self._refusal_reporter.warn_once(destination)
                 raise _RequestError(
-                    HTTPStatus.FORBIDDEN,
-                    f"The app gateway of normalbox connects only to public addresses, and {host}"
-                    " has none.",
+                    status=HTTPStatus.FORBIDDEN,
+                    explanation=(
+                        "The app gateway of normalbox connects only to public addresses, and"
+                        f" {host} has none."
+                    ),
                 )
         connect_error: OSError | None = None
         for socket_address in socket_addresses:
@@ -212,7 +221,9 @@ class _Connector:
                 return socket.create_connection(socket_address, timeout=_CONNECT_TIMEOUT_IN_SECONDS)
             except OSError as attempt_error:
                 connect_error = attempt_error
-        raise _RequestError(HTTPStatus.BAD_GATEWAY, f"cannot connect to {host}: {connect_error}")
+        raise _RequestError(
+            status=HTTPStatus.BAD_GATEWAY, explanation=f"cannot connect to {host}: {connect_error}"
+        )
 
 
 class _GatewayServer(ThreadingHTTPServer):
@@ -300,14 +311,17 @@ class _GatewayHandler(BaseHTTPRequestHandler):
     def _read_content_length(self) -> int:
         if self.headers.get("Transfer-Encoding") is not None:
             raise _RequestError(
-                HTTPStatus.NOT_IMPLEMENTED, "The gateway accepts no request with Transfer-Encoding."
+                status=HTTPStatus.NOT_IMPLEMENTED,
+                explanation="The gateway accepts no request with Transfer-Encoding.",
             )
         lengths = set(self.headers.get_all("Content-Length", []))
         if not lengths:
             return 0
         length_text = lengths.pop()
         if lengths or not (length_text.isascii() and length_text.isdigit()):
-            raise _RequestError(HTTPStatus.BAD_REQUEST, "Content-Length is not valid.")
+            raise _RequestError(
+                status=HTTPStatus.BAD_REQUEST, explanation="Content-Length is not valid."
+            )
         return int(length_text)
 
     def _send_request(
@@ -356,13 +370,16 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         # a client of HTTP/1.1 reads chunks.
         if self.request_version != "HTTP/1.1":
             raise _RequestError(
-                HTTPStatus.HTTP_VERSION_NOT_SUPPORTED, "The gateway accepts only HTTP/1.1."
+                status=HTTPStatus.HTTP_VERSION_NOT_SUPPORTED,
+                explanation="The gateway accepts only HTTP/1.1.",
             )
         forwarded_request = _parse_http_url(self.path)
         # The parser of the header keeps a line break of a folded field,
         # and such a value would add a line to the request of the gateway.
         if any("\r" in value or "\n" in value for value in self.headers.values()):
-            raise _RequestError(HTTPStatus.BAD_REQUEST, "A header field holds a line break.")
+            raise _RequestError(
+                status=HTTPStatus.BAD_REQUEST, explanation="A header field holds a line break."
+            )
         content_length = self._read_content_length()
         with self.server.connector.open_connection(
             forwarded_request.destination
@@ -382,8 +399,8 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                     response.begin()
                 except (OSError, http.client.HTTPException) as destination_error:
                     raise _RequestError(
-                        HTTPStatus.BAD_GATEWAY,
-                        f"{forwarded_request.destination.host} gave no response:"
+                        status=HTTPStatus.BAD_GATEWAY,
+                        explanation=f"{forwarded_request.destination.host} gave no response:"
                         f" {destination_error!r}",
                     ) from None
                 # The client already has a part of the response. It finds
@@ -429,7 +446,7 @@ class AppGateway:
         self.endpoint = endpoint
         self._connector = _Connector(
             # The URL of the app names no port.
-            app_destination=_Destination(endpoint.app_host, _DEFAULT_HTTP_PORT),
+            app_destination=_Destination(host=endpoint.app_host, port=_DEFAULT_HTTP_PORT),
             box_app_socket_address=box_app_socket_address,
             warn=warn,
         )

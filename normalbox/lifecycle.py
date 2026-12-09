@@ -199,7 +199,7 @@ def _build_images(
             )
 
 
-def _running_service_id(ws: Workspace, service: str) -> str | None:
+def _running_service_id(ws: Workspace, *, service: str) -> str | None:
     output = capture_compose(
         project=ws.project,
         args=["ps", "-q", "--status", "running", service],
@@ -209,27 +209,27 @@ def _running_service_id(ws: Workspace, service: str) -> str | None:
 
 
 def _box_running(ws: Workspace) -> bool:
-    return _running_service_id(ws, BOX_SERVICE) is not None
+    return _running_service_id(ws, service=BOX_SERVICE) is not None
 
 
-def _require_service_id(ws: Workspace, service: str, *, description: str) -> str:
+def _require_service_id(ws: Workspace, *, service: str, description: str) -> str:
     """Returns the ID of the running container of `service`.
 
     Raises CommandError that names the container as `description` when no
     such container runs.
     """
-    container_id = _running_service_id(ws, service)
+    container_id = _running_service_id(ws, service=service)
     if container_id is None:
         raise CommandError(f"{description} does not run")
     return container_id
 
 
 def _require_box_id(ws: Workspace) -> str:
-    return _require_service_id(ws, BOX_SERVICE, description="the box")
+    return _require_service_id(ws, service=BOX_SERVICE, description="the box")
 
 
 def _require_network_holder_id(ws: Workspace) -> str:
-    return _require_service_id(ws, NETWORK_HOLDER_SERVICE, description="the network holder")
+    return _require_service_id(ws, service=NETWORK_HOLDER_SERVICE, description="the network holder")
 
 
 def _open_box_process(ws: Workspace) -> BoxProcess:
@@ -274,7 +274,7 @@ def _start_containers(*, ws: Workspace, plan: ProjectPlan, egress_image_id: str)
     run_compose(project=ws.project, args=[*up, *services_before_box])
     allowed_addresses = []
     if has_proxy:
-        proxy_id = _require_service_id(ws, PROXY_SERVICE, description="the proxy")
+        proxy_id = _require_service_id(ws, service=PROXY_SERVICE, description="the proxy")
         allowed_addresses.append(_inspect_ip_address(proxy_id))
     egress.restrict_box_egress(
         container=_require_network_holder_id(ws),
