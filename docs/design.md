@@ -237,8 +237,8 @@ following:
 
   An attacker in the box cannot run or open them on the host. However,
   a program of the attacker that runs on the host as the user, for
-  example through git on the host, becomes root with such a file.
-  The mount options `nosuid` and `nodev` make a file system ignore both
+  example through git on the host, becomes root with such a file. The
+  mount options `nosuid` and `nodev` make a file system ignore both
   (`mount(8)`). So the file system that holds the directory of a
   workspace should have these 2 options.
 - normalbox pins no release of the entries of the following list, and

@@ -88,9 +88,9 @@ remove the drop-in that selects the filter.
    An update of the clone does not change the installed files. Run the
    `install` commands of this step again, then
    `sudo systemctl daemon-reload`, and then
-   `sudo systemctl restart dockerbot-egress`,
-   to install a new version. The restart also restarts the user manager
-   of `dockerbot`, and with it each DinD.
+   `sudo systemctl restart dockerbot-egress`, to install a new version.
+   The restart also restarts the user manager of `dockerbot`, and with it
+   each DinD.
 
    Bind the user manager of `dockerbot` to the unit:
 
@@ -294,10 +294,10 @@ remove the drop-in that selects the filter.
    This step must come before the step that installs the rootless
    daemon. `dockerd-rootless.sh` of Docker 29.10.1 starts the daemon
    with the option `--copy-up=/run` of RootlessKit, so the daemon sees a
-   copy of `/run` that is taken when it starts. A daemon that does
-   not see `/run/dockerbot` creates the directory in its copy when a DinD
-   starts. The socket of the DinD is then in that copy, where the user
-   who runs the tools cannot reach it.
+   copy of `/run` that is taken when it starts. A daemon that does not
+   see `/run/dockerbot` creates the directory in its copy when a DinD
+   starts. The socket of the DinD is then in that copy, where the user who
+   runs the tools cannot reach it.
 
 7. On WSL, install the program `dockerd-seccomp`, which starts `dockerd`
    under the seccomp filter:

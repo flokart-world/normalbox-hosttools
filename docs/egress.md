@@ -27,14 +27,21 @@ An address is public when it is outside all of the following networks:
 | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | The private addresses. |
 | `100.64.0.0/10` | The shared address space of carrier-grade NAT. |
 | `127.0.0.0/8` | The loopback addresses. |
-| `169.254.0.0/16` | The link-local addresses. The metadata service of a cloud provider has such an address. |
+| `169.254.0.0/16` | The link-local addresses. |
 | `192.0.0.0/24`, `192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24` | Protocol assignments, documentation and benchmarks. |
 | `224.0.0.0/3` | The multicast addresses, the reserved addresses and the broadcast address. |
-| Each IPv6 address outside `2000::/3` | IANA assigns global unicast addresses only from `2000::/3`. The other addresses include the loopback address, the IPv4-mapped addresses, `64:ff9b::/96`, the unique local addresses, the link-local addresses and the multicast addresses. |
+| Each IPv6 address outside `2000::/3` | The addresses that are not global unicast addresses. |
 | `2001::/23`, `2001:db8::/32`, `2002::/16`, `3fff::/20` | Protocol assignments, documentation and 6to4. |
 
-An address of `64:ff9b::/96` holds an IPv4 address, which could be a
-private one.
+The following notes apply to the table:
+
+- The metadata service of a cloud provider has a link-local address.
+- IANA assigns global unicast addresses only from `2000::/3`. The IPv6
+  addresses outside it include the loopback address, the IPv4-mapped
+  addresses, `64:ff9b::/96`, the unique local addresses, the link-local
+  addresses and the multicast addresses.
+- An address of `64:ff9b::/96` holds an IPv4 address, which could be a
+  private one.
 
 The sources of the table are the special-purpose address registries of
 IANA for
@@ -42,9 +49,9 @@ IANA for
 for
 [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/), and
 the [IPv6 address space](https://www.iana.org/assignments/ipv6-address-space/)
-of IANA. The networks hold a few addresses that the registries mark as globally
-reachable, such as `192.0.0.9`. The table lists whole blocks, so that it
-stays short.
+of IANA. The networks hold a few addresses that the registries mark as
+globally reachable, such as `192.0.0.9`. The table lists whole blocks, so
+that it stays short.
 
 The app gateway uses the same definition for the destinations of the
 profile. See [app-gateway.md](app-gateway.md).
@@ -62,8 +69,8 @@ following exceptions:
   connects to the app, and the answers go to a private address.
 - A packet to the address of the credential proxy.
 - A packet to port 53 of a name server in `/etc/resolv.conf` of the
-  container. In a network of a Compose project, that server is the DNS
-  server of Docker.
+  container. In a network of a project of Docker Compose, that server
+  is the DNS server of Docker.
 - The messages with which a host finds its neighbors and its routers on
   an IPv6 link (RFC 4861).
 
@@ -120,8 +127,8 @@ For the box, the steps are as follows:
 
 1. `start` starts the network holder and the credential proxy. The
    network holder is the container of the service `network-holder` of the
-   Compose project. It only sleeps, it has no capabilities, and it owns
-   the network namespace.
+   project of Docker Compose. It only sleeps, it has no capabilities, and
+   it owns the network namespace.
 2. `start` loads the rules into the namespace of the network holder.
 3. `start` starts the box in the namespace of the network holder.
 
@@ -219,9 +226,9 @@ With the rules of the box:
 - With `NET_RAW`, a frame from a packet socket reached another container
   of the network. Without `NET_RAW`, the program could not open the
   packet socket.
-- The start of the box of a Compose project did not replace the network
-  holder that had the rules, and the box reached a container at an
-  allowed address by its name.
+- The start of the box of a project of Docker Compose did not replace
+  the network holder that had the rules, and the box reached a container
+  at an allowed address by its name.
 - A lookup of a public name succeeded in the box when Docker had read the
   name servers from the host, and failed when the container had a private
   server from `--dns`.

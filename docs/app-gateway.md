@@ -37,11 +37,11 @@ run in Chrome on the host. Without the gateway, 2 things follow:
 The app of the workspace `<name>` has the URL `http://<name>.localhost/`.
 No name service knows that the name means the box. The gateway connects
 port 80 of the name to the port of the app at the address of the box in
-the network of the Compose project. The box runs in the network namespace
-of the network holder, so this address is the address of the network
-holder. [egress.md](egress.md) describes the network holder. Docker
-gives the address when the container starts, so the gateway starts after
-the containers.
+the network of the project of Docker Compose. The box runs in the network
+namespace of the network holder, so this address is the address of the
+network holder. [egress.md](egress.md) describes the network holder.
+Docker gives the address when the container starts, so the gateway starts
+after the containers.
 
 The name is under `localhost` for the following reasons:
 
@@ -53,7 +53,7 @@ The name is under `localhost` for the following reasons:
   interface. So a program that does not use the gateway does not reach
   the app by the name.
 
-Each workspace has another host name for its app, so the app shares its
+Each workspace has its own host name for its app, so the app shares its
 host name with no other service of the host.
 
 ## The requests that the gateway accepts
@@ -99,9 +99,8 @@ addresses are not public.
 
 So a connection that Chrome sends to the gateway cannot reach a site
 that has a private address. normalbox has no setting that allows such a
-site. The supervisor warns of each
-destination that the gateway refuses, up to a limit for each run, and
-`status` shows the warnings.
+site. The supervisor warns of each destination that the gateway refuses,
+up to a limit for each run, and `status` shows the warnings.
 
 The gateway does not limit the port of a public destination. "Accepted
 risks" in [design.md](design.md) states the reason.

@@ -107,8 +107,8 @@ that daemon.
 
 - A build with a cache mount ran, and Docker got the image.
 - BuildKit did not start with the default seccomp profile of Docker.
-  With a profile that lacked any 1 of the 8 system calls, BuildKit did
-  not start, or it did not run a build step.
+  For each of the 8 system calls, BuildKit did not start or did not run
+  a build step with a profile that lacked it.
 - BuildKit did not start without the capabilities `SETUID` and
   `SETGID`.
 - A build step could not open a packet socket, could not create a user

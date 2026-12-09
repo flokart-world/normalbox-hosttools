@@ -16,11 +16,11 @@ the unit of `dind_host/`.
 
 The tests of the builder run the image `moby/buildkit:rootless`, which
 needs the IDs that "Requirements" in [builder.md](builder.md) states. On
-a daemon without them, set `NORMALBOX_TEST_BUILDKIT_IMAGE` to an image of
-rootless BuildKit whose `/etc/subuid` and `/etc/subgid` name IDs that a
-container of the daemon has. The ranges must give a build step the ID
-65534, which `busybox` uses. For example, the following image fits a
-daemon whose containers have the IDs 0 to 65536:
+a daemon without them, `NORMALBOX_TEST_BUILDKIT_IMAGE` must be set to an
+image of rootless BuildKit whose `/etc/subuid` and `/etc/subgid` name IDs
+that a container of the daemon has. The ranges must give a build step
+the ID 65534, which `busybox` uses. For example, the following image fits
+a daemon whose containers have the IDs 0 to 65536:
 
 ```dockerfile
 FROM moby/buildkit:rootless

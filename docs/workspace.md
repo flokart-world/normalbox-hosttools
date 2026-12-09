@@ -28,6 +28,7 @@ Docker client. The builder is a rootless BuildKit in a container on the
 daemon of your current Docker context. The container exists only during
 the build. [builder.md](builder.md) describes the builder. The build has
 the following limits:
+
 - It cannot use an image that only the daemon has, such as an image that
   you built with `docker build`. The build pulls each image from a
   registry.

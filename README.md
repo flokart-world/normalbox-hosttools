@@ -25,8 +25,7 @@ does not mean that the container is not isolated.
 
 The tools decide the settings of the container, such as mounts,
 capabilities and the seccomp profile. An attacker in the box who can
-change the tools can therefore escape the container. Follow
-these rules:
+change the tools can therefore escape the container. Follow these rules:
 
 - Run the tools only from a clone that no program in a box can write. Do
   not run them from a clone inside a workspace, such as a submodule. A
