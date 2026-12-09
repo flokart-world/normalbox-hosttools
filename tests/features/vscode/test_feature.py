@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from normalbox import HOSTTOOLS_ROOT, images
+from normalbox import HOSTTOOLS_ROOT
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.features.base import RecipeSpec
 from normalbox.features.vscode import feature, harness, serve_web
@@ -27,6 +27,9 @@ from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerf
 from tests.docker_build_fixtures import (
     RELEASE,
     assert_declares_every_build_arg,
+    base_image_name,
+    feature_layer_build_command,
+    layer_image_name,
     with_check_call,
 )
 from tests.feature_fixtures import PlainOther
@@ -136,15 +139,14 @@ class VscodeImageLayerTest(unittest.TestCase):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
         with (
             selecting(RELEASE),
-            images.layer_build_commands(
+            feature_layer_build_command(
                 ws=ws,
                 config=GuestConfig(),
                 image_layers=(VscodeImageLayer({}),),
-                no_cache=False,
-            ) as commands,
+            ) as command,
         ):
             assert_declares_every_build_arg(
-                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=commands[0]
+                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=command
             )
 
     def test_the_feature_reserves_each_variable_that_the_dockerfile_sets(self):
@@ -246,25 +248,24 @@ class BuildVscodeLayerTest(unittest.TestCase):
     def build_layer(cls, *, release, check_only=False):
         with (
             selecting(release),
-            images.layer_build_commands(
+            feature_layer_build_command(
                 ws=cls.ws,
                 config=GuestConfig(user="dev"),
                 image_layers=(VscodeImageLayer({"a": 1}),),
-                no_cache=False,
-            ) as commands,
+            ) as command,
         ):
-            command = with_check_call(commands[0]) if check_only else commands[0]
+            command = with_check_call(command) if check_only else command
             return subprocess.run(command, text=True, capture_output=True)
 
     @classmethod
     def setUpClass(cls):
         cls.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
-        cls.layer_image = images.feature_image_name(ws=cls.ws, index=0)
-        for image_name in (images.base_image_name(cls.ws), cls.layer_image):
+        cls.layer_image = layer_image_name(cls.ws)
+        for image_name in (base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
             )
-        build_dev_user_image(images.base_image_name(cls.ws), dockerfile=BASE_DOCKERFILE)
+        build_dev_user_image(base_image_name(cls.ws), dockerfile=BASE_DOCKERFILE)
         cls.result = cls.build_layer(release=REAL_RELEASE)
 
     def run_shell(self, script):

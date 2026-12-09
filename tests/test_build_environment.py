@@ -1,6 +1,5 @@
 import json
 import os
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -66,36 +65,3 @@ class BuildEnvironmentTest(unittest.TestCase):
         self.assertEqual(
             self.read_config()["cliPluginsExtraDirs"], ["/etc/docker-user/cli-plugins"]
         )
-
-
-@unittest.skipUnless(
-    os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
-    "set NORMALBOX_DOCKER_TESTS=1 to build images with Docker and the network",
-)
-class CredentialHelperTest(unittest.TestCase):
-    def test_a_build_does_not_ask_the_default_credential_helper(self):
-        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        helper_dir = base / "bin"
-        helper_dir.mkdir()
-        calls = base / "calls"
-        # With an empty configuration, Docker 29.10.1 ran the helper
-        # docker-credential-pass when PATH had the program pass.
-        for name in ("pass", "docker-credential-pass"):
-            program = helper_dir / name
-            program.write_text(f"#!/bin/sh\necho called >> {calls}\nexit 1\n")
-            program.chmod(0o755)
-        context_dir = base / "context"
-        context_dir.mkdir()
-        (context_dir / "Dockerfile").write_text("FROM alpine:3\n")
-        config_dir = base / "config"
-        config_dir.mkdir()
-        path = f"{helper_dir}:{os.environ['PATH']}"
-        with mock.patch.dict(os.environ, {"PATH": path}):
-            environment = build_environment.prepare_build_environment(config_dir=config_dir)
-        subprocess.run(
-            ["docker", "build", "--pull", "--no-cache", "-q", str(context_dir)],
-            env=environment,
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
-        self.assertFalse(calls.exists())

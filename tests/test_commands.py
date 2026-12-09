@@ -39,6 +39,11 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("ONLY_VARIABLE=value", output_file.read_text().splitlines())
         self.assertNotIn("HOME=", output_file.read_text())
 
+    def test_captures_the_output_with_the_given_environment(self):
+        output = commands.capture_checked(["/bin/sh", "-c", "env"], env={"ONLY_VARIABLE": "value"})
+        self.assertIn("ONLY_VARIABLE=value", output.splitlines())
+        self.assertNotIn("HOME=", output)
+
     def test_passes_the_given_descriptors(self):
         read_fd, write_fd = os.pipe()
         self.addCleanup(os.close, read_fd)

@@ -52,7 +52,7 @@ failed left, as `stop` does.
 
 | Option | Effect |
 |---|---|
-| `--rebuild` | Builds the images without the cache. |
+| `--rebuild` | Builds the images without the cache. For the image of the workspace, it discards the layers and the cache mounts that the earlier builds kept. |
 | `--open` | Opens a window of the app, as `open` does, after a start that succeeds. A `start` that finds the workspace running opens the window too. When the window does not open, `start` exits with 1, and the workspace keeps running. |
 
 ## open
@@ -80,7 +80,7 @@ cleanup ends. Named volumes stay, so what the features keep in volumes,
 such as the extensions and `~/.claude`, is kept.
 
 When no supervisor runs, `stop` removes what a run that failed left, such
-as containers, sidecars and files.
+as containers, sidecars, the builder of the image and files.
 
 ## restart
 

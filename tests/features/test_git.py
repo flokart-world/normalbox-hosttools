@@ -6,7 +6,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from normalbox import HOSTTOOLS_ROOT, images
+from normalbox import HOSTTOOLS_ROOT
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.git import (
@@ -21,7 +21,13 @@ from normalbox.trust import parse_trust
 from normalbox.workspace import Workspace
 from tests import TESTS_ROOT
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
-from tests.docker_build_fixtures import assert_declares_every_build_arg, with_check_call
+from tests.docker_build_fixtures import (
+    assert_declares_every_build_arg,
+    base_image_name,
+    feature_layer_build_command,
+    layer_image_name,
+    with_check_call,
+)
 from tests.grant_fixtures import make_grant
 from tests.trust_fixtures import scope_builtin_feature_globally
 from tests.yaml_fixtures import yaml_document
@@ -252,14 +258,13 @@ class GitImageLayerTest(unittest.TestCase):
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
-        with images.layer_build_commands(
+        with feature_layer_build_command(
             ws=ws,
             config=GuestConfig(),
             image_layers=(GitImageLayer(GitGlobalConfiguration(system=_SYSTEM)),),
-            no_cache=False,
-        ) as commands:
+        ) as command:
             assert_declares_every_build_arg(
-                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=commands[0]
+                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=command
             )
 
 
@@ -271,25 +276,22 @@ class BuildGitLayerTest(unittest.TestCase):
     @classmethod
     @contextlib.contextmanager
     def layer_command(cls):
-        with images.layer_build_commands(
+        with feature_layer_build_command(
             ws=cls.ws,
             config=GuestConfig(user="dev"),
             image_layers=(GitImageLayer(GitGlobalConfiguration(system=_SYSTEM)),),
-            no_cache=False,
-        ) as commands:
-            yield commands[0]
+        ) as command:
+            yield command
 
     @classmethod
     def setUpClass(cls):
         cls.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
-        cls.layer_image = images.feature_image_name(ws=cls.ws, index=0)
-        for image_name in (images.base_image_name(cls.ws), cls.layer_image):
+        cls.layer_image = layer_image_name(cls.ws)
+        for image_name in (base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
             )
-        build_dev_user_image(
-            images.base_image_name(cls.ws), dockerfile=dev_user_dockerfile("USER dev")
-        )
+        build_dev_user_image(base_image_name(cls.ws), dockerfile=dev_user_dockerfile("USER dev"))
         with cls.layer_command() as command:
             cls.result = subprocess.run(command, text=True, capture_output=True)
 

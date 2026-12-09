@@ -7,7 +7,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from normalbox import HOSTTOOLS_ROOT, images
+from normalbox import HOSTTOOLS_ROOT
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.features.base import RecipeSpec
 from normalbox.features.claude import (
@@ -20,6 +20,9 @@ from tests import TESTS_ROOT
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import (
     assert_declares_every_build_arg,
+    base_image_name,
+    feature_layer_build_command,
+    layer_image_name,
     with_check_call,
 )
 from tests.flavor_fixtures import scope_registry_to_flavor
@@ -116,14 +119,13 @@ class ClaudeImageLayerTest(unittest.TestCase):
 
     def test_the_dockerfile_declares_every_build_arg_of_the_command(self):
         ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
-        with images.layer_build_commands(
+        with feature_layer_build_command(
             ws=ws,
             config=GuestConfig(),
             image_layers=(ClaudeImageLayer(ClaudeFlavorConfiguration()),),
-            no_cache=False,
-        ) as commands:
+        ) as command:
             assert_declares_every_build_arg(
-                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=commands[0]
+                test=self, dockerfile_text=LAYER_DOCKERFILE.read_text(), command=command
             )
 
 
@@ -144,7 +146,7 @@ class BuildClaudeLayerTest(unittest.TestCase):
     @classmethod
     @contextlib.contextmanager
     def layer_command(cls):
-        with images.layer_build_commands(
+        with feature_layer_build_command(
             ws=cls.ws,
             config=GuestConfig(user="dev"),
             image_layers=(
@@ -152,20 +154,19 @@ class BuildClaudeLayerTest(unittest.TestCase):
                     ClaudeFlavorConfiguration(global_settings={"a": 1}, user_settings={"b": 2})
                 ),
             ),
-            no_cache=False,
-        ) as commands:
-            yield commands[0]
+        ) as command:
+            yield command
 
     @classmethod
     def setUpClass(cls):
         cls.ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
-        cls.layer_image = images.feature_image_name(ws=cls.ws, index=0)
-        for image_name in (images.base_image_name(cls.ws), cls.layer_image):
+        cls.layer_image = layer_image_name(cls.ws)
+        for image_name in (base_image_name(cls.ws), cls.layer_image):
             cls.addClassCleanup(
                 subprocess.run, ["docker", "rmi", "-f", image_name], capture_output=True
             )
         build_dev_user_image(
-            images.base_image_name(cls.ws), dockerfile=BASE_DOCKERFILE, context=BASE_IMAGE_CONTEXT
+            base_image_name(cls.ws), dockerfile=BASE_DOCKERFILE, context=BASE_IMAGE_CONTEXT
         )
         with cls.layer_command() as command:
             cls.result = subprocess.run(command, text=True, capture_output=True)

@@ -1,4 +1,5 @@
 import contextlib
+import json
 import os
 import re
 import subprocess
@@ -16,7 +17,8 @@ from tests import TESTS_ROOT
 from tests.dev_user_image_fixtures import build_dev_user_image, dev_user_dockerfile
 from tests.docker_build_fixtures import (
     assert_declares_every_build_arg,
-    build_args,
+    base_image_name,
+    target_build_command,
     with_check_call,
 )
 from tests.docker_run_fixtures import STARTUP_MARGIN_IN_SEC, run_container
@@ -29,30 +31,6 @@ BASE_DOCKERFILE = dev_user_dockerfile()
 class LayerBuild(NamedTuple):
     ws: Workspace
     result: subprocess.CompletedProcess
-
-
-class BaseBuildCommandTest(unittest.TestCase):
-    def setUp(self):
-        self.ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
-
-    def command(self, *, no_cache=False):
-        return images.base_build_command(
-            ws=self.ws, dockerfile=Path("/c/Dockerfile"), context_dir=Path("/c"), no_cache=no_cache
-        )
-
-    def test_builds_the_base_image_from_the_dockerfile(self):
-        command = self.command()
-        self.assertEqual(command[:2], ["docker", "build"])
-        self.assertEqual(command[command.index("-t") + 1], "normalbox-ws-base")
-        self.assertEqual(command[-3:], ["-f", "/c/Dockerfile", "/c"])
-        self.assertNotIn("--no-cache", command)
-        self.assertIn("--no-cache", self.command(no_cache=True))
-
-    def test_passes_the_ids_of_the_host_user(self):
-        # The ids differ, so that the test detects a swap.
-        with mock.patch("os.getuid", return_value=1234), mock.patch("os.getgid", return_value=5678):
-            command = self.command()
-        self.assertEqual(build_args(command), {"HOST_UID": "1234", "HOST_GID": "5678"})
 
 
 class FakeImageLayer(ImageLayer):
@@ -68,86 +46,108 @@ class FakeImageLayer(ImageLayer):
 
 
 @contextlib.contextmanager
-def layer_command(*, ws, user="dev", no_cache=False):
-    with images.layer_build_commands(
+def bake_targets(*, ws, user="dev", image_layers=()):
+    with images.write_bake_file(
+        ws=ws,
+        config=GuestConfig(user=user),
+        image_layers=image_layers,
+        dockerfile=Path("/c/Dockerfile"),
+        context_dir=Path("/c"),
+    ) as bake_file:
+        yield json.loads(bake_file.path.read_text())["target"], bake_file
+
+
+def layer_command(*, ws, user="dev"):
+    return target_build_command(
         ws=ws,
         config=GuestConfig(user=user),
         image_layers=(),
-        no_cache=no_cache,
-    ) as commands:
-        (command,) = commands
-        yield command
+        target=images.IMAGE_TARGET,
+        tag=images.image_name(ws),
+    )
 
 
-class BuildLayerCommandTest(unittest.TestCase):
+class BakeFileTest(unittest.TestCase):
     def setUp(self):
         self.ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
 
-    def command(self, *, ws=None, no_cache=False):
-        return layer_command(ws=ws or self.ws, no_cache=no_cache)
+    def test_the_base_target_builds_the_dockerfile_with_the_ids_of_the_host_user(self):
+        # The ids differ, so that the test detects a swap.
+        with (
+            mock.patch("os.getuid", return_value=1234),
+            mock.patch("os.getgid", return_value=5678),
+            bake_targets(ws=self.ws) as (targets, _),
+        ):
+            self.assertEqual(
+                targets["base"],
+                {
+                    "context": "/c",
+                    "dockerfile": "/c/Dockerfile",
+                    "args": {"HOST_UID": "1234", "HOST_GID": "5678"},
+                },
+            )
 
-    def test_builds_the_layers_of_the_features_in_order_before_the_layer_of_the_host_tools(self):
+    def test_each_layer_of_a_feature_builds_on_the_target_before_it(self):
         layers = (
             FakeImageLayer(text="FROM first\n", layer_build_args={"FIRST": "1"}),
             FakeImageLayer(text="FROM second\n"),
         )
-        with images.layer_build_commands(
-            ws=self.ws,
-            config=GuestConfig(user="dev"),
-            image_layers=layers,
-            no_cache=True,
-        ) as commands:
-            first, second, last = commands
-            for command, name, args, text in (
-                (
-                    first,
-                    "normalbox-ws-feature-0",
-                    {"BASE": "normalbox-ws-base", "USER": "dev", "FIRST": "1"},
-                    "FROM first\n",
-                ),
-                (
-                    second,
-                    "normalbox-ws-feature-1",
-                    {"BASE": "normalbox-ws-feature-0", "USER": "dev"},
-                    "FROM second\n",
-                ),
+        with bake_targets(ws=self.ws, image_layers=layers) as (targets, _):
+            self.assertEqual(list(targets), ["base", "feature-0", "feature-1", "image"])
+            for name, below, args, text in (
+                ("feature-0", "base", {"USER": "dev", "FIRST": "1"}, "FROM first\n"),
+                ("feature-1", "feature-0", {"USER": "dev"}, "FROM second\n"),
             ):
                 with self.subTest(name):
-                    self.assertEqual(command[command.index("-t") + 1], name)
-                    self.assertIn("--no-cache", command)
-                    self.assertEqual(build_args(command), args)
-                    context_dir = Path(command[-1])
-                    self.assertEqual((context_dir / "Dockerfile").read_text(), text)
-            self.assertEqual(last[last.index("-t") + 1], "normalbox-ws")
-            self.assertEqual(build_args(last)["BASE"], "normalbox-ws-feature-1")
+                    target = targets[name]
+                    base = target["args"]["BASE"]
+                    self.assertEqual(target["args"], {**args, "BASE": base})
+                    self.assertEqual(target["contexts"], {base: f"target:{below}"})
+                    self.assertEqual((Path(target["context"]) / "Dockerfile").read_text(), text)
+                    self.assertNotIn("tags", target)
+                    self.assertNotIn("output", target)
+            image = targets["image"]
+            self.assertEqual(image["contexts"], {image["args"]["BASE"]: "target:feature-1"})
 
     def test_the_host_tools_give_base_and_user_over_the_build_args_of_a_layer(self):
         layer = FakeImageLayer(
             text="FROM first\n", layer_build_args={"BASE": "other", "USER": "other"}
         )
-        with images.layer_build_commands(
-            ws=self.ws,
-            config=GuestConfig(user="dev"),
-            image_layers=(layer,),
-            no_cache=False,
-        ) as commands:
-            self.assertEqual(build_args(commands[0]), {"BASE": "normalbox-ws-base", "USER": "dev"})
+        with bake_targets(ws=self.ws, image_layers=(layer,)) as (targets, _):
+            args = targets["feature-0"]["args"]
+            self.assertEqual(args["USER"], "dev")
+            self.assertEqual(list(targets["feature-0"]["contexts"]), [args["BASE"]])
 
-    def test_builds_the_image_of_the_box_from_the_base_image(self):
-        with self.command() as command:
-            self.assertEqual(command[:2], ["docker", "build"])
-            self.assertEqual(command[command.index("-t") + 1], "normalbox-ws")
-            self.assertEqual(command[-1], str(images.LAYER_CONTEXT))
-            self.assertEqual(build_args(command)["BASE"], "normalbox-ws-base")
-            self.assertNotIn("--no-cache", command)
-        with self.command(no_cache=True) as no_cache_command:
-            self.assertIn("--no-cache", no_cache_command)
+    def test_only_the_image_target_loads_an_image_into_docker(self):
+        with bake_targets(ws=self.ws) as (targets, _):
+            image = targets["image"]
+            self.assertEqual(image["context"], str(images.LAYER_CONTEXT))
+            self.assertEqual(image["contexts"], {image["args"]["BASE"]: "target:base"})
+            self.assertEqual(image["tags"], ["normalbox-ws"])
+            self.assertEqual(image["output"], ["type=docker"])
+            self.assertNotIn("output", targets["base"])
 
-    def test_passes_the_user_and_the_uid_of_the_host_user(self):
-        with mock.patch("os.getuid", return_value=1234), self.command() as command:
-            args = build_args(command)
+    def test_the_image_target_gets_the_user_and_the_uid_of_the_host_user(self):
+        with mock.patch("os.getuid", return_value=1234), bake_targets(ws=self.ws) as (targets, _):
+            args = targets["image"]["args"]
         self.assertEqual(args["USER"], "dev")
         self.assertEqual(args["HOST_UID"], "1234")
+
+    def test_names_each_directory_that_the_builds_read(self):
+        layer = FakeImageLayer(text="FROM first\n")
+        with bake_targets(ws=self.ws, image_layers=(layer,)) as (targets, bake_file):
+            self.assertEqual(
+                [str(directory) for directory in bake_file.context_dirs],
+                [targets[name]["context"] for name in ("base", "feature-0", "image")],
+            )
+
+    def test_removes_the_files_of_the_layers_after_the_block(self):
+        layer = FakeImageLayer(text="FROM first\n")
+        with bake_targets(ws=self.ws, image_layers=(layer,)) as (targets, bake_file):
+            layer_context_dir = Path(targets["feature-0"]["context"])
+            self.assertTrue(layer_context_dir.is_dir())
+        self.assertFalse(layer_context_dir.exists())
+        self.assertFalse(bake_file.path.exists())
 
 
 class DockerfileTest(unittest.TestCase):
@@ -191,11 +191,9 @@ class BuildLayerTest(unittest.TestCase):
     @classmethod
     def build_base(cls, *, base_uid=None):
         ws = Workspace(make_grant(name=f"test-{uuid.uuid4().hex[:12]}", path=Path("/w")))
-        for name in (images.image_name(ws), images.base_image_name(ws)):
+        for name in (images.image_name(ws), base_image_name(ws)):
             cls.addClassCleanup(subprocess.run, ["docker", "rmi", "-f", name], capture_output=True)
-        build_dev_user_image(
-            images.base_image_name(ws), dockerfile=BASE_DOCKERFILE, base_uid=base_uid
-        )
+        build_dev_user_image(base_image_name(ws), dockerfile=BASE_DOCKERFILE, base_uid=base_uid)
         return ws
 
     @classmethod

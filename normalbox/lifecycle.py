@@ -4,13 +4,15 @@ import signal
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
 from . import (
     browser,
+    builder,
     exit_statuses,
     sidecar_containers,
     sidecar_image,
@@ -23,7 +25,6 @@ from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import (
     capture_compose,
     compose_project_has_containers_or_networks,
-    run_checked,
     run_compose,
 )
 from .compose import build_plan_draft, remove_plan_files, write_plan
@@ -45,7 +46,7 @@ from .features.base import (
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
 from .guest_config import GuestConfig
-from .images import base_build_command, layer_build_commands
+from .images import write_bake_file
 from .log import say, warn
 from .nginx_release import select_nginx_image
 from .supervisor import SupervisorContext
@@ -131,6 +132,15 @@ def _install_signal_handlers() -> None:
     signal.signal(signal.SIGTERM, handler)
 
 
+@contextmanager
+def _build_environment(ws: Workspace) -> Iterator[dict[str, str]]:
+    make_private_directory(ws.runtime_dir)
+    with tempfile.TemporaryDirectory(
+        dir=ws.runtime_dir, prefix=_BUILD_DOCKER_CONFIG_PREFIX
+    ) as docker_config_dir:
+        yield prepare_build_environment(config_dir=Path(docker_config_dir))
+
+
 def _build_images(
     *,
     ws: Workspace,
@@ -150,25 +160,21 @@ def _build_images(
         if not dockerfile.is_file():
             raise CommandError(f"{ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME} does not exist")
         with (
-            layer_build_commands(
+            write_bake_file(
                 ws=ws,
                 config=config,
                 image_layers=image_layers,
-                no_cache=rebuild,
-            ) as layer_commands,
-            tempfile.TemporaryDirectory(
-                dir=ws.runtime_dir, prefix=_BUILD_DOCKER_CONFIG_PREFIX
-            ) as docker_config_dir,
+                dockerfile=dockerfile,
+                context_dir=context_dir,
+            ) as bake_file,
+            _build_environment(ws) as environment,
         ):
-            environment = prepare_build_environment(config_dir=Path(docker_config_dir))
-            run_checked(
-                base_build_command(
-                    ws=ws, dockerfile=dockerfile, context_dir=context_dir, no_cache=rebuild
-                ),
-                env=environment,
+            builder.build_image(
+                ws,
+                bake_file=bake_file,
+                discard_state=rebuild,
+                environment=environment,
             )
-            for command in layer_commands:
-                run_checked(command, env=environment)
 
 
 def _running_box_id(ws: Workspace) -> str | None:
@@ -269,6 +275,11 @@ def _remove_build_leftovers(ws: Workspace) -> None:
         shutil.rmtree(docker_config_dir)
 
 
+def _remove_builder(ws: Workspace) -> None:
+    with _build_environment(ws) as environment:
+        builder.remove_builder(ws, environment=environment)
+
+
 def _run_cleanup_step(step: Callable[[], None], *, description: str) -> bool:
     """Runs `step`, and returns whether it succeeded.
 
@@ -337,6 +348,9 @@ def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
     # Compose does not manage the sidecars, and a supervisor that was killed
     # leaves them.
     steps.append(("remove the sidecars", lambda: _remove_sidecars(ws)))
+    # A run that is killed during the build leaves the container of the
+    # builder. That container is privileged.
+    steps.append(("remove the builder", lambda: _remove_builder(ws)))
     steps.append(("remove the containers", lambda: _remove_containers(ws)))
     results = [_run_cleanup_step(step, description=description) for description, step in steps]
     return all(results)

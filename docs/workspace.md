@@ -22,14 +22,23 @@ of the container that `config.yaml` names. That Unix user must have the
 uid of the Unix user of the host. The build gets the uid and the gid of
 the Unix user of the host as the build args `HOST_UID` and `HOST_GID`.
 
-The build does not use the configuration of your Docker client, because
-an attacker in the box can write the Dockerfile. So the build has the
-following limits:
+An attacker in the box can write the Dockerfile. So the build runs on a
+builder of the workspace, and it does not use the configuration of your
+Docker client. The builder is a BuildKit that Docker Buildx starts in a
+container on the daemon of your current Docker context. The container
+exists only during the build. The build has the following limits:
+- It cannot use an image that only the daemon has, such as an image that
+  you built with `docker build`. The build pulls each image from a
+  registry.
 - It cannot pull an image that needs the credentials of a registry, such
   as the credentials that `docker login` stores.
+- It cannot connect to a service on the loopback interface of the host.
 - It does not get the proxy settings of `config.json` as build args.
 
-The build uses the daemon of your current Docker context.
+The builder keeps the cache of the builds of the workspace in a volume
+that only this builder uses. The cache holds the layers and the cache
+mounts of `RUN --mount=type=cache`. `start --rebuild` discards the volume
+before the build.
 
 ## config.yaml
 

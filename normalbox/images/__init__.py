@@ -1,7 +1,9 @@
+import json
 import os
 import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..features.base import ImageLayer
@@ -9,90 +11,90 @@ from ..guest_config import GuestConfig
 from ..workspace import Workspace
 
 LAYER_CONTEXT = Path(__file__).parent / "image"
-
-
-def base_image_name(ws: Workspace) -> str:
-    return f"normalbox-{ws.name}-base"
+BASE_TARGET = "base"
+IMAGE_TARGET = "image"
+_BAKE_FILE_NAME = "bake.json"
+# A Dockerfile of a layer names the image below it by the build arg BASE.
+# The bake file binds this name to the target of that image.
+_IMAGE_BELOW_CONTEXT = "normalbox-image-below"
 
 
 def image_name(ws: Workspace) -> str:
     return f"normalbox-{ws.name}"
 
 
-def _build_command_prefix(*, name: str, build_args: dict[str, str], no_cache: bool) -> list[str]:
-    command = ["docker", "build", *(["--no-cache"] if no_cache else []), "-t", name]
-    for arg_name, value in build_args.items():
-        command += ["--build-arg", f"{arg_name}={value}"]
-    return command
+def feature_target(index: int) -> str:
+    return f"feature-{index}"
 
 
-def base_build_command(
-    *, ws: Workspace, dockerfile: Path, context_dir: Path, no_cache: bool
-) -> list[str]:
-    """Returns the command that builds the base image of `ws` from `dockerfile`."""
-    # Not UID, because bash sets UID itself and ignores a value from the
-    # environment.
-    build_args = {"HOST_UID": str(os.getuid()), "HOST_GID": str(os.getgid())}
-    command = _build_command_prefix(
-        name=base_image_name(ws), build_args=build_args, no_cache=no_cache
-    )
-    return [*command, "-f", str(dockerfile), str(context_dir)]
+@dataclass(frozen=True, kw_only=True)
+class BakeFile:
+    path: Path
+    context_dirs: tuple[Path, ...]
 
 
-def feature_image_name(*, ws: Workspace, index: int) -> str:
-    return f"normalbox-{ws.name}-feature-{index}"
+def _layer_target(*, context_dir: Path, build_args: dict[str, str], target_below: str) -> dict:
+    return {
+        "context": str(context_dir),
+        "args": {**build_args, "BASE": _IMAGE_BELOW_CONTEXT},
+        "contexts": {_IMAGE_BELOW_CONTEXT: f"target:{target_below}"},
+    }
 
 
 @contextmanager
-def layer_build_commands(
+def write_bake_file(
     *,
     ws: Workspace,
     config: GuestConfig,
     image_layers: Sequence[ImageLayer],
-    no_cache: bool,
-) -> Iterator[list[list[str]]]:
-    """Gives the commands that build the image of the container of `ws`, in order.
+    dockerfile: Path,
+    context_dir: Path,
+) -> Iterator[BakeFile]:
+    """Writes and gives the bake file that builds the image of the container of `ws`.
 
-    The last command builds the layer of the host tools, which requires that
-    the Unix user that `config` names has the uid of the current process.
+    The target BASE_TARGET builds `dockerfile` with `context_dir`. A target
+    for each layer of `image_layers` follows in order, and each one builds on
+    the target before it. The target IMAGE_TARGET is the last one. It builds
+    the layer of the host tools, and it loads the result into Docker as the
+    image of the container. The build of that layer requires that the Unix
+    user that `config` names has the uid of the current process.
 
-    The commands must run inside the `with` block, because they read the
-    files of the builds from a temporary directory that the block removes.
+    The build must run inside the `with` block, because it reads the files
+    of the layers from a temporary directory that the block removes.
     """
-    commands = []
-    image_below = base_image_name(ws)
+    # Not UID, because bash sets UID itself and ignores a value from the
+    # environment.
+    targets: dict[str, dict] = {
+        BASE_TARGET: {
+            "context": str(context_dir),
+            "dockerfile": str(dockerfile),
+            "args": {"HOST_UID": str(os.getuid()), "HOST_GID": str(os.getgid())},
+        }
+    }
+    target_below = BASE_TARGET
     with tempfile.TemporaryDirectory() as build_dir_name:
         build_dir = Path(build_dir_name)
         for index, layer in enumerate(image_layers):
-            context_dir = build_dir / f"feature-{index}"
-            context_dir.mkdir()
-            layer.write_context(directory=context_dir)
-            build_args = {
-                **layer.build_args(),
-                "BASE": image_below,
-                "USER": config.user,
-            }
-            layer_image = feature_image_name(ws=ws, index=index)
-            commands.append(
-                [
-                    *_build_command_prefix(
-                        name=layer_image, build_args=build_args, no_cache=no_cache
-                    ),
-                    str(context_dir),
-                ]
+            target_name = feature_target(index)
+            layer_context_dir = build_dir / target_name
+            layer_context_dir.mkdir()
+            layer.write_context(directory=layer_context_dir)
+            targets[target_name] = _layer_target(
+                context_dir=layer_context_dir,
+                build_args={**layer.build_args(), "USER": config.user},
+                target_below=target_below,
             )
-            image_below = layer_image
-        hosttools_build_args = {
-            "BASE": image_below,
-            "USER": config.user,
-            "HOST_UID": str(os.getuid()),
+            target_below = target_name
+        targets[IMAGE_TARGET] = {
+            **_layer_target(
+                context_dir=LAYER_CONTEXT,
+                build_args={"USER": config.user, "HOST_UID": str(os.getuid())},
+                target_below=target_below,
+            ),
+            "tags": [image_name(ws)],
+            "output": ["type=docker"],
         }
-        commands.append(
-            [
-                *_build_command_prefix(
-                    name=image_name(ws), build_args=hosttools_build_args, no_cache=no_cache
-                ),
-                str(LAYER_CONTEXT),
-            ]
-        )
-        yield commands
+        path = build_dir / _BAKE_FILE_NAME
+        path.write_text(json.dumps({"target": targets}))
+        context_dirs = tuple(Path(definition["context"]) for definition in targets.values())
+        yield BakeFile(path=path, context_dirs=context_dirs)

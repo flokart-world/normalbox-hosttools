@@ -28,10 +28,14 @@ following:
 ### Assumptions
 
 - The box shares the kernel with the host.
-- The containers run without privileges on the rootful Docker Engine of
-  the host. The daemon does not grant the entitlement
-  `security.insecure` of BuildKit, so a build of a workspace cannot run
-  a privileged step.
+- The containers of a run have no privileges, and they run on the
+  rootful Docker Engine of the host.
+- A builder of the workspace builds the image of the workspace. The
+  builder is a BuildKit in a privileged container on that daemon, and the
+  container exists only during a build. The builder does not grant the
+  entitlement `security.insecure` of BuildKit, so a build of a workspace
+  cannot run a privileged step. "Dockerfile" in
+  [workspace.md](workspace.md) states what a build cannot reach.
 - The host runs systemd with the user manager.
 - The app runs in the box, and the user operates it in a window of
   Chrome in app mode.
@@ -72,6 +76,16 @@ following:
   the keys in the ssh-agent that the flavor chooses allow. So the agent
   must hold only the keys of the services that the programs in the box
   may use.
+- A step of a build can connect to the LAN and to a service of the host
+  that listens on an address other than loopback, because the container
+  of the builder is on the default bridge network of Docker. Buildx
+  v0.39.1 put the container on that network. The connections themselves
+  were not checked.
+- The seccomp profile of the box denies sockets of vsock, but the steps
+  of a build run under the seccomp profile that BuildKit chooses. It was
+  not checked whether a step of a build can open a socket of vsock.
+  [dind-host.md](dind-host.md) describes what a container can reach over
+  vsock on WSL.
 - An attacker can write the files of the workspace, because the box
   mounts the directory of the workspace from the host. git on the host
   runs the command of `core.fsmonitor` in `.git/config` of the workspace,
@@ -167,10 +181,34 @@ following:
   to replay all features and their settings in the global scope, but
   only each feature knows the form of its settings.
 
+### Builds
+
+- **A build on the daemon of Docker.** An attacker in the box can write
+  the Dockerfile of the workspace, and a build on the daemon gives the
+  Dockerfile the following things:
+  - `ADD <url>` fetches the URL in the network namespace of the daemon.
+    On Docker 29.10.1, a build read a service on the loopback interface
+    of the host in this way.
+  - `FROM` and `COPY --from` read each image of the daemon. The daemon
+    has the images of the other workspaces.
+  - A cache mount of `RUN --mount=type=cache` is shared by every build on
+    the daemon that names the same id.
+- **A builder that stays while the workspace runs.** The container of the
+  builder is privileged, so it exists only during a build.
+- **`--no-cache` for `--rebuild`.** The state of the builder holds more
+  than the layers, such as the cache mounts, and an attacker can write
+  them in 1 build for a later build to read. `--rebuild` discards the
+  whole state, so it does not depend on which parts of the state the
+  option makes a build ignore.
+
 ### Releases
 
 - **Pinned releases of VS Code and of nginx.** A pinned release does not
   receive the fixes of vulnerabilities.
+- **Pinning or updating the image of BuildKit in normalbox.** normalbox
+  does neither. Docker Buildx chooses the image that the builder runs,
+  and Buildx v0.39.1 chose the tag `moby/buildkit:buildx-stable-1`. It
+  was not checked when Buildx pulls a newer image of this tag.
 - **A minimum age of the releases that a run uses.** The minimum age
   would make a run wait until a malicious release is withdrawn, but it
   would not work for the following reasons:

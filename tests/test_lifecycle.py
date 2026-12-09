@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import socket
 import subprocess
@@ -41,12 +42,6 @@ from tests.yaml_fixtures import yaml_document
 _CALLBACK_ORIGINS = frozenset({"https://claude.ai"})
 _SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
 _BUILD_ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
-
-
-def _layer_build_commands(command):
-    layer = mock.MagicMock()
-    layer.return_value.__enter__.return_value = [command]
-    return layer
 
 
 def _context_class(*, events=None, stop_result=None):
@@ -97,7 +92,6 @@ class _RunMocks(NamedTuple):
     run: mock.Mock
     start_interop_keeper: mock.Mock
     browser_steps: mock.Mock
-    layer_build_commands: mock.Mock
     build_plan_draft: mock.Mock
 
 
@@ -117,6 +111,9 @@ class LifecycleTest(WorkspaceTestCase):
                 lifecycle, "prepare_build_environment", side_effect=self.prepare_build_environment
             )
         )
+
+        # The real functions run Docker Buildx.
+        self.builder = self.enterContext(mock.patch.object(lifecycle, "builder"))
 
     def prepare_build_environment(self, *, config_dir):
         self.build_config_dirs.append(config_dir)
@@ -641,14 +638,12 @@ class LifecycleTest(WorkspaceTestCase):
                 self.record_at_up = read_feature_record(self.ws)
             return completed()
 
-        layer = _layer_build_commands(["docker", "build", "layer"])
         browser_steps = mock.Mock()
         app = mock_app(responds=True)
         with (
             mock.patch.object(
                 lifecycle, "build_plan_draft", return_value=draft
             ) as build_plan_draft,
-            mock.patch.object(lifecycle, "layer_build_commands", layer),
             mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
             mock.patch.object(lifecycle.browser, "is_wsl", return_value=wsl),
             mock.patch.object(lifecycle.browser, "prepare_launcher") as prepare_launcher,
@@ -690,7 +685,6 @@ class LifecycleTest(WorkspaceTestCase):
             run=run,
             start_interop_keeper=start_interop_keeper,
             browser_steps=browser_steps,
-            layer_build_commands=layer,
             build_plan_draft=build_plan_draft,
         )
 
@@ -713,8 +707,9 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertIs(arguments["app"], mocks.app)
 
     def test_the_image_of_the_container_has_the_layers_of_the_features_of_the_run(self):
-        mocks = self.run_with_plan(workspace_dependency_set=CLAUDE_DEPENDENCY_SET)
-        layers = mocks.layer_build_commands.call_args.kwargs["image_layers"]
+        with mock.patch.object(lifecycle, "write_bake_file") as write_bake_file:
+            self.run_with_plan(workspace_dependency_set=CLAUDE_DEPENDENCY_SET)
+        layers = write_bake_file.call_args.kwargs["image_layers"]
         self.assertEqual([type(layer) for layer in layers], [ClaudeImageLayer, VscodeImageLayer])
 
     def test_the_plan_of_the_container_selects_the_current_image_of_nginx(self):
@@ -1180,44 +1175,35 @@ class LifecycleTest(WorkspaceTestCase):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
         builds = []
 
-        def build(command, **kwargs):
-            context_dir = Path(command[-1])
-            dockerfile = Path(command[command.index("-f") + 1])
-            builds.append((context_dir, dockerfile, dockerfile.read_text()))
-            return completed()
+        def build_image(ws, *, bake_file, **kwargs):
+            base = json.loads(bake_file.path.read_text())["target"]["base"]
+            dockerfile = Path(base["dockerfile"])
+            builds.append((Path(base["context"]), dockerfile, dockerfile.read_text()))
 
-        layer = _layer_build_commands(["docker", "build", "-f", "/dev/null", "/"])
-        with (
-            mock.patch("subprocess.run", side_effect=build),
-            mock.patch.object(lifecycle, "layer_build_commands", layer),
-        ):
-            self.build_images(rebuild=False)
-        context_dir, dockerfile, text = builds[0]
+        self.builder.build_image.side_effect = build_image
+        self.build_images(rebuild=False)
+        ((context_dir, dockerfile, text),) = builds
         self.assertEqual(context_dir.parent, self.ws.runtime_dir)
         self.assertEqual(dockerfile, context_dir / "Dockerfile")
         self.assertEqual(text, "FROM scratch\n")
         self.assertFalse(context_dir.exists())
-        self.assertEqual(len(builds), 2)
 
     def test_build_requires_a_dockerfile(self):
-        with (
-            mock.patch("subprocess.run") as run,
-            self.assertRaisesRegex(CommandError, r"\.normalbox/Dockerfile does not exist"),
-        ):
+        with self.assertRaisesRegex(CommandError, r"\.normalbox/Dockerfile does not exist"):
             self.build_images(rebuild=False)
-        run.assert_not_called()
+        self.builder.build_image.assert_not_called()
 
     def test_build_starts_no_build_when_a_layer_cannot_give_its_build_args(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
-        layer = mock.MagicMock()
-        layer.return_value.__enter__.side_effect = CommandError("no release")
+        write_bake_file = mock.MagicMock()
+        write_bake_file.return_value.__enter__.side_effect = CommandError("no release")
         with (
-            mock.patch("subprocess.run") as run,
-            mock.patch.object(lifecycle, "layer_build_commands", layer),
+            mock.patch.object(lifecycle, "write_bake_file", write_bake_file),
             self.assertRaisesRegex(CommandError, "no release"),
         ):
             self.build_images(rebuild=False)
-        run.assert_not_called()
+        self.builder.build_image.assert_not_called()
+        self.assertEqual(self.build_config_dirs, [])
 
     def test_build_refuses_a_linked_normalbox_dir(self):
         (self.root / ".normalbox" / "config.yaml").unlink()
@@ -1226,60 +1212,55 @@ class LifecycleTest(WorkspaceTestCase):
         outside.mkdir()
         (outside / "Dockerfile").write_text("FROM scratch\n")
         (self.root / ".normalbox").symlink_to(outside)
-        with (
-            mock.patch("subprocess.run") as run,
-            self.assertRaisesRegex(CommandError, "must be a directory and not a symbolic link"),
-        ):
+        with self.assertRaisesRegex(CommandError, "must be a directory and not a symbolic link"):
             self.build_images(rebuild=False)
-        run.assert_not_called()
+        self.builder.build_image.assert_not_called()
 
-    def test_the_layers_are_built_in_order_after_the_base_image(self):
+    def test_the_build_gets_the_environment_of_the_builds(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
-        layer = mock.MagicMock()
-        layer.return_value.__enter__.return_value = [
-            ["docker", "build", "1"],
-            ["docker", "build", "2"],
-        ]
-        with (
-            mock.patch("subprocess.run", return_value=completed()) as run,
-            mock.patch.object(lifecycle, "layer_build_commands", layer),
-        ):
-            self.build_images(rebuild=False)
-        commands = [call.args[0] for call in run.call_args_list]
-        self.assertEqual(commands[1:], [["docker", "build", "1"], ["docker", "build", "2"]])
-
-    def test_each_build_gets_the_environment_of_the_builds(self):
-        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
-        layer = _layer_build_commands(["docker", "build", "layer"])
-        config_dirs_during_the_builds = []
-
-        def build(command, **kwargs):
-            config_dirs_during_the_builds.append(self.build_config_dirs[0].is_dir())
-            return completed()
-
-        with (
-            mock.patch("subprocess.run", side_effect=build) as run,
-            mock.patch.object(lifecycle, "layer_build_commands", layer),
-        ):
-            self.build_images(rebuild=False)
+        config_dirs_during_the_build = []
+        self.builder.build_image.side_effect = lambda ws, **kwargs: (
+            config_dirs_during_the_build.append(self.build_config_dirs[0].is_dir())
+        )
+        self.build_images(rebuild=False)
+        self.assertEqual(self.builder.build_image.call_args.args, (self.ws,))
         self.assertEqual(
-            [call.kwargs["env"] for call in run.call_args_list], [_BUILD_ENVIRONMENT] * 2
+            self.builder.build_image.call_args.kwargs["environment"], _BUILD_ENVIRONMENT
         )
         (config_dir,) = self.build_config_dirs
         self.assertEqual(config_dir.parent, self.ws.runtime_dir)
-        self.assertEqual(config_dirs_during_the_builds, [True, True])
+        self.assertEqual(config_dirs_during_the_build, [True])
         self.assertFalse(config_dir.exists())
 
-    def test_rebuild_builds_both_images_without_the_cache(self):
+    def test_only_a_rebuild_discards_the_state_of_the_builder(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
-        layer = _layer_build_commands(["docker", "build", "layer"])
-        with (
-            mock.patch("subprocess.run", return_value=completed()) as run,
-            mock.patch.object(lifecycle, "layer_build_commands", layer),
-        ):
-            self.build_images(rebuild=True)
-        self.assertEqual(run.call_args_list[0].args[0][:3], ["docker", "build", "--no-cache"])
-        self.assertTrue(layer.call_args.kwargs["no_cache"])
+        for rebuild in (False, True):
+            with self.subTest(rebuild=rebuild):
+                self.build_images(rebuild=rebuild)
+                self.assertIs(self.builder.build_image.call_args.kwargs["discard_state"], rebuild)
+
+    def test_cleanup_removes_the_builder_with_the_environment_of_the_builds(self):
+        config_dirs_during_the_removal = []
+        self.builder.remove_builder.side_effect = lambda ws, **kwargs: (
+            config_dirs_during_the_removal.append(self.build_config_dirs[0].is_dir())
+        )
+        with mock.patch("subprocess.run", return_value=completed()):
+            self.assertTrue(lifecycle._cleanup(self.ws, features=()))
+        self.assertEqual(self.builder.remove_builder.call_args.args, (self.ws,))
+        self.assertEqual(
+            self.builder.remove_builder.call_args.kwargs["environment"], _BUILD_ENVIRONMENT
+        )
+        (config_dir,) = self.build_config_dirs
+        self.assertEqual(config_dir.parent, self.ws.runtime_dir)
+        self.assertEqual(config_dirs_during_the_removal, [True])
+        self.assertFalse(config_dir.exists())
+
+    def test_cleanup_removes_the_containers_when_the_builder_cannot_be_removed(self):
+        self.builder.remove_builder.side_effect = CommandError("docker buildx rm failed")
+        with mock.patch("subprocess.run", return_value=completed()) as run:
+            self.assertFalse(lifecycle._cleanup(self.ws, features=()))
+        self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
+        self.assertIn("cannot remove the builder: docker buildx rm failed", self.stderr.getvalue())
 
     def test_wait_ready_saves_the_log_of_a_stopped_box(self):
         results = [completed(stdout=""), completed(stdout="box failed\n")]

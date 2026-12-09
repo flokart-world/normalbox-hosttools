@@ -3,10 +3,12 @@ from collections.abc import Mapping
 
 from .errors import CommandError
 
-# Compose looks for a Compose file in its working directory and in the parents.
-# Compose runs in /, which no attacker in the box can write, so that a run
-# started in a workspace does not make Compose read a file of the workspace.
-COMPOSE_CWD = "/"
+# The user can start normalbox in a workspace, and an attacker in the box
+# can write the workspace. No attacker in the box can write /, so a command
+# that can read files of its working directory runs there. Compose, for
+# example, looks for a Compose file in its working directory and in the
+# parents.
+UNWRITABLE_CWD = "/"
 # Compose puts this label also on each network of a project, so the label
 # finds the networks that no container uses (Docker Compose v5.8.1).
 _COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
@@ -73,9 +75,15 @@ def capture_checked(
     cwd: str | None = None,
     timeout_in_seconds: float | None = None,
     pass_fds: tuple[int, ...] = (),
+    env: Mapping[str, str] | None = None,
 ) -> str:
     return _run_command(
-        command, cwd=cwd, timeout_in_seconds=timeout_in_seconds, capture=True, pass_fds=pass_fds
+        command,
+        cwd=cwd,
+        timeout_in_seconds=timeout_in_seconds,
+        capture=True,
+        pass_fds=pass_fds,
+        env=env,
     ).stdout
 
 
@@ -102,7 +110,7 @@ def compose_project_has_containers_or_networks(*, project: str, timeout_in_secon
 def run_compose(*, project: str, args: list[str], timeout_in_seconds: float | None = None) -> None:
     run_checked(
         _compose_command(project=project, args=args),
-        cwd=COMPOSE_CWD,
+        cwd=UNWRITABLE_CWD,
         timeout_in_seconds=timeout_in_seconds,
     )
 
@@ -112,6 +120,6 @@ def capture_compose(
 ) -> str:
     return capture_checked(
         _compose_command(project=project, args=args),
-        cwd=COMPOSE_CWD,
+        cwd=UNWRITABLE_CWD,
         timeout_in_seconds=timeout_in_seconds,
     )

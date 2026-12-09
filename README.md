@@ -45,7 +45,9 @@ normalbox needs no hypervisor such as KVM.
 - systemd with the user manager, and the session bus of the user
   (`dbus-user-session` on Debian and Ubuntu).
 - Docker Engine with the plugins Docker Compose and Docker Buildx. The
-  containers run on this daemon without privileges.
+  containers of a run have no privileges on this daemon. The builder of
+  the image of a workspace is a privileged container that exists only
+  during a build.
 - Chrome or Chromium. In WSL, the tools start Chrome of Windows, and start
   the window of the app through `powershell.exe`.
 - In WSL, `wsl.exe` and `setpriv` of util-linux. The tools start a
