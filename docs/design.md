@@ -463,9 +463,23 @@ following:
   the responses in the app gateway.** The gateway reads only the
   responses to the requests with an `http` URL. The WebSockets of the
   app use a tunnel to the app, and the gateway does not read the bytes
-  of a tunnel. It was not checked whether Chrome answers a challenge in
-  a tunnel, so it is not known whether the removal would stop an
-  attacker.
+  of a tunnel. So the gateway cannot remove a challenge that the app
+  sends in the handshake of a WebSocket. The source of Chromium at the
+  commit that "Accepted risks" names shows the following, and it was
+  read and not run:
+  - The handshake of a WebSocket accepts a response with the status 401
+    for the authentication
+    (`net/websockets/websocket_basic_handshake_stream.cc`).
+  - The same transaction handles an ordinary request and the handshake
+    of a WebSocket, and it handles the challenge of each response
+    (`ForWebSocketHandshake` and `HandleAuthChallenge` in
+    `net/http/http_network_transaction.cc`).
+
+  By this reading, Chrome treats a challenge in the handshake in the
+  same way as the challenge of an ordinary request. Then the conditions
+  that "Accepted risks" states for a challenge from a server also decide
+  whether Chrome answers a challenge in the handshake, and the removal
+  would not stop an attacker.
 - **An existing proxy program in place of the app gateway, such as Squid
   or tinyproxy.** normalbox does not add a proxy program to the
   requirements on the host. The gateway also needs only a small part of
