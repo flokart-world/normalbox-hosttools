@@ -180,9 +180,8 @@ remove the drop-in that selects the filter.
 
    The following was checked in a container with systemd 257,
    slirp4netns 1.2.1, and nftables 1.1.3 with its Python binding, on
-   Linux 6.18.58.1-microsoft-standard-WSL2. It was not checked with the
-   rootless daemon of this setup. The tests of the repository repeat a
-   part of these checks.
+   Linux 6.18.58.1-microsoft-standard-WSL2. The tests of the repository
+   repeat a part of these checks.
 
    - A program in a network namespace behind slirp4netns, which ran as
      `dockerbot`, connected to a public site, and resolved a name
@@ -210,7 +209,19 @@ remove the drop-in that selects the filter.
      a file had a line that it could not read.
    - `nft` refused a rule with the address `fe80::1%eth0`.
 
+   The following was checked with the rootless daemon of this setup, on
+   a host with systemd 255, slirp4netns 1.2.1, and nftables 1.0.9 with
+   its Python binding, on WSL:
+
+   - The commands of this step that check the rules gave the results
+     that this step states.
+   - A container on a DinD connected to a public site, and could not
+     connect to a port of a private address of the host. This is the
+     check of the step that starts the DinD of each workspace.
+
    The following was not checked:
+
+   - A boot of that host with the rules.
 
    - A program that `dockerbot` runs with the set-user-ID bit of another
      user. Such a program can open a socket whose user the rules do not
