@@ -11,11 +11,13 @@ network namespaces:
 
 ## Why the limits exist
 
-An attacker in the box controls the programs of the box, and can write
-the Dockerfile of the workspace. Without the limits, such a program
-connects to each address that the host connects to. Examples are a
-device on the LAN, a service of the host that listens on an address
-other than loopback, and the metadata service of a cloud provider.
+The box runs programs that the user does not trust. A program in the
+box can write the Dockerfile of the workspace, so the build steps also
+run programs that the user does not trust. Without the limits, each of
+these programs can connect to each address that the host connects to.
+Examples are a device on the LAN, a service of the host that listens on
+an address other than loopback, and the metadata service of a cloud
+provider.
 
 ## Public addresses
 
@@ -142,7 +144,8 @@ image without the cache. The sidecars run another image, so a container
 with `NET_ADMIN` has no program of the sidecars. [sidecar.md](sidecar.md)
 describes the image of the sidecars.
 
-An attacker cannot remove the rules, for the following reasons:
+A program that the user does not trust cannot remove the rules, for the
+following reasons:
 
 - The box runs with the capabilities that Docker keeps by default,
   without `NET_RAW`. That list does not include `NET_ADMIN` ("Runtime

@@ -1,6 +1,6 @@
 """Runs the builds of a workspace on a builder that only this workspace uses.
 
-An attacker in the box can write the Dockerfile of the workspace. The
+A program in the box can write the Dockerfile of the workspace. The
 builder is a rootless BuildKit that runs in a container without privileges.
 So a build is isolated from the network namespace and the images of the
 daemon of Docker, and from the cache mounts of the builds of the other

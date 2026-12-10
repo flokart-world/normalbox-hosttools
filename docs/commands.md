@@ -141,7 +141,7 @@ Every program on the host can connect to a forwarded port, and so can
 every page that a browser on the host shows. A port must be forwarded only
 when the service on the port may be reached in this way.
 
-A forward of a port that serves web pages has another risk. An attacker
+A forward of a port that serves web pages has another risk. A program
 in the box can make the default browser load a page from the port.
 "Accepted risks" in [design.md](design.md) lists what that page can do
 with the cookies of the other services on `127.0.0.1` and on `localhost`.

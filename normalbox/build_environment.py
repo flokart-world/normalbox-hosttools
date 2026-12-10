@@ -1,6 +1,6 @@
 """Gives the environment of the Docker client for the builds of a workspace.
 
-An attacker in the box can write the Dockerfile of the workspace, so the
+A program in the box can write the Dockerfile of the workspace, so the
 builds must not use the registry credentials of the user.
 """
 

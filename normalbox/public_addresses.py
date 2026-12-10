@@ -1,7 +1,7 @@
 """Defines the public addresses.
 
-normalbox lets a program that an attacker can control connect to a public
-address without a grant. It limits the connections to each other address.
+A program that the user does not trust may connect to a public address
+without a grant. normalbox limits the connections to each other address.
 """
 
 import ipaddress
@@ -42,5 +42,5 @@ NON_PUBLIC_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] =
 
 
 def is_public_address(ip_address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """Returns whether a program of an attacker may connect to `ip_address` without a grant."""
+    """Returns whether a connection to `ip_address` needs no grant."""
     return not any(ip_address in network for network in NON_PUBLIC_NETWORKS)

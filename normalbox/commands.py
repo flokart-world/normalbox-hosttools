@@ -3,8 +3,8 @@ from collections.abc import Mapping
 
 from .errors import CommandError
 
-# The user can start normalbox in a workspace, and an attacker in the box
-# can write the workspace. No attacker in the box can write /, so a command
+# The user can start normalbox in a workspace, and a program in the box
+# can write the workspace. No program in the box can write /, so a command
 # that can read files of its working directory runs there. Compose, for
 # example, looks for a Compose file in its working directory and in the
 # parents.

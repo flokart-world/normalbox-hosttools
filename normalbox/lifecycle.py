@@ -165,7 +165,7 @@ def _build_images(
     egress_image_id: str,
 ) -> None:
     # The Docker client follows a symbolic link in the path of the build
-    # context and of the Dockerfile (Docker Buildx v0.39.1), and an attacker in
+    # context and of the Dockerfile (Docker Buildx v0.39.1), and a program in
     # the box can make such a link at any time. The build therefore reads a
     # copy that only the Unix user of the host can write.
     make_private_directory(ws.runtime_dir)
@@ -370,7 +370,7 @@ def _run_stop_script(ws: Workspace) -> None:
         ws.container_root,
     ]
     # The services that the workspace starts, such as the services on the DinD, are
-    # defined by files that an attacker in the box can write. Those files are
+    # defined by files that a program in the box can write. Those files are
     # used only inside the container, because the Compose client reads build
     # contexts on the machine that runs it.
     run_compose(project=ws.project, args=args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS)

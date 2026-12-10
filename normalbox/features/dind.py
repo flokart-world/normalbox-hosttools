@@ -73,13 +73,14 @@ def stop_dind_containers(
     dind_socket = (
         _find_dind_dir(configuration=configuration, workspace_name=workspace_name) / _SOCKET_NAME
     )
-    # An attacker in the box can remove the socket, because the box mounts the
+    # A program in the box can remove the socket, because the box mounts the
     # directory of the socket with write access. A missing socket therefore
     # does not show that the DinD has stopped, so the hint also names a
     # restart, which creates the socket again.
     hint = f"Start the DinD of workspace {workspace_name}, or restart it if it runs."
-    # An attacker can also replace the socket with a link to another daemon,
-    # such as the daemon of the host, so the open does not follow a link.
+    # A program in the box can also replace the socket with a link to
+    # another daemon, such as the daemon of the host, so the open does not
+    # follow a link.
     try:
         socket_fd = os.open(dind_socket, os.O_PATH | os.O_NOFOLLOW)
     except OSError as open_error:
@@ -98,8 +99,9 @@ def stop_dind_containers(
             pass_fds=(socket_fd,),
         ).split()
         if ids:
-            # The ids come from a daemon that an attacker can control, so each
-            # id must come after `--`, where Docker does not read options.
+            # The ids come from a daemon that a program in the box can control,
+            # so each id must come after `--`, where Docker does not read
+            # options.
             run_checked(
                 [*dind, "stop", "--", *ids],
                 timeout_in_seconds=timeout_in_seconds,

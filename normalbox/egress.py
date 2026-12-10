@@ -2,14 +2,15 @@
 
 The limits are rules of nftables in the network namespace of a container. A
 program can change the rules only with the capability NET_ADMIN in that
-namespace. So each program of an attacker in the namespace must run without
-that capability.
+namespace. So each program in the namespace that the user does not trust
+must run without that capability.
 
 Each of the 2 sets of rules limits a namespace only under a condition:
 
 - The rules of the box apply to the packets that the IP stack sends, and a
-  packet socket sends a frame without the IP stack. So each program of an
-  attacker in the namespace must run without the capability NET_RAW.
+  packet socket sends a frame without the IP stack. So each program in the
+  namespace that the user does not trust must run without the capability
+  NET_RAW.
 - The rules of the builder apply to each frame that leaves through a network
   device, and they have no state of the connections. So they also drop the
   answer of a program in the namespace to a host at an address that is not
@@ -237,8 +238,8 @@ def restrict_box_egress(
     `container` is the ID or the name of a running container. The name
     servers of the rules are those of /etc/resolv.conf of the container.
     `image` must have nft, cat and ls in its path. The caller must call this
-    before a program of an attacker runs in the namespace. Raises
-    CommandError when the rules are not loaded.
+    before the namespace gets a program that the user does not trust.
+    Raises CommandError when the rules are not loaded.
     """
     runner = _NamespaceRunner(
         container=container, image=image, timeout_in_seconds=timeout_in_seconds

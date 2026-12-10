@@ -15,7 +15,7 @@ Without the hook, a link that the app opens in a new window would open in
 the profile of the workspace. That profile is not suitable for opening
 the sites of such links, for the following reasons:
 
-- An attacker in the box can change the code of the app. When the user
+- A program in the box can change the code of the app. When the user
   signs in to a site in the profile, such as for the authentication of
   Claude Code, a page of the app could send requests that carry the
   cookies of the session, and act on the site as the user.
@@ -80,12 +80,12 @@ page for such a page. The HTML standard defines that the page receives the
 drop when the page cancels both events. It does not define whether the
 browser opens the link in the other cases ("Processing model" in
 https://html.spec.whatwg.org/multipage/dnd.html). So whether a drop opens
-a link depends on the page. An attacker in the box can change the code of
+a link depends on the page. A program in the box can change the code of
 the app so that its page cancels both events ("Why the hook exists"). The
 page then gets the data of the drop through the `DataTransfer` of the
-event, such as the URL of the link. But the attacker can already put any
-URL in the code of the app. So the drop gives the page no new way to load
-a site.
+event, such as the URL of the link. But a program in the box can already
+put any URL in the code of the app. So the drop gives the page no new way
+to load a site.
 
 A URL of a new page can also start a relay of a callback, before
 `xdg-open` opens the URL. "Callbacks of sign-ins" describes when a relay

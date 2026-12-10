@@ -15,7 +15,7 @@ The gateway limits only the connections that Chrome sends to it.
 
 ## Why the gateway exists
 
-An attacker in the box can change the pages of the app, and the pages
+A program in the box can change the pages of the app, and the pages
 run in Chrome on the host. The gateway exists for the following 2
 reasons:
 
@@ -27,8 +27,8 @@ reasons:
 - The gateway is the path from Chrome to the app, so the box publishes
   no port on the host. Without the gateway, that path would be a port
   that Docker publishes on `127.0.0.1` of the host.
-  ["Accepted risks"](design.md#accepted-risks) lists what an attacker
-  can do with a page from such a port.
+  ["Accepted risks"](design.md#accepted-risks) lists what a program in
+  the box can do with a page from such a port.
 
 ## The address of the app
 

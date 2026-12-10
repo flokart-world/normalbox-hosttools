@@ -22,7 +22,7 @@ of the container that `config.yaml` names. That Unix user must have the
 uid of the Unix user of the host. The build gets the uid and the gid of
 the Unix user of the host as the build args `HOST_UID` and `HOST_GID`.
 
-An attacker in the box can write the Dockerfile. So the build runs on a
+A program in the box can write the Dockerfile. So the build runs on a
 builder of the workspace, and it does not use the configuration of your
 Docker client. The builder is a rootless BuildKit in a container on the
 daemon of your current Docker context. The container exists only during
@@ -66,7 +66,7 @@ upstreams: [gitlab]     # upstreams of the credential proxy
 A request in `config.yaml` grants nothing. A run stops when the workspace
 requests an upstream that `trust.yaml` does not grant to it. `features`
 may name only the features whose documents state that `config.yaml` can
-enable them, because an attacker in the box can write `config.yaml`. A run
+enable them, because a program in the box can write `config.yaml`. A run
 stops when `features` names a feature that `config.yaml` cannot enable,
 even when `trust.yaml` enables it for the workspace. `config.yaml` holds
 no settings of the features. A feature in `features` gets its settings

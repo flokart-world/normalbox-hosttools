@@ -50,10 +50,11 @@ happens in the following cases:
   it has failed.
 - The DinD has started, but it has not created the socket yet.
 - The path of the socket is not a socket. The box mounts the directory of
-  the socket with write access, so an attacker can remove the socket, or
-  put a symbolic link in its place, when the Unix user of the container
-  can write the directory. A missing socket therefore does not show that
-  the DinD has stopped. A restart of the DinD creates the socket again.
+  the socket with write access, so a program in the box can remove the
+  socket, or put a symbolic link in its place, when the Unix user of the
+  container can write the directory. A missing socket therefore does not
+  show that the DinD has stopped. A restart of the DinD creates the
+  socket again.
 - The user who runs the tools cannot read or write the socket.
 
 When the socket is missing or is not a socket, the error asks you to
