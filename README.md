@@ -61,8 +61,8 @@ normalbox needs no hypervisor such as KVM.
 - Chrome or Chromium. In WSL, the tools use only Chrome of Windows.
 - In WSL, `powershell.exe`, `wsl.exe` and `setpriv` of util-linux. The
   tools start the window of the app through `powershell.exe`. The tools
-  start a separate `wsl.exe`, so that the window of the app stays open
-  after the terminal that ran `start` closes.
+  start a new `wsl.exe`, so that the window of the app stays open after
+  the terminal that ran `start` closes.
 - `xdg-open` that opens your default browser. Without it, a site that a
   new window or a new tab of the app tries to load is not opened.
 

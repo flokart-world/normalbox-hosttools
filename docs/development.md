@@ -35,7 +35,7 @@ USER 1000:1000
 
 The tests of the scopes of the systemd user manager need
 `NORMALBOX_SYSTEMD_TESTS=1`, the user manager and the session bus. Each
-test uses a scope with a name of its own. `tests/systemd/run.sh` runs
+test uses a scope with a unique name. `tests/systemd/run.sh` runs
 these tests in a container that runs systemd. Then it checks that the end
 of the last session of a user sends SIGTERM to a process in such a scope.
 The script needs a Docker daemon that can run a privileged container.

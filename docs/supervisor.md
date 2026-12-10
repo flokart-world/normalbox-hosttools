@@ -41,7 +41,7 @@ next `start` or `stop` of the workspace removes it.
 The supervisor and the processes that it starts, such as Chrome, run in
 the scope `normalbox-<name>.scope` of the systemd user manager.
 `systemctl --user status normalbox-<name>.scope` lists them. The link
-hook starts `xdg-open` in a scope of its own, so a browser that `xdg-open`
+hook starts `xdg-open` in a new scope, so a browser that `xdg-open`
 starts is not in the scope of the workspace.
 
 When the last session of the user ends, systemd stops the user manager,

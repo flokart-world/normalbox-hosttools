@@ -81,7 +81,7 @@ class ScopeTestCase(unittest.TestCase):
             )
 
     def setUp(self):
-        # A name of its own keeps each test apart from the runs of normalbox
+        # A unique name keeps each test apart from the runs of normalbox
         # and from the other tests.
         self.name = f"normalbox-test-{uuid.uuid4().hex}.scope"
         self.addCleanup(self.stop_scope)

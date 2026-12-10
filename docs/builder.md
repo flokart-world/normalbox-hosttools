@@ -1,8 +1,8 @@
 # The builder
 
 The builder is a rootless BuildKit that builds the image of a workspace.
-Each workspace has a separate builder, which runs in a container on the
-daemon of Docker.
+A workspace does not share its builder with another workspace. The
+builder runs in a container on the daemon of Docker.
 ["Dockerfile"](workspace.md#dockerfile) states the limits of a build.
 
 The following files of BuildKit v0.35.1 are the sources of this file.
@@ -46,10 +46,11 @@ The container has the following options:
   document has both options, and the document gives the following
   reasons:
   - `apparmor=unconfined` allows BuildKit to mount filesystems.
-  - `systempaths=unconfined` allows each build step to have a separate
-    `/proc`. The document states that the option "potentially allows reading
-    and writing dangerous kernel files from a container, but it is safe
-    when you are running `buildkitd` as non-root".
+  - `systempaths=unconfined` allows each build step to have a `/proc`
+    that only the build step uses. The document states that the option
+    "potentially allows reading and writing dangerous kernel files from a
+    container, but it is safe when you are running `buildkitd` as
+    non-root".
 
 BuildKit runs in the container as the Unix user with the ID 1000. The
 rootless document states the following 2 facts about a build step:
@@ -76,10 +77,11 @@ https://github.com/moby/moby states its purpose: "Moby's default seccomp
 profile denies direct AF_VSOCK socket creation so ordinary containers
 cannot connect to virtual machines on the host."
 
-BuildKit gives each build step a separate profile, which this file
-calls the profile of a build step. The profile of a build step does not
-deny a socket of vsock that a program of a 32-bit ABI creates with the
-system call `socketcall`, for the following reasons:
+BuildKit applies a profile to each build step. This file calls that
+profile the profile of a build step. The profile of a build step is not
+the profile of the builder. The profile of a build step does not deny a
+socket of vsock that a program of a 32-bit ABI creates with the system
+call `socketcall`, for the following reasons:
 
 - `executor/oci/spec_linux.go` shows that the profile of a build step is
   the default profile of the Go module
@@ -112,9 +114,15 @@ builder is the default profile of Docker with the following 2 changes:
     architecture that the filter does not have, unless the program that
     creates the filter sets another action (`seccomp_attr_set(3)`).
     runc v1.5.3 sets no other action
-    (`libcontainer/seccomp/seccomp_linux.go`). The ABI i386 of x86-64
-    and the 32-bit ABI of arm64 are architectures of their own.
-  - The ABI x32 has the architecture of x86-64. libseccomp 2.6.0 takes
+    (`libcontainer/seccomp/seccomp_linux.go`). In libseccomp 2.6.0,
+    the ABI i386 of x86-64 has the architecture `SCMP_ARCH_X86`, and the
+    32-bit ABI of arm64 has the architecture `SCMP_ARCH_ARM`. The native
+    ABIs have the architectures `SCMP_ARCH_X86_64` and
+    `SCMP_ARCH_AARCH64` (`include/seccomp.h.in`).
+  - libseccomp 2.6.0 has the architecture `SCMP_ARCH_X32` for the ABI
+    x32. Its value differs from the value that the kernel uses, so that
+    libseccomp can distinguish x32 from x86-64 (the comment at
+    `SCMP_ARCH_X32` in `include/seccomp.h.in`). libseccomp 2.6.0 takes
     the same action for a system call of x32 when the filter does not
     have x32 (`_gen_bpf_arch` in `src/gen_bpf.c`). The documentation of
     libseccomp does not state this, so normalbox does not guarantee it

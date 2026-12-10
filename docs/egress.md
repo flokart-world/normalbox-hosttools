@@ -152,8 +152,8 @@ following reasons:
   without `NET_RAW`. That list does not include `NET_ADMIN` ("Runtime
   privilege and Linux capabilities" in
   https://docs.docker.com/engine/containers/run/).
-- A program in the box can create a user namespace and a network
-  namespace of its own. Its capabilities there apply to the new network
+- A program in the box can create a new user namespace and a new
+  network namespace. Its capabilities there apply to the new network
   namespace, and not to the namespace of the box
   (`user_namespaces(7)`).
 - The container of the builder has only the capabilities `SETUID` and

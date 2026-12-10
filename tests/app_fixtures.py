@@ -11,7 +11,10 @@ ENDPOINT = AppEndpoint(app_host="my-ws.localhost", gateway_port=GATEWAY_PORT)
 
 
 class FakeApp(App):
-    """An app with a command and URLs of its own, so that a test sees where they come from."""
+    """An app with a command and URLs that differ from those of VscodeApp.
+
+    A test therefore sees where the command and the URLs come from.
+    """
 
     def command(self):
         return ("/usr/local/bin/fake-app", "--fake")

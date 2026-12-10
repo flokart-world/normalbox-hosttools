@@ -262,8 +262,8 @@ class SupervisorContextTest(unittest.TestCase):
         self.assertEqual(closed_at_cleanup, [True])
 
     def test_stop_requests_get_their_reply_after_the_stop(self):
-        # Each request has a thread of its own, so the test counts the stop
-        # requests that have arrived.
+        # Each request runs in a thread that no other request uses, so the
+        # test counts the stop requests that have arrived.
         arrivals = self.enterContext(
             mock.patch.object(
                 self.context, "_request_stop_once", wraps=self.context._request_stop_once

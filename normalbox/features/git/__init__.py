@@ -33,8 +33,8 @@ GitValue = str | bool | int
 @dataclass(frozen=True, kw_only=True)
 class GitName:
     section: str
-    # None when the name has no subsection. An empty subsection is a
-    # subsection of its own in git.
+    # None when the name has no subsection. In git, a name with an empty
+    # subsection differs from a name with no subsection.
     subsection: str | None
     variable: str
 

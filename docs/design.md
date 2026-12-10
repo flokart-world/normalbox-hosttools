@@ -511,8 +511,8 @@ The design assumes the following conditions of the host and of Chrome:
 - **`docker exec` for the relay of a callback.** `docker exec` runs a
   program from the files of the box, in every namespace of the box, so
   a program in the box can replace the program. A sidecar runs a
-  program of its own image, and joins only the network namespace of the
-  box.
+  program from the files of the `normalbox-sidecar` image, and joins only
+  the network namespace of the box.
 - **A published port of Docker for the relay of a callback.** Docker
   sends the connections of a published port to the address of `eth0` of
   the box. The program in the box that receives a callback listens on

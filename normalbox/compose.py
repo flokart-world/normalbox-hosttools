@@ -74,8 +74,8 @@ class PlanDraft:
     """A plan that does not yet name the images of the proxy and of the network holder.
 
     Selecting the image of the proxy needs the network, and the image of the
-    network holder needs a build. So they are a step of their own after the
-    draft, and a mistake in the configuration is reported without them.
+    network holder needs a build. So a later step names these images, and a
+    mistake in the configuration is reported without that step.
     """
 
     # The plan is private, because its document cannot start the containers.

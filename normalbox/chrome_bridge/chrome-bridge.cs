@@ -244,7 +244,7 @@ public static class ChromeBridge
             }
             var startupInfo = new StartupInfoEx();
             startupInfo.StartupInfo.cb = Marshal.SizeOf(typeof(StartupInfoEx));
-            // Without standard handles of its own, Chrome would get the
+            // Without STARTF_USESTDHANDLES, Chrome would get the
             // values of the standard handles of this process, which are not
             // in the list.
             startupInfo.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -390,7 +390,7 @@ public static class ChromeBridge
     {
         var buffer = new byte[CopyBufferSize];
         // The input can end inside a message, and the command that closes
-        // Chrome must start a message of its own.
+        // Chrome must start at the beginning of a message.
         bool insideMessage = false;
         while (true)
         {

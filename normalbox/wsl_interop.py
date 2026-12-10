@@ -16,11 +16,11 @@ wsl.exe ends
 relay of a program that started through the server of a terminal ends when
 the terminal closes.
 
-A process that must not depend on the terminal starts a wsl.exe of its own,
-and sets `WSL_INTEROP` to the server of that wsl.exe. In this module, the
-keeper is the Linux process of that wsl.exe. The watcher is the Python
-process that the wsl.exe runs in WSL. The watcher prints the `WSL_INTEROP`
-of its session, and exits when a watched process exits.
+A process that must not depend on the terminal starts a new wsl.exe, and
+sets `WSL_INTEROP` to the server of the new wsl.exe. In this module, the
+keeper is the Linux process of the new wsl.exe. The watcher is the Python
+process that the new wsl.exe runs in WSL. The watcher prints the
+`WSL_INTEROP` of its session, and exits when a watched process exits.
 """
 
 import os

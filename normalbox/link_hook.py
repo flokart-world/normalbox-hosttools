@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 from .devtools_pipe import CommandSender, Connection, Message, ReplyHandler
 
 _OPENED_SCHEMES = frozenset({"http", "https"})
-# Without a scope of its own, a browser that xdg-open starts would stay in
+# Without a new scope, a browser that xdg-open starts would stay in
 # the scope of the workspace. The browser would keep that scope after the
 # supervisor ends, and a stop of that scope would stop the browser. A scope keeps the
 # environment of the caller (systemd-run(1)), so xdg-open finds the
@@ -421,8 +421,8 @@ def start_link_hook(
     """Starts a thread that runs a LinkHook with xdg-open, and returns LinkHook.send of the hook.
 
     `before_open` receives each URL before xdg-open starts for the URL. It
-    runs in a thread of its own, in the order in which the hook opens the
-    URLs. The hook does not wait for it.
+    runs in a second thread that this function starts, in the order in
+    which the hook opens the URLs. The hook does not wait for it.
     """
     urls: queue.SimpleQueue[str] = queue.SimpleQueue()
 

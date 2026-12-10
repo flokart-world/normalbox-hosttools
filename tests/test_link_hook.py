@@ -139,7 +139,7 @@ class _WiredFakeChrome(_FakeChrome):
         self._before_open = before_open
 
     def _run_hook(self) -> None:
-        # start_link_hook starts a thread of its own, so this thread ends
+        # start_link_hook starts another thread, so this thread ends
         # immediately, and the hook keeps running.
         link_hook.start_link_hook(
             from_chrome=self._reader,

@@ -84,8 +84,8 @@ def parse_path(value: object, *, context: str) -> Path:
     if not isinstance(value, str):
         raise CommandError(f"{context} must be a path")
     path = os.path.expanduser(value)
-    # normpath keeps a leading '//', because POSIX lets a system give it a
-    # meaning of its own.
+    # normpath keeps a leading '//', because POSIX allows a system to define the
+    # meaning of such a path.
     if not os.path.isabs(path) or os.path.normpath(path) != path or path.startswith("//"):
         raise CommandError(
             f"{context} must be an absolute path without '.', '..', '//' or a '/' at the end"

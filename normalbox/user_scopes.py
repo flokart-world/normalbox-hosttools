@@ -9,8 +9,8 @@ the session ends.
 
 The move goes through `busctl --user`, so it needs the session bus of the
 user. `systemd-run --user --scope` cannot move this process, because it
-runs a command of its own in the scope and returns only when that command
-finishes (systemd-run(1)).
+runs the command that it receives in the scope, and returns only when
+that command finishes (systemd-run(1)).
 """
 
 import os
@@ -159,7 +159,8 @@ def stop_scope(name: str) -> None:
 
     The user manager sends SIGTERM to the processes of the scope. It sends
     SIGKILL to the processes that remain after the stop timeout of the scope
-    (systemd.kill(5)), so the function sets no time limit of its own.
+    (systemd.kill(5)), so the function sets no time limit in addition to
+    that timeout.
     """
     try:
         capture_checked(["systemctl", "--user", "stop", name])

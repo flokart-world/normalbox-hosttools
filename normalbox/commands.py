@@ -36,7 +36,7 @@ def _run_command(
             # The output can come from the box, which can print any bytes.
             errors="replace" if capture else None,
             pass_fds=pass_fds,
-            # The command runs in a session of its own, so the terminal does
+            # The command runs in a new session, so the terminal does
             # not send it SIGINT or SIGHUP. Only normalbox receives them,
             # and it ends the command itself.
             start_new_session=True,

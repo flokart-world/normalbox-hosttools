@@ -99,7 +99,7 @@ what the container gets, and the settings of the feature.
 | [`ssh`](features/ssh.md) | The ssh-agent that the flavor chooses. |
 | [`git`](features/git.md) | The system configuration of git. |
 
-Each workspace has volumes of its own.
+A workspace does not share its volumes with another workspace.
 
 ## Flavors
 
