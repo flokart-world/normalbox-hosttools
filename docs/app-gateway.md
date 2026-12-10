@@ -13,23 +13,22 @@ with the gateway as its proxy. The gateway has 2 roles:
 
 The gateway limits only the connections that Chrome sends to it.
 
-The gateway is not the proxy of the upstreams. That proxy is a container
-that adds the secret of an upstream to a request of the box. See
-[trust.md](trust.md).
-
 ## Why the gateway exists
 
 An attacker in the box can change the pages of the app, and the pages
-run in Chrome on the host. Without the gateway, 2 things follow:
+run in Chrome on the host. The gateway exists for the following 2
+reasons:
 
-- A page can send requests with `fetch()` and WebSocket to any address
-  that the host reaches, such as a service on the loopback interface of
-  the host, a forwarded port of another workspace, or a device in the
-  local network. The link hook stops only the requests of documents. See
-  [link-hook.md](link-hook.md).
-- The app needs a port on `127.0.0.1` of the host. "Accepted risks" in
-  [design.md](design.md) lists what an attacker can do with a page from
-  such a port.
+- Without the gateway, a page can send requests with `fetch()` and
+  WebSocket to any address that the host reaches, such as a service on
+  the loopback interface of the host, a forwarded port of another
+  workspace, or a device in the local network.
+  [The link hook](link-hook.md) stops only the requests of documents.
+- The gateway is the path from Chrome to the app, so the box publishes
+  no port on the host. Without the gateway, that path would be a port
+  that Docker publishes on `127.0.0.1` of the host.
+  ["Accepted risks"](design.md#accepted-risks) lists what an attacker
+  can do with a page from such a port.
 
 ## The address of the app
 
@@ -75,7 +74,7 @@ proxy (RFC 9112, section 3.2):
   `AuthServerAllowlist` of Chrome states that Chrome uses the
   credentials of the user of the host for a challenge from a proxy, and
   for a challenge from a server only when the server is permitted.
-  "Accepted risks" in [design.md](design.md) names the source, and
+  ["Accepted risks"](design.md#accepted-risks) names the source, and
   describes the challenges from a server.
 - `CONNECT` with a host and a port. The gateway connects to the
   destination, and relays the bytes of both directions. Chrome uses
@@ -99,17 +98,18 @@ checked, and does not resolve the name again. So a name service cannot
 give a public address for the check and another address for the
 connection.
 
-"Public addresses" in [egress.md](egress.md) defines a public address.
+["Public addresses"](egress.md#public-addresses) defines a public
+address.
 The loopback addresses, the private addresses and the link-local
 addresses are not public.
 
-So a connection that Chrome sends to the gateway cannot reach a site
-that has a private address. normalbox has no setting that allows such a
-site. The supervisor warns of each destination that the gateway refuses,
+Therefore a connection that Chrome sends to the gateway cannot reach a
+site that has a private address. normalbox has no setting that allows
+such a site. The supervisor warns of each destination that the gateway refuses,
 up to a limit for each run, and `status` shows the warnings.
 
-The gateway does not limit the port of a public destination. "Accepted
-risks" in [design.md](design.md) states the reason.
+The gateway does not limit the port of a public destination.
+["Accepted risks"](design.md#accepted-risks) states the reason.
 
 ## The switches of Chrome
 
@@ -119,8 +119,8 @@ headless Chrome that gives the token of the app to the profile.
 | Switch | Purpose |
 |---|---|
 | `--proxy-server=http://127.0.0.1:<port>` | Chrome uses the gateway as its proxy. |
-| `--proxy-bypass-list=<-loopback>` | Chrome also sends the requests for the names under `localhost` to the gateway. The name of the app is such a name. |
-| `--webrtc-ip-handling-policy=disable_non_proxied_udp` | WebRTC sends no UDP packet. An HTTP proxy does not relay UDP. |
+| `--proxy-bypass-list=<-loopback>` | Without this switch, Chrome uses no proxy for a name under `localhost`, a loopback address and a link-local address ("Implicit bypass rules" in "Proxy support in Chrome"). The switch removes this exception. So Chrome sends the requests for the name of the app, which is under `localhost`, to the gateway. Chrome also sends the requests for a loopback address and a link-local address to the gateway, and ["The destinations that the gateway connects to"](#the-destinations-that-the-gateway-connects-to) applies to them. |
+| `--webrtc-ip-handling-policy=disable_non_proxied_udp` | The switch restricts WebRTC to TCP unless the proxy relays UDP (`third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h` of Chromium 158.0.8127.107). The gateway relays no UDP, so WebRTC sends no UDP packet. |
 
 ## What the gateway does not do
 
@@ -129,8 +129,5 @@ headless Chrome that gives the token of the app to the profile.
   profile on the app.
 - It does not hide the address of the box. Any program in the network
   namespace of the supervisor can connect to that address, as the
-  gateway does. "Accepted risks" in [design.md](design.md) describes
+  gateway does. ["Accepted risks"](design.md#accepted-risks) describes
   this path.
-- It does not carry the forwards of ports and the relays of callbacks.
-  They listen on `127.0.0.1` of the host. See [commands.md](commands.md)
-  and [link-hook.md](link-hook.md).
