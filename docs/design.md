@@ -335,18 +335,18 @@ The design assumes the following conditions of the host and of Chrome:
 ### Cleanup
 
 - **Reading `config.yaml` in the cleanup to find the features to clean
-  up.** An attacker can change `config.yaml` during the run. So the run
+  up.** A program in the box can change `config.yaml` during the run. So the run
   records its features in the state directory of the workspace at its
   start, and the cleanup reads that record.
 - **A record of the values of `trust.yaml` at the start of a run, for
-  the cleanup of what the run left.** [supervisor.md](supervisor.md)
+  the cleanup of what the run left.** ["Cleanup"](supervisor.md#cleanup)
   states which `trust.yaml` each cleanup reads. Such a record would need
   to replay all features and their settings in the global scope, but
   only each feature knows the form of its settings.
 
 ### Builds
 
-- **A build on the daemon of Docker.** An attacker in the box can write
+- **A build on the daemon of Docker.** A program in the box can write
   the Dockerfile of the workspace, and a build on the daemon gives the
   Dockerfile the following things:
   - `ADD <url>` fetches the URL in the network namespace of the daemon.
@@ -361,23 +361,23 @@ The design assumes the following conditions of the host and of Chrome:
     has the images of the other workspaces.
   - A cache mount of `RUN --mount=type=cache` is shared by every build on
     the daemon that names the same id.
-- **A builder that stays while the workspace runs.** No program uses the
-  builder between 2 builds.
+- **A container of the builder that stays while the workspace runs.** No
+  program uses the container between 2 builds.
 - **The `docker-container` driver of Docker Buildx.** The driver starts
   BuildKit in a privileged container (`driver/docker-container/driver.go`
   of Buildx v0.39.1). normalbox starts the container itself, so that the
   container gets the capabilities and the seccomp profile that
-  [builder.md](builder.md) states.
-- **`--no-cache` for `--rebuild`.** The state of the builder holds more
-  than the layers, such as the cache mounts, and an attacker can write
-  them in 1 build for a later build to read. `--rebuild` discards the
-  whole state, so it does not depend on which parts of the state the
-  option makes a build ignore.
+  ["The container"](builder.md#the-container) states.
+- **`--no-cache` for `--rebuild`.** The volume of the builder holds the
+  cache mounts as well as the layer cache, and a step of 1 build can
+  write a cache mount that a later build reads. `--rebuild` removes the
+  whole volume, so it does not depend on which parts of the volume
+  `--no-cache` makes a build ignore.
 
 ### Releases
 
-- **Pinned releases of the programs and the images that a run uses,
-  such as VS Code and nginx.** A pinned release does not receive the
+- **Pinned releases of the programs and the images that a run uses.**
+  Examples are VS Code and nginx. A pinned release does not receive the
   fixes of vulnerabilities.
 - **A minimum age of the releases that a run uses.** The minimum age
   would make a run wait until a malicious release is withdrawn, but it
@@ -425,49 +425,45 @@ The design assumes the following conditions of the host and of Chrome:
 
 ### The network of the box
 
-- **A setting that allows a private address to the box.** An example of
-  its use is a Git server of the LAN that the box reaches over SSH. No
-  workspace needs such an address so far. An upstream of the credential
-  proxy can already have a private address.
 - **An internal network of Docker for the box.** Such a network has no
   route to a public address either, and the programs in the box need
   public sites, such as package registries.
-- **The capability `NET_RAW` for the box.** "The rules of the box" and
-  "The rules of the builder" in [egress.md](egress.md) state why the box
-  runs without it.
+- **The capability `NET_RAW` for the box.**
+  ["The rules of the box"](egress.md#the-rules-of-the-box) and
+  ["The rules of the builder"](egress.md#the-rules-of-the-builder) state
+  why the box runs without it.
 - **Rules in the network namespace of the host.** They need root on the
   host, and the user who runs normalbox needs only the access to Docker.
 - **An exception in the rules for the DNS servers that the embedded DNS
   server of Docker forwards to.** The pages of the Docker documentation
   that [egress.md](egress.md) cites do not state where a container shows
-  these servers.
-  "Names" in [egress.md](egress.md) states when the rules reject the
-  lookups.
+  these servers. ["Names"](egress.md#names) states when the rules reject
+  the lookups.
 
 ### The app
 
 - **A published port of Docker for the app.** The app would be a port
-  of `127.0.0.1` of the host, with the consequences that "Accepted
-  risks" lists for a forwarded port. An attacker can always make the
-  default browser load a page from the port of the app, but a forwarded
-  port exists only when the user creates it.
+  of `127.0.0.1` of the host, with the consequences that
+  ["Accepted risks"](#accepted-risks) lists for a forwarded port. The
+  port of the app would exist during each run, but a forwarded port
+  exists only when the user creates it.
 - **A link hook that refuses the URLs of the loopback interface.** The
   hook does not see a redirect in the default browser. An attacker can
   give the hook the URL of a public site, and that site can redirect the
   browser to a port of `127.0.0.1`.
-- **A sidecar for the connections of the window to the app.** The relay
-  of a callback starts a container for each connection. 1 load of the
-  workbench of VS Code 1.149.1 made about 100 connections to the app.
-- **A setting that allows a private address to the profile.** No use of
-  the profile needs such an address so far.
+- **A sidecar for the connections of the window to the app.** A sidecar
+  carries 1 connection, so this way starts 1 container for each
+  connection of the window. 1 load of the workbench of VS Code 1.149.1
+  made about 100 connections to the app, so that load would start about
+  100 containers.
 - **Removing the challenges of the schemes `Negotiate` and `NTLM` from
   the responses in the app gateway.** The gateway reads only the
   responses to the requests with an `http` URL. The WebSockets of the
   app use a tunnel to the app, and the gateway does not read the bytes
   of a tunnel. So the gateway cannot remove a challenge that the app
   sends in the handshake of a WebSocket. The source of Chromium at the
-  commit that "Accepted risks" names shows the following, and it was
-  read and not run:
+  commit that ["Accepted risks"](#accepted-risks) names shows the
+  following, and it was read and not run:
   - The handshake of a WebSocket accepts a response with the status 401
     for the authentication
     (`net/websockets/websocket_basic_handshake_stream.cc`).
@@ -478,11 +474,11 @@ The design assumes the following conditions of the host and of Chrome:
 
   By this reading, Chrome treats a challenge in the handshake in the
   same way as the challenge of an ordinary request. Then the conditions
-  that "Accepted risks" states for a challenge from a server also decide
-  whether Chrome answers a challenge in the handshake, and the removal
-  would not stop an attacker.
-- **An existing proxy program in place of the app gateway, such as Squid
-  or tinyproxy.** normalbox does not add a proxy program to the
+  that ["Accepted risks"](#accepted-risks) states for a challenge from a
+  server also decide whether Chrome answers a challenge in the
+  handshake, and the removal would not stop an attacker.
+- **An existing proxy program in place of the app gateway.** Examples
+  are Squid and tinyproxy. normalbox does not add a proxy program to the
   requirements on the host. The gateway also needs only a small part of
   what such a program does. A page of the box can send requests to the
   proxy, so each other part of the program adds code that can have a
@@ -490,12 +486,13 @@ The design assumes the following conditions of the host and of Chrome:
   in that reach too, so the gateway accepts only 2 forms of a request
   and relays 1 request on each connection. No existing program was
   tried.
-- **Changes to the files of the Chrome profile, such as `Preferences`.**
-  Chrome manages these files, and their form can change between
+- **Changes to the files of the Chrome profile.** An example is
+  `Preferences`. Chrome manages these files, and their form can change between
   releases.
 - **The settings of the workspace (`.vscode/settings.json`) for the
   defaults of the extension that normalbox installs in VS Code.**
-  [features/vscode.md](features/vscode.md) describes the extension. The
+  ["The harness"](features/vscode.md#the-harness) describes the
+  extension. The
   settings of the workspace override the user settings, and the user
   could not change them back.
 
@@ -507,12 +504,13 @@ The design assumes the following conditions of the host and of Chrome:
   https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY).
 - **The port of remote debugging for the link hook.** The box can reach
   the port.
-- **Handling the links of VS Code inside VS Code, for example in the
-  extension that normalbox installs in VS Code.** VS Code runs in the
-  box, so an attacker can change how VS Code opens a link.
+- **Handling the links of VS Code inside VS Code.** An example is to
+  handle them in the extension that normalbox installs in VS Code. VS
+  Code runs in the box, so a program in the box can change how VS Code
+  opens a link.
 - **`docker exec` for the relay of a callback.** `docker exec` runs a
   program from the files of the box, in every namespace of the box, so
-  an attacker in the box can replace the program. A sidecar runs a
+  a program in the box can replace the program. A sidecar runs a
   program of its own image, and joins only the network namespace of the
   box.
 - **A published port of Docker for the relay of a callback.** Docker
@@ -536,11 +534,6 @@ The design assumes the following conditions of the host and of Chrome:
   again with `-c`.
 - **A summary of the warnings in the reply of `forward`.** `status` and
   the log show them.
-- **A sidecar that waits with a finite `sleep` or with
-  `tail -f /dev/null`.** POSIX.1-2024 requires `sleep` to accept values
-  up to 2147483647 seconds (the RATIONALE of `sleep`), and leaves it
-  unspecified whether `tail` ignores `-f` for a file that is not a FIFO,
-  a pipe or a regular file (the option `-f` of `tail`).
 
 ### Commands
 
