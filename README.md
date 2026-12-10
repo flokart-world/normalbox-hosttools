@@ -11,19 +11,18 @@ command uses, such as the layers of the images and the seccomp profile.
 The environment is a container that runs a workspace, and it is called
 the box. The box runs the programs of the workspace and an app. The app
 is the program that the user operates in a browser window on the host,
-such as VS Code (`code serve-web`). The app therefore reaches the host only through the
-browser, which treats the page as untrusted. normalbox starts that
-browser with its app gateway as the proxy.
+such as VS Code (`code serve-web`). The app therefore reaches the host
+only through the browser, which treats the page as untrusted. normalbox
+starts that browser with its app gateway as the proxy.
 ["The destinations that the gateway connects to"](docs/app-gateway.md#the-destinations-that-the-gateway-connects-to)
 states which destinations the gateway refuses.
 
 normalbox is named after the normal suit of the Universal Century, the
 timeline in which the TV anime *Mobile Suit Gundam* (Nippon Sunrise, 1979)
 is set. The normal suit protects its wearer in vacuum. In the same way,
-normalbox protects a user who works in a hostile environment, which is a
-container that runs programs that the user does not trust. The programs
-work in the container as in a normal development environment. The name
-does not mean that the container is not isolated.
+normalbox protects its user from the programs in the box, which can be
+hostile. Those programs work in the box as in a normal development
+environment. The name does not mean that the box is not isolated.
 
 ## Where to run the tools
 
