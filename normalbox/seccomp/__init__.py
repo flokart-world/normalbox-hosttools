@@ -61,7 +61,8 @@ _ADDED_RULES = [
 
 
 # The system calls that rootless BuildKit needs and that the default profile
-# of Docker does not allow to a container without the capability SYS_ADMIN.
+# of Docker denies to the container of the builder, or allows to it only
+# with some arguments.
 # For each of them, BuildKit v0.35.1 did not start or did not run a build
 # step with a profile that lacked it.
 _BUILDER_SYSCALLS = [

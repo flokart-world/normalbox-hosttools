@@ -39,8 +39,10 @@ the following limits:
   port 53 of the name servers of the host. See [egress.md](egress.md).
 - It does not get the proxy settings of `config.json` as build args.
 - It cannot use a user or a group with an ID above 65536.
-- The seccomp profile of the builder is meant to stop a program of a
-  32-bit ABI. See "The seccomp profile" in [builder.md](builder.md).
+- It cannot run a program of an ABI other than the native ABI of the
+  architecture, such as a 32-bit program.
+  ["The seccomp profile"](builder.md#the-seccomp-profile) states the
+  reason.
 
 The builder keeps the cache of the builds of the workspace in a volume
 that only this builder uses. The cache holds the layers and the cache
