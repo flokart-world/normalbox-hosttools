@@ -37,7 +37,8 @@ DinD, after `stop.sh`.
 The egress limits of normalbox do not cover the containers on the DinD.
 [egress.md](../egress.md) describes the limits. A program in the box
 starts such a container through the socket, and the setup of the host
-decides what the container reaches. [dind-host.md](../dind-host.md)
+decides what the container reaches.
+["The egress limits of `dockerbot`"](../dind-host.md#the-egress-limits-of-dockerbot)
 describes a setup of the host that limits the destinations of these
 containers.
 

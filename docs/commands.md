@@ -74,7 +74,7 @@ link of another scheme, such as mailto, to the handler of the scheme on
 the host. [link-hook.md](link-hook.md) lists the ways in which a page can
 reach another site. Before `xdg-open` opens a sign-in page that
 `trust.yaml` grants, normalbox relays its callback to the container. See
-"Callbacks of sign-ins" in [link-hook.md](link-hook.md).
+["Callbacks of sign-ins"](link-hook.md#callbacks-of-sign-ins).
 
 ## stop
 
@@ -99,9 +99,10 @@ whether Chrome runs, 1 line for each forward of a port, the warnings of
 the supervisor and the path of `supervisor.log`.
 
 For a workspace that does not run, `status` shows what a run that failed
-left. See "stop".
+left. See ["stop"](#stop).
 
-The exit status tells the state of the workspace. See "Exit statuses".
+The exit status tells the state of the workspace. See
+["Exit statuses"](#exit-statuses).
 
 ## forward
 
@@ -129,7 +130,7 @@ fails, `forward` changes nothing.
 `forward` exits with 1 when the workspace does not run, or when the change
 fails. The first create of a forward in a run builds the
 `normalbox-sidecar` image when the run has not built it yet. See
-[sidecar.md](sidecar.md).
+["The image"](sidecar.md#the-image).
 
 A forward reaches the container through a sidecar. When the sidecar of a
 forward ends, for example because a program on the host removed its
@@ -143,7 +144,7 @@ when the service on the port may be reached in this way.
 
 A forward of a port that serves web pages has another risk. A program
 in the box can make the default browser load a page from the port.
-"Accepted risks" in [design.md](design.md) lists what that page can do
+["Accepted risks"](design.md#accepted-risks) lists what that page can do
 with the cookies of the other services on `127.0.0.1` and on `localhost`.
 So such a port must be forwarded only when the default browser keeps no
 sign-in of another service on these host names.

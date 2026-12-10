@@ -435,10 +435,10 @@ The design assumes the following conditions of the host and of Chrome:
 - **Rules in the network namespace of the host.** They need root on the
   host, and the user who runs normalbox needs only the access to Docker.
 - **An exception in the rules for the DNS servers that the embedded DNS
-  server of Docker forwards to.** The pages of the Docker documentation
-  that [egress.md](egress.md) cites do not state where a container shows
-  these servers. ["Names"](egress.md#names) states when the rules reject
-  the lookups.
+  server of Docker forwards to.** ["Names"](egress.md#names) cites pages of
+  the Docker documentation, and the cited pages do not state where a
+  container shows these servers. The same section states when the rules
+  reject the lookups.
 
 ### The app
 

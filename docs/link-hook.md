@@ -41,7 +41,8 @@ Chrome:
    new way to load a page is stopped when Chrome makes such a request for
    it. For a way that shows a site without such a request, the hook closes
    the page after Chrome reports the URL of the site for the page.
-   "Responses that a page might show later" describes this case.
+   ["Responses that a page might show later"](#responses-that-a-page-might-show-later)
+   describes this case.
 2. **A new page opens only right after an action of the user.** The hook
    gives the http or https URL of a new page to `xdg-open`, and does not
    check that the user chose the URL. The popup blocker of Chrome limits
@@ -84,8 +85,8 @@ These ways are outside rule 1.
 | Way | Handling | Basis |
 |---|---|---|
 | A link of a scheme other than http and https, such as mailto | Chrome gives a link of mailto to the handler of the scheme on the host. For another scheme, Chrome first asks the user, unless the user has allowed the scheme for the page. A page can do this once without an action, and then once for each input. The first one is accepted. | `ExternalProtocolHandler::GetBlockState()` and `ExternalProtocolHandler::LaunchUrl()` in `chrome/browser/external_protocol/external_protocol_handler.cc`, and `ExternalProtocolObserver::DidGetUserInteraction()` in `chrome/browser/external_protocol/external_protocol_observer.cc` |
-| `<link rel=prefetch>`, `fetch()` and other requests that are not documents | The request reaches the site from the profile when the site has a public address. The app gateway refuses the other addresses. See [app-gateway.md](app-gateway.md). | The type `RequestPattern` in `third_party/blink/public/devtools_protocol/domains/Fetch.pdl`. Chrome pauses only the requests of the resource type that the hook names. |
-| Speculation rules (prefetch) | The hook does not pause the request. The hook closes a page that shows the response. See "Responses that a page might show later". | `CreatePrefetchURLLoaderFactory()` in `content/browser/preloading/prefetch/prefetch_url_loader_factory_utils.cc`, which gives the loader of the prefetch no DevTools, and the hook |
+| `<link rel=prefetch>`, `fetch()` and other requests that are not documents | The request reaches the site from the profile when the site has a public address. The app gateway refuses the other addresses. See ["The destinations that the gateway connects to"](app-gateway.md#the-destinations-that-the-gateway-connects-to). | The type `RequestPattern` in `third_party/blink/public/devtools_protocol/domains/Fetch.pdl`. Chrome pauses only the requests of the resource type that the hook names. |
+| Speculation rules (prefetch) | The hook does not pause the request. The hook closes a page that shows the response. See ["Responses that a page might show later"](#responses-that-a-page-might-show-later). | `CreatePrefetchURLLoaderFactory()` in `content/browser/preloading/prefetch/prefetch_url_loader_factory_utils.cc`, which gives the loader of the prefetch no DevTools, and the hook |
 | Speculation rules (prerender) | Chrome renders no page in advance, because normalbox starts Chrome with `--disable-features=Prerender2`. Chrome can make a prefetch for such a rule (the feature `Prerender2FallbackPrefetchSpecRules`), and the row above applies to that prefetch. | `PrerenderHostRegistry::CreateAndStartHost()` in `content/browser/preloading/prerender/prerender_host_registry.cc`, and `PrerendererImpl` in `content/browser/preloading/prerenderer_impl.cc` for the prefetch |
 
 ## Ways that open a new page
@@ -120,18 +121,20 @@ drop when the page cancels both events. It does not define whether the
 browser opens the link in the other cases ("Processing model" in
 https://html.spec.whatwg.org/multipage/dnd.html). So whether a drop opens
 a link depends on the page. A program in the box can change the code of
-the app so that its page cancels both events ("Why the hook exists"). The
-page then gets the data of the drop through the `DataTransfer` of the
-event, such as the URL of the link. But a program in the box can already
-put any URL in the code of the app. So the drop gives the page no new way
-to load a site.
+the app so that its page cancels both events
+(["Why the hook exists"](#why-the-hook-exists)). The page then gets the
+data of the drop through the `DataTransfer` of the event, such as the URL
+of the link. But a program in the box can already put any URL in the code
+of the app. So the drop gives the page no new way to load a site.
 
 A URL of a new page can also start a relay of a callback, before
-`xdg-open` opens the URL. "Callbacks of sign-ins" describes when a relay
-starts and when it closes. Rule 2 limits these URLs too, so the app can start a relay only
-immediately after an action of the user. While a relay runs, the programs
-and the pages on the host can connect to the port of the relay, and reach
-the program in the container that listens on the port.
+`xdg-open` opens the URL.
+["Callbacks of sign-ins"](#callbacks-of-sign-ins) describes when a relay
+starts and when it closes. Rule 2 limits these URLs too, so the app can
+start a relay only immediately after an action of the user. While a relay
+runs, the programs and the pages on the host can connect to the port of
+the relay, and reach the program in the container that listens on the
+port.
 
 ## Ways that navigate a page of the app
 
@@ -166,7 +169,7 @@ Chrome loads some documents in advance.
 | Way | Handling | Basis |
 |---|---|---|
 | `<link rel=prerender>` in a page | The frame of the request is a target of the type `other`, which is not a page. So the hook loads the document. | `ChromeDevToolsManagerDelegate::GetTargetType()` in `chrome/browser/devtools/chrome_devtools_manager_delegate.cc`, and the hook |
-| The suggestions of the search engine, such as `https://www.google.com/search?q=...`, while the user types in the address bar | The request has no frame, so the hook loads the document. The hook closes a page that shows the response. See "Responses that a page might show later". | `SearchPrefetchRequest` in `chrome/browser/preloading/prefetch/search_prefetch/search_prefetch_request.cc`, and the hook |
+| The suggestions of the search engine, such as `https://www.google.com/search?q=...`, while the user types in the address bar | The request has no frame, so the hook loads the document. The hook closes a page that shows the response. See ["Responses that a page might show later"](#responses-that-a-page-might-show-later). | `SearchPrefetchRequest` in `chrome/browser/preloading/prefetch/search_prefetch/search_prefetch_request.cc`, and the hook |
 
 ## Responses that a page might show later
 
@@ -214,7 +217,7 @@ The relay listens on `127.0.0.1` of the host on the same port, because
 the sign-in page sends the browser to that port. For each connection, the
 relay starts a new container from the `normalbox-sidecar` image. The new
 container joins the network of the workspace container, and connects to the
-port. [sidecar.md](sidecar.md) describes the image.
+port. ["The image"](sidecar.md#the-image) describes the image.
 
 The relay closes when no program in the container listens on the port,
 when a later link asks for the same port, or when the workspace stops.

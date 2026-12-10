@@ -4,9 +4,9 @@ A sidecar is a container of the `normalbox-sidecar` image that joins the
 network namespace of the box. The following relays on the host reach a
 port on `127.0.0.1` of the box through a sidecar:
 
-- A forward that `forward` creates. See [commands.md](commands.md).
-- The relay of a callback. See "Callbacks of sign-ins" in
-  [link-hook.md](link-hook.md).
+- A forward that `forward` creates. See ["forward"](commands.md#forward).
+- The relay of a callback. See
+  ["Callbacks of sign-ins"](link-hook.md#callbacks-of-sign-ins).
 
 ## The image
 

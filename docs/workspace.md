@@ -9,10 +9,10 @@ run exceeds. `config.yaml` must not be a symbolic link either.
 
 | File | Use |
 |---|---|
-| `Dockerfile` | The image of the workspace. See "Dockerfile". |
-| `config.yaml` | The settings that the workspace requests. See "config.yaml". |
+| `Dockerfile` | The image of the workspace. See ["Dockerfile"](#dockerfile). |
+| `config.yaml` | The settings that the workspace requests. See ["config.yaml"](#configyaml). |
 | `start.sh` | Optional. Runs in the container after the app starts. |
-| `stop.sh` | Optional. Runs in the container during the cleanup. See "stop.sh". |
+| `stop.sh` | Optional. Runs in the container during the cleanup. See ["stop.sh"](#stopsh). |
 
 ## Dockerfile
 
@@ -36,7 +36,8 @@ the following limits:
   as the credentials that `docker login` stores.
 - It cannot connect to a service on the loopback interface of the host.
 - It cannot send a packet to an address that is not public, except to
-  port 53 of the name servers of the host. See [egress.md](egress.md).
+  port 53 of the name servers of the host. See
+  ["The rules of the builder"](egress.md#the-rules-of-the-builder).
 - It does not get the proxy settings of `config.json` as build args.
 - It cannot use a user or a group with an ID above 65536.
 - It cannot run a step with `RUN --security=insecure`.

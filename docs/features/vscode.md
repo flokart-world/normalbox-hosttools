@@ -9,7 +9,7 @@ of a flavor.
 
 - The CLI of VS Code.
 - The harness, which is the extension that normalbox installs in VS
-  Code. "The harness" describes it.
+  Code. ["The harness"](#the-harness) describes it.
 - The extensions that the integrations add, and the extensions in
   `extensions` of the flavor. The server installs them when it starts.
 - The volumes `~/.vscode/cli` and `~/.vscode-server`.

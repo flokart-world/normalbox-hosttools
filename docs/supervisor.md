@@ -10,23 +10,23 @@ a run.
 `start` forks the supervisor, and the supervisor does the steps of the
 start. Until the steps end, `start` passes each signal that stops a
 start to the supervisor as `SIGTERM`. Then the supervisor stops the start
-and cleans up. "Exit statuses" in [commands.md](commands.md) lists these
+and cleans up. ["Exit statuses"](commands.md#exit-statuses) lists these
 signals. When the steps end, `start` returns, and the supervisor keeps
-running until the workspace stops. "Warnings" in
-[commands.md](commands.md) describes where the output of the supervisor
-goes.
+running until the workspace stops.
+["Warnings"](commands.md#warnings) describes where the output of the
+supervisor goes.
 
 ## Check of the box
 
 The supervisor checks every 30 seconds whether the box runs. When the box
 has stopped, the supervisor warns once. The workspace does not stop then,
 and `restart` starts the box again. When the check itself fails, the
-supervisor warns once for each kind of failure. "Warnings" in
-[commands.md](commands.md) describes where the warnings go.
+supervisor warns once for each kind of failure.
+["Warnings"](commands.md#warnings) describes where the warnings go.
 
 ## Cleanup
 
-"stop" in [commands.md](commands.md) describes what a cleanup removes. The
+["stop"](commands.md#stop) describes what a cleanup removes. The
 cleanup of the supervisor uses the `trust.yaml` that the run read at its
 start. The cleanup of what a run that failed left reads `trust.yaml`
 again. So a change of `trust.yaml` while the workspace runs reaches only
@@ -76,13 +76,14 @@ shortly after the run ends.
 When the host or the WSL distribution stops without `stop`, the
 supervisor tries to clean up, but the cleanup can fail. When the host
 ends the processes of normalbox before the cleanup ends, for example with
-a forced stop, nothing cleans up. "Cleanup" describes what happens then.
+a forced stop, nothing cleans up. ["Cleanup"](#cleanup) describes what
+happens then.
 
 ## Risk of a window of the app that stays open
 
 On Linux, the supervisor starts Chrome with a DevTools pipe. Chrome
 158.0.8127.107 closed its windows and exited when the supervisor was
-killed. "Accepted risks" in [design.md](design.md) describes the source
+killed. ["Accepted risks"](design.md#accepted-risks) describes the source
 of Chromium that this relies on. A later release of Chrome can change
 this behavior, and then a window of the app can stay open after the
 supervisor ends.

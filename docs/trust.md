@@ -44,10 +44,10 @@ workspaces:
 
 | Key | Use |
 |---|---|
-| `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. See "Features" and "Settings of the features". |
-| `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See "Flavors". |
-| `upstreams` | Optional. Named services that the credential proxy relays to. See "Upstreams". |
-| `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See "Callbacks of sign-ins" in [link-hook.md](link-hook.md). |
+| `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. See ["Features"](#features) and ["Settings of the features"](#settings-of-the-features). |
+| `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See ["Flavors"](#flavors). |
+| `upstreams` | Optional. Named services that the credential proxy relays to. See ["Upstreams"](#upstreams). |
+| `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See ["Callbacks of sign-ins"](link-hook.md#callbacks-of-sign-ins). |
 | `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
 
 The names of the entries of `flavors`, `upstreams`, `callback_sites` and
@@ -109,7 +109,7 @@ A flavor has the following keys:
 |---|---|
 | `app` | Required. The feature whose program the window that `open` opens shows. The feature must be one that can be the app. |
 | `features` | Optional. The features that the flavor enables. |
-| `configurations` | Optional. The settings of the features in the flavor scope, by the name of the feature. See "Settings of the features". |
+| `configurations` | Optional. The settings of the features in the flavor scope, by the name of the feature. See ["Settings of the features"](#settings-of-the-features). |
 
 A workspace gets the following features:
 

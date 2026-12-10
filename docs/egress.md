@@ -6,8 +6,8 @@ network namespaces:
 
 - The network namespace of the box.
 - The network namespace of the container of the builder, which builds
-  the image of the workspace. See "Dockerfile" in
-  [workspace.md](workspace.md).
+  the image of the workspace. See
+  ["Dockerfile"](workspace.md#dockerfile).
 
 ## Why the limits exist
 
@@ -56,7 +56,8 @@ globally reachable, such as `192.0.0.9`. The table lists whole blocks, so
 that it stays short.
 
 The app gateway uses the same definition for the destinations of the
-profile. See [app-gateway.md](app-gateway.md).
+profile. See
+["The destinations that the gateway connects to"](app-gateway.md#the-destinations-that-the-gateway-connects-to).
 
 ## The rules of the box
 
@@ -141,8 +142,8 @@ The network holder and the container that loads the rules run the
 So `start` fails when the registry cannot be reached. A build reuses its
 cache until the `alpine:3` image changes, and `--rebuild` builds the
 image without the cache. The sidecars run another image, so a container
-with `NET_ADMIN` has no program of the sidecars. [sidecar.md](sidecar.md)
-describes the image of the sidecars.
+with `NET_ADMIN` has no program of the sidecars.
+["The image"](sidecar.md#the-image) describes the image of the sidecars.
 
 A program that the user does not trust cannot remove the rules, for the
 following reasons:
@@ -158,7 +159,8 @@ following reasons:
 - The container of the builder has only the capabilities `SETUID` and
   `SETGID`. A build step has its capabilities in the user namespace of
   BuildKit, and they do not apply to the network namespace of the
-  container (`user_namespaces(7)`). See [builder.md](builder.md).
+  container (`user_namespaces(7)`). See
+  ["The container"](builder.md#the-container).
 
 ## Names
 
@@ -206,8 +208,8 @@ port 53 of these servers.
   program in the box starts such a container through the socket of the
   DinD, and the packets of the container do not pass the namespace of
   the box. The setup of the host decides what such a container reaches.
-  The setup of [dind-host.md](dind-host.md) loads rules on the host for
-  this purpose.
+  ["The egress limits of `dockerbot`"](dind-host.md#the-egress-limits-of-dockerbot)
+  describes the rules that 1 setup of the host loads for this purpose.
   [features/dind.md](features/dind.md) describes the feature.
 - The connections of the credential proxy to its upstreams. An upstream
   can have a private address.

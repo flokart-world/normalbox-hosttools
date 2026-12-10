@@ -37,7 +37,9 @@ No name service knows that the name means the box. The gateway connects
 port 80 of the name to the port of the app at the address of the box in
 the network of the project of Docker Compose. The box runs in the network
 namespace of the network holder, so this address is the address of the
-network holder. [egress.md](egress.md) describes the network holder.
+network holder.
+["How the rules get into a namespace"](egress.md#how-the-rules-get-into-a-namespace)
+describes the network holder.
 Docker gives the address when the container starts, so the gateway starts
 after the containers.
 
