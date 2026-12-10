@@ -1,0 +1,23 @@
+[Unit]
+Description=DinD of workspace %i
+Requires=docker.service
+After=docker.service
+
+[Service]
+Environment=DOCKER_HOST=unix://%t/docker.sock
+ExecStartPre=/bin/mkdir -p /run/dockerbot/%i
+ExecStartPre=-/usr/bin/docker rm -f dind-%i
+ExecStartPre=-/usr/bin/docker network create dind-%i-net
+ExecStart=/usr/bin/docker run --rm --name dind-%i \
+  --privileged \
+  --network dind-%i-net \
+  -v dind-%i-data:/var/lib/docker \
+  -v /run/dockerbot/%i:/run/dind \
+  docker:dind \
+  dockerd --host=unix:///run/dind/docker.sock
+ExecStop=/usr/bin/docker stop -t 20 dind-%i
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
