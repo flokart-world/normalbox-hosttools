@@ -60,7 +60,7 @@ FAKE_HOST_DIRECTORY = Path("/host/fake")
 def _fake_contribution(*, spec, env_handle):
     return ContainerContribution(
         env={env_handle: f"{spec.container_root} {spec.container_home}"},
-        volumes={"fake": f"{spec.container_home}/.fake"},
+        workspace_volume_targets_by_name={"fake": f"{spec.container_home}/.fake"},
         bind_mounts=(BindMount(source=FAKE_HOST_DIRECTORY, target="/fake", read_only=True),),
         host_directories=(FAKE_HOST_DIRECTORY,),
         warnings=("fake.conf is not shared",),
@@ -486,7 +486,7 @@ class BuildPlanTest(unittest.TestCase):
             return FakeUnscopedFeature(
                 reservation,
                 make_contribution=lambda *, spec, env_handle: ContainerContribution(
-                    volumes={"vscode-cli": "/x"}
+                    workspace_volume_targets_by_name={"vscode-cli": "/x"}
                 ),
             )
 

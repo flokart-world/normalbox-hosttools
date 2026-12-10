@@ -131,11 +131,11 @@ class ClaudeContainerRecipe(ContainerRecipe):
             # its content is lost when the container is removed.
             self._container_config_dir_handle: container_config_dir
         }
-        volumes = {_VOLUME_NAME: container_config_dir}
+        workspace_volume_targets_by_name = {_VOLUME_NAME: container_config_dir}
         if host_config_dir is None:
             return ContainerContribution(
                 env=env,
-                volumes=volumes,
+                workspace_volume_targets_by_name=workspace_volume_targets_by_name,
                 warnings=(
                     f"feature {_NAME} has no config_dir in the global scope, so"
                     f" {_INSTRUCTIONS_FILE_NAME} and {_PROJECTS_DIR_NAME} of Claude Code are"
@@ -170,7 +170,7 @@ class ClaudeContainerRecipe(ContainerRecipe):
         )
         return ContainerContribution(
             env=env,
-            volumes=volumes,
+            workspace_volume_targets_by_name=workspace_volume_targets_by_name,
             bind_mounts=tuple(bind_mounts),
             host_directories=(shared_projects_dir,),
         )

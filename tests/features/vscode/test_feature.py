@@ -200,7 +200,7 @@ class VscodeContainerRecipeTest(unittest.TestCase):
 
     def test_the_recipe_gives_the_volumes_of_the_cli_and_the_server(self):
         self.assertEqual(
-            dict(self.contribute().volumes),
+            dict(self.contribute().workspace_volume_targets_by_name),
             {"vscode-cli": "/home/dev/.vscode/cli", "vscode-server": "/home/dev/.vscode-server"},
         )
 

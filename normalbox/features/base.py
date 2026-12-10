@@ -81,17 +81,16 @@ class EnvReservation:
     """Reserves environment variables for 1 feature while a registry creates the feature."""
 
     def __init__(self) -> None:
-        self._handles: dict[EnvHandle, str] = {}
+        self._names_by_handle: dict[EnvHandle, str] = {}
 
     @property
-    def handles(self) -> Mapping[EnvHandle, str]:
-        """Returns the name of each handle that the feature reserved."""
-        return MappingProxyType(self._handles)
+    def names_by_handle(self) -> Mapping[EnvHandle, str]:
+        return MappingProxyType(self._names_by_handle)
 
     def reserve(self, name: str) -> EnvHandle:
         """Returns a new handle of the variable `name`, reserved for the feature."""
         handle = EnvHandle()
-        self._handles[handle] = name
+        self._names_by_handle[handle] = name
         return handle
 
 
@@ -119,9 +118,7 @@ class ContainerContribution:
     """What a feature adds to the container in a run."""
 
     env: Mapping[EnvHandle, str] = field(default_factory=dict)
-    # The paths in the container of named volumes, by the name of the volume within
-    # the workspace.
-    volumes: Mapping[str, str] = field(default_factory=dict)
+    workspace_volume_targets_by_name: Mapping[str, str] = field(default_factory=dict)
     bind_mounts: tuple[BindMount, ...] = ()
     # The directories that must exist on the host before the container starts.
     host_directories: tuple[Path, ...] = ()
@@ -129,7 +126,11 @@ class ContainerContribution:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "env", MappingProxyType(dict(self.env)))
-        object.__setattr__(self, "volumes", MappingProxyType(dict(self.volumes)))
+        object.__setattr__(
+            self,
+            "workspace_volume_targets_by_name",
+            MappingProxyType(dict(self.workspace_volume_targets_by_name)),
+        )
 
 
 class ContainerRecipe(ABC):
@@ -347,12 +348,14 @@ class DependencySet:
     integrations: tuple[Integration, ...] = ()
 
     def __post_init__(self) -> None:
-        by_name = {feature.name: feature for feature in self.features}
-        if len(by_name) != len(self.features):
+        features_by_name = {feature.name: feature for feature in self.features}
+        if len(features_by_name) != len(self.features):
             raise ValueError("a dependency set has 2 features of the same name")
         # A fixed order keeps the build cache of Docker for the same features,
         # so the order does not depend on the creator of the set.
-        object.__setattr__(self, "features", tuple(by_name[name] for name in sorted(by_name)))
+        object.__setattr__(
+            self, "features", tuple(features_by_name[name] for name in sorted(features_by_name))
+        )
 
     @property
     def feature_names(self) -> frozenset[str]:
@@ -385,7 +388,7 @@ class UnscopedFeatureRegistry(Mapping[str, UnscopedFeature]):
         for factory in feature_factories:
             reservation = EnvReservation()
             feature = factory(reservation)
-            for handle, env_name in reservation.handles.items():
+            for handle, env_name in reservation.names_by_handle.items():
                 owner = env_owners.setdefault(env_name, feature.name)
                 if owner != feature.name:
                     raise ValueError(
@@ -394,12 +397,12 @@ class UnscopedFeatureRegistry(Mapping[str, UnscopedFeature]):
                     )
                 env_ledger[handle] = EnvEntry(feature_name=feature.name, env_name=env_name)
             features_by_name[feature.name] = feature
-        self._by_name = MappingProxyType(features_by_name)
+        self._features_by_name = MappingProxyType(features_by_name)
         self._env_ledger = MappingProxyType(env_ledger)
         integration_list = tuple(integrations)
         for integration in integration_list:
             for name in (integration.source, integration.target):
-                if name not in self._by_name:
+                if name not in self._features_by_name:
                     raise ValueError(
                         f"integration of {integration.source} with {integration.target}"
                         f" names the unknown feature {name}"
@@ -412,13 +415,13 @@ class UnscopedFeatureRegistry(Mapping[str, UnscopedFeature]):
         )
 
     def __getitem__(self, name: str) -> UnscopedFeature:
-        return self._by_name[name]
+        return self._features_by_name[name]
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self._by_name)
+        return iter(self._features_by_name)
 
     def __len__(self) -> int:
-        return len(self._by_name)
+        return len(self._features_by_name)
 
     def find_integration(self, *, source: str, target: str) -> Integration | None:
         return self._integrations.get((source, target))
@@ -457,7 +460,7 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
         # Only the names of the registry are read from `configs`, because a
         # user can remove a custom feature from the host and keep its
         # configurations, so that the feature can be added again later.
-        self._by_name = MappingProxyType(
+        self._features_by_name = MappingProxyType(
             {
                 name: feature.scope_globally(
                     config=_replace_null_with_empty_mapping(configs.get(name)),
@@ -468,19 +471,19 @@ class GlobalScopedFeatureRegistry(Mapping[str, GlobalScopedFeature]):
         )
 
     def __getitem__(self, name: str) -> GlobalScopedFeature:
-        return self._by_name[name]
+        return self._features_by_name[name]
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self._by_name)
+        return iter(self._features_by_name)
 
     def __len__(self) -> int:
-        return len(self._by_name)
+        return len(self._features_by_name)
 
     def find_integration(self, *, source: str, target: str) -> Integration | None:
         return self._unscoped_feature_registry.find_integration(source=source, target=target)
 
     def find_app(self, name: str) -> App | None:
-        feature = self._by_name.get(name)
+        feature = self._features_by_name.get(name)
         return None if feature is None else feature.app()
 
     def require_app(self, name: str) -> App:
@@ -515,7 +518,7 @@ class FlavorScopedFeatureRegistry(Mapping[str, FlavorScopedFeature]):
         # A flavor holds the configuration of each feature, also of a
         # feature that it does not add, because config.yaml can add the
         # feature.
-        self._by_name = MappingProxyType(
+        self._features_by_name = MappingProxyType(
             {
                 name: feature.scope_to_flavor(
                     config=_replace_null_with_empty_mapping(configs.get(name)),
@@ -526,13 +529,13 @@ class FlavorScopedFeatureRegistry(Mapping[str, FlavorScopedFeature]):
         )
 
     def __getitem__(self, name: str) -> FlavorScopedFeature:
-        return self._by_name[name]
+        return self._features_by_name[name]
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self._by_name)
+        return iter(self._features_by_name)
 
     def __len__(self) -> int:
-        return len(self._by_name)
+        return len(self._features_by_name)
 
     def select(
         self, feature_names: Iterable[str], *, integrations: Iterable[Integration] = ()

@@ -250,7 +250,7 @@ def build_plan_draft(
         _WORKSPACE_VAR: ws.container_root,
         _APP_PORT_VAR: str(APP_PORT),
     }
-    named_volumes: dict[str, str] = {}
+    volume_targets_by_docker_name: dict[str, str] = {}
     feature_mounts = []
     host_directories = []
     for feature in workspace_dependency_set.features:
@@ -263,8 +263,9 @@ def build_plan_draft(
             feature_name=feature.name,
             env_ledger=env_ledger,
         )
-        feature_volumes = {
-            f"{ws.project}-{name}": target for name, target in contribution.volumes.items()
+        feature_volume_targets_by_docker_name = {
+            f"{ws.project}-{name}": target
+            for name, target in contribution.workspace_volume_targets_by_name.items()
         }
         _check_names_not_already_set(
             feature_env.keys(),
@@ -272,12 +273,12 @@ def build_plan_draft(
             existing_names=RESERVED_ENV_NAMES,
         )
         _check_names_not_already_set(
-            feature_volumes.keys(),
+            feature_volume_targets_by_docker_name.keys(),
             feature_name=feature.name,
-            existing_names=named_volumes.keys(),
+            existing_names=volume_targets_by_docker_name.keys(),
         )
         host_env.update(feature_env)
-        named_volumes.update(feature_volumes)
+        volume_targets_by_docker_name.update(feature_volume_targets_by_docker_name)
         feature_mounts.extend(
             _build_bind_mount(source=mount.source, target=mount.target, read_only=mount.read_only)
             for mount in contribution.bind_mounts
@@ -287,7 +288,10 @@ def build_plan_draft(
     volumes = [
         _build_bind_mount(source=ws.root, target=ws.container_root),
         _build_bind_mount(source=ws.token_path, target=_TOKEN_TARGET, read_only=True),
-        *(_build_volume_mount(name=name, target=target) for name, target in named_volumes.items()),
+        *(
+            _build_volume_mount(name=name, target=target)
+            for name, target in volume_targets_by_docker_name.items()
+        ),
     ]
     if Path(_TIMEZONE_FILE).is_file():
         volumes.append(
@@ -330,7 +334,7 @@ def build_plan_draft(
     document = {
         "name": ws.project,
         "services": services,
-        "volumes": {name: {"name": name} for name in named_volumes},
+        "volumes": {name: {"name": name} for name in volume_targets_by_docker_name},
     }
     return PlanDraft(
         ProjectPlan(

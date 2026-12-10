@@ -134,7 +134,7 @@ class VscodeContainerRecipe(ContainerRecipe):
         # new commit makes the box download a new server, and the old ones stay.
         return ContainerContribution(
             env={self._extensions_handle: " ".join(extensions)},
-            volumes={
+            workspace_volume_targets_by_name={
                 "vscode-cli": f"{spec.container_home}/.vscode/cli",
                 "vscode-server": f"{spec.container_home}/.vscode-server",
             },

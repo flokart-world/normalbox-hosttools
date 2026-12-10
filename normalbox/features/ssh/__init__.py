@@ -117,7 +117,7 @@ class SshContainerRecipe(ContainerRecipe):
             # The volume lets the programs in the box write known_hosts and
             # config. Each workspace has its own volume, so what they write
             # does not reach another workspace.
-            volumes={_VOLUME_NAME: f"{spec.container_home}/.ssh"},
+            workspace_volume_targets_by_name={_VOLUME_NAME: f"{spec.container_home}/.ssh"},
             bind_mounts=(BindMount(source=agent_socket, target=_AGENT_TARGET),),
         )
 
