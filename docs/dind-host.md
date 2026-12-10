@@ -345,7 +345,7 @@ remove the drop-in that selects the filter.
    as_dockerbot docker pull docker:dind
    ```
 
-   The reasons for the lines are as follows:
+   The reasons for the lines of `dind@.service` are as follows:
 
    - `Environment=DOCKER_HOST=...` makes the `docker` commands of the
      unit use the rootless daemon. `%t` is `XDG_RUNTIME_DIR` in a unit of
@@ -357,11 +357,10 @@ remove the drop-in that selects the filter.
    - `-v dind-%i-data:/var/lib/docker` keeps the data of the DinD in the
      volume `dind-<name>-data`, which `--rm` does not remove.
    - The command of the container starts with `dockerd`, so the
-     entrypoint of the image
-     does not add its default arguments, and does not create TLS
-     certificates. The default arguments make the DinD listen on TCP
-     port 2375 or 2376 of every address (`dockerd-entrypoint.sh` of
-     `docker:dind` 29.10.1).
+     entrypoint of the image does not add its default arguments, and
+     does not create TLS certificates. The default arguments make the
+     DinD listen on TCP port 2375 or 2376 of every address
+     (`dockerd-entrypoint.sh` of `docker:dind` 29.10.1).
    - `dockerd` runs with `live-restore` disabled, which is its default.
 
 10. Start the DinD of each workspace. `<name>` is the name of the
