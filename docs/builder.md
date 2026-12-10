@@ -30,6 +30,9 @@ of https://github.com/moby/buildkit:
    container publishes no port.
 6. It removes the container.
 
+When a step fails and the container has exited, `start` shows the
+output of the container before it removes the container.
+
 The container has the following options:
 
 - It is not privileged, and it has only the capabilities `SETUID` and
@@ -128,6 +131,14 @@ builder is the default profile of Docker with the following 2 changes:
     `SYS_ADMIN`.
   - The default profile allows `clone` to a container that lacks the
     capability only when the call creates no namespace.
+
+`start` pulls the release of BuildKit that the tag names at the time of
+the build, so a build can run a release that is later than v0.35.1. A
+later release can need a system call that the profile of the builder does not
+allow. The profile makes that system call fail with the error `EPERM`
+(`defaultErrnoRet` of the profile), so `start` fails at the build.
+["A new release of BuildKit"](development.md#a-new-release-of-buildkit)
+states how a person who changes normalbox allows the system call.
 
 ## Requirements
 

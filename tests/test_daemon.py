@@ -1,4 +1,3 @@
-import contextlib
 import json
 import os
 import signal
@@ -11,20 +10,9 @@ from unittest import mock
 
 from normalbox import daemon
 from normalbox.errors import CommandError
+from tests.stderr_fd import capture_stderr_fd
 
 _TIMEOUT_IN_SEC = 5
-
-
-@contextlib.contextmanager
-def _capture_stderr_fd(path: Path):
-    saved = os.dup(2)
-    try:
-        with open(path, "w") as capture:
-            os.dup2(capture.fileno(), 2)
-        yield
-    finally:
-        os.dup2(saved, 2)
-        os.close(saved)
 
 
 def _write_whole(details: dict, *, path: Path) -> None:
@@ -46,7 +34,7 @@ class StartDaemonTest(unittest.TestCase):
         self.errors = self.base / "stderr"
 
     def start(self, serve):
-        with _capture_stderr_fd(self.errors):
+        with capture_stderr_fd(self.errors):
             return daemon.start_daemon(serve=serve, log_path=self.log, failure_status=1)
 
     def wait_for_report(self):

@@ -142,6 +142,41 @@ def _remove_after_failure(ws: Workspace, *, environment: Mapping[str, str]) -> N
         warn(f"cannot remove the builder: {removal_error}")
 
 
+def _show_output_of_exited_builder(ws: Workspace, *, environment: Mapping[str, str]) -> None:
+    """Shows the output of the container of the builder of `ws` when the container exited.
+
+    Does nothing when the container runs or does not exist.
+    """
+    try:
+        exited = capture_checked(
+            [
+                "docker",
+                "ps",
+                "--all",
+                "--quiet",
+                "--filter",
+                # Without the anchors, the filter also finds each container
+                # whose name contains this name.
+                f"name=^{_container_name(ws)}$",
+                "--filter",
+                "status=exited",
+            ],
+            env=environment,
+            timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
+        )
+        if not exited:
+            return
+        warn("the builder exited. Its output follows.")
+        run_checked(
+            ["docker", "logs", _container_name(ws)],
+            env=environment,
+            timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
+        )
+    except CommandError as output_error:
+        # The error of the build is the one that the user must see.
+        warn(f"cannot show the output of the builder: {output_error}")
+
+
 def _build_bake_command(ws: Workspace, *, bake_file: BakeFile) -> list[str]:
     return [
         "docker",
@@ -174,7 +209,9 @@ def build_image(
     of rootless BuildKit. The call tries to remove the container before it
     returns or raises. When the removal fails, the container can stay. The
     call then raises the error of the removal, or warns when it already
-    raises another error. The state of the builder holds the layer cache
+    raises another error. When a command fails and the container has
+    exited, the call shows the output of the container before
+    the removal. The state of the builder holds the layer cache
     and the cache mounts of the earlier builds. With `discard_state`, the
     build starts without that state.
 
@@ -197,7 +234,13 @@ def build_image(
         run_checked(
             _build_bake_command(ws, bake_file=bake_file), cwd=UNWRITABLE_CWD, env=environment
         )
-    except BaseException:
-        _remove_after_failure(ws, environment=environment)
+    except BaseException as build_error:
+        try:
+            if isinstance(build_error, CommandError):
+                # `docker rm` removes the output of the container. When the
+                # container has exited, only that output states the reason.
+                _show_output_of_exited_builder(ws, environment=environment)
+        finally:
+            _remove_after_failure(ws, environment=environment)
         raise
     remove_builder(ws, environment=environment)

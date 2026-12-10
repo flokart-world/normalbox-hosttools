@@ -36,12 +36,24 @@ from tests.docker_fixtures import (
 )
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
+from tests.stderr_fd import capture_stderr_fd
 
 _ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
 _BAKE_FILE = BakeFile(path=Path("/b/bake.json"), context_dirs=(Path("/c"), Path("/l")))
 _PULL = ["docker", "pull", "moby/buildkit:rootless"]
 _INSPECT = ["docker", "image", "inspect", "--format", "{{.Id}}", "moby/buildkit:rootless"]
 _REMOVE = ["docker", "rm", "--force", "normalbox-ws-builder"]
+_FIND_EXITED = [
+    "docker",
+    "ps",
+    "--all",
+    "--quiet",
+    "--filter",
+    "name=^normalbox-ws-builder$",
+    "--filter",
+    "status=exited",
+]
+_SHOW_OUTPUT = ["docker", "logs", "normalbox-ws-builder"]
 _DISCARD_STATE = ["docker", "volume", "rm", "--force", "normalbox-ws-builder-state"]
 _RUN = [
     "docker",
@@ -175,7 +187,7 @@ class BuilderCommandTest(unittest.TestCase):
             self.assertRaisesRegex(CommandError, "^nft failed$"),
         ):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REMOVE])
+        self.assertEqual(_commands(run), [_REMOVE, _RUN, _FIND_EXITED, _REMOVE])
 
     def test_a_build_can_discard_the_state_of_the_builder_first(self):
         with mock.patch("subprocess.run", return_value=completed()) as run:
@@ -201,13 +213,76 @@ class BuilderCommandTest(unittest.TestCase):
         self.assertEqual(self.stderr.getvalue(), "")
 
     def test_a_failed_build_removes_the_builder(self):
-        results = [completed(), completed(), completed(), completed(returncode=1), completed()]
+        results = [
+            completed(),
+            completed(),
+            completed(),
+            completed(returncode=1),
+            completed(),
+            completed(),
+        ]
         with (
             mock.patch("subprocess.run", side_effect=results) as run,
             self.assertRaisesRegex(CommandError, "docker buildx bake .* failed with status 1"),
         ):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _REMOVE])
+        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _FIND_EXITED, _REMOVE])
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_a_failed_build_shows_the_output_of_a_builder_that_exited(self):
+        self.restrict_egress.side_effect = CommandError("nft failed")
+        results = [completed(), completed(), completed(stdout="1234\n"), completed(), completed()]
+        with (
+            mock.patch("subprocess.run", side_effect=results) as run,
+            self.assertRaisesRegex(CommandError, "^nft failed$"),
+        ):
+            self.build()
+        self.assertEqual(_commands(run), [_REMOVE, _RUN, _FIND_EXITED, _SHOW_OUTPUT, _REMOVE])
+        find_exited, show_output = run.call_args_list[2:4]
+        for call in (find_exited, show_output):
+            self.assertEqual(call.kwargs["env"], _ENVIRONMENT)
+            self.assertIsNotNone(call.kwargs["timeout"])
+        self.assertFalse(show_output.kwargs["capture_output"])
+        self.assertEqual(
+            self.stderr.getvalue(),
+            "normalbox: warning: the builder exited. Its output follows.\n",
+        )
+
+    def test_an_interrupted_search_for_the_exited_builder_removes_the_builder(self):
+        results = [
+            completed(),
+            completed(),
+            completed(),
+            completed(returncode=1),
+            KeyboardInterrupt(),
+            completed(),
+        ]
+        with (
+            mock.patch("subprocess.run", side_effect=results) as run,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.build()
+        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _FIND_EXITED, _REMOVE])
+
+    def test_a_failed_build_reports_its_error_when_the_output_cannot_be_shown(self):
+        results = [
+            completed(),
+            completed(),
+            completed(),
+            completed(returncode=1),
+            completed(returncode=2),
+            completed(),
+        ]
+        with (
+            mock.patch("subprocess.run", side_effect=results) as run,
+            self.assertRaisesRegex(CommandError, "docker buildx bake .* failed with status 1"),
+        ):
+            self.build()
+        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _FIND_EXITED, _REMOVE])
+        self.assertRegex(
+            self.stderr.getvalue(),
+            "warning: cannot show the output of the builder: docker ps .* failed with status 2",
+        )
 
     def test_an_interrupted_build_removes_the_builder(self):
         results = [completed(), completed(), completed(), KeyboardInterrupt(), completed()]
@@ -224,6 +299,7 @@ class BuilderCommandTest(unittest.TestCase):
             completed(),
             completed(),
             completed(returncode=1),
+            completed(),
             completed(returncode=2),
         ]
         with (
@@ -393,6 +469,23 @@ class BuildOnBuilderTest(unittest.TestCase):
         )
         with self.assertRaises(CommandError):
             self.build(f"FROM {local_image}\n")
+        self.assert_only_the_state_of_the_builder_remains()
+
+    def test_a_failed_build_shows_the_output_of_a_builder_that_exited(self):
+        exiting_image = f"normalbox-{self.ws.name}-test-exiting"
+        self.addCleanup(subprocess.run, ["docker", "rmi", "-f", exiting_image], capture_output=True)
+        subprocess.run(
+            ["docker", "build", "-q", "-t", exiting_image, "-"],
+            input='FROM busybox\nCMD ["sh", "-c", "echo output-of-the-builder >&2; exit 1"]\n',
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.builder_image = exiting_image
+        output = self.base / "stderr"
+        with capture_stderr_fd(output), self.assertRaises(CommandError):
+            self.build(_BASE_DOCKERFILE)
+        self.assertIn("output-of-the-builder\n", output.read_text())
         self.assert_only_the_state_of_the_builder_remains()
 
     def test_a_build_cannot_run_a_privileged_step(self):

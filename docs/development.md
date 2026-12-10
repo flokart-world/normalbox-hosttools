@@ -61,3 +61,28 @@ Wine 10.0 ignored the handle list, so `compat` skips the test of the list.
 ```
 env NORMALBOX_WINDOWS_TEST=native python3 -m unittest tests.test_chrome_bridge_on_windows
 ```
+
+## A new release of BuildKit
+
+["The seccomp profile"](builder.md#the-seccomp-profile) states why
+`start` can fail at the build with a later release of BuildKit. The
+tests of the builder pull the same image when
+`NORMALBOX_TEST_BUILDKIT_IMAGE` is not set, so they fail with such a
+release. Do the following steps then:
+
+1. Find which system call failed from the error of the failed build.
+   The message of the error `EPERM` is "Operation not permitted"
+   (`errno(3)`). The error can name the operation that failed and not
+   the system call. In that case, find the system call that the program
+   makes for the operation in the source of the program.
+2. Find the rules of the system call in
+   `normalbox/seccomp/docker-default.json`. The profile of the builder
+   applies to BuildKit and to each build step, so the change also
+   allows the system call to a build step, unless the profile of a
+   build step denies it.
+3. Add the system call to `_BUILDER_SYSCALLS` in
+   `normalbox/seccomp/__init__.py`.
+4. Add the system call to the list of
+   ["The seccomp profile"](builder.md#the-seccomp-profile), and state
+   there how the default profile of Docker limits it.
+5. Run the tests of the builder.
