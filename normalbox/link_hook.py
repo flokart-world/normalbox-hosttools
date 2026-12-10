@@ -64,7 +64,7 @@ class _PausedRequest(NamedTuple):
     frame_id: str
 
 
-class _Page(NamedTuple):
+class _PageState(NamedTuple):
     url: str
     attached: bool
 
@@ -113,7 +113,7 @@ class LinkHook:
         # Chromium 158.0.8127.107 gives the URL for both.
         #
         # The target id of a page is also the frame id of its main frame.
-        self._pages: dict[str, _Page] = {}
+        self._page_states: dict[str, _PageState] = {}
         # After the hook asks Chrome to close a page, Chrome can still pause
         # a request of the page, and can still report a new URL for the page.
         self._closing_pages: set[str] = set()
@@ -219,12 +219,12 @@ class LinkHook:
             self._abort(request)
         elif self._is_on_app(request.url):
             self._continue(request)
-        elif request.frame_id in self._pages:
+        elif request.frame_id in self._page_states:
             # A page that shows the app can load another site without an
             # action of the user, such as by setting location.href. With
             # Chrome 158 on Linux, a script did that 10 times in 3 seconds, so
             # the hook does not open such a URL.
-            if self._is_on_app(self._pages[request.frame_id].url):
+            if self._is_on_app(self._page_states[request.frame_id].url):
                 self._abort(request)
                 self._warn(
                     f"{request.url} was not opened, because the page of the app tried to load it"
@@ -247,10 +247,10 @@ class LinkHook:
         # chrome://newtab/ and about:blank.
         return urlsplit(url).scheme in _OPENED_SCHEMES and not self._is_on_app(url)
 
-    def _on_page_changed(self, *, page_id: str, reported: _Page) -> None:
+    def _on_page_changed(self, *, page_id: str, new_page_state: _PageState) -> None:
         if page_id in self._closing_pages:
             return
-        known = self._pages.get(page_id)
+        old_page_state = self._page_states.get(page_id)
         # Chrome 158.0.8127.107 sends the event in the following cases
         # (content/browser/devtools):
         # - A navigation of the page commits
@@ -260,28 +260,28 @@ class LinkHook:
         #   detaches from it (DevToolsAgentHostImpl::AttachClient and
         #   DevToolsAgentHostImpl::DetachClient in
         #   devtools_agent_host_impl.cc).
-        if known is not None and reported.attached != known.attached:
+        if old_page_state is not None and new_page_state.attached != old_page_state.attached:
             # The field `attached` changes only in the second case. No
             # navigation commits in that case, so the hook keeps the URL
             # that it knows.
-            self._pages[page_id] = known._replace(attached=reported.attached)
+            self._page_states[page_id] = old_page_state._replace(attached=new_page_state.attached)
         elif (
-            known is not None
-            and reported.url != known.url
-            and self._shows_another_site(reported.url)
+            old_page_state is not None
+            and new_page_state.url != old_page_state.url
+            and self._shows_another_site(new_page_state.url)
         ):
             # A request that the hook stops does not lead here. With Chrome
             # 159 on Linux, Chrome sent no event after the hook stopped a
             # request of a page. This held for a navigation that a script of
             # the page started, and for one that Page.navigate started with
             # the transition type `typed`.
-            self._close_page(page_id, url=reported.url)
+            self._close_page(page_id, url=new_page_state.url)
             self._warn(
-                f"the page of {reported.url} was closed, because the page showed the site"
+                f"the page of {new_page_state.url} was closed, because the page showed the site"
                 " without a request that the link hook can stop"
             )
         else:
-            self._pages[page_id] = reported
+            self._page_states[page_id] = new_page_state
 
     def _on_event(self, message: Message) -> None:
         method = message["method"]
@@ -291,13 +291,13 @@ class LinkHook:
             if target_info["type"] != "page":
                 return
             page_id = target_info["targetId"]
-            reported = _Page(url=target_info["url"], attached=target_info["attached"])
+            page_state = _PageState(url=target_info["url"], attached=target_info["attached"])
             if method == "Target.targetCreated":
-                self._pages[page_id] = reported
+                self._page_states[page_id] = page_state
             else:
-                self._on_page_changed(page_id=page_id, reported=reported)
+                self._on_page_changed(page_id=page_id, new_page_state=page_state)
         elif method == "Target.targetDestroyed":
-            self._pages.pop(params["targetId"], None)
+            self._page_states.pop(params["targetId"], None)
             self._closing_pages.discard(params["targetId"])
         elif method == "Fetch.requestPaused":
             self._on_request_paused(params)
