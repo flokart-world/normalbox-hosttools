@@ -232,6 +232,23 @@ class DockerbotEgressTest(unittest.TestCase):
         self.assertEqual(self.state(self.user_manager), "inactive")
         self.assertNotIn("dockerbot-egress", self.tables())
 
+    def test_the_user_manager_does_not_start_when_dockerbot_has_no_subordinate_uid(self):
+        self.set_name_server(_UNUSED_NAME_SERVER)
+        self.write("/etc/subuid", text="")
+        self.run_on_host("systemctl", "start", self.user_manager, check=False)
+        self.assertEqual(self.state(self.user_manager), "inactive")
+        self.assertNotIn("dockerbot-egress", self.tables())
+
+    def test_the_rules_follow_a_change_of_the_subordinate_uids(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        self.write("/etc/subuid", text="dockerbot:30000:1000\n")
+
+        def the_table_has_the_new_range():
+            table = self.run_on_host("nft", "list", "table", "inet", "dockerbot-egress").stdout
+            return "30000-30999" in table
+
+        self.wait_until(the_table_has_the_new_range)
+
     def test_the_rules_follow_a_change_of_the_name_servers(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
         self.assertEqual(self.connect(_NAME_SERVER_PORT, user="dockerbot"), _REJECTED)
@@ -250,6 +267,17 @@ class DockerbotEgressTest(unittest.TestCase):
             return self.report_count() == 1
 
         self.wait_until(the_program_has_reported_the_file)
+        self.assertEqual(self.state(self.user_manager), "active")
+        self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
+
+    def test_the_rules_stay_while_dockerbot_has_no_subordinate_uid(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        self.write("/etc/subuid", text="")
+
+        def the_program_has_reported_the_failure():
+            return self.report_count() == 1
+
+        self.wait_until(the_program_has_reported_the_failure)
         self.assertEqual(self.state(self.user_manager), "active")
         self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
 

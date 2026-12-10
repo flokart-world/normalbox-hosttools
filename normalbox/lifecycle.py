@@ -602,7 +602,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
     endpoint = ws.app_endpoint(gateway_port=spec.gateway_port)
     _install_signal_handlers()
     context: SupervisorContext | None = None
-    relays: CallbackRelayRegistry | None = None
+    relay_registry: CallbackRelayRegistry | None = None
     forward_registry: ForwardRegistry | None = None
     gateway: AppGateway | None = None
     ready = False
@@ -656,14 +656,14 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         )
         before_open = _ignore_link
         if sidecar_image_id is not None:
-            relays = CallbackRelayRegistry(
+            relay_registry = CallbackRelayRegistry(
                 origins=ws.grant.callback_origins,
                 image=sidecar_image_id,
                 project=ws.project,
                 open_box=lambda: _open_box_process(ws),
                 warn=context.warn,
             )
-            before_open = relays.start_relay_for
+            before_open = relay_registry.start_relay_for
         browser.set_up_profile(launcher=launcher, app=app, token=token)
         context.enter_running(
             launcher=launcher,
@@ -689,8 +689,8 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             forwards_closed = forward_registry is None or _run_cleanup_step(
                 forward_registry.close, description="close the forwards"
             )
-            relays_closed = relays is None or _run_cleanup_step(
-                relays.close, description="close the relays of the callbacks"
+            relays_closed = relay_registry is None or _run_cleanup_step(
+                relay_registry.close, description="close the relays of the callbacks"
             )
             gateway_closed = gateway is None or _run_cleanup_step(
                 gateway.close, description="close the app gateway"

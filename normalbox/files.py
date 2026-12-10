@@ -148,6 +148,8 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQ
             current = stack[-1]
             name = next(current.names, None)
             if name is None:
+                # The first level belongs to the caller, which chooses the
+                # mode of `target_dir` and closes `dir_fd`.
                 if len(stack) > 1:
                     os.chmod(current.target_dir, stat.S_IMODE(os.fstat(current.fd).st_mode))
                     os.close(current.fd)

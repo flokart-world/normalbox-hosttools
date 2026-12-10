@@ -7,10 +7,13 @@ import ipaddress
 import os
 import pwd
 import socket
+import subprocess
 import sys
 import time
 
 USER = "dockerbot"
+GETSUBIDS = "/usr/bin/getsubids"
+GETSUBIDS_TIMEOUT_IN_SECONDS = 30
 TABLE = "inet dockerbot-egress"
 NON_PUBLIC_IPV4 = (
     "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,"
@@ -21,23 +24,20 @@ NON_PUBLIC_IPV6 = "::/3, 4000::/2, 8000::/1, 2001::/23, 2001:db8::/32, 2002::/16
 POLL_INTERVAL_IN_SECONDS = 5
 
 
-def parse_subordinate_uid_ranges(subuid_text, *, owners):
-    """Returns the ranges of the subordinate UIDs that `subuid_text` gives to `owners`.
+def parse_subordinate_uid_ranges(getsubids_output):
+    """Returns the ranges of the subordinate UIDs that the output of getsubids lists.
 
-    `subuid_text` is the text of /etc/subuid, which names an owner by its
-    name or by its UID. Raises ValueError for a line of an owner that does
-    not have a start and a count.
+    Each line of the output has an index, the name of the user, the start of
+    a range and the count of its UIDs (getsubids(1)). Raises ValueError for a
+    line of another form.
     """
     ranges = []
-    for line in subuid_text.splitlines():
-        fields = line.strip().split(":")
-        if fields[0] in owners:
-            # A line of an owner that the program cannot read is an error,
-            # because the rules would not select the UIDs of the line.
-            if len(fields) != 3 or not (fields[1].isdecimal() and fields[2].isdecimal()):
-                raise ValueError(f"/etc/subuid has a line without a start and a count: {line}")
-            start, count = int(fields[1]), int(fields[2])
-            ranges.append(f"{start}-{start + count - 1}")
+    for line in getsubids_output.splitlines():
+        words = line.split()
+        if len(words) != 4 or not (words[2].isdecimal() and words[3].isdecimal()):
+            raise ValueError(f"getsubids printed a line without a start and a count: {line}")
+        start, count = int(words[2]), int(words[3])
+        ranges.append(f"{start}-{start + count - 1}")
     return ranges
 
 
@@ -82,8 +82,6 @@ def build_ruleset(*, uid_elements, name_servers):
     """
     rules = [
         *_build_name_server_rules(name_servers),
-        # A program of dockerbot on the host gets an error, and does not
-        # wait for a timeout.
         f"ip daddr {{ {NON_PUBLIC_IPV4} }} reject with icmpx admin-prohibited",
         f"ip6 daddr {{ {NON_PUBLIC_IPV6} }} reject with icmpx admin-prohibited",
     ]
@@ -95,9 +93,6 @@ def build_ruleset(*, uid_elements, name_servers):
         "  }",
         "  chain output {",
         "    type filter hook output priority filter; policy accept;",
-        # A packet that the kernel sends without a socket has no user, and
-        # must pass. So the rule selects the users, and does not exclude the
-        # other users.
         f"    meta skuid {{ {', '.join(uid_elements)} }} jump destinations",
         "  }",
         "}",
@@ -107,8 +102,12 @@ def build_ruleset(*, uid_elements, name_servers):
 
 def _read_ruleset():
     uid = str(pwd.getpwnam(USER).pw_uid)
-    with open("/etc/subuid") as subuid_file:
-        ranges = parse_subordinate_uid_ranges(subuid_file.read(), owners=(USER, uid))
+    # getsubids lists the ranges from the source that newuidmap uses, which
+    # can be a source other than /etc/subuid (subuid(5)).
+    getsubids_output = subprocess.check_output(
+        [GETSUBIDS, USER], text=True, timeout=GETSUBIDS_TIMEOUT_IN_SECONDS
+    )
+    ranges = parse_subordinate_uid_ranges(getsubids_output)
     with open("/etc/resolv.conf") as resolv_conf_file:
         name_servers = parse_name_servers(resolv_conf_file.read())
     return build_ruleset(uid_elements=[uid, *ranges], name_servers=name_servers)
@@ -119,21 +118,30 @@ def _notify_ready():
         notify_socket.sendto(b"READY=1", os.environ["NOTIFY_SOCKET"])
 
 
+def _load(nft, commands):
+    status, _, nft_error = nft.cmd(commands)
+    if status != 0:
+        sys.exit(nft_error)
+
+
 def main():
     # The functions above need no nftables, so a machine without the
     # binding can test them.
     import nftables
 
     nft = nftables.Nftables()
-    loaded_ruleset = None
+    loaded_ruleset = _read_ruleset()
+    _load(nft, loaded_ruleset)
+    _notify_ready()
     reported_error = None
     while True:
+        time.sleep(POLL_INTERVAL_IN_SECONDS)
         try:
-            ruleset = _read_ruleset()
-        except (OSError, ValueError) as read_error:
-            if loaded_ruleset is None:
-                raise
-            # A program can read a file while another program writes it.
+            desired_ruleset = _read_ruleset()
+        except (OSError, ValueError, subprocess.SubprocessError) as read_error:
+            # The end of the program would remove the table and stop each
+            # DinD, so the program keeps the loaded rules and reports the
+            # error.
             if repr(read_error) != reported_error:
                 reported_error = repr(read_error)
                 print(
@@ -141,19 +149,14 @@ def main():
                     file=sys.stderr,
                     flush=True,
                 )
-        else:
-            reported_error = None
-            if ruleset != loaded_ruleset:
-                # nft replaces the table in 1 transaction, so the packets of
-                # dockerbot always pass a complete set of rules.
-                delete_old_table = "" if loaded_ruleset is None else f"delete table {TABLE}\n"
-                status, _, nft_error = nft.cmd(delete_old_table + ruleset)
-                if status != 0:
-                    sys.exit(nft_error)
-                if loaded_ruleset is None:
-                    _notify_ready()
-                loaded_ruleset = ruleset
-        time.sleep(POLL_INTERVAL_IN_SECONDS)
+            continue
+        reported_error = None
+        if desired_ruleset != loaded_ruleset:
+            # The deletion and the new table are 1 command, so that nft
+            # applies them in 1 transaction. Between 2 commands, no rule
+            # would apply to the packets of dockerbot.
+            _load(nft, f"delete table {TABLE}\n{desired_ruleset}")
+            loaded_ruleset = desired_ruleset
 
 
 if __name__ == "__main__":

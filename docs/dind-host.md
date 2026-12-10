@@ -142,7 +142,8 @@ remove the drop-in that selects the filter.
      containers have in their own network namespaces.
    - A process in a user namespace of `dockerbot` can have a subordinate
      UID of `dockerbot` (`newuidmap(1)`). So the rules also select these
-     UIDs, which the program reads from `/etc/subuid`.
+     UIDs, which the program gets from `getsubids` of the package
+     `uidmap`.
    - A public address is an address outside the networks of "Public
      addresses" in [egress.md](egress.md). The program has its own copy
      of these networks. The user who runs the tools can write the files
@@ -170,10 +171,12 @@ remove the drop-in that selects the filter.
    - `BindsTo` makes systemd stop the user manager of `dockerbot`, and
      with it each DinD, when the program ends. So no DinD runs without
      the rules.
-   - The program reads `/etc/resolv.conf` and `/etc/subuid` again every
-     few seconds, and replaces the rules when the name servers or the
-     subordinate UIDs have changed. When it cannot read a file then, it
-     keeps the loaded rules, and it writes the error to the journal.
+   - The program reads the name servers and the subordinate UIDs again
+     every few seconds, and replaces the rules when they have changed. When
+     such a read fails, the program keeps the loaded rules, and it writes
+     the error to the journal. The program does not detect a file that
+     another program is writing. The rules from such a read apply until
+     the next read.
    - root owns the program and the unit, so `dockerbot` cannot change
      them or the rules. The rules also apply to a program that escapes
      to `dockerbot`.
@@ -201,8 +204,7 @@ remove the drop-in that selects the filter.
    - After the program was killed, the table was gone, and the user
      manager of `dockerbot` was stopped.
    - The user manager of `dockerbot` did not start when
-     `/etc/resolv.conf` had a name server that is not an IP address, and
-     when the line of `dockerbot` in `/etc/subuid` had 2 fields.
+     `/etc/resolv.conf` had a name server that is not an IP address.
    - After a boot, the unit was active before the user manager started.
    - The program replaced the rules after a change of the name servers
      and after a change of the subordinate UIDs. It kept the rules while

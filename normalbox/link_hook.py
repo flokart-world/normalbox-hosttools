@@ -264,7 +264,8 @@ class LinkHook:
         # and then nothing is paused. The drain below still reads the other end.
         except BrokenPipeError:
             pass
-        # Chrome may still run, so the pipe stays open.
+        # The pipe stays open, because Chrome may still run, and Chrome 158 on
+        # Linux exited when the input of its pipe ended (Connection._close).
         except OSError as pipe_error:
             self._warn_of_pipe_error(pipe_error)
             return

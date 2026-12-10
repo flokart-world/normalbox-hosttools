@@ -16,31 +16,26 @@ class NonPublicNetworksTest(unittest.TestCase):
 
 
 class ParseSubordinateUidRangesTest(unittest.TestCase):
-    def test_returns_each_range_of_an_owner(self):
-        subuid_text = "alice:100000:65536\ndockerbot:300000:65536\n\n1500:400000:10\n"
+    def test_returns_each_range_of_the_output(self):
+        getsubids_output = "0: dockerbot 300000 65536\n1: dockerbot 400000 10\n"
         self.assertEqual(
-            dockerbot_egress.parse_subordinate_uid_ranges(
-                subuid_text, owners=("dockerbot", "1500")
-            ),
+            dockerbot_egress.parse_subordinate_uid_ranges(getsubids_output),
             ["300000-365535", "400000-400009"],
         )
 
-    def test_refuses_a_line_of_an_owner_with_2_fields(self):
-        with self.assertRaisesRegex(
-            ValueError, "^/etc/subuid has a line without a start and a count: dockerbot:300000$"
-        ):
-            dockerbot_egress.parse_subordinate_uid_ranges(
-                "dockerbot:300000\n", owners=("dockerbot",)
-            )
-
-    def test_refuses_a_count_of_an_owner_that_is_not_a_number(self):
+    def test_refuses_a_line_without_a_count(self):
         with self.assertRaisesRegex(
             ValueError,
-            "^/etc/subuid has a line without a start and a count: dockerbot:300000:many$",
+            "^getsubids printed a line without a start and a count: 0: dockerbot 300000$",
         ):
-            dockerbot_egress.parse_subordinate_uid_ranges(
-                "dockerbot:300000:many\n", owners=("dockerbot",)
-            )
+            dockerbot_egress.parse_subordinate_uid_ranges("0: dockerbot 300000\n")
+
+    def test_refuses_a_count_that_is_not_a_number(self):
+        with self.assertRaisesRegex(
+            ValueError,
+            "^getsubids printed a line without a start and a count: 0: dockerbot 300000 many$",
+        ):
+            dockerbot_egress.parse_subordinate_uid_ranges("0: dockerbot 300000 many\n")
 
 
 class ParseNameServersTest(unittest.TestCase):

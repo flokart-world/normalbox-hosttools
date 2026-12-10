@@ -144,8 +144,6 @@ def build_box_ruleset(
         *_build_destination_rules(
             allowed_addresses=allowed_addresses,
             name_servers=name_servers,
-            # The program that sent the packet gets an error, and does not
-            # wait for a timeout.
             verdict="reject with icmpx admin-prohibited",
         ),
     ]
