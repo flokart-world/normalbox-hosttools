@@ -139,15 +139,16 @@ The design assumes the following conditions of the host and of Chrome:
   so the cookies and the site of `localhost` do not apply to it.
   normalbox does not limit the requests that such a page sends, for
   example to the loopback interface of the host or to the local network.
-- On WSL, when Chrome on Windows permits the app as a server, an
-  attacker can receive an answer that Chrome computes from the
-  credentials of the user of Windows. The window of the app is a window
-  of Chrome on Windows, and the attacker controls the app. So the app can
-  send a challenge of the scheme `Negotiate` or `NTLM` to Chrome, and
-  Chrome answers the challenge of a permitted server without a question
-  to that user. The source of Chromium at the commit
-  03768130ff041b65ae5b9ec12e4f1902756ffb44, which is the tag
-  158.0.8127.107, states the following about the permitted servers:
+- On WSL, when Chrome on Windows permits integrated authentication with
+  the app, an attacker can receive an answer that Chrome computes from
+  the credentials of the user of Windows. With integrated
+  authentication, Chrome answers a challenge of the scheme `Negotiate`
+  or `NTLM` from a server without a question to that user. The window of
+  the app is a window of Chrome on Windows, and the attacker controls
+  the app, so the app can send such a challenge. The source of Chromium
+  at the commit 03768130ff041b65ae5b9ec12e4f1902756ffb44, which is the
+  tag 158.0.8127.107, states the following about the servers with which
+  Chrome permits integrated authentication:
   - The policy `AuthServerAllowlist` of Chrome lists them. Without the
     policy, Chrome answers only a server that it detects as a server of
     the intranet (the description of the policy in

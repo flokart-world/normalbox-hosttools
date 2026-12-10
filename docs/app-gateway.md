@@ -75,7 +75,8 @@ proxy (RFC 9112, section 3.2):
   the box chooses the destination. The description of the policy
   `AuthServerAllowlist` of Chrome states that Chrome uses the
   credentials of the user of the host for a challenge from a proxy, and
-  for a challenge from a server only when the server is permitted.
+  for a challenge from a server only when Chrome permits integrated
+  authentication with the server.
   ["Accepted risks"](design.md#accepted-risks) names the source, and
   describes the challenges from a server.
 - `CONNECT` with a host and a port. The gateway connects to the
