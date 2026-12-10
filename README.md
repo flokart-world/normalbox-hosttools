@@ -54,6 +54,8 @@ normalbox needs no hypervisor such as KVM.
   daemon and the kernel must meet
   [the requirements of the builder](docs/builder.md#requirements). The
   builder builds the image of a workspace.
+  When the daemon has the setting `dns`, each of its servers must have a
+  public address, as ["Names"](docs/egress.md#names) states.
 - A kernel that supports nftables with the hook `egress` of the family
   `netdev`.
 - Chrome or Chromium. In WSL, the tools use only Chrome of Windows.

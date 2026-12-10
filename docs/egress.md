@@ -177,7 +177,22 @@ For the option `--dns` of a container, the same page of the Docker
 documentation states: "DNS requests will be forwarded from the
 container's network namespace". normalbox does not set the option. With
 the option, the rules reject the lookups to a server whose address is
-not public, and the container resolves no name.
+not public, and the container resolves no name that the DNS server of
+Docker forwards.
+
+The setting `dns` of the daemon of Docker has the same effect on the
+box. The source of Docker Engine v29.10.1 shows this as follows:
+
+- `daemon/container_operations.go` gives the servers of the setting to
+  a container that has no option `--dns`, in the same way as the
+  servers of the option.
+- `daemon/libnetwork/internal/resolvconf/resolvconf.go` states for both
+  cases: "Addresses supplied as overrides are accessed from the
+  container's namespace."
+
+Therefore, when the daemon has the setting `dns` with a server whose
+address is not public, the box resolves no name that the DNS server of
+Docker forwards. This is a limit of normalbox.
 
 A container on the default bridge network gets a copy of the
 `/etc/resolv.conf` of the host, as the same page states. The container of
