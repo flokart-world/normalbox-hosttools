@@ -14,6 +14,7 @@ _DIND_HOST_DIR = HOSTTOOLS_ROOT / "dind_host"
 _UNIT = "dockerbot-egress.service"
 _UNIT_DIR = "/etc/systemd/system"
 _CONNECT_SCRIPT = "/usr/local/libexec/connect.py"
+_IPV6_LOOPBACK = "::1"
 _SLIRP4NETNS_READY_FILE = "/tmp/slirp4netns-ready"
 _NAME_SERVER_PORT = 53
 _OTHER_PORT = 80
@@ -25,6 +26,8 @@ _POLL_INTERVAL_IN_SECONDS = 0.5
 _CONNECTED = "connected\n"
 _REJECTED = "EHOSTUNREACH\n"
 _TIMED_OUT = "timeout\n"
+_REJECTED_OVER_IPV6 = "EACCES\n"
+_REFUSED = "ECONNREFUSED\n"
 
 needs_docker = unittest.skipUnless(
     os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
@@ -86,9 +89,12 @@ class DockerbotEgressTest(unittest.TestCase):
         journal = self.run_on_host("journalctl", f"--unit={_UNIT}", "--no-pager").stdout
         return journal.count("The rules keep their last state")
 
-    def connect(self, port, *, user, prefix=()):
-        """Returns the outcome of a connection of `user` to `port` of the peer."""
-        command = ("python3", _CONNECT_SCRIPT, self.peer_address, str(port))
+    def connect(self, port, *, user, prefix=(), address=None):
+        """Returns the outcome of a connection of `user` to `port` of `address`.
+
+        Without `address`, the connection goes to the peer.
+        """
+        command = ("python3", _CONNECT_SCRIPT, address or self.peer_address, str(port))
         return self.run_on_host(*prefix, *command, user=user).stdout
 
     def connect_behind_slirp4netns(self, *, user):
@@ -196,6 +202,14 @@ class DockerbotEgressTest(unittest.TestCase):
         self.assertEqual(
             self.connect(_OTHER_PORT, user="dockerbot", prefix=as_subordinate_uid), _REJECTED
         )
+
+    def test_rejects_a_packet_of_dockerbot_over_ipv6(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        outcomes = {
+            user: self.connect(_OTHER_PORT, user=user, address=_IPV6_LOOPBACK)
+            for user in ("dockerbot", "bystander")
+        }
+        self.assertEqual(outcomes, {"dockerbot": _REJECTED_OVER_IPV6, "bystander": _REFUSED})
 
     def test_a_program_behind_slirp4netns_of_dockerbot_cannot_connect_to_a_private_address(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)

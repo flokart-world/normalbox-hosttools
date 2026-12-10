@@ -55,9 +55,6 @@ following:
 - The supervisor can connect to the address of the box in a bridge
   network of Docker. The app gateway needs this connection.
 
-  "What was checked" in [app-gateway.md](app-gateway.md) states which
-  parts of these 2 assumptions were checked.
-
 ### What normalbox does not protect
 
 - A vulnerability of the kernel.
@@ -92,10 +89,10 @@ following:
   without an action of the user. Section 4.6.6 of the HTML standard,
   "Downloading resources", lets a browser stop a download that can be
   hostile, and that section has no step that requires an action of the
-  user. It was not checked whether Chrome stops such a download. If
-  Chrome does not stop it, a file with the content that the page chooses
-  appears in the directory where Chrome saves the downloads of the
-  profile.
+  user. So the standard does not guarantee that Chrome stops such a
+  download. If Chrome does not stop it, a file with the content that the
+  page chooses appears in the directory where Chrome saves the downloads
+  of the profile.
 - While a relay of a callback runs, any program or page on the host can
   reach the program in the box that listens on the port.
 - Any program on the host can connect to a forwarded port, and so can
@@ -137,9 +134,9 @@ following:
   that address, such as the port of the app. So an attacker can make the
   default browser load a page from the box at
   `http://<address>:<port>/`. The host name of that page is the address,
-  so the cookies and the site of `localhost` do not apply to it. "What
-  was checked" in [app-gateway.md](app-gateway.md) states what was not
-  checked about such a page.
+  so the cookies and the site of `localhost` do not apply to it.
+  normalbox does not limit the requests that such a page sends, for
+  example to the loopback interface of the host or to the local network.
 - On WSL, when Chrome on Windows permits the app as a server, an
   attacker can receive an answer that Chrome computes from the
   credentials of the user of Windows. The window of the app is a window
@@ -173,10 +170,10 @@ following:
 
   These rules place the app in that zone only when a setting of the
   user or of an administrator does so, for example a mapping or a bypass
-  of the proxy for `*.localhost`. The checked documents do not state
-  where Windows places a name under `localhost`, and this was not
-  checked on Windows, so Windows can place the app in that zone for
-  another reason. normalbox does not read these settings.
+  of the proxy for `*.localhost`. These documents do not state where
+  Windows places a name under `localhost`, so Windows can place the app
+  in that zone for another reason. normalbox does not read these
+  settings.
 - A page of the profile can connect to any port of a public address
   through the app gateway. The egress limits let the box connect to any
   port of a public address too, so a limit of the ports in the gateway
@@ -449,8 +446,9 @@ following:
 - **Rules in the network namespace of the host.** They need root on the
   host, and the user who runs normalbox needs only the access to Docker.
 - **An exception in the rules for the DNS servers that the embedded DNS
-  server of Docker forwards to.** The checked pages of the Docker
-  documentation do not state where a container shows these servers.
+  server of Docker forwards to.** The pages of the Docker documentation
+  that [egress.md](egress.md) cites do not state where a container shows
+  these servers.
   "Names" in [egress.md](egress.md) states when the rules reject the
   lookups.
 

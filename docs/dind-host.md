@@ -5,8 +5,21 @@ This file shows 1 way to set up a host for the feature `dind`, which
 in a container of a rootless Docker daemon, which runs as the dedicated
 user `dockerbot`. The DinD container is privileged, but only in the user
 namespace of `dockerbot`. So a program that escapes the DinD container
-gets only the rights of `dockerbot`. The setup uses `/run/dockerbot` as
-`root`:
+gets only the rights of `dockerbot`.
+
+A program can leave its container when a program that runs the
+containers has a vulnerability. An example is CVE-2024-21626 of runc.
+Its advisory states: "an attacker could cause a newly-spawned container
+process (from `runc exec`) to have a working directory in the host
+filesystem namespace, allowing for a container escape"
+(https://github.com/opencontainers/runc/security/advisories/GHSA-xr7r-f8xq-vfvv).
+This file calls a program that left its container in such a way "a
+program that escapes to `dockerbot`". The setup accepts the risk of such
+a vulnerability, and the steps that restrict such a program limit its
+damage. The authors of normalbox know no way in which a program leaves
+its container in this setup without a vulnerability.
+
+The setup uses `/run/dockerbot` as `root`:
 
 ```yaml
 configurations:
@@ -181,56 +194,6 @@ remove the drop-in that selects the filter.
      them or the rules. The rules also apply to a program that escapes
      to `dockerbot`.
 
-   The following was checked in a container with systemd 257,
-   slirp4netns 1.2.1, and nftables 1.1.3 with its Python binding, on
-   Linux 6.18.58.1-microsoft-standard-WSL2. The tests of the repository
-   repeat a part of these checks.
-
-   - A program in a network namespace behind slirp4netns, which ran as
-     `dockerbot`, connected to a public site, and resolved a name
-     through the DNS server of slirp4netns. Its connection to a
-     container at a private address ended with a timeout.
-   - A program of `dockerbot` on the host got `No route to host` from a
-     closed loopback port. A program of another user got `Connection
-     refused` from that port.
-   - A program with a subordinate UID of `dockerbot` could not connect
-     to the container at the private address. A program of root
-     connected to that container.
-   - A client at a private address got `Connection refused` from a
-     closed port of the host. The kernel sends that answer without a
-     socket.
-   - `nft flush ruleset` of root kept the table. `nft delete table` of
-     root failed with `Operation not permitted`.
-   - After the program was killed, the table was gone, and the user
-     manager of `dockerbot` was stopped.
-   - The user manager of `dockerbot` did not start when
-     `/etc/resolv.conf` had a name server that is not an IP address.
-   - After a boot, the unit was active before the user manager started.
-   - The program replaced the rules after a change of the name servers
-     and after a change of the subordinate UIDs. It kept the rules while
-     a file had a line that it could not read.
-   - `nft` refused a rule with the address `fe80::1%eth0`.
-
-   The following was checked with the rootless daemon of this setup, on
-   a host with systemd 255, slirp4netns 1.2.1, and nftables 1.0.9 with
-   its Python binding, on WSL:
-
-   - The commands of this step that check the rules gave the results
-     that this step states.
-   - A container on a DinD connected to a public site, and could not
-     connect to a port of a private address of the host. This is the
-     check of the step that starts the DinD of each workspace.
-   - After a restart of WSL, the unit `dockerbot-egress` was active.
-
-   The following was not checked:
-
-   - A program that `dockerbot` runs with the set-user-ID bit of another
-     user. Such a program can open a socket whose user the rules do not
-     select.
-   - A network driver of RootlessKit other than slirp4netns.
-   - A packet over IPv6. The rules for IPv6 were loaded, but no packet
-     was sent over IPv6.
-
 4. Make the user manager of `dockerbot` run without a login, so that the
    DinD containers also start after a restart of the host:
 
@@ -356,13 +319,10 @@ remove the drop-in that selects the filter.
 
    The drop-ins exist before the setup tool starts the daemon for the
    first time, so the first start already uses them. `net.conf` selects
-   slirp4netns, which is the network of RootlessKit that this setup was
-   checked with. Without `net.conf`, `dockerd-rootless.sh` of Docker
+   slirp4netns, because the tests of the egress limits run only with
+   slirp4netns. Without `net.conf`, `dockerd-rootless.sh` of Docker
    29.10.1 chooses slirp4netns before pasta, which the package `passt`
-   installs. Other versions can choose in another order. In 1 case on
-   Ubuntu 24.04 with pasta, the containers on a bridge network could open
-   a TCP connection but could not exchange data. This case was not
-   reproduced, and its cause is unknown.
+   installs. Other versions can choose in another order.
 
    On WSL, the following commands check the filter:
 

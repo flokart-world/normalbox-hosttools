@@ -178,7 +178,12 @@ class RestrictEgressCommandTest(unittest.TestCase):
     os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
     "set NORMALBOX_DOCKER_TESTS=1 to run containers with Docker and the network",
 )
-class RestrictEgressTest(unittest.TestCase):
+class EgressTestCase(unittest.TestCase):
+    """Starts a network with a holder of a network namespace and 2 peers."""
+
+    network_options = ()
+    address_field = "IPAddress"
+
     @classmethod
     def setUpClass(cls):
         cls.image = egress_image.build(no_cache=False)
@@ -192,16 +197,16 @@ class RestrictEgressTest(unittest.TestCase):
 
     def setUp(self):
         self.network = f"normalbox-test-{uuid.uuid4().hex[:12]}"
-        run_docker("network", "create", self.network)
+        run_docker("network", "create", *self.network_options, self.network)
         self.addCleanup(run_docker, "network", "rm", self.network, check=False)
         self.holder = self.start("sleep", "inf")
         self.allowed_peer = self.start("ncat", "-lk", str(PEER_PORT), "-c", "echo answer")
         self.allowed_address = ipaddress.ip_address(
-            inspect_network_field(self.allowed_peer, field="IPAddress")
+            inspect_network_field(self.allowed_peer, field=self.address_field)
         )
         self.other_peer = self.start(*UDP_PEER_COMMAND)
         self.other_address = ipaddress.ip_address(
-            inspect_network_field(self.other_peer, field="IPAddress")
+            inspect_network_field(self.other_peer, field=self.address_field)
         )
 
     def run_in_namespace(self, *command, options=(), input_text=None, image=None):
@@ -263,6 +268,8 @@ class RestrictEgressTest(unittest.TestCase):
         script = f"ncat -w 10 {host} {port} < /dev/null"
         return self.run_in_namespace("sh", "-c", script).returncode == 0
 
+
+class RestrictEgressTest(EgressTestCase):
     def test_the_rules_of_the_box_let_a_program_reach_only_public_and_allowed_addresses(self):
         self.assertTrue(self.send_udp("before"))
         self.restrict_as_box()
@@ -326,6 +333,24 @@ class RestrictEgressTest(unittest.TestCase):
         self.restrict_as_box()
         self.restrict_as_builder()
         self.assertEqual(list_containers() - containers_before, set())
+
+
+class RestrictEgressOverIpv6Test(EgressTestCase):
+    network_options = ("--ipv6",)
+    address_field = "GlobalIPv6Address"
+
+    def test_the_rules_of_the_box_reject_a_packet_over_ipv6(self):
+        self.assertTrue(self.send_udp("before"))
+        self.restrict_as_box()
+        self.assertFalse(self.send_udp("after"))
+        self.assertTrue(self.connect(self.allowed_address, port=PEER_PORT))
+        self.assertEqual(self.payloads_of_the_other_peer(), ["before"])
+
+    def test_the_rules_of_the_builder_drop_a_packet_over_ipv6(self):
+        self.assertTrue(self.send_udp("before"))
+        self.restrict_as_builder()
+        self.send_udp("after")
+        self.assertEqual(self.payloads_of_the_other_peer(), ["before"])
 
 
 if __name__ == "__main__":

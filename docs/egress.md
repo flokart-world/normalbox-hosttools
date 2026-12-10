@@ -174,9 +174,7 @@ For the option `--dns` of a container, the same page of the Docker
 documentation states: "DNS requests will be forwarded from the
 container's network namespace". normalbox does not set the option. With
 the option, the rules reject the lookups to a server whose address is
-not public, and the container resolves no name. It was not checked
-whether the setting `dns` of the configuration of the daemon has the
-same effect on the box.
+not public, and the container resolves no name.
 
 A container on the default bridge network gets a copy of the
 `/etc/resolv.conf` of the host, as the same page states. The container of
@@ -191,7 +189,7 @@ port 53 of these servers.
   DinD, and the packets of the container do not pass the namespace of
   the box. The setup of the host decides what such a container reaches.
   The setup of [dind-host.md](dind-host.md) loads rules on the host for
-  this purpose, and states what was checked.
+  this purpose.
   [features/dind.md](features/dind.md) describes the feature.
 - The connections of the credential proxy to its upstreams. An upstream
   can have a private address.
@@ -205,51 +203,3 @@ port 53 of these servers.
 
 The kernel of the host must support nftables with the hook `egress` of
 the family `netdev`. When `nft` cannot load the rules, `start` fails.
-
-## What was checked
-
-The following was checked with Docker Engine 29.10.1, Docker Buildx
-v0.39.1, BuildKit v0.35.1 and nftables 1.1.6 and 1.1.7 on Linux
-6.18.58.1-microsoft-standard-WSL2.
-
-With the rules of the box:
-
-- A program in the namespace of the network holder connected to a public
-  site and to an allowed address of the network of Docker, and could not
-  send a UDP packet to another container of that network.
-- A TCP connect and a UDP send to a rejected address failed in less than
-  1 second.
-- A program on another container got an answer from a program that
-  listens in the namespace.
-- Root with the default capabilities of Docker in the namespace could
-  not list, flush or delete the rules.
-- `nft` of nftables 1.1.7 refused a rule with the address `fe80::1%eth0`
-  with a syntax error, and loaded the rule with `fe80::1`. So a rule for
-  a name server gets the address without the name of the interface.
-- With `NET_RAW`, a frame from a packet socket reached another container
-  of the network. Without `NET_RAW`, the program could not open the
-  packet socket.
-- The start of the box of a project of Docker Compose did not replace
-  the network holder that had the rules, and the box reached a container
-  at an allowed address by its name.
-- A lookup of a public name succeeded in the box when Docker had read the
-  name servers from the host, and failed when the container had a private
-  server from `--dns`.
-
-With the rules of the builder:
-
-- A build step could not connect to another container of the default
-  bridge network, and connected to a public site. The step had the
-  address of the container of the builder, and BuildKit reported `host`
-  as the network of its worker.
-- In a namespace with these rules, a UDP packet and a frame from a
-  packet socket did not reach another container of the network. The
-  result was the same when the packet socket sent the frame without the
-  queue of the device (`PACKET_QDISC_BYPASS`).
-
-The following was not checked:
-
-- A network of Docker with IPv6. The rules for IPv6 were loaded, but no
-  packet was sent over IPv6.
-- A kernel without nftables, or without the hook `egress`.
-- `ping` in a box without `NET_RAW` on a rootful daemon.

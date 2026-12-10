@@ -11,7 +11,7 @@ that the user operates in a browser window on the host, such as VS Code
 browser, which treats the page as untrusted. normalbox starts that
 browser with its app gateway as the proxy.
 [docs/app-gateway.md](docs/app-gateway.md) states which destinations the
-gateway refuses, and what was checked.
+gateway refuses.
 
 normalbox is named after the normal suit of the Universal Century, the
 timeline in which the TV anime *Mobile Suit Gundam* (Nippon Sunrise, 1979)

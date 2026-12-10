@@ -11,8 +11,7 @@ with the gateway as its proxy. The gateway has 2 roles:
   reach a service on the loopback interface of the host or in the local
   network.
 
-The gateway limits only the connections that Chrome sends to it. "What
-was checked" states how far this was checked.
+The gateway limits only the connections that Chrome sends to it.
 
 The gateway is not the proxy of the upstreams. That proxy is a container
 that adds the secret of an upstream to a request of the box. See
@@ -77,8 +76,7 @@ proxy (RFC 9112, section 3.2):
   credentials of the user of the host for a challenge from a proxy, and
   for a challenge from a server only when the server is permitted.
   "Accepted risks" in [design.md](design.md) names the source, and
-  describes the challenges from a server. It was not checked what Chrome
-  does with a challenge from a proxy.
+  describes the challenges from a server.
 - `CONNECT` with a host and a port. The gateway connects to the
   destination, and relays the bytes of both directions. Chrome uses
   `CONNECT` for an `https` URL ("Proxy support in Chrome" of Chromium
@@ -136,36 +134,3 @@ headless Chrome that gives the token of the app to the profile.
 - It does not carry the forwards of ports and the relays of callbacks.
   They listen on `127.0.0.1` of the host. See [commands.md](commands.md)
   and [link-hook.md](link-hook.md).
-
-## What was checked
-
-The following was checked in a container on Linux with headless Chrome
-158.0.8127.107 and `code serve-web` of VS Code 1.149.1. The gateway
-connected the name of the app to a port of `127.0.0.1` of that container
-in place of a box.
-
-- The headless Chrome that sets the profile up gave the token to the
-  app, and a later Chrome of the profile loaded the workbench without
-  the token.
-- The workbench and the explorer appeared, 2 WebSockets stayed open, and
-  the preview of a Markdown file appeared in its webview.
-- A `fetch()` of a page that Chrome loaded through the gateway failed
-  for a port of `127.0.0.1`, and no request arrived at the port.
-- A page asked WebRTC for a STUN server on a UDP port of `127.0.0.1`.
-  Without the switch for WebRTC, 1 packet arrived at the port. With the
-  switch, none arrived in 8 seconds.
-
-The following was not checked:
-
-- A connection from the supervisor to the address of a box in a network
-  of Docker. The tests ran in a container that does not reach such an
-  address. A container of the same network got an answer from a program
-  in a namespace with the egress limits. See "What was checked" in
-  [egress.md](egress.md).
-- A window in app mode, and Chrome of Windows on WSL.
-- VS Code with extensions.
-- Whether Chrome has a way other than WebRTC to connect without the
-  proxy.
-- Which requests a browser lets a page from the address of the box send
-  to the loopback interface of the host and to the local network.
-  "Accepted risks" in [design.md](design.md) describes such a page.

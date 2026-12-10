@@ -3,6 +3,7 @@ import io
 import json
 import os
 import platform
+import signal
 import subprocess
 import tempfile
 import threading
@@ -87,6 +88,8 @@ _BAKE = [
     "/b/bake.json",
     "image",
 ]
+# The shell reports 128 plus the number of the signal that ended a program.
+_STATUS_AFTER_SIGSYS = 128 + signal.SIGSYS
 
 
 def _is_start(command):
@@ -446,14 +449,27 @@ class BuildOnBuilderTest(unittest.TestCase):
 
     @unittest.skipUnless(platform.machine() == "x86_64", "the program of the test is for x86")
     def test_the_kernel_ends_a_program_of_the_32_bit_abi_in_a_build_step(self):
-        # The shell reports 128 + 31 for a program that SIGSYS ends. A
-        # daemon under a filter that denies the 32-bit ABI gives the same
+        # A daemon under a filter that denies the 32-bit ABI gives the same
         # result without the profile of the builder.
         self.build(
             "FROM --platform=linux/386 i386/busybox:musl AS x86\n"
             + _BASE_DOCKERFILE
             + "COPY --from=x86 /bin/busybox /busybox-x86\n"
-            + 'RUN /busybox-x86 true; test "$?" -eq 159\n'
+            + f'RUN /busybox-x86 true; test "$?" -eq {_STATUS_AFTER_SIGSYS}\n'
+        )
+
+    @unittest.skipUnless(platform.machine() == "x86_64", "x32 is an ABI of x86-64")
+    def test_the_kernel_ends_a_program_that_makes_a_system_call_of_the_x32_abi_in_a_build_step(
+        self,
+    ):
+        # A system call of the ABI x32 has the bit 0x40000000 in its number.
+        # 39 is getpid.
+        call_getpid_of_x32 = 'python -c "import ctypes; ctypes.CDLL(None).syscall(0x40000000 | 39)"'
+        self.build(
+            "FROM python:3-alpine\n"
+            'ARG HOST_UID\nRUN adduser -D -u "$HOST_UID" dev\n'
+            f'RUN {call_getpid_of_x32}; test "$?" -eq {_STATUS_AFTER_SIGSYS}\n',
+            limits_egress=False,
         )
 
     def cache_mount_log(self, entry, *, discard_state=False):
