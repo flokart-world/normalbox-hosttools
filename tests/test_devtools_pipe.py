@@ -52,17 +52,17 @@ class ConnectionTest(unittest.TestCase):
         connection.send("Target.getTargets", then=lambda reply: replied.set())
         # The next command fills the pipe.
         to_chrome.flush.side_effect = wait_for_chrome
-        waiting_send = threading.Thread(
+        sending_thread = threading.Thread(
             target=connection.send, args=("Browser.close",), kwargs={"then": mock.Mock()}
         )
-        reading = threading.Thread(target=connection.dispatch_until_end, args=(mock.Mock(),))
-        self.addCleanup(waiting_send.join, _TIMEOUT_IN_SEC)
-        self.addCleanup(reading.join, _TIMEOUT_IN_SEC)
+        reading_thread = threading.Thread(target=connection.dispatch_until_end, args=(mock.Mock(),))
+        self.addCleanup(sending_thread.join, _TIMEOUT_IN_SEC)
+        self.addCleanup(reading_thread.join, _TIMEOUT_IN_SEC)
         # The cleanups run in reverse order, so the write ends first.
         self.addCleanup(chrome_reads.set)
-        waiting_send.start()
+        sending_thread.start()
         self.assertTrue(write_waits.wait(_TIMEOUT_IN_SEC))
-        reading.start()
+        reading_thread.start()
         self.assertTrue(replied.wait(_TIMEOUT_IN_SEC))
         self.assertTrue(input_closed.wait(_TIMEOUT_IN_SEC))
 

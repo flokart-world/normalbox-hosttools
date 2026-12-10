@@ -37,18 +37,20 @@ _DENIED_CLONE_NAMESPACES = _CLONE_NEWNS | _CLONE_NEWCGROUP | _CLONE_NEWUTS | _CL
 _DENIED_UNSHARE_NAMESPACES = _DENIED_CLONE_NAMESPACES | _CLONE_NEWTIME
 
 
-def _build_namespace_rule(*, name: str, denied: int) -> dict:
+def _build_namespace_rule(*, name: str, denied_namespace_mask: int) -> dict:
     return {
         "names": [name],
         "action": "SCMP_ACT_ALLOW",
-        "args": [{"index": 0, "value": denied, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}],
+        "args": [
+            {"index": 0, "value": denied_namespace_mask, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}
+        ],
         "comment": "normalbox: the sandbox of Chromium needs user, PID and network namespaces.",
     }
 
 
 _ADDED_RULES = [
-    _build_namespace_rule(name="clone", denied=_DENIED_CLONE_NAMESPACES),
-    _build_namespace_rule(name="unshare", denied=_DENIED_UNSHARE_NAMESPACES),
+    _build_namespace_rule(name="clone", denied_namespace_mask=_DENIED_CLONE_NAMESPACES),
+    _build_namespace_rule(name="unshare", denied_namespace_mask=_DENIED_UNSHARE_NAMESPACES),
     {
         "names": ["personality"],
         "action": "SCMP_ACT_ALLOW",

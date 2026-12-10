@@ -559,11 +559,11 @@ class LifecycleTest(WorkspaceTestCase):
 
     def test_cleanup_continues_when_the_terminal_is_gone(self):
         self.write_run_files()
-        broken = mock.Mock()
-        broken.write.side_effect = OSError(5, "Input/output error")
+        broken_terminal = mock.Mock()
+        broken_terminal.write.side_effect = OSError(5, "Input/output error")
         with (
-            redirect_stdout(broken),
-            redirect_stderr(broken),
+            redirect_stdout(broken_terminal),
+            redirect_stderr(broken_terminal),
             mock.patch("subprocess.run", return_value=completed(returncode=1)) as run,
         ):
             self.assertFalse(
@@ -575,8 +575,8 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
 
     def test_cleanup_ends_a_command_that_hangs(self):
-        hung = subprocess.TimeoutExpired(cmd="docker", timeout=300)
-        with mock.patch("subprocess.run", side_effect=hung) as run:
+        hung_command_error = subprocess.TimeoutExpired(cmd="docker", timeout=300)
+        with mock.patch("subprocess.run", side_effect=hung_command_error) as run:
             self.assertFalse(
                 lifecycle._cleanup(
                     self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features
@@ -1000,13 +1000,13 @@ class LifecycleTest(WorkspaceTestCase):
             side_effect=lambda **kwargs: command_counts_at_the_limits.append(run.call_count)
         )
         self.start_containers(proxy_config=None, run=run, restrict_box_egress=restrict_box_egress)
-        up = ["-f", "/run/compose.json", "up", "-d", "--remove-orphans"]
+        up_arguments = ["-f", "/run/compose.json", "up", "-d", "--remove-orphans"]
         self.assertEqual(
             [call.args[0][4:] for call in run.call_args_list],
             [
-                [*up, "network-holder"],
+                [*up_arguments, "network-holder"],
                 ["ps", "-q", "--status", "running", "network-holder"],
-                up,
+                up_arguments,
             ],
         )
         self.assertEqual(command_counts_at_the_limits, [2])
@@ -1116,8 +1116,8 @@ class LifecycleTest(WorkspaceTestCase):
         forward_registry_class = mock.Mock()
         self.run_with_plan(relays_callbacks=True, forward_registry_class=forward_registry_class)
         with mock.patch("subprocess.run") as run:
-            provided = forward_registry_class.call_args.kwargs["provide_image"]()
-        self.assertEqual(provided, _SIDECAR_IMAGE_ID)
+            provided_image_id = forward_registry_class.call_args.kwargs["provide_image"]()
+        self.assertEqual(provided_image_id, _SIDECAR_IMAGE_ID)
         run.assert_not_called()
 
     def test_the_forwards_find_the_running_box(self):
@@ -1561,9 +1561,9 @@ class LifecycleTest(WorkspaceTestCase):
             )
 
     def test_wait_ready_reports_a_failure_of_compose(self):
-        failed = completed(returncode=1, stderr="daemon is down")
+        failed_compose_result = completed(returncode=1, stderr="daemon is down")
         with (
-            mock.patch("subprocess.run", return_value=failed),
+            mock.patch("subprocess.run", return_value=failed_compose_result),
             self.assertRaisesRegex(CommandError, "daemon is down"),
         ):
             lifecycle._wait_ready(

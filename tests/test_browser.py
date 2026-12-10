@@ -264,7 +264,7 @@ class BrowserTest(unittest.TestCase):
     ):
         popen = self.run_chrome_with_link_hook(wsl=False)
         profile = self.base / "data" / "normalbox" / "my-ws" / "chrome"
-        common = [
+        command_prefix = [
             str(self.chrome),
             f"--user-data-dir={profile}",
             "--no-first-run",
@@ -276,8 +276,8 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(
             self.commands(popen),
             [
-                [*common, *PROFILE_SETUP_ARGS, self.page.as_uri()],
-                [*common, f"--app={APP_URL}", "--remote-debugging-pipe"],
+                [*command_prefix, *PROFILE_SETUP_ARGS, self.page.as_uri()],
+                [*command_prefix, f"--app={APP_URL}", "--remote-debugging-pipe"],
             ],
         )
         self.assertEqual(popen.call_args_list[0].kwargs["cwd"], None)
@@ -290,9 +290,9 @@ class BrowserTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "D:\\p\\normalbox"}):
             popen = self.run_wsl(windows)
         page_url = "file://wsl.localhost/My%20Distro" + self.page.as_uri()[len("file://") :]
-        headless = self.commands(popen)[0]
+        headless_command = self.commands(popen)[0]
         self.assertEqual(
-            headless,
+            headless_command,
             [
                 str(self.chrome),
                 "--user-data-dir=D:\\p\\normalbox\\my-ws",

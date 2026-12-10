@@ -39,13 +39,15 @@ def _check_port(port: int) -> None:
         raise CommandError(f"port {port} is not in the range from {PORT_FIRST} to {PORT_LAST}")
 
 
-def compute_box_ports_after(*, current: Mapping[int, int], change: ForwardChange) -> dict[int, int]:
+def compute_box_ports_after(
+    *, current_box_ports: Mapping[int, int], change: ForwardChange
+) -> dict[int, int]:
     for port in change.host_ports_to_delete:
         _check_port(port)
     for forward in change.forwards_to_create:
         _check_port(forward.host_port)
         _check_port(forward.box_port)
-    target = {} if change.delete_all else dict(current)
+    target = {} if change.delete_all else dict(current_box_ports)
     for port in change.host_ports_to_delete:
         if target.pop(port, None) is None:
             raise CommandError(f"no forward uses port {port} on the host")
@@ -264,8 +266,8 @@ class ForwardRegistry:
         """
         if self._closed:
             raise CommandError("the forwards are closed, because the workspace is stopping")
-        current = {port: entry.forward.box_port for port, entry in self._forwards.items()}
-        target = compute_box_ports_after(current=current, change=change)
+        current_box_ports = {port: entry.forward.box_port for port, entry in self._forwards.items()}
+        target = compute_box_ports_after(current_box_ports=current_box_ports, change=change)
         # The user recovers a forward whose relay has stopped with 1 change.
         host_ports_to_remake = {
             forward.host_port
@@ -282,7 +284,7 @@ class ForwardRegistry:
             new_forwards=sorted(
                 Forward(host_port=host_port, box_port=box_port)
                 for host_port, box_port in target.items()
-                if current.get(host_port) != box_port or host_port in host_ports_to_remake
+                if current_box_ports.get(host_port) != box_port or host_port in host_ports_to_remake
             ),
         )
 

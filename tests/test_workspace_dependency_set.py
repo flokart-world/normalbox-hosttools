@@ -35,11 +35,11 @@ _GLOBAL_SCOPED_WITH_REALMS = scope_registry_globally(
 )
 
 
-def vscode_flavor(*, features=frozenset(), integrated=frozenset()):
+def vscode_flavor(*, features=frozenset(), integrated_features=frozenset()):
     return make_flavor(
         app_name="vscode",
         features=features,
-        configs={"vscode": {"features": sorted(integrated)}},
+        configs={"vscode": {"features": sorted(integrated_features)}},
     )
 
 
@@ -61,7 +61,7 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 {"vscode", "dind"},
             ),
             "features of the configuration of the app": (
-                vscode_flavor(integrated=frozenset({"claude"})),
+                vscode_flavor(integrated_features=frozenset({"claude"})),
                 (),
                 {"vscode", "claude"},
             ),
@@ -88,7 +88,7 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 )
                 self.assertEqual(workspace_dependency_set.integrations, ())
         workspace_dependency_set = resolve_workspace_dependency_set(
-            flavor=vscode_flavor(integrated=frozenset({"claude"})),
+            flavor=vscode_flavor(integrated_features=frozenset({"claude"})),
             requested_names=(),
         )
         self.assertEqual(

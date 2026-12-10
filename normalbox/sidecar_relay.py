@@ -285,9 +285,9 @@ class SidecarRelay:
                 # the listener:
                 # https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/net/socket.c?id=d06ce6f1eb5eeffd4ebcfde345dc34a98131d106#n2056
                 with self._lock:
-                    released = self._stopped.is_set()
+                    was_stopped = self._stopped.is_set()
                     self._stopped.set()
-                if not released:
+                if not was_stopped:
                     self.warn_stopped(accept_error)
                 return
             if connection is None:

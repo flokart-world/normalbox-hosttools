@@ -712,12 +712,12 @@ class CliTest(WorkspaceTestCase):
             self.start_with_mocked_lifecycle(self.ws)
 
     def test_the_supervisor_keeps_the_lock_after_the_start_returns(self):
-        released = self.base / "released"
+        end_request_path = self.base / "end-request"
 
         def run_supervisor(*, spec, completion):
             completion.move_output_and_report_ready()
             deadline = time.monotonic() + _TIMEOUT_IN_SEC
-            while not released.exists() and time.monotonic() < deadline:
+            while not end_request_path.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
             return 0
 
@@ -737,7 +737,7 @@ class CliTest(WorkspaceTestCase):
                 0,
             )
         self.assertFalse(workspace_lock.lock_is_free(self.ws))
-        released.write_text("")
+        end_request_path.write_text("")
         # The wait fails when the supervisor keeps the lock after its exit.
         cli._wait_for_lock_release(self.ws)
 

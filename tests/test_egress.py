@@ -121,19 +121,19 @@ class RestrictEgressCommandTest(unittest.TestCase):
                 allowed_addresses=_addresses("172.18.0.3"),
                 timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
             )
-        read, load = run.call_args_list
+        read_call, load_call = run.call_args_list
         self.assertEqual(
-            read.args[0], [*_RUN_IN_NAMESPACE, *_READ_OPTIONS, "cat", "/etc/resolv.conf"]
+            read_call.args[0], [*_RUN_IN_NAMESPACE, *_READ_OPTIONS, "cat", "/etc/resolv.conf"]
         )
-        self.assertEqual(load.args[0], _LOAD)
+        self.assertEqual(load_call.args[0], _LOAD)
         self.assertEqual(
-            load.kwargs["input"],
+            load_call.kwargs["input"],
             egress.build_box_ruleset(
                 allowed_addresses=_addresses("172.18.0.3"),
                 name_servers=_addresses("192.168.1.1"),
             ),
         )
-        for call in (read, load):
+        for call in (read_call, load_call):
             self.assertEqual(call.kwargs["timeout"], DOCKER_TIMEOUT_IN_SECONDS)
 
     def test_the_builder_gets_its_rules_for_each_device_except_the_loopback_one(self):

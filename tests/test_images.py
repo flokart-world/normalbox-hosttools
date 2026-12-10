@@ -94,7 +94,7 @@ class BakeFileTest(unittest.TestCase):
         )
         with bake_targets(ws=self.ws, image_layers=layers) as (targets, _):
             self.assertEqual(list(targets), ["base", "feature-0", "feature-1", "image"])
-            for name, below, args, text in (
+            for name, name_below, args, text in (
                 ("feature-0", "base", {"USER": "dev", "FIRST": "1"}, "FROM first\n"),
                 ("feature-1", "feature-0", {"USER": "dev"}, "FROM second\n"),
             ):
@@ -102,7 +102,7 @@ class BakeFileTest(unittest.TestCase):
                     target = targets[name]
                     base = target["args"]["BASE"]
                     self.assertEqual(target["args"], {**args, "BASE": base})
-                    self.assertEqual(target["contexts"], {base: f"target:{below}"})
+                    self.assertEqual(target["contexts"], {base: f"target:{name_below}"})
                     self.assertEqual((Path(target["context"]) / "Dockerfile").read_text(), text)
                     self.assertNotIn("tags", target)
                     self.assertNotIn("output", target)

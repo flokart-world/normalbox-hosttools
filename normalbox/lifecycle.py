@@ -266,12 +266,12 @@ def _inspect_ip_address(container_id: str) -> egress.IpAddress:
 def _start_containers(*, ws: Workspace, plan: ProjectPlan, egress_image_id: str) -> None:
     """Starts the containers of `plan`, with the egress limits in the namespace of the box."""
     compose_file = write_plan(plan, ws=ws)
-    up = ["-f", str(compose_file), "up", "-d", "--remove-orphans"]
+    up_arguments = ["-f", str(compose_file), "up", "-d", "--remove-orphans"]
     # The limits must be in the network namespace before the box starts, and
     # they name the address of the proxy.
     has_proxy = plan.proxy_config is not None
     services_before_box = [NETWORK_HOLDER_SERVICE, *([PROXY_SERVICE] if has_proxy else [])]
-    run_compose(project=ws.project, args=[*up, *services_before_box])
+    run_compose(project=ws.project, args=[*up_arguments, *services_before_box])
     allowed_addresses = []
     if has_proxy:
         proxy_id = _require_service_id(ws, service=PROXY_SERVICE, description="the proxy")
@@ -282,7 +282,7 @@ def _start_containers(*, ws: Workspace, plan: ProjectPlan, egress_image_id: str)
         allowed_addresses=allowed_addresses,
         timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
-    run_compose(project=ws.project, args=up)
+    run_compose(project=ws.project, args=up_arguments)
 
 
 def _save_box_log(ws: Workspace) -> Path:

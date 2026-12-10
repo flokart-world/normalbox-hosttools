@@ -170,9 +170,9 @@ class SupervisorContext:
 
     def _request_stop_once(self) -> None:
         with self._state_lock:
-            first = not self._stop_requested
+            is_first_request = not self._stop_requested
             self._stop_requested = True
-        if first:
+        if is_first_request:
             self._request_stop()
 
     def _dispatch(self, connection: ControlConnection) -> None:

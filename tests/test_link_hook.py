@@ -320,9 +320,13 @@ class LinkHookTest(unittest.TestCase):
 
     def test_keeps_a_page_when_a_devtools_client_attaches_during_a_paused_request(self):
         # Chrome then reports the URL of the paused request for the page.
-        changed = "Target.targetInfoChanged"
-        self.chrome.announce(APP_PAGE, url="https://example.com/", event=changed, attached=True)
-        self.chrome.announce(APP_PAGE, url="https://example.com/", event=changed, attached=False)
+        changed_event_name = "Target.targetInfoChanged"
+        self.chrome.announce(
+            APP_PAGE, url="https://example.com/", event=changed_event_name, attached=True
+        )
+        self.chrome.announce(
+            APP_PAGE, url="https://example.com/", event=changed_event_name, attached=False
+        )
         # The next command of the hook is for this request, and the hook
         # only warns as for a page of the app, so the hook closed no page.
         self.chrome.send_paused_request("https://example.com/", frame=APP_PAGE)
@@ -334,9 +338,11 @@ class LinkHookTest(unittest.TestCase):
         )
 
     def test_closes_a_page_that_shows_another_site_after_a_devtools_client_attached(self):
-        changed = "Target.targetInfoChanged"
-        self.chrome.announce(APP_PAGE, url=APP_URL, event=changed, attached=True)
-        self.chrome.announce(APP_PAGE, url="https://example.com/", event=changed, attached=True)
+        changed_event_name = "Target.targetInfoChanged"
+        self.chrome.announce(APP_PAGE, url=APP_URL, event=changed_event_name, attached=True)
+        self.chrome.announce(
+            APP_PAGE, url="https://example.com/", event=changed_event_name, attached=True
+        )
         self.chrome.expect("Target.closeTarget", params={"targetId": APP_PAGE})
         self.chrome.close_pipe()
         self.assertEqual(
@@ -395,13 +401,13 @@ class LinkHookTest(unittest.TestCase):
         )
 
     def test_reads_messages_that_are_split_or_joined(self):
-        created = {
+        created_message = {
             "method": "Target.targetCreated",
             "params": {
                 "targetInfo": {"targetId": NEW_PAGE, "type": "page", "url": "", "attached": False}
             },
         }
-        raw = json.dumps(created).encode() + b"\0"
+        raw = json.dumps(created_message).encode() + b"\0"
         self.chrome.write(raw[:10])
         self.chrome.write(raw[10:] + raw.replace(NEW_PAGE.encode(), b"other-page"))
         for frame in (NEW_PAGE, "other-page"):

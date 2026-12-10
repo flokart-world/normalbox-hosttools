@@ -180,9 +180,9 @@ class SidecarRelayTest(unittest.TestCase):
         self.assertTrue(first.is_stopped())
         # The host port still listens, so a client can connect before the
         # next relay starts.
-        waiting = self.connect()
+        waiting_connection = self.connect()
         self.start_relay(sidecar_command=["sh", "-c", "echo second"], host_port=host_port)
-        self.assertEqual(receive_all(waiting), b"second\n")
+        self.assertEqual(receive_all(waiting_connection), b"second\n")
         self.assertEqual(self.warnings, [])
 
     def test_a_second_release_raises(self):
@@ -298,9 +298,9 @@ class SidecarRelayTest(unittest.TestCase):
             relay = self.start_relay(sidecar_command=["cat"])
             self.connect()
             self.wait_for_a_warning()
-            started = time.monotonic()
+            release_start_time = time.monotonic()
             relay.release().close()
-        self.assertLess(time.monotonic() - started, WAIT_IN_SECONDS)
+        self.assertLess(time.monotonic() - release_start_time, WAIT_IN_SECONDS)
         self.assertFalse(relay._acceptor.thread.is_alive())
 
     def test_release_ends_the_sidecars(self):

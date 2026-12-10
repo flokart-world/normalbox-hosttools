@@ -29,8 +29,10 @@ _REQUEST_RETRY_INTERVAL_IN_SECONDS = 0.1
 
 
 class ComputeBoxPortsAfterTest(unittest.TestCase):
-    def compute(self, current, **change):
-        return forward.compute_box_ports_after(current=current, change=ForwardChange(**change))
+    def compute(self, current_box_ports, **change):
+        return forward.compute_box_ports_after(
+            current_box_ports=current_box_ports, change=ForwardChange(**change)
+        )
 
     def test_creates_a_forward(self):
         self.assertEqual(

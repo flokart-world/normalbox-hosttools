@@ -148,7 +148,7 @@ def _show_output_of_exited_builder(ws: Workspace, *, environment: Mapping[str, s
     Does nothing when the container runs or does not exist.
     """
     try:
-        exited = capture_checked(
+        exited_container_id = capture_checked(
             [
                 "docker",
                 "ps",
@@ -164,7 +164,7 @@ def _show_output_of_exited_builder(ws: Workspace, *, environment: Mapping[str, s
             env=environment,
             timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
         )
-        if not exited:
+        if not exited_container_id:
             return
         warn("the builder exited. Its output follows.")
         run_checked(

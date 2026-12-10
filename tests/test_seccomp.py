@@ -52,7 +52,7 @@ class BuildProfileTest(unittest.TestCase):
 
     def test_denies_the_namespaces_that_the_sandbox_does_not_need(self):
         # NEWNS, NEWCGROUP, NEWUTS and NEWIPC, and also NEWTIME for unshare.
-        for name, denied in (("clone", 0x0E020000), ("unshare", 0x0E020080)):
+        for name, denied_namespace_mask in (("clone", 0x0E020000), ("unshare", 0x0E020080)):
             with self.subTest(name):
                 added = [
                     rule
@@ -61,7 +61,16 @@ class BuildProfileTest(unittest.TestCase):
                 ]
                 self.assertEqual(
                     [rule["args"] for rule in added],
-                    [[{"index": 0, "value": denied, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}]],
+                    [
+                        [
+                            {
+                                "index": 0,
+                                "value": denied_namespace_mask,
+                                "valueTwo": 0,
+                                "op": "SCMP_CMP_MASKED_EQ",
+                            }
+                        ]
+                    ],
                 )
 
     def test_allows_turning_off_address_space_randomization(self):

@@ -227,7 +227,7 @@ class ChromeBridgeTest(unittest.TestCase):
         self.compile(BRIDGE_HOST_SOURCE, output=BRIDGE_HOST_PROGRAM, references=(BRIDGE_LIBRARY,))
         errors = tempfile.TemporaryFile()  # noqa: SIM115 (the cleanup of the test closes it)
         self.addCleanup(errors.close)
-        bridge = subprocess.Popen(
+        process = subprocess.Popen(
             [
                 *self.tools.program_runner,
                 f"./{BRIDGE_HOST_PROGRAM}",
@@ -241,12 +241,12 @@ class ChromeBridgeTest(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=errors,
         )
-        self.addCleanup(bridge.stdout.close)
-        self.addCleanup(bridge.stdin.close)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.stdin.close)
         # A failed test can leave the bridge running. The cleanups run in the
         # reverse order, so the bridge ends before its pipes close.
-        self.addCleanup(bridge.kill)
-        return _StartedBridge(process=bridge, errors=errors)
+        self.addCleanup(process.kill)
+        return _StartedBridge(process=process, errors=errors)
 
     def start_fake_chrome(self, *host_args: str) -> _StartedBridge:
         # The fake Chrome moves to its directory after the compile, so that the
@@ -258,21 +258,21 @@ class ChromeBridgeTest(unittest.TestCase):
         )
         return self.start_bridge(f"{FAKE_CHROME_DIR_NAME}\\{FAKE_CHROME_PROGRAM}", *host_args)
 
-    def ask(self, text: str, *, started: _StartedBridge) -> dict[str, str]:
-        bridge = started.process
-        bridge.stdin.write(text.encode() + b"\0")
-        bridge.stdin.flush()
+    def ask(self, text: str, *, bridge: _StartedBridge) -> dict[str, str]:
+        process = bridge.process
+        process.stdin.write(text.encode() + b"\0")
+        process.stdin.flush()
         data = b""
         while not data.endswith(b"\0"):
-            chunk = bridge.stdout.read1(READ_SIZE)
+            chunk = process.stdout.read1(READ_SIZE)
             if not chunk:
-                errors = started.read_errors()
+                errors = bridge.read_errors()
                 self.fail(f"the pipe ended after {data!r}. Errors of the bridge: {errors}")
             data += chunk
         return _parse_report(data)
 
-    def wait_for_bridge(self, started: _StartedBridge) -> int:
-        return started.process.wait(timeout=_TIMEOUT_IN_SEC)
+    def wait_for_bridge(self, bridge: _StartedBridge) -> int:
+        return bridge.process.wait(timeout=_TIMEOUT_IN_SEC)
 
     def assert_process_runs(self, pid: str) -> None:
         """Checks that wait-process.cs finds the process `pid` running.
@@ -288,12 +288,14 @@ class ChromeBridgeTest(unittest.TestCase):
         self.check_status(result=result, what=WAIT_PROCESS_PROGRAM)
 
     def run_fake_chrome(self) -> dict[str, str]:
-        started = self.start_fake_chrome()
-        report = self.ask("hello", started=started)
-        self.assertEqual(self.ask("exit", started=started)["got"], "exit")
-        started.process.stdin.close()
+        bridge = self.start_fake_chrome()
+        report = self.ask("hello", bridge=bridge)
+        self.assertEqual(self.ask("exit", bridge=bridge)["got"], "exit")
+        bridge.process.stdin.close()
         self.assertEqual(
-            self.wait_for_bridge(started), FAKE_CHROME_EXIT_STATUS, started.read_errors()
+            self.wait_for_bridge(bridge),
+            FAKE_CHROME_EXIT_STATUS,
+            bridge.read_errors(),
         )
         return report
 
@@ -356,11 +358,11 @@ class ChromeBridgeTest(unittest.TestCase):
     def test_the_bridge_reports_a_chrome_that_cannot_start(self):
         # Chrome gets an absolute path, as from normalbox. Each test gets a new
         # work directory, and setUp copies no file of this name into it.
-        started = self.start_bridge(f"{self.tools.windows_work_dir}\\missing-chrome.exe")
-        started.process.stdin.close()
-        self.assertEqual(started.process.wait(timeout=_TIMEOUT_IN_SEC), BRIDGE_FAILURE_STATUS)
+        bridge = self.start_bridge(f"{self.tools.windows_work_dir}\\missing-chrome.exe")
+        bridge.process.stdin.close()
+        self.assertEqual(bridge.process.wait(timeout=_TIMEOUT_IN_SEC), BRIDGE_FAILURE_STATUS)
         # ERROR_FILE_NOT_FOUND of Windows.
-        self.assertEqual(started.read_errors(), "CreateProcessW failed with the Windows error 2")
+        self.assertEqual(bridge.read_errors(), "CreateProcessW failed with the Windows error 2")
 
     def test_the_script_reports_a_failure_of_the_bridge_in_utf_8(self):
         path = "C:\\日本\\fail.exe"
@@ -372,61 +374,69 @@ class ChromeBridgeTest(unittest.TestCase):
         self.assertIn(f"the fake bridge failed for {path}".encode(), result.stderr)
 
     def test_the_bridge_closes_chrome_when_the_input_ends(self):
-        started = self.start_fake_chrome()
-        self.ask("hello", started=started)
+        bridge = self.start_fake_chrome()
+        self.ask("hello", bridge=bridge)
         # The input ends inside a message, so the bridge must end the message
         # before the command that closes Chrome.
-        started.process.stdin.write(b"partial")
-        started.process.stdin.close()
+        bridge.process.stdin.write(b"partial")
+        bridge.process.stdin.close()
         self.assertEqual(
-            self.wait_for_bridge(started), FAKE_CHROME_CLOSE_STATUS, started.read_errors()
+            self.wait_for_bridge(bridge),
+            FAKE_CHROME_CLOSE_STATUS,
+            bridge.read_errors(),
         )
 
     def test_the_bridge_ends_a_chrome_that_does_not_close(self):
-        started = self.start_fake_chrome()
-        self.ask("hold", started=started)
-        started.process.stdin.close()
+        bridge = self.start_fake_chrome()
+        self.ask("hold", bridge=bridge)
+        bridge.process.stdin.close()
         self.assertEqual(
-            self.wait_for_bridge(started), TERMINATED_CHROME_STATUS, started.read_errors()
+            self.wait_for_bridge(bridge),
+            TERMINATED_CHROME_STATUS,
+            bridge.read_errors(),
         )
 
     def test_the_bridge_ends_a_chrome_that_stops_reading(self):
-        started = self.start_fake_chrome()
-        self.ask("stall", started=started)
+        bridge = self.start_fake_chrome()
+        self.ask("stall", bridge=bridge)
         # The bridge must see the end of the input also while its write to
         # Chrome waits. The input goes from another thread, because the write
         # of the test waits too when the bridge does not read.
 
         def write_input() -> None:
             with contextlib.suppress(BrokenPipeError):
-                started.process.stdin.write(b"x" * STALLED_INPUT_SIZE)
-                started.process.stdin.close()
+                bridge.process.stdin.write(b"x" * STALLED_INPUT_SIZE)
+                bridge.process.stdin.close()
 
         threading.Thread(target=write_input, daemon=True).start()
         self.assertEqual(
-            self.wait_for_bridge(started), TERMINATED_CHROME_STATUS, started.read_errors()
+            self.wait_for_bridge(bridge),
+            TERMINATED_CHROME_STATUS,
+            bridge.read_errors(),
         )
 
     def test_chrome_ends_with_the_bridge(self):
         self.compile(WAIT_PROCESS_SOURCE, output=WAIT_PROCESS_PROGRAM)
-        started = self.start_fake_chrome(HOST_ABORT_FILE)
+        bridge = self.start_fake_chrome(HOST_ABORT_FILE)
         # The fake Chrome stays also after the end of its pipe, so only the
         # job can end it.
-        pid = self.ask("hold", started=started)["pid"]
+        pid = self.ask("hold", bridge=bridge)["pid"]
         self.assert_process_runs(pid)
         (self.tools.work_dir / HOST_ABORT_FILE).touch()
-        self.assertEqual(self.wait_for_bridge(started), ABORTED_HOST_STATUS, started.read_errors())
+        self.assertEqual(self.wait_for_bridge(bridge), ABORTED_HOST_STATUS, bridge.read_errors())
         self.assert_process_ends(pid)
 
     def test_a_process_of_chrome_ends_after_chrome(self):
         self.compile(WAIT_PROCESS_SOURCE, output=WAIT_PROCESS_PROGRAM)
-        started = self.start_fake_chrome()
-        child_pid = self.ask("spawn", started=started)["child_pid"]
+        bridge = self.start_fake_chrome()
+        child_pid = self.ask("spawn", bridge=bridge)["child_pid"]
         self.assert_process_runs(child_pid)
-        self.ask("exit", started=started)
-        started.process.stdin.close()
+        self.ask("exit", bridge=bridge)
+        bridge.process.stdin.close()
         self.assertEqual(
-            self.wait_for_bridge(started), FAKE_CHROME_EXIT_STATUS, started.read_errors()
+            self.wait_for_bridge(bridge),
+            FAKE_CHROME_EXIT_STATUS,
+            bridge.read_errors(),
         )
         self.assert_process_ends(child_pid)
 
