@@ -27,33 +27,33 @@ following:
 
 ### Assumptions
 
+The design assumes the following conditions of the host and of Chrome:
+
 - The box shares the kernel with the host.
-- The containers of a run have no privileges, and they run on the
-  rootful Docker Engine of the host. The only exception is each container
-  that loads the egress limits. [egress.md](egress.md) describes the
-  limits. The container runs as root with the capability `NET_ADMIN` and
-  no other capability, runs only `nft`, and ends after the load. An
-  attacker can be root in the box, with the capabilities that Docker
-  keeps by default, without `NET_RAW`.
+- The Docker Engine of the host is rootful.
 - The kernel of the host supports nftables with the hook `egress` of the
   family `netdev`. The egress limits need this hook.
-- A builder of the workspace builds the image of the workspace. The
-  builder is a rootless BuildKit in a container on that daemon, and the
-  container exists only during a build. The container is not privileged,
-  but it has a seccomp profile that allows more system calls than the
-  default profile of Docker, and it has neither the AppArmor profile nor
-  the masked paths of Docker. [builder.md](builder.md) describes the
-  container. The builder does not grant the entitlement
-  `security.insecure` of BuildKit, so a build of a workspace cannot run
-  a privileged step. "Dockerfile" in [workspace.md](workspace.md) states
-  what a build cannot reach.
 - The host runs systemd with the user manager.
-- The app runs in the box, and the user operates it in a window of
-  Chrome in app mode.
 - Chrome sends each connection of the profile of the workspace to the
   proxy that normalbox starts it with, which is the app gateway.
 - The supervisor can connect to the address of the box in a bridge
   network of Docker. The app gateway needs this connection.
+
+### The privileges of the containers
+
+- normalbox starts no container as a privileged container of Docker
+  (`--privileged`).
+- A program in the box can be root in the box, with the capabilities
+  that Docker keeps by default, without `NET_RAW`.
+- Each container that loads the egress limits runs `nft` as root with
+  the capability `NET_ADMIN` and no other capability.
+  ["How the rules get into a namespace"](egress.md#how-the-rules-get-into-a-namespace)
+  describes these containers.
+- The container of the builder is not privileged, but it has a seccomp
+  profile that allows more system calls than the default profile of
+  Docker, and it has neither the AppArmor profile nor the masked paths
+  of Docker.
+  ["The container"](builder.md#the-container) describes it.
 
 ### What normalbox does not protect
 
@@ -63,13 +63,15 @@ following:
 - Data that leaves the box. A program in the box can send data to any
   public address, to a granted upstream, and in a lookup of a name.
 - What the user handles in the app, such as an open file or a secret
-  that the user types in the terminal. An attacker can see it.
-- What the user takes out of the browser, such as a downloaded file or
-  the clipboard.
+  that the user types in the terminal. A program in the box can read it.
+- The safety of what the user takes from the box to the host, for
+  example by a download or through the clipboard. normalbox does not
+  check such content. A program in such content runs on the host when
+  the user runs that program there.
 - A link of an external scheme that the user allows in the dialog of
   Chrome.
 - A credential that the user puts in the box, such as the sign-in of
-  Claude Code. An attacker can read it and use it.
+  Claude Code. A program in the box can read it and use it.
 - The availability of the host. normalbox sets no limit on the memory,
   the processes or the disk space that the containers of a run use.
 
@@ -179,13 +181,13 @@ following:
   port of a public address too, so a limit of the ports in the gateway
   alone would not stop an attacker.
 - The egress limits do not cover the containers on the DinD of a
-  workspace with the feature `dind`. An attacker in the box starts such
-  a container, and the setup of the host decides what it reaches. "What
-  the limits do not cover" in [egress.md](egress.md) lists this and the
-  other paths.
+  workspace with the feature `dind`. A program in the box can start such
+  a container, and the setup of the host decides what it reaches.
+  ["What the limits do not cover"](egress.md#what-the-limits-do-not-cover)
+  lists this and the other paths.
 - The box resolves each name that the host resolves, including a name
   of the LAN, and a build step can send any packet to port 53 of the
-  name servers of the host. "Names" in [egress.md](egress.md) states the
+  name servers of the host. ["Names"](egress.md#names) states the
   reasons.
 - An attacker can do on a Git hosting service, such as GitLab, whatever
   the keys in the ssh-agent that the flavor chooses allow. So the agent
@@ -220,33 +222,24 @@ following:
   profile of Docker Engine 29.10.1 lets only a program with the
   capability `SYS_ADMIN` create a namespace, and the box does not have
   that capability.
-- An attacker can write the files of the workspace, because the box
-  mounts the directory of the workspace from the host. git on the host
-  runs the command of `core.fsmonitor` in `.git/config` of the workspace,
-  and the hooks in `.git/hooks` or in the directory of `core.hooksPath`.
-  So git that runs on the host in the directory of the workspace can run
-  a program of the attacker on the host.
+- A program in the box can write the files of the workspace, because the
+  box mounts the directory of the workspace from the host. git on the
+  host runs the command of `core.fsmonitor` in `.git/config` of the
+  workspace, and the hooks in `.git/hooks` or in the directory of
+  `core.hooksPath`. So git that runs on the host in the directory of the
+  workspace can run, as the user, a command that a program in the box
+  wrote.
 
   The same applies to each other program on the host that takes
   commands or settings from the files of the workspace, for example a
   build tool that runs the scripts of the workspace, or an editor or an
   AI agent that reads its settings from the directory of the workspace.
   Each such program decides whether it asks the user first.
-- An attacker is root in the box. When the attacker also runs a program
-  on the host as the user, for example through git on the host, the
-  attacker can become root on the host. This is possible because the box
-  mounts the directory of the workspace from the host. The daemon is
-  rootful, so a file that root of the box creates there belongs to root
-  of the host. Root of the box also has the capability `MKNOD`. So the
-  attacker can create the following in the directory of the workspace:
-  - A file of root with the set-user-ID bit. A program on the host that
-    runs this file runs it as root.
-  - A device node, such as the node of a disk of the host, with a mode
-    that lets each user open it.
 
-  The mount options `nosuid` and `nodev` make a file system ignore the
-  set-user-ID bit and the device nodes (`mount(8)`). So the file system
-  that holds the directory of a workspace should have these 2 options.
+  A command that runs on the host as the user can become root on the
+  host, because the user can use the rootful daemon of Docker. Docker
+  states: "The docker group grants root-level privileges to the user"
+  (https://docs.docker.com/engine/install/linux-postinstall/).
 - normalbox pins no release of the entries of the following list, and
   does not check a release before its use. A pull or a build takes the
   release that the publisher gives at that time. So a malicious release
@@ -261,8 +254,7 @@ following:
   - The tools that the features install in the image of the workspace,
     such as VS Code and Claude Code, run in the box.
 
-  "Releases" in "Alternatives not taken" states why normalbox does not
-  pin a release.
+  ["Releases"](#releases) states why normalbox does not pin a release.
 - The components that normalbox relies on, such as Chrome and WSL, do
   not guarantee that a window of the app closes when the supervisor ends.
   No link hook handles the pages of a window that stays open, so a page of
@@ -292,8 +284,8 @@ following:
     when the virtual machine stops. So it is not known whether the window
     always closes.
     In a check with WSL 3.0.5.0, the window closed at `wsl --shutdown`.
-    "Risk of a window of the app that stays open" in
-    [supervisor.md](supervisor.md) describes the details.
+    ["Risk of a window of the app that stays open"](supervisor.md#risk-of-a-window-of-the-app-that-stays-open)
+    describes the details.
 
 ## Images and volumes
 

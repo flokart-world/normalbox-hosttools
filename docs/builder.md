@@ -1,7 +1,8 @@
 # The builder
 
-The builder of a workspace builds the image of the workspace. It is a
-rootless BuildKit in a container on the daemon of Docker.
+The builder is a rootless BuildKit that builds the image of a workspace.
+Each workspace has a separate builder, which runs in a container on the
+daemon of Docker.
 ["Dockerfile"](workspace.md#dockerfile) states the limits of a build.
 
 The following files of BuildKit v0.35.1 are the sources of this file.

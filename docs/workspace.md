@@ -39,6 +39,7 @@ the following limits:
   port 53 of the name servers of the host. See [egress.md](egress.md).
 - It does not get the proxy settings of `config.json` as build args.
 - It cannot use a user or a group with an ID above 65536.
+- It cannot run a step with `RUN --security=insecure`.
 - It cannot run a program of an ABI other than the native ABI of the
   architecture, such as a 32-bit program.
   ["The seccomp profile"](builder.md#the-seccomp-profile) states the
