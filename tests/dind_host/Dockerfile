@@ -1,8 +1,8 @@
 FROM debian:trixie-slim
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        dbus-user-session libpam-systemd nftables python3-nftables slirp4netns systemd \
-        systemd-sysv uidmap util-linux \
+        dbus-user-session libpam-systemd nftables procps python3-nftables slirp4netns \
+        systemd systemd-sysv uidmap util-linux \
     && rm -rf /var/lib/apt/lists/*
 # newuidmap maps only an ID that the user namespace of this container has.
 # The daemon of the test can be rootless, and its containers then have only

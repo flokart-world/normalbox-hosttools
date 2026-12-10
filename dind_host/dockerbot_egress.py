@@ -3,13 +3,14 @@
 # system.
 """Holds the rules of nftables that limit the destinations of the packets of dockerbot."""
 
+import argparse
 import ipaddress
 import os
 import pwd
+import signal
 import socket
 import subprocess
 import sys
-import time
 
 USER = "dockerbot"
 GETSUBIDS = "/usr/bin/getsubids"
@@ -21,7 +22,6 @@ NON_PUBLIC_IPV4 = (
     " 203.0.113.0/24, 224.0.0.0/3"
 )
 NON_PUBLIC_IPV6 = "::/3, 4000::/2, 8000::/1, 2001::/23, 2001:db8::/32, 2002::/16, 3fff::/20"
-POLL_INTERVAL_IN_SECONDS = 5
 
 
 def parse_subordinate_uid_ranges(getsubids_output):
@@ -100,6 +100,9 @@ def build_ruleset(*, uid_elements, name_servers):
     return "\n".join(lines) + "\n"
 
 
+_RULESET_READ_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
+
+
 def _read_ruleset():
     uid = str(pwd.getpwnam(USER).pw_uid)
     # getsubids lists the ranges from the source that newuidmap uses, which
@@ -124,39 +127,49 @@ def _load(nft, commands):
         sys.exit(nft_error)
 
 
+def _check():
+    try:
+        _read_ruleset()
+    except _RULESET_READ_ERRORS as read_error:
+        sys.exit(f"The rules cannot be read: {read_error!r}")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="read the rules without loading them, and fail when they cannot be read",
+    )
+    if parser.parse_args().check:
+        _check()
+        return
     # The functions above need no nftables, so a machine without the
     # binding can test them.
     import nftables
 
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
     nft = nftables.Nftables()
-    loaded_ruleset = _read_ruleset()
-    _load(nft, loaded_ruleset)
+    _load(nft, _read_ruleset())
     _notify_ready()
-    reported_error = None
     while True:
-        time.sleep(POLL_INTERVAL_IN_SECONDS)
+        signal.sigwait({signal.SIGHUP})
         try:
-            desired_ruleset = _read_ruleset()
-        except (OSError, ValueError, subprocess.SubprocessError) as read_error:
+            ruleset = _read_ruleset()
+        except _RULESET_READ_ERRORS as read_error:
             # The end of the program would remove the table and stop each
             # DinD, so the program keeps the loaded rules and reports the
             # error.
-            if repr(read_error) != reported_error:
-                reported_error = repr(read_error)
-                print(
-                    f"The rules keep their last state: {reported_error}",
-                    file=sys.stderr,
-                    flush=True,
-                )
+            print(
+                f"The rules keep their last state: {read_error!r}",
+                file=sys.stderr,
+                flush=True,
+            )
             continue
-        reported_error = None
-        if desired_ruleset != loaded_ruleset:
-            # The deletion and the new table are 1 command, so that nft
-            # applies them in 1 transaction. Between 2 commands, no rule
-            # would apply to the packets of dockerbot.
-            _load(nft, f"delete table {TABLE}\n{desired_ruleset}")
-            loaded_ruleset = desired_ruleset
+        # The deletion and the new table are 1 command, so that nft applies
+        # them in 1 transaction. Between 2 commands, no rule would apply to
+        # the packets of dockerbot.
+        _load(nft, f"delete table {TABLE}\n{ruleset}")
 
 
 if __name__ == "__main__":

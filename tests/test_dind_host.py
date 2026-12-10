@@ -82,6 +82,13 @@ class DockerbotEgressTest(unittest.TestCase):
         self.run_on_host("systemctl", "start", self.user_manager)
         self.assertEqual(self.state(_UNIT), "active")
 
+    def reload(self, *, check=True):
+        # `systemctl reload` returns before the program has loaded the rules.
+        return self.run_on_host("systemctl", "reload", _UNIT, check=check)
+
+    def send_sighup(self):
+        self.run_on_host("systemctl", "kill", "--signal=HUP", _UNIT)
+
     def tables(self):
         return self.run_on_host("nft", "list", "tables").stdout
 
@@ -253,9 +260,10 @@ class DockerbotEgressTest(unittest.TestCase):
         self.assertEqual(self.state(self.user_manager), "inactive")
         self.assertNotIn("dockerbot-egress", self.tables())
 
-    def test_the_rules_follow_a_change_of_the_subordinate_uids(self):
+    def test_a_reload_applies_a_change_of_the_subordinate_uids(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
         self.write("/etc/subuid", text="dockerbot:30000:1000\n")
+        self.reload()
 
         def the_table_has_the_new_range():
             table = self.run_on_host("nft", "list", "table", "inet", "dockerbot-egress").stdout
@@ -263,19 +271,37 @@ class DockerbotEgressTest(unittest.TestCase):
 
         self.wait_until(the_table_has_the_new_range)
 
-    def test_the_rules_follow_a_change_of_the_name_servers(self):
+    def test_a_reload_applies_a_change_of_the_name_servers(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
         self.assertEqual(self.connect(_NAME_SERVER_PORT, user="dockerbot"), _REJECTED)
         self.set_name_server(self.peer_address)
+        self.reload()
 
         def dockerbot_connects_to_the_name_server():
             return self.connect(_NAME_SERVER_PORT, user="dockerbot") == _CONNECTED
 
         self.wait_until(dockerbot_connects_to_the_name_server)
 
-    def test_the_rules_stay_while_a_name_server_is_not_an_address(self):
+    def test_a_reload_fails_and_keeps_the_rules_when_a_name_server_is_not_an_address(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
         self.set_name_server("resolver.example")
+        self.assertNotEqual(self.reload(check=False).returncode, 0)
+        self.assertEqual(self.state(self.user_manager), "active")
+        self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
+
+    def test_a_reload_fails_and_keeps_the_rules_when_dockerbot_has_no_subordinate_uid(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        self.write("/etc/subuid", text="")
+        self.assertNotEqual(self.reload(check=False).returncode, 0)
+        self.assertEqual(self.state(self.user_manager), "active")
+        self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
+
+    def test_a_sighup_keeps_the_rules_when_the_program_cannot_read_them(self):
+        # The check of the reload can pass before a file changes, so the
+        # program must also handle a failed read after SIGHUP.
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        self.set_name_server("resolver.example")
+        self.send_sighup()
 
         def the_program_has_reported_the_file():
             return self.report_count() == 1
@@ -284,35 +310,17 @@ class DockerbotEgressTest(unittest.TestCase):
         self.assertEqual(self.state(self.user_manager), "active")
         self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
 
-    def test_the_rules_stay_while_dockerbot_has_no_subordinate_uid(self):
+    def test_a_reload_after_a_failed_reload_applies_the_change(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
-        self.write("/etc/subuid", text="")
-
-        def the_program_has_reported_the_failure():
-            return self.report_count() == 1
-
-        self.wait_until(the_program_has_reported_the_failure)
-        self.assertEqual(self.state(self.user_manager), "active")
-        self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
-
-    def test_reports_each_time_a_name_server_stops_being_an_address(self):
-        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
-
-        def the_program_has_reported_once():
-            return self.report_count() == 1
+        self.set_name_server("resolver.example")
+        self.assertNotEqual(self.reload(check=False).returncode, 0)
+        self.set_name_server(self.peer_address)
+        self.reload()
 
         def dockerbot_connects_to_the_name_server():
             return self.connect(_NAME_SERVER_PORT, user="dockerbot") == _CONNECTED
 
-        def the_program_has_reported_twice():
-            return self.report_count() == 2
-
-        self.set_name_server("resolver.example")
-        self.wait_until(the_program_has_reported_once)
-        self.set_name_server(self.peer_address)
         self.wait_until(dockerbot_connects_to_the_name_server)
-        self.set_name_server("resolver.example")
-        self.wait_until(the_program_has_reported_twice)
 
 
 if __name__ == "__main__":

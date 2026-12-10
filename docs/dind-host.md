@@ -69,7 +69,7 @@ remove the drop-in that selects the filter.
 1. Install the packages:
 
    ```bash
-   sudo apt-get install -y uidmap dbus-user-session docker-ce-rootless-extras acl slirp4netns nftables python3-nftables
+   sudo apt-get install -y uidmap dbus-user-session docker-ce-rootless-extras acl slirp4netns nftables python3-nftables procps
    ```
 
    On WSL, also install the package for `dockerd-seccomp`:
@@ -501,11 +501,31 @@ it each DinD, when the program ends. So no DinD runs without the rules.
 
 ### The program `dockerbot-egress`
 
-The program reads the name servers and the subordinate UIDs again every
-few seconds, and replaces the rules when they have changed. When such a
-read fails, the program keeps the loaded rules, and it writes the error
-to the journal. The program does not detect a file that another program
-is writing. The rules from such a read apply until the next read.
+The program reads the name servers and the subordinate UIDs when it
+starts and when the unit reloads. After a change of the subordinate UIDs
+of `dockerbot`, or of the name servers in `/etc/resolv.conf`, reload the
+unit:
+
+```bash
+sudo systemctl reload dockerbot-egress
+```
+
+Until the reload, the rules do not select a new subordinate UID, so
+they do not limit a process that has such a UID. Until the reload, the
+rules also reject a packet to a new name server whose address is not
+public. This holds also when a program changes `/etc/resolv.conf`, for
+example a DHCP client.
+
+A restart of the unit would also apply the change, but the end of the
+program stops each DinD.
+
+The reload replaces the rules in 1 transaction of nftables. When the
+name servers or the subordinate UIDs cannot be read, `systemctl reload`
+fails, and the loaded rules stay. The following command shows the error:
+
+```bash
+sudo journalctl --unit=dockerbot-egress
+```
 
 root owns the program and the unit, so `dockerbot` cannot change them or
 the rules.

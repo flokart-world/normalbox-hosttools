@@ -4,3 +4,5 @@ Description=Egress limits of dockerbot
 [Service]
 Type=notify
 ExecStart=/usr/local/libexec/dockerbot-egress
+ExecReload=/usr/local/libexec/dockerbot-egress --check
+ExecReload=/bin/kill -HUP $MAINPID
