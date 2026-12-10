@@ -15,6 +15,7 @@ So the hook drives Chrome through the DevTools protocol, keeps the pages of
 Chrome on the app, and opens the sites of new pages with xdg-open.
 """
 
+import queue
 import subprocess
 import threading
 from collections.abc import Callable
@@ -63,13 +64,23 @@ class _PausedRequest(NamedTuple):
     frame_id: str
 
 
+class _Page(NamedTuple):
+    url: str
+    attached: bool
+
+
 class LinkHook:
     """Keeps the pages of Chrome on the app.
 
     A page is a tab or a window of Chrome. The hook pauses each request of a
     document, and a page does not load a document of another origin. The
     hook closes a new page that tries to load one, and gives the URL to
-    `open_url`. For a page that shows the app, the hook only warns.
+    `open_url`. When a page that shows the app tries to load one, the hook
+    only warns.
+
+    Chrome can show a document without a request that the hook can pause,
+    such as a response that Chrome loaded in advance. So the hook also
+    closes a page when Chrome reports that the page shows another site.
 
     `send` sends another command on the pipe of the hook, and any thread can
     call it. The hook calls the `then` of the command in its own thread.
@@ -93,8 +104,19 @@ class LinkHook:
         # targets. With Chrome 158 on Linux, Target.getTargetInfo gave the URL
         # of the paused request, and not the URL that the page showed.
         #
+        # The URL that Chrome reports for a page can be the URL of a request
+        # that the page has not loaded. This holds for an event too. With
+        # Chrome 159 on Linux, Target.targetCreated gave the URL of
+        # Target.createTarget before Chrome paused the request of that URL.
+        # RenderFrameDevToolsAgentHost::GetURL in
+        # content/browser/devtools/render_frame_devtools_agent_host.cc of
+        # Chromium 158.0.8127.107 gives the URL for both.
+        #
         # The target id of a page is also the frame id of its main frame.
-        self._page_urls: dict[str, str] = {}
+        self._pages: dict[str, _Page] = {}
+        # After the hook asks Chrome to close a page, Chrome can still pause
+        # a request of the page, and can still report a new URL for the page.
+        self._closing_pages: set[str] = set()
 
     def _build_rejection_handler(self, description: str) -> ReplyHandler:
         def report(reply: Message) -> None:
@@ -139,13 +161,12 @@ class LinkHook:
             then=self._build_rejection_handler(f"the command that stops the load of {request.url}"),
         )
 
-    def _close_page(self, request: _PausedRequest) -> None:
+    def _close_page(self, page_id: str, *, url: str) -> None:
+        self._closing_pages.add(page_id)
         self._connection.send(
             "Target.closeTarget",
-            params={"targetId": request.frame_id},
-            then=self._build_rejection_handler(
-                f"the command that closes the page of {request.url}"
-            ),
+            params={"targetId": page_id},
+            then=self._build_rejection_handler(f"the command that closes the page of {url}"),
         )
 
     def _open_outside_profile(self, url: str) -> None:
@@ -165,7 +186,7 @@ class LinkHook:
 
     def _move_new_page_out(self, request: _PausedRequest) -> None:
         self._abort(request)
-        self._close_page(request)
+        self._close_page(request.frame_id, url=request.url)
         self._open_outside_profile(request.url)
 
     def _on_frame_identified(self, *, request: _PausedRequest, target_info_reply: Message) -> None:
@@ -190,14 +211,20 @@ class LinkHook:
         request = _PausedRequest(
             request_id=params["requestId"], url=params["request"]["url"], frame_id=params["frameId"]
         )
-        if self._is_on_app(request.url):
+        if request.frame_id in self._closing_pages:
+            # The URL of an earlier request of the page was opened, or the
+            # page showed another site. The page loads this URL without an
+            # action of the user, so the hook stops the request and does not
+            # give the URL to open_url.
+            self._abort(request)
+        elif self._is_on_app(request.url):
             self._continue(request)
-        elif request.frame_id in self._page_urls:
+        elif request.frame_id in self._pages:
             # A page that shows the app can load another site without an
             # action of the user, such as by setting location.href. With
             # Chrome 158 on Linux, a script did that 10 times in 3 seconds, so
             # the hook does not open such a URL.
-            if self._is_on_app(self._page_urls[request.frame_id]):
+            if self._is_on_app(self._pages[request.frame_id].url):
                 self._abort(request)
                 self._warn(
                     f"{request.url} was not opened, because the page of the app tried to load it"
@@ -215,15 +242,63 @@ class LinkHook:
                 ),
             )
 
+    def _shows_another_site(self, url: str) -> bool:
+        # Chrome also reports URLs that are not URLs of sites, such as
+        # chrome://newtab/ and about:blank.
+        return urlsplit(url).scheme in _OPENED_SCHEMES and not self._is_on_app(url)
+
+    def _on_page_changed(self, *, page_id: str, reported: _Page) -> None:
+        if page_id in self._closing_pages:
+            return
+        known = self._pages.get(page_id)
+        # Chrome 158.0.8127.107 sends the event in the following cases
+        # (content/browser/devtools):
+        # - A navigation of the page commits
+        #   (RenderFrameDevToolsAgentHost::DidFinishNavigation in
+        #   render_frame_devtools_agent_host.cc).
+        # - The first DevTools client attaches to the page, or the last one
+        #   detaches from it (DevToolsAgentHostImpl::AttachClient and
+        #   DevToolsAgentHostImpl::DetachClient in
+        #   devtools_agent_host_impl.cc).
+        if known is not None and reported.attached != known.attached:
+            # The field `attached` changes only in the second case. No
+            # navigation commits in that case, so the hook keeps the URL
+            # that it knows.
+            self._pages[page_id] = known._replace(attached=reported.attached)
+        elif (
+            known is not None
+            and reported.url != known.url
+            and self._shows_another_site(reported.url)
+        ):
+            # A request that the hook stops does not lead here. With Chrome
+            # 159 on Linux, Chrome sent no event after the hook stopped a
+            # request of a page. This held for a navigation that a script of
+            # the page started, and for one that Page.navigate started with
+            # the transition type `typed`.
+            self._close_page(page_id, url=reported.url)
+            self._warn(
+                f"the page of {reported.url} was closed, because the page showed the site"
+                " without a request that the link hook can stop"
+            )
+        else:
+            self._pages[page_id] = reported
+
     def _on_event(self, message: Message) -> None:
         method = message["method"]
         params = message["params"]
         if method in ("Target.targetCreated", "Target.targetInfoChanged"):
             target_info = params["targetInfo"]
-            if target_info["type"] == "page":
-                self._page_urls[target_info["targetId"]] = target_info["url"]
+            if target_info["type"] != "page":
+                return
+            page_id = target_info["targetId"]
+            reported = _Page(url=target_info["url"], attached=target_info["attached"])
+            if method == "Target.targetCreated":
+                self._pages[page_id] = reported
+            else:
+                self._on_page_changed(page_id=page_id, reported=reported)
         elif method == "Target.targetDestroyed":
-            self._page_urls.pop(params["targetId"], None)
+            self._pages.pop(params["targetId"], None)
+            self._closing_pages.discard(params["targetId"])
         elif method == "Fetch.requestPaused":
             self._on_request_paused(params)
 
@@ -346,18 +421,27 @@ def start_link_hook(
     """Starts a thread that runs a LinkHook with xdg-open, and returns LinkHook.send of the hook.
 
     `before_open` receives each URL before xdg-open starts for the URL. It
-    runs in the thread of the hook, and Chrome keeps the requests of
-    documents paused until it returns.
+    runs in a thread of its own, in the order in which the hook opens the
+    URLs. The hook does not wait for it.
     """
+    urls: queue.SimpleQueue[str] = queue.SimpleQueue()
 
-    def open_url(url: str) -> None:
-        before_open(url)
-        open_in_default_browser(url, warn=warn)
+    def open_urls() -> None:
+        while True:
+            url = urls.get()
+            try:
+                before_open(url)
+            except Exception as before_open_error:
+                warn(f"{url} was not opened: {before_open_error!r}")
+                continue
+            open_in_default_browser(url, warn=warn)
 
     hook = LinkHook(
-        from_chrome=from_chrome, to_chrome=to_chrome, app_url=app_url, open_url=open_url, warn=warn
+        from_chrome=from_chrome, to_chrome=to_chrome, app_url=app_url, open_url=urls.put, warn=warn
     )
-    # The thread is a daemon, so that normalbox can exit while the thread
-    # waits for a pipe that another process keeps open.
+    # The threads are daemons, so that normalbox can exit while a thread
+    # waits. The thread of the hook can wait for a pipe that another process
+    # keeps open.
+    threading.Thread(target=open_urls, daemon=True).start()
     threading.Thread(target=hook.run, daemon=True).start()
     return hook.send

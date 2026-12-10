@@ -360,6 +360,16 @@ class ChromeLauncher:
             # UDP packets without the gateway, also to the loopback interface
             # of the host.
             "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+            # After a page changes to a document that Chrome rendered in
+            # advance, the requests of the page have a frame id that is not
+            # the target id of the page, and the link hook loads their
+            # documents as the documents of a frame inside a page (Chrome 159
+            # on Linux). While the feature Prerender2 is disabled, Chrome
+            # renders no page in advance
+            # (PrerenderHostRegistry::CreateAndStartHost in
+            # content/browser/preloading/prerender/prerender_host_registry.cc
+            # of Chromium 158.0.8127.107).
+            "--disable-features=Prerender2",
             *args,
         ]
 

@@ -26,6 +26,7 @@ GATEWAY_ARGS = [
     "--proxy-bypass-list=<-loopback>",
     "--webrtc-ip-handling-policy=disable_non_proxied_udp",
 ]
+LINK_HOOK_ARGS = ["--disable-features=Prerender2"]
 PROFILE_SETUP_ARGS = [
     "--headless",
     "--accept-lang=en-US",
@@ -270,6 +271,7 @@ class BrowserTest(unittest.TestCase):
             "--no-default-browser-check",
             "--deny-permission-prompts",
             *GATEWAY_ARGS,
+            *LINK_HOOK_ARGS,
         ]
         self.assertEqual(
             self.commands(popen),
@@ -298,6 +300,7 @@ class BrowserTest(unittest.TestCase):
                 "--no-default-browser-check",
                 "--deny-permission-prompts",
                 *GATEWAY_ARGS,
+                *LINK_HOOK_ARGS,
                 *PROFILE_SETUP_ARGS,
                 page_url,
             ],
@@ -322,7 +325,7 @@ class BrowserTest(unittest.TestCase):
             _decode_bridge_data(script=script, name="ChromeArgumentsBase64").decode(),
             '"--user-data-dir=D:\\p q\\normalbox\\my-ws" --no-first-run'
             " --no-default-browser-check --deny-permission-prompts"
-            f" {' '.join(GATEWAY_ARGS)} --app={APP_URL}",
+            f" {' '.join(GATEWAY_ARGS + LINK_HOOK_ARGS)} --app={APP_URL}",
         )
         self.assertEqual(
             gzip.decompress(_decode_bridge_data(script=script, name="BridgeSourceGzipBase64")),

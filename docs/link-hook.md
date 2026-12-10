@@ -39,7 +39,9 @@ Chrome:
    pauses each request of a document in the whole browser. It loads a
    document of the app, and stops the other documents of a page. So a
    new way to load a page is stopped when Chrome makes such a request for
-   it. A way that loads a site without such a request is outside the hook.
+   it. For a way that shows a site without such a request, the hook closes
+   the page after Chrome reports the URL of the site for the page.
+   "Responses that a page might show later" describes this case.
 2. **A new page opens only right after an action of the user.** The hook
    gives the http or https URL of a new page to `xdg-open`, and does not
    check that the user chose the URL. The popup blocker of Chrome limits
@@ -47,36 +49,73 @@ Chrome:
    activation" in the HTML standard). A way that opens a new page without
    an action breaks this limit.
 
+Rule 1 holds for each navigation that uses the loader of the network,
+because Chrome gives that loader to DevTools
+(`NavigationURLLoaderImpl::CreateNetworkLoaderFactory()` in
+`content/browser/loader/navigation_url_loader_impl.cc`).
+The rows below name this as "the loader of the network".
+
+The HTML standard defines the limit of rule 2 for a browser that has a
+popup blocker
+(["The rules for choosing a navigable"](https://html.spec.whatwg.org/multipage/document-sequences.html#the-rules-for-choosing-a-navigable)).
+Such a browser opens no new page for a window that has no transient
+activation, and it consumes the activation when it opens a new page.
+Chrome blocks a popup without an action unless the profile has the
+setting that allows the popups of the page (`ShouldBlockPopup()` in
+`components/blocked_content/popup_blocker.cc`). Therefore rule 2 does
+not hold for a page whose popups the user allows in the settings of the
+profile.
+
+## The basis of each row
+
+The column "Basis" of each table names what supports the row. It has the
+following forms:
+
+- A file of Chromium. The path is a path in the source of Chromium
+  158.0.8127.107.
+- A section of the HTML standard.
+- "The hook". The row describes the code of the hook, and the unit tests
+  of the hook check it.
+
 ## Ways that load a site without a request of a document
 
 These ways are outside rule 1.
 
-| Way | Handling | Checked with |
+| Way | Handling | Basis |
 |---|---|---|
-| A link of a scheme other than http and https, such as mailto | Chrome gives it to the handler of the scheme on the host. A page can do this once without an action, and then once for each input. The first one is accepted. | Chrome 158 on Linux, and the first one on Windows |
-| `<link rel=prefetch>`, `fetch()` and other requests that are not documents | The request reaches the site from the profile when the site has a public address. The app gateway refuses the other addresses. See [app-gateway.md](app-gateway.md) and "Responses that a page might show later". | Chrome 158 on Linux |
-| Speculation rules (prerender and prefetch) | Chrome made no request. | Chrome 158 on Linux |
+| A link of a scheme other than http and https, such as mailto | Chrome gives a link of mailto to the handler of the scheme on the host. For another scheme, Chrome first asks the user, unless the user has allowed the scheme for the page. A page can do this once without an action, and then once for each input. The first one is accepted. | `ExternalProtocolHandler::GetBlockState()` and `ExternalProtocolHandler::LaunchUrl()` in `chrome/browser/external_protocol/external_protocol_handler.cc`, and `ExternalProtocolObserver::DidGetUserInteraction()` in `chrome/browser/external_protocol/external_protocol_observer.cc` |
+| `<link rel=prefetch>`, `fetch()` and other requests that are not documents | The request reaches the site from the profile when the site has a public address. The app gateway refuses the other addresses. See [app-gateway.md](app-gateway.md). | The type `RequestPattern` in `third_party/blink/public/devtools_protocol/domains/Fetch.pdl`. Chrome pauses only the requests of the resource type that the hook names. |
+| Speculation rules (prefetch) | The hook does not pause the request. The hook closes a page that shows the response. See "Responses that a page might show later". | `CreatePrefetchURLLoaderFactory()` in `content/browser/preloading/prefetch/prefetch_url_loader_factory_utils.cc`, which gives the loader of the prefetch no DevTools, and the hook |
+| Speculation rules (prerender) | Chrome renders no page in advance, because normalbox starts Chrome with `--disable-features=Prerender2`. Chrome can make a prefetch for such a rule (the feature `Prerender2FallbackPrefetchSpecRules`), and the row above applies to that prefetch. | `PrerenderHostRegistry::CreateAndStartHost()` in `content/browser/preloading/prerender/prerender_host_registry.cc`, and `PrerendererImpl` in `content/browser/preloading/prerenderer_impl.cc` for the prefetch |
 
 ## Ways that open a new page
 
 These ways rely on rule 2. The hook closes the new page, and gives the URL
 to `xdg-open`.
 
-| Way | Handling | Checked with |
+| Way | Handling | Basis |
 |---|---|---|
-| `window.open` or a link to `_blank` after an action | 1 page for each action. | Chrome 158 on Linux with a script, and on Windows with a Ctrl+click on a link of VS Code |
-| `window.open` without an action, including after a delay of 10 seconds | The popup blocker opens no page. | Chrome 158 on Linux and on Windows |
-| A form to `_blank` without an action | The popup blocker opens no page. | Chrome 158 on Linux |
-| An opener that navigates its popup of `about:blank` many times without an action | 1 URL opens, because the hook closes the popup at its first request. | Chrome 158 on Linux |
-| A new page that a URL of the app redirects to another site | The redirected request is paused too, and 1 URL opens. | Chrome 158 on Linux |
-| A new tab, such as one that the user opens with Ctrl+T in a browser window of the profile | The hook closes the tab, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Target.createTarget`, and on Windows with Ctrl+T |
-| A URL typed in the address bar of a browser window that the user opens with "Open in browser window" in the menu of the title bar of the window of the app | The hook closes the window, and gives the URL to `xdg-open` without a warning. The window of the app stays. | Chrome 158 on Windows |
-| A new page whose event `Target.targetCreated` arrives after the paused request of the page | The hook asks Chrome with `Target.getTargetInfo` whether the frame of the request is a page. | The unit tests only |
-| A link dropped on a page that cancels neither of the events `dragover` and `drop`, or cancels only one of them | Chrome opens the URL in a new page, and does not navigate the page. The hook closes the new page, and gives the URL to `xdg-open`. | Chrome 158 on Linux with `Input.dispatchDragEvent` and the hook, for each of the 3 cases in app mode, and for a page that cancels neither event in a tab |
+| `window.open` or a link to `_blank` after an action | 1 page for each action. | "The rules for choosing a navigable" in the HTML standard |
+| `window.open` without an action, including after a delay of 10 seconds | The popup blocker opens no page. | "The rules for choosing a navigable" in the HTML standard. The activation of Chrome ends 5 seconds after the action (`kActivationLifespan` in `third_party/blink/public/common/frame/user_activation_state.h`). |
+| A form to `_blank` without an action | The popup blocker opens no page. | "The rules for choosing a navigable" in the HTML standard |
+| An opener that navigates its popup of `about:blank` many times without an action | 1 URL opens, because the hook closes the popup at its first request. | The hook |
+| A new page that a URL of the app redirects to another site | The redirected request is paused too, and 1 URL opens. | The event `requestPaused` in `third_party/blink/public/devtools_protocol/domains/Fetch.pdl`, and the hook |
+| An http or https URL in a tab that does not show the app. An example is a URL that the user types in the address bar of a new tab. Another example is a URL that the user types in the address bar of a browser window. The window of the app has the menu item "Open browser window", which opens such a window. | The hook closes the tab, and gives the URL to `xdg-open`. | The loader of the network, and the hook. The message `IDS_APP_MENU_NEW_WEB_PAGE` in `chrome/app/generated_resources.grd` holds the text "Open browser window" of the menu item. |
+| A new page whose event `Target.targetCreated` arrives after the paused request of the page | The hook asks Chrome with `Target.getTargetInfo` whether the frame of the request is a page. | The hook |
+| A link dropped on a page that cancels neither of the events `dragover` and `drop`, or cancels only one of them | Chrome opens the URL in a new page, and does not navigate the page. The hook closes the new page, and gives the URL to `xdg-open`. | `DragController::PerformDrop()` in `third_party/blink/renderer/core/page/drag_controller.cc`, and the hook |
+
+The page of a new tab can have a URL of the scheme `chrome`. An example is
+`chrome://newtab/`, which Chrome opens for a new tab of a browser window
+(`GetNewTabURL()` in `chrome/browser/ui/browser_tabstrip.cc`). Chrome loads
+a URL of such a scheme without the loader of the network
+(`NavigationURLLoaderImpl::Start()` in
+`content/browser/loader/navigation_url_loader_impl.cc`), so the hook
+receives no request, and the tab stays.
 
 A page that cancels both `dragover` and `drop` receives the dropped link.
-With Chrome 158 on Linux and `Input.dispatchDragEvent`, Chrome opened no
-page for such a page. The HTML standard defines that the page receives the
+Chrome opens no page for such a page. `DragController::PerformDrop()`
+sends `drop` to a page that canceled `dragover`, and returns when the page
+cancels `drop`. The HTML standard defines that the page receives the
 drop when the page cancels both events. It does not define whether the
 browser opens the link in the other cases ("Processing model" in
 https://html.spec.whatwg.org/multipage/dnd.html). So whether a drop opens
@@ -100,49 +139,52 @@ Some of these ways, such as setting `location.href`, need no action of the
 user. So the hook stops each of these ways and warns. It does not give
 the URL to `xdg-open`.
 
-| Way | Checked with |
+| Way | Basis |
 |---|---|
-| `location.href` set by a script without an action | Chrome 158 on Linux |
-| `window.open` to the name of a window that shows the app | Chrome 158 on Linux |
-| A URL of the app that redirects to another site | Chrome 158 on Linux |
-| A URL typed in the address bar of a tab that shows the app | Chrome 158 on Linux |
+| `location.href` set by a script without an action | The hook |
+| `window.open` to the name of a window that shows the app | "The rules for choosing a navigable" in the HTML standard, which choose the window that has the name, and the hook |
+| A URL of the app that redirects to another site | The event `requestPaused` in `third_party/blink/public/devtools_protocol/domains/Fetch.pdl`, and the hook |
+| A URL typed in the address bar of a tab that shows the app | The loader of the network, and the hook |
 
 ## Frames inside a page
 
 A frame inside a page, such as a webview of VS Code, loads a document of
 any site. Such a frame is not a page, so its URL is not given to
-`xdg-open`. The following frames loaded:
+`xdg-open`. The preview of Markdown and the page of an extension are
+such frames in VS Code.
 
-| Frame | Checked with |
-|---|---|
-| An iframe of another origin in a test page in app mode | Chrome 158 on Linux |
-| The preview of Markdown in VS Code | Chrome 158 on Windows |
-| The page of an extension in VS Code | Chrome 158 on Windows |
+The basis is the hook, which loads a document when Chrome does not report
+the frame of the request as a page. Chrome reports a frame in a
+process other than the process of its page as a target of the type `iframe` (`kTypeFrame` in
+`content/browser/devtools/devtools_agent_host_impl.cc`). Chrome reports
+no target for a frame in the process of its page.
 
 ## Documents that Chrome loads in advance
 
-Chrome loads some documents in advance. The table lists the cases that were
-checked. The frame of each request was not a page, so the hook loaded the
-document. See "Responses that a page might show later".
+Chrome loads some documents in advance.
 
-| Way | The frame of the request | Checked with |
+| Way | Handling | Basis |
 |---|---|---|
-| `<link rel=prerender>` in a page | A target of the type `other` | Chrome 158 on Linux |
-| The suggestions of the search engine, such as `https://www.google.com/search?q=...`, while the user types in the address bar | Not a target | Chrome 158 on Linux |
-
-With Chrome 158 on Linux, the user entered a search in the address bar of
-a tab that shows the app. Chrome had not loaded that search in advance.
-The search made a new request, which the hook stopped as the section "Ways
-that navigate a page of the app" describes.
+| `<link rel=prerender>` in a page | The frame of the request is a target of the type `other`, which is not a page. So the hook loads the document. | `ChromeDevToolsManagerDelegate::GetTargetType()` in `chrome/browser/devtools/chrome_devtools_manager_delegate.cc`, and the hook |
+| The suggestions of the search engine, such as `https://www.google.com/search?q=...`, while the user types in the address bar | The request has no frame, so the hook loads the document. The hook closes a page that shows the response. See "Responses that a page might show later". | `SearchPrefetchRequest` in `chrome/browser/preloading/prefetch/search_prefetch/search_prefetch_request.cc`, and the hook |
 
 ## Responses that a page might show later
 
-Some requests are not made for a page. A prefetch is one example, and a
-document that Chrome loads in advance is another. Such a request reaches
-the site from the profile. Whether a page can later show the response
-without a new request is not checked. If a page can do so, the hook does
-not stop the page, because the hook sees only requests. Then the user
-could sign in to the site in the profile.
+A navigation does not always use the loader of the network. Chrome asks
+some of its parts for a response first
+(`NavigationURLLoaderImpl::CreateInterceptors()` in
+`content/browser/loader/navigation_url_loader_impl.cc` adds these parts).
+One of them is `PrefetchURLLoaderInterceptor`, which gives the response
+that Chrome keeps from a prefetch of speculation rules. When a part gives
+the response, the hook receives no request, so the page can show another
+site.
+
+Therefore the hook also reads the URL that Chrome reports for each page
+(`Target.targetInfoChanged`). When a navigation of a page commits to an
+http or https URL of another site, Chrome reports the URL, and the hook
+closes the page and warns. The hook does not give the URL to `xdg-open`,
+and the hook stops each later request of the page. The page shows the site until
+Chrome closes the page.
 
 ## Callbacks of sign-ins
 

@@ -109,13 +109,20 @@ class _FakeChrome:
         self.reply(ACCEPTED, method="Target.setDiscoverTargets", params={"discover": True})
         self.reply(ACCEPTED, method="Fetch.enable", params=DOCUMENT_PATTERNS)
 
-    def announce(self, target_id, *, url, event="Target.targetCreated", target_type="page"):
-        self.send(
-            {
-                "method": event,
-                "params": {"targetInfo": {"targetId": target_id, "type": target_type, "url": url}},
-            }
-        )
+    def announce(
+        self,
+        target_id,
+        *,
+        url,
+        event="Target.targetCreated",
+        target_type="page",
+        attached=False,
+    ):
+        target_info = {"targetId": target_id, "type": target_type, "url": url, "attached": attached}
+        self.send({"method": event, "params": {"targetInfo": target_info}})
+
+    def destroy(self, target_id: str) -> None:
+        self.send({"method": "Target.targetDestroyed", "params": {"targetId": target_id}})
 
     def send_paused_request(self, url: str, *, frame: str = NEW_PAGE) -> None:
         self.send(
@@ -247,6 +254,110 @@ class LinkHookTest(unittest.TestCase):
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, ["https://example.com/"])
 
+    def test_opens_a_new_page_that_a_url_of_the_app_redirects_to_another_site(self):
+        self.chrome.announce(NEW_PAGE, url="")
+        self.chrome.send_paused_request(APP_URL)
+        self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
+        self.chrome.send_paused_request("https://example.com/")
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, ["https://example.com/"])
+        self.assertEqual(self.chrome.warnings, [])
+
+    def test_opens_only_the_first_url_of_a_new_page(self):
+        self.chrome.announce(NEW_PAGE, url="")
+        self.chrome.send_paused_request("https://example.com/1")
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
+        # Chrome can send another request of the page before the page ends.
+        self.chrome.send_paused_request("https://example.com/2")
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.send_paused_request(APP_URL)
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, ["https://example.com/1"])
+        self.assertEqual(self.chrome.warnings, [])
+
+    def test_closes_a_page_that_shows_another_site_without_a_request(self):
+        cases = {"a page of the app": (APP_PAGE, APP_URL), "a new page": (NEW_PAGE, "about:blank")}
+        for label, (page, first_url) in cases.items():
+            with self.subTest(label):
+                self.chrome.announce(page, url=first_url)
+                self.chrome.announce(
+                    page, url="https://example.com/shown", event="Target.targetInfoChanged"
+                )
+                self.chrome.expect("Target.closeTarget", params={"targetId": page})
+                # The hook stops a later request of the page, and does not open
+                # its URL.
+                self.chrome.send_paused_request("https://example.com/next", frame=page)
+                self.chrome.expect("Fetch.failRequest", params=ABORT)
+                # A second report for the page sends no second command.
+                self.chrome.announce(
+                    page, url="https://example.com/shown", event="Target.targetInfoChanged"
+                )
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [])
+        self.assertEqual(
+            self.chrome.warnings,
+            [
+                "the page of https://example.com/shown was closed, because the page showed the"
+                " site without a request that the link hook can stop"
+            ]
+            * 2,
+        )
+
+    def test_opens_the_url_of_a_new_page_that_chrome_reports_again_before_the_request(self):
+        url = "https://example.com/"
+        self.chrome.announce(NEW_PAGE, url=url)
+        self.chrome.announce(NEW_PAGE, url=url, event="Target.targetInfoChanged")
+        self.chrome.send_paused_request(url)
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [url])
+        self.assertEqual(self.chrome.warnings, [])
+
+    def test_keeps_a_page_when_a_devtools_client_attaches_during_a_paused_request(self):
+        # Chrome then reports the URL of the paused request for the page.
+        changed = "Target.targetInfoChanged"
+        self.chrome.announce(APP_PAGE, url="https://example.com/", event=changed, attached=True)
+        self.chrome.announce(APP_PAGE, url="https://example.com/", event=changed, attached=False)
+        # The next command of the hook is for this request, and the hook
+        # only warns as for a page of the app, so the hook closed no page.
+        self.chrome.send_paused_request("https://example.com/", frame=APP_PAGE)
+        self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.close_pipe()
+        self.assertEqual(
+            self.chrome.warnings,
+            ["https://example.com/ was not opened, because the page of the app tried to load it"],
+        )
+
+    def test_closes_a_page_that_shows_another_site_after_a_devtools_client_attached(self):
+        changed = "Target.targetInfoChanged"
+        self.chrome.announce(APP_PAGE, url=APP_URL, event=changed, attached=True)
+        self.chrome.announce(APP_PAGE, url="https://example.com/", event=changed, attached=True)
+        self.chrome.expect("Target.closeTarget", params={"targetId": APP_PAGE})
+        self.chrome.close_pipe()
+        self.assertEqual(
+            self.chrome.warnings,
+            [
+                "the page of https://example.com/ was closed, because the page showed the site"
+                " without a request that the link hook can stop"
+            ],
+        )
+
+    def test_keeps_a_page_whose_new_url_is_not_another_site(self):
+        for url in (APP_URL + "other", "chrome://settings/", "about:blank"):
+            with self.subTest(url):
+                self.chrome.announce(APP_PAGE, url=url, event="Target.targetInfoChanged")
+        # The next command of the hook is for this request, so the hook
+        # closed no page.
+        self.chrome.send_paused_request(APP_URL, frame=APP_PAGE)
+        self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.warnings, [])
+
     def test_treats_another_port_or_scheme_as_another_origin(self):
         urls = ["http://localhost:47101/", "https://localhost:47100/", "http://127.0.0.1:47100/"]
         for url in urls:
@@ -255,6 +366,7 @@ class LinkHookTest(unittest.TestCase):
                 self.chrome.send_paused_request(url)
                 self.chrome.expect("Fetch.failRequest", params=ABORT)
                 self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
+                self.chrome.destroy(NEW_PAGE)
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, urls)
 
@@ -265,7 +377,7 @@ class LinkHookTest(unittest.TestCase):
         self.chrome.expect("Fetch.failRequest", params=ABORT)
         # The page shows the app now, so the hook does not close it, and
         # after the end of the page, its id is no longer a page.
-        self.chrome.send({"method": "Target.targetDestroyed", "params": {"targetId": NEW_PAGE}})
+        self.chrome.destroy(NEW_PAGE)
         self.chrome.send_paused_request("https://example.com/")
         self.chrome.identify_frame(NEW_PAGE, reply=NOT_A_TARGET)
         self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
@@ -285,7 +397,9 @@ class LinkHookTest(unittest.TestCase):
     def test_reads_messages_that_are_split_or_joined(self):
         created = {
             "method": "Target.targetCreated",
-            "params": {"targetInfo": {"targetId": NEW_PAGE, "type": "page", "url": ""}},
+            "params": {
+                "targetInfo": {"targetId": NEW_PAGE, "type": "page", "url": "", "attached": False}
+            },
         }
         raw = json.dumps(created).encode() + b"\0"
         self.chrome.write(raw[:10])
@@ -554,6 +668,63 @@ class StartLinkHookTest(unittest.TestCase):
         )
         self.assertEqual(
             events, [("before", "https://example.com/"), ("open", "https://example.com/")]
+        )
+
+    def test_the_hook_answers_chrome_while_before_open_runs(self):
+        before_open_started = threading.Event()
+        release_before_open = threading.Event()
+
+        def before_open(url):
+            before_open_started.set()
+            release_before_open.wait(_TIMEOUT_IN_SEC)
+
+        opened = threading.Event()
+        chrome = _WiredFakeChrome(test=self, before_open=before_open)
+        with mock.patch.object(
+            link_hook, "open_in_default_browser", side_effect=lambda url, *, warn: opened.set()
+        ):
+            chrome.start()
+            chrome.finish_hook()
+            chrome.announce(APP_PAGE, url=APP_URL)
+            chrome.announce(NEW_PAGE, url="")
+            chrome.send_paused_request("https://example.com/")
+            self.assertTrue(before_open_started.wait(_TIMEOUT_IN_SEC))
+            chrome.expect("Fetch.failRequest", params=ABORT)
+            chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
+            chrome.announce(
+                APP_PAGE, url="https://example.com/shown", event="Target.targetInfoChanged"
+            )
+            chrome.expect("Target.closeTarget", params={"targetId": APP_PAGE})
+            # The thread of before_open must end its work before the patch ends.
+            release_before_open.set()
+            self.assertTrue(opened.wait(_TIMEOUT_IN_SEC))
+
+    def test_opens_the_next_url_after_before_open_fails(self):
+        opened = threading.Event()
+        opened_urls = []
+
+        def before_open(url):
+            if url.endswith("/1"):
+                raise RuntimeError("no relay")
+
+        def record_open(url, *, warn):
+            opened_urls.append(url)
+            opened.set()
+
+        chrome = _WiredFakeChrome(test=self, before_open=before_open)
+        with mock.patch.object(link_hook, "open_in_default_browser", side_effect=record_open):
+            chrome.start()
+            chrome.finish_hook()
+            for page, url in (
+                ("page-1", "https://example.com/1"),
+                ("page-2", "https://example.com/2"),
+            ):
+                chrome.announce(page, url="")
+                chrome.send_paused_request(url, frame=page)
+            self.assertTrue(opened.wait(_TIMEOUT_IN_SEC))
+        self.assertEqual(opened_urls, ["https://example.com/2"])
+        self.assertEqual(
+            chrome.warnings, ["https://example.com/1 was not opened: RuntimeError('no relay')"]
         )
 
 
