@@ -218,10 +218,10 @@ remove the drop-in that selects the filter.
    - A container on a DinD connected to a public site, and could not
      connect to a port of a private address of the host. This is the
      check of the step that starts the DinD of each workspace.
+   - After a restart of WSL, the unit `dockerbot-egress` was active.
 
    The following was not checked:
 
-   - A boot of that host with the rules.
    - A program that `dockerbot` runs with the set-user-ID bit of another
      user. Such a program can open a socket whose user the rules do not
      select.
