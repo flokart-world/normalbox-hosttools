@@ -154,6 +154,8 @@ def _find_compat_tools(test: unittest.TestCase) -> _Toolset:
 class _StartedBridge:
     process: subprocess.Popen
     errors: IO[bytes]
+    # The process id in the last report of the fake Chrome.
+    chrome_pid: str | None = None
 
     def read_errors(self) -> str:
         self.errors.seek(0)
@@ -269,10 +271,32 @@ class ChromeBridgeTest(unittest.TestCase):
                 errors = started.read_errors()
                 self.fail(f"the pipe ended after {data!r}. Errors of the bridge: {errors}")
             data += chunk
-        return _parse_report(data)
+        report = _parse_report(data)
+        started.chrome_pid = report["pid"]
+        return report
+
+    def describe_fake_chrome(self, started: _StartedBridge) -> str:
+        if started.chrome_pid is None:
+            return "The test read no report of the fake Chrome."
+        self.compile(WAIT_PROCESS_SOURCE, output=WAIT_PROCESS_PROGRAM)
+        result = self.run_program(f"./{WAIT_PROCESS_PROGRAM}", started.chrome_pid, "0")
+        if result.returncode == 0:
+            return "The fake Chrome has ended."
+        if result.returncode == STILL_RUNNING_STATUS:
+            return "The fake Chrome still runs."
+        return f"{WAIT_PROCESS_PROGRAM} exited with {result.returncode}."
 
     def wait_for_bridge(self, started: _StartedBridge) -> int:
-        return started.process.wait(timeout=_TIMEOUT_IN_SEC)
+        try:
+            return started.process.wait(timeout=_TIMEOUT_IN_SEC)
+        except subprocess.TimeoutExpired:
+            # The exception names only the command. The state of the fake
+            # Chrome shows which of the 2 processes did not end.
+            self.fail(
+                f"the bridge did not exit within {_TIMEOUT_IN_SEC} seconds. "
+                f"{self.describe_fake_chrome(started)} "
+                f"Errors of the bridge: {started.read_errors()}"
+            )
 
     def assert_process_runs(self, pid: str) -> None:
         """Checks that wait-process.cs finds the process `pid` running.
