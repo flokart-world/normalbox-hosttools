@@ -302,39 +302,11 @@ remove the drop-in that selects the filter.
    runs the tools cannot reach it.
 
 7. On WSL, install the program `dockerd-seccomp`, which starts `dockerd`
-   under the seccomp filter:
+   under the seccomp filter. Run the following command in the clone of
+   this repository that the host runs the tools from:
 
    ```bash
-   sudo install -D -m 0755 /dev/stdin /usr/local/libexec/dockerd-seccomp <<'EOF'
-   #!/usr/bin/python3 -I
-   """Starts dockerd under a seccomp filter that denies AF_VSOCK, io_uring and 32-bit ABIs."""
-   import errno
-   import os
-   import socket
-   import sys
-
-   import seccomp
-
-   # The filter covers only the native architecture, so a system call of the
-   # i386 or x32 ABI gets the default action for a foreign architecture,
-   # which ends the process. This also closes socketcall(2) of the i386 ABI,
-   # whose socket family seccomp cannot read.
-   syscall_filter = seccomp.SyscallFilter(defaction=seccomp.ALLOW)
-   # Setuid programs in containers must keep working. The process holds
-   # CAP_SYS_ADMIN in the RootlessKit user namespace, so the kernel accepts
-   # the filter without no_new_privs.
-   syscall_filter.set_attr(seccomp.Attr.CTL_NNP, 0)
-   syscall_filter.add_rule(
-       seccomp.ERRNO(errno.EAFNOSUPPORT), "socket", seccomp.Arg(0, seccomp.EQ, socket.AF_VSOCK)
-   )
-   # IORING_OP_SOCKET creates a socket without the socket system call, so the
-   # rule above cannot see its family. ENOSYS is the error of a kernel that
-   # is built without io_uring.
-   for name in ("io_uring_setup", "io_uring_enter", "io_uring_register"):
-       syscall_filter.add_rule(seccomp.ERRNO(errno.ENOSYS), name)
-   syscall_filter.load()
-   os.execvp("dockerd", ["dockerd", *sys.argv[1:]])
-   EOF
+   sudo install -D -m 0755 dind_host/dockerd_seccomp.py /usr/local/libexec/dockerd-seccomp
    ```
 
    The following command must print the version of `dockerd`:
