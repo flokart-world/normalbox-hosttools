@@ -37,6 +37,7 @@ the design assumes the following conditions of the host and of Chrome:
   proxy that normalbox starts it with, which is the app gateway.
 - The supervisor can connect to the address of the box in a bridge
   network of Docker. The app gateway needs this connection.
+- The terminal that shows the output of normalbox reads UTF-8.
 
 ### The privileges of the containers
 
@@ -66,7 +67,8 @@ the design assumes the following conditions of the host and of Chrome:
 - The safety of what the user takes from the box to the host, for
   example by a download or through the clipboard. normalbox does not
   check such content. A program in such content runs on the host when
-  the user runs that program there.
+  the user runs that program there. `box.log` is such content too. A
+  terminal that shows the file obeys the control sequences in it.
 - A link of an external scheme that the user allows in the dialog of
   Chrome.
 - A credential that the user puts in the box, such as the sign-in of
@@ -81,6 +83,13 @@ the design assumes the following conditions of the host and of Chrome:
   or a button of the mouse. If the user pastes that text into a
   terminal of the host, the text can run there. The box still cannot read
   the clipboard.
+- normalbox shows the output of the build on the terminal of the host
+  that runs `start`. In that output, a build step can change the colors,
+  move the cursor and erase lines, because the filter of the output
+  passes the control sequences that a progress display needs. So a build
+  step can erase or replace the text that `start` showed before, such as
+  a warning.
+  [terminal-output.md](terminal-output.md) describes the filter.
 - A page that the box changed can open 1 URL of its choice in the default
   browser for each action of the user. normalbox does not show the URL
   for a check.
@@ -544,6 +553,8 @@ the design assumes the following conditions of the host and of Chrome:
 
 ### Commands
 
+- **The plain mode of the progress of Docker, with all control sequences
+  removed.** The user would lose the progress display of a terminal.
 - **A service of the user manager for the supervisor.** Its output goes
   to the journal. A parent that follows the log and shows it can show
   the progress of Docker only in the plain mode, and not in the mode for

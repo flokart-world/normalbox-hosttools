@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from .app_endpoint import AppEndpoint
 from .errors import CommandError
 from .public_addresses import is_public_address
+from .terminal_text import quote_untrusted_text
 
 _DEFAULT_HTTP_PORT = 80
 # A connection that sends no request must release its thread.
@@ -146,8 +147,8 @@ class _RefusalReporter:
             self._reported.add(destination)
             is_last = len(self._reported) == _MAX_REFUSAL_WARNINGS
         self._warn(
-            f"the app gateway refused a connection of the profile to {destination.host}:"
-            f"{destination.port}, which has no public address"
+            f"the app gateway refused a connection of the profile to the port {destination.port} of"
+            f" {quote_untrusted_text(destination.host)}, which has no public address"
         )
         if is_last:
             self._warn("the app gateway warns of no other refused destination in this run")

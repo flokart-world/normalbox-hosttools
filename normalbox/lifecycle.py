@@ -287,6 +287,8 @@ def _start_containers(*, ws: Workspace, plan: ProjectPlan, egress_image_id: str)
     run_compose(project=ws.project, args=up_arguments)
 
 
+# TODO: Write the output of the box to box.log while the box runs, because
+# the cleanup removes the container and the output with it.
 def _save_box_log(ws: Workspace) -> Path:
     log = capture_compose(
         project=ws.project,
@@ -354,6 +356,14 @@ def _wait_ready(*, ws: Workspace, app: App, token: str, gateway: AppGateway) -> 
     raise CommandError(f"the app did not start in time{gateway_note}")
 
 
+# The redirection puts the output of stop.sh in the log of the container,
+# where the output of start.sh goes, and normalbox saves that log when the
+# script fails. The process 1 of the container has the files of that log.
+_STOP_SCRIPT_COMMAND = (
+    'exec >/proc/1/fd/1 2>/proc/1/fd/2; if [ -f "$1" ]; then cd "$2" && bash "$1"; fi'
+)
+
+
 def _run_stop_script(ws: Workspace) -> None:
     # The script runs in the box, so it cannot run when the box has stopped.
     # The cleanup parts of the features after it run in any case.
@@ -366,7 +376,7 @@ def _run_stop_script(ws: Workspace) -> None:
         BOX_SERVICE,
         "bash",
         "-c",
-        'if [ -f "$1" ]; then cd "$2" && bash "$1"; fi',
+        _STOP_SCRIPT_COMMAND,
         "bash",
         stop_script,
         ws.container_root,
@@ -375,7 +385,18 @@ def _run_stop_script(ws: Workspace) -> None:
     # defined by files that a program in the box can write. Those files are
     # used only inside the container, because the Compose client reads build
     # contexts on the machine that runs it.
-    run_compose(project=ws.project, args=args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS)
+    try:
+        capture_compose(
+            project=ws.project, args=args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS
+        )
+    except CommandError as script_error:
+        # The log of the box has the output of the script, and the cleanup
+        # after the script removes the container and its log.
+        try:
+            log_note = f"The log of the box is in {_save_box_log(ws)}"
+        except CommandError as save_error:
+            log_note = f"The log of the box cannot be saved: {save_error}"
+        raise CommandError(f"{script_error}. {log_note}") from None
 
 
 def _remove_build_leftovers(ws: Workspace) -> None:

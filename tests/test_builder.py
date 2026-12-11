@@ -197,7 +197,7 @@ class BuilderCommandTest(unittest.TestCase):
     def test_a_build_does_not_start_a_builder_when_the_old_container_cannot_be_removed(self):
         with (
             mock.patch("subprocess.run", return_value=completed(returncode=1)) as run,
-            self.assertRaisesRegex(CommandError, "docker rm .* failed with status 1"),
+            self.assertRaisesRegex(CommandError, "'docker rm .*' failed with status 1"),
         ):
             self.build()
         self.assertEqual(_commands(run), [_REMOVE])
@@ -223,7 +223,7 @@ class BuilderCommandTest(unittest.TestCase):
         ]
         with (
             mock.patch("subprocess.run", side_effect=results) as run,
-            self.assertRaisesRegex(CommandError, "docker buildx bake .* failed with status 1"),
+            self.assertRaisesRegex(CommandError, "'docker buildx bake .*' failed with status 1"),
         ):
             self.build()
         self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _FIND_EXITED, _REMOVE])
@@ -242,7 +242,7 @@ class BuilderCommandTest(unittest.TestCase):
         for call in (find_exited, show_output):
             self.assertEqual(call.kwargs["env"], _ENVIRONMENT)
             self.assertIsNotNone(call.kwargs["timeout"])
-        self.assertFalse(show_output.kwargs["capture_output"])
+        self.assertNotEqual(show_output.kwargs["stdout"], subprocess.PIPE)
         self.assertEqual(
             self.stderr.getvalue(),
             "normalbox: warning: the builder exited. Its output follows.\n",
@@ -275,13 +275,13 @@ class BuilderCommandTest(unittest.TestCase):
         ]
         with (
             mock.patch("subprocess.run", side_effect=results) as run,
-            self.assertRaisesRegex(CommandError, "docker buildx bake .* failed with status 1"),
+            self.assertRaisesRegex(CommandError, "'docker buildx bake .*' failed with status 1"),
         ):
             self.build()
         self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _FIND_EXITED, _REMOVE])
         self.assertRegex(
             self.stderr.getvalue(),
-            "warning: cannot show the output of the builder: docker ps .* failed with status 2",
+            "warning: cannot show the output of the builder: 'docker ps .*' failed with status 2",
         )
 
     def test_an_interrupted_build_removes_the_builder(self):
@@ -304,19 +304,19 @@ class BuilderCommandTest(unittest.TestCase):
         ]
         with (
             mock.patch("subprocess.run", side_effect=results),
-            self.assertRaisesRegex(CommandError, "docker buildx bake .* failed with status 1"),
+            self.assertRaisesRegex(CommandError, "'docker buildx bake .*' failed with status 1"),
         ):
             self.build()
         self.assertRegex(
             self.stderr.getvalue(),
-            "warning: cannot remove the builder: docker rm .* failed with status 2",
+            "warning: cannot remove the builder: 'docker rm .*' failed with status 2",
         )
 
     def test_a_build_fails_when_the_builder_cannot_be_removed(self):
         results = [completed(), completed(), completed(), completed(), completed(returncode=2)]
         with (
             mock.patch("subprocess.run", side_effect=results),
-            self.assertRaisesRegex(CommandError, "docker rm .* failed with status 2"),
+            self.assertRaisesRegex(CommandError, "'docker rm .*' failed with status 2"),
         ):
             self.build()
 

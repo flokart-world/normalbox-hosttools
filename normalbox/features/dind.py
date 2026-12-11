@@ -3,7 +3,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..commands import capture_checked, run_checked
+from ..commands import capture_checked
 from ..configuration_scope import ConfigurationScope, check_no_configuration
 from ..errors import CommandError
 from ..parsing import MappingReader, MissingKey, parse_path, require
@@ -102,7 +102,9 @@ def stop_dind_containers(
             # The ids come from a daemon that a program in the box can control,
             # so each id must come after `--`, where Docker does not read
             # options.
-            run_checked(
+            # The daemon chooses what this command prints, so the output is
+            # not shown.
+            capture_checked(
                 [*dind, "stop", "--", *ids],
                 timeout_in_seconds=timeout_in_seconds,
                 pass_fds=(socket_fd,),

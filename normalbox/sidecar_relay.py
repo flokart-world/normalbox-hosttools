@@ -15,6 +15,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import BinaryIO
 
+from .terminal_text import quote_untrusted_text
+
 _COPY_BUFFER_SIZE = 65536
 _KEPT_ERROR_SIZE = 4096
 # normalbox exits after release() even when the docker client of a sidecar
@@ -238,7 +240,7 @@ class SidecarRelay:
                 details = errors.decode(errors="replace").strip()
                 self._warn(
                     f"{self._name} exited with status {sidecar.returncode}"
-                    + (f": {details}" if details else "")
+                    + (f": {quote_untrusted_text(details)}" if details else "")
                 )
 
     def _run_forwarder(self, connection: socket.socket) -> None:

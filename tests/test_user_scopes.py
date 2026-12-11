@@ -109,8 +109,8 @@ class UserScopeTest(unittest.TestCase):
     def test_enter_scope_reports_the_failure_of_busctl_when_the_scope_does_not_exist(self):
         with self.assertRaisesRegex(
             CommandError,
-            f"^cannot start {_SCOPE} in the systemd user manager: busctl .* failed with"
-            " status 1: Call failed: Unit .* fragment file. normalbox needs the user manager"
+            f"^cannot start {_SCOPE} in the systemd user manager: 'busctl .*' failed with"
+            " status 1: 'Call failed: Unit .* fragment file.'. normalbox needs the user manager"
             " and the session bus of the user$",
         ):
             self.enter_scope_after_a_failed_start(completed(stdout="not-found\n"))
@@ -118,9 +118,9 @@ class UserScopeTest(unittest.TestCase):
     def test_enter_scope_reports_both_failures_when_the_state_cannot_be_read(self):
         with self.assertRaisesRegex(
             CommandError,
-            f"^cannot start {_SCOPE} in the systemd user manager: busctl .* failed with"
-            " status 1: Call failed: Unit .* fragment file. The state of"
-            f" {_SCOPE} cannot be read either: systemctl .* failed with status 1: no bus."
+            f"^cannot start {_SCOPE} in the systemd user manager: 'busctl .*' failed with"
+            " status 1: 'Call failed: Unit .* fragment file.'. The state of"
+            f" {_SCOPE} cannot be read either: 'systemctl .*' failed with status 1: 'no bus'."
             " normalbox needs the user manager and the session bus of the user$",
         ):
             self.enter_scope_after_a_failed_start(completed(returncode=1, stderr="no bus"))
@@ -159,7 +159,7 @@ class UserScopeTest(unittest.TestCase):
     def test_wait_until_scope_is_gone_reports_a_failure_of_systemctl(self):
         with (
             mock.patch("subprocess.run", return_value=completed(returncode=1, stderr="no bus")),
-            self.assertRaisesRegex(CommandError, "failed with status 1: no bus$"),
+            self.assertRaisesRegex(CommandError, "failed with status 1: 'no bus'$"),
         ):
             user_scopes.wait_until_scope_is_gone(name=_SCOPE, timeout_in_seconds=30)
 
@@ -178,7 +178,7 @@ class UserScopeTest(unittest.TestCase):
         results = [completed(returncode=1, stderr="no bus"), completed(stdout="loaded\n")]
         with (
             mock.patch("subprocess.run", side_effect=results),
-            self.assertRaisesRegex(CommandError, "failed with status 1: no bus$"),
+            self.assertRaisesRegex(CommandError, "failed with status 1: 'no bus'$"),
         ):
             user_scopes.stop_scope(_SCOPE)
 

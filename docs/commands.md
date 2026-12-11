@@ -32,6 +32,12 @@ warnings and the last one:
 
 A command writes its own warnings and errors to the standard error.
 
+A command shows the output of the commands of Docker that it runs, such
+as the build of the image, without the control sequences that a progress
+display does not need. A warning or an error shows a text that a program
+in the box chose, such as a URL, as a quoted string.
+[terminal-output.md](terminal-output.md) describes both.
+
 ## start
 
 `start <dir>` starts the workspace, and returns when the app is ready. It

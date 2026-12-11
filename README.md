@@ -135,6 +135,9 @@ The following documents describe the design and the parts of normalbox:
   the box and the builds connect to.
 - [docs/app-gateway.md](docs/app-gateway.md): the proxy that connects
   the window to the app, and the destinations that it refuses.
+- [docs/terminal-output.md](docs/terminal-output.md): what normalbox
+  removes from the output of Docker that it shows, and how a message of
+  normalbox shows a text that a program in the box chose.
 - [docs/link-hook.md](docs/link-hook.md): how the pages of the app are
   kept on the app, and the callbacks of sign-ins.
 - [docs/sidecar.md](docs/sidecar.md): the containers that relay

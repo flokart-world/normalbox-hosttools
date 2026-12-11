@@ -195,7 +195,7 @@ class LinkHookTest(unittest.TestCase):
         self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
             self.chrome.warnings,
-            ["https://example.com/ was not opened, because the page of the app tried to load it"],
+            ["'https://example.com/' was not opened, because the page of the app tried to load it"],
         )
 
     def test_loads_a_document_of_the_app_in_any_frame(self):
@@ -229,7 +229,7 @@ class LinkHookTest(unittest.TestCase):
         self.assertEqual(
             self.chrome.warnings,
             [
-                "https://example.com/ was not loaded, because Chrome rejected the command that"
+                "'https://example.com/' was not loaded, because Chrome rejected the command that"
                 " tells whether its frame is a page: no"
             ],
         )
@@ -301,7 +301,7 @@ class LinkHookTest(unittest.TestCase):
         self.assertEqual(
             self.chrome.warnings,
             [
-                "the page of https://example.com/shown was closed, because the page showed the"
+                "the page of 'https://example.com/shown' was closed, because the page showed the"
                 " site without a request that the link hook can stop"
             ]
             * 2,
@@ -334,7 +334,7 @@ class LinkHookTest(unittest.TestCase):
         self.chrome.close_pipe()
         self.assertEqual(
             self.chrome.warnings,
-            ["https://example.com/ was not opened, because the page of the app tried to load it"],
+            ["'https://example.com/' was not opened, because the page of the app tried to load it"],
         )
 
     def test_closes_a_page_that_shows_another_site_after_a_devtools_client_attached(self):
@@ -348,7 +348,7 @@ class LinkHookTest(unittest.TestCase):
         self.assertEqual(
             self.chrome.warnings,
             [
-                "the page of https://example.com/ was closed, because the page showed the site"
+                "the page of 'https://example.com/' was closed, because the page showed the site"
                 " without a request that the link hook can stop"
             ],
         )
@@ -397,7 +397,7 @@ class LinkHookTest(unittest.TestCase):
         self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
             self.chrome.warnings,
-            ["ms-settings:privacy was not opened, because only http and https links are opened"],
+            ["'ms-settings:privacy' was not opened, because only http and https links are opened"],
         )
 
     def test_reads_messages_that_are_split_or_joined(self):
@@ -433,7 +433,7 @@ class RejectedCommandTest(unittest.TestCase):
         self.chrome.close_pipe()
         self.assertEqual(
             self.chrome.warnings,
-            ["Chrome rejected the command that loads http://localhost:47100/: no"],
+            ["Chrome rejected the command that loads 'http://localhost:47100/': no"],
         )
 
     def test_reports_a_rejected_stop_and_close(self):
@@ -444,8 +444,8 @@ class RejectedCommandTest(unittest.TestCase):
         self.assertEqual(
             self.chrome.warnings,
             [
-                "Chrome rejected the command that stops the load of https://e/: no",
-                "Chrome rejected the command that closes the page of https://e/: no",
+                "Chrome rejected the command that stops the load of 'https://e/': no",
+                "Chrome rejected the command that closes the page of 'https://e/': no",
             ],
         )
 
@@ -730,7 +730,7 @@ class StartLinkHookTest(unittest.TestCase):
             self.assertTrue(opened.wait(_TIMEOUT_IN_SEC))
         self.assertEqual(opened_urls, ["https://example.com/2"])
         self.assertEqual(
-            chrome.warnings, ["https://example.com/1 was not opened: RuntimeError('no relay')"]
+            chrome.warnings, ["'https://example.com/1' was not opened: RuntimeError('no relay')"]
         )
 
 
@@ -802,7 +802,7 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
         )
         link_hook._wait_for_opener(process=process, url="https://e/", warn=self.warnings.append)
         self.assertEqual(
-            self.warnings, ["cannot start xdg-open for https://e/: xdg-open is not found"]
+            self.warnings, ["cannot start xdg-open for 'https://e/': 'xdg-open is not found'"]
         )
 
     def test_reports_a_systemd_run_that_cannot_start(self):
@@ -811,16 +811,16 @@ class OpenInDefaultBrowserTest(unittest.TestCase):
         ):
             link_hook.open_in_default_browser("https://example.com/", warn=self.warnings.append)
         self.assertEqual(
-            self.warnings, ["cannot start xdg-open for https://example.com/: no systemd-run"]
+            self.warnings, ["cannot start xdg-open for 'https://example.com/': no systemd-run"]
         )
 
     def test_warns_with_the_start_message_or_else_with_the_status(self):
         for script, expected in (
             ("exit 0", []),
-            ("exit 4", ["xdg-open exited with status 4 for https://e/"]),
+            ("exit 4", ["xdg-open exited with status 4 for 'https://e/'"]),
             (
                 "echo 'Failed to connect to bus' >&2; exit 1",
-                ["cannot start xdg-open for https://e/: Failed to connect to bus"],
+                ["cannot start xdg-open for 'https://e/': 'Failed to connect to bus'"],
             ),
         ):
             with self.subTest(script=script):

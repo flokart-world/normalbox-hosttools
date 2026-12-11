@@ -111,7 +111,7 @@ class FilesTest(unittest.TestCase):
                 (source / "sub").mkdir()
                 make(source / "sub" / "entry")
                 with self.assertRaisesRegex(
-                    CommandError, r"sub/entry must be a regular file or a directory"
+                    CommandError, r"sub/entry' must be a regular file or a directory"
                 ):
                     self.copy(source)
 
@@ -174,7 +174,7 @@ class FilesTest(unittest.TestCase):
             "a FIFO that was a file": (
                 os.mkfifo,
                 self.file,
-                "entry must be a regular file or a directory",
+                "entry' must be a regular file or a directory",
             ),
             "a file that was a directory": (
                 lambda path: path.write_bytes(b"x"),

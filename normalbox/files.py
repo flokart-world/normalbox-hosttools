@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import CommandError
+from .terminal_text import quote_untrusted_text
 
 PRIVATE_DIR_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
@@ -92,7 +93,9 @@ def _open_entry(name: str, *, dir_fd: int, entry_path: Path, flags: int) -> int:
         # a FIFO after the lstat.
         return os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | flags, dir_fd=dir_fd)
     except OSError as open_error:
-        raise CommandError(f"cannot open {entry_path}: {open_error}") from None
+        raise CommandError(
+            f"cannot open {quote_untrusted_text(str(entry_path))}: {open_error}"
+        ) from None
 
 
 @dataclass(kw_only=True)
@@ -116,7 +119,9 @@ def _copy_file(name: str, *, directory: _OpenDirectory, remaining_byte_count: in
         # replaced after the lstat of the caller.
         status = os.fstat(fd)
         if not stat.S_ISREG(status.st_mode):
-            raise CommandError(f"{entry_path} must be a regular file or a directory")
+            raise CommandError(
+                f"{quote_untrusted_text(str(entry_path))} must be a regular file or a directory"
+            )
         size = 0
         with open(directory.target_dir / name, "xb") as target_file:
             os.fchmod(target_file.fileno(), stat.S_IMODE(status.st_mode))
@@ -156,6 +161,7 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQ
                 stack.pop()
                 continue
             entry_path = current.source_path / name
+            quoted_entry_path = quote_untrusted_text(str(entry_path))
             copied_entry_count += 1
             if copied_entry_count > quota.max_entries:
                 raise CommandError(f"{source_path} has more than {quota.max_entries} entries")
@@ -165,7 +171,7 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQ
                 # type again, because the entry can be replaced after it.
                 entry_mode = os.stat(name, dir_fd=current.fd, follow_symlinks=False).st_mode
             except OSError as stat_error:
-                raise CommandError(f"cannot read {entry_path}: {stat_error}") from None
+                raise CommandError(f"cannot read {quoted_entry_path}: {stat_error}") from None
             if stat.S_ISREG(entry_mode):
                 size = _copy_file(
                     name,
@@ -174,12 +180,14 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQ
                 )
                 if size is None:
                     raise CommandError(
-                        f"{entry_path} makes the copy larger than {quota.max_bytes} bytes"
+                        f"{quoted_entry_path} makes the copy larger than {quota.max_bytes} bytes"
                     )
                 copied_byte_count += size
             elif stat.S_ISDIR(entry_mode):
                 if len(stack) > quota.max_depth:
-                    raise CommandError(f"{entry_path} is deeper than {quota.max_depth} levels")
+                    raise CommandError(
+                        f"{quoted_entry_path} is deeper than {quota.max_depth} levels"
+                    )
                 # O_DIRECTORY makes the open fail when the entry has become
                 # another type after the lstat.
                 entry_fd = _open_entry(
@@ -200,7 +208,7 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQ
                 )
                 os.mkdir(current.target_dir / name, mode=PRIVATE_DIR_MODE)
             else:
-                raise CommandError(f"{entry_path} must be a regular file or a directory")
+                raise CommandError(f"{quoted_entry_path} must be a regular file or a directory")
     finally:
         # The descriptor of the first level belongs to the caller.
         for pending in stack[1:]:

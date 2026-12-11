@@ -80,3 +80,9 @@ from `trust.yaml`, in the scopes that the feature accepts.
 tools stop what the features leave, such as the containers that remain on
 the DinD. So it can stop the services that the workspace started, such as
 the services on the DinD.
+
+The output of `stop.sh` goes to the log of the container, as the output
+of `start.sh` does. normalbox does not show it. When the script fails or
+does not end in time, normalbox saves the log of the container to
+`box.log` in the state directory of the workspace, because the cleanup
+removes the container and its log.

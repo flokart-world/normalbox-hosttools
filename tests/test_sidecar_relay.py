@@ -392,7 +392,7 @@ class SidecarRelayTest(unittest.TestCase):
         relay.release().close()
         self.assertEqual(
             self.warnings,
-            [f"{_NAME} exited with status {_DOCKER_FAILED_STATUS}: Unable to find image"],
+            [f"{_NAME} exited with status {_DOCKER_FAILED_STATUS}: 'Unable to find image'"],
         )
 
     def test_warns_when_the_sidecar_cannot_start(self):

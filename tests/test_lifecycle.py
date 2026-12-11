@@ -2,6 +2,7 @@ import io
 import ipaddress
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -1257,6 +1258,11 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(compose_cwds, {"/"})
         self.assertEqual(commands[1][4:6], ["exec", "-T"])
         self.assertIn("/workspaces/my-ws/.normalbox/stop.sh", commands[1])
+        # The output of the stop script and of the stop on the DinD is not
+        # shown.
+        for hidden in (run.call_args_list[1], run.call_args_list[3]):
+            self.assertEqual(hidden.kwargs["stdout"], subprocess.PIPE)
+            self.assertEqual(hidden.kwargs["stderr"], subprocess.PIPE)
         self.assertEqual(commands[2][-2:], ["ps", "-q"])
         self.assertEqual(commands[2][2], commands[3][2])
         self.assertRegex(commands[3][2], r"^unix:///proc/self/fd/[0-9]+$")
@@ -1294,25 +1300,35 @@ class LifecycleTest(WorkspaceTestCase):
         results = [
             completed(stdout="box-id\n"),
             completed(returncode=3),
+            completed(stdout="the output of the script\n"),
+            completed(),
+            completed(),
+        ]
+        with mock.patch("subprocess.run", side_effect=results):
+            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features)
+        box_log = self.ws.state_dir / "box.log"
+        self.assertRegex(
+            self.stderr.getvalue(),
+            r"cannot run stop\.sh: .*stop\.sh .* failed with status 3: ''\. The log of the box"
+            rf" is in {re.escape(str(box_log))}\n",
+        )
+        self.assertEqual(box_log.read_text(), "the output of the script\n")
+
+    def test_cleanup_warns_when_stop_script_does_not_finish(self):
+        results = [
+            completed(stdout="box-id\n"),
+            subprocess.TimeoutExpired(cmd="docker", timeout=120),
+            completed(returncode=1, stderr="no daemon"),
             completed(),
             completed(),
         ]
         with mock.patch("subprocess.run", side_effect=results):
             lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features)
         self.assertRegex(
-            self.stderr.getvalue(), r"cannot run stop\.sh: .*stop\.sh .* failed with status 3"
+            self.stderr.getvalue(),
+            r"stop\.sh .* did not finish in 120 seconds\. The log of the box cannot be saved: "
+            r".* failed with status 1: 'no daemon'\n",
         )
-
-    def test_cleanup_warns_when_stop_script_does_not_finish(self):
-        results = [
-            completed(stdout="box-id\n"),
-            subprocess.TimeoutExpired(cmd="docker", timeout=120),
-            completed(),
-            completed(),
-        ]
-        with mock.patch("subprocess.run", side_effect=results):
-            lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features)
-        self.assertRegex(self.stderr.getvalue(), r"stop\.sh .* did not finish in 120 seconds")
 
     def test_cleanup_warns_when_dind_cannot_list_its_containers(self):
         features = self.make_features_with_dind_socket()
@@ -1324,7 +1340,7 @@ class LifecycleTest(WorkspaceTestCase):
         ]
         with mock.patch("subprocess.run", side_effect=results):
             lifecycle._cleanup(self.ws, features=features)
-        self.assertIn("cannot clean up feature dind: docker -H", self.stderr.getvalue())
+        self.assertIn("cannot clean up feature dind: 'docker -H", self.stderr.getvalue())
         self.assertIn("cannot connect", self.stderr.getvalue())
 
     def test_cleanup_removes_the_sidecars_before_the_box(self):
@@ -1426,7 +1442,7 @@ class LifecycleTest(WorkspaceTestCase):
                 )
             )
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
-        self.assertIn("cannot remove the sidecars: docker ps", self.stderr.getvalue())
+        self.assertIn("cannot remove the sidecars: 'docker ps", self.stderr.getvalue())
 
     def test_a_leftover_sidecar_is_found(self):
         results = [completed(stdout=""), completed(stdout="s1\n")]
@@ -1443,7 +1459,7 @@ class LifecycleTest(WorkspaceTestCase):
         with mock.patch("subprocess.run", side_effect=results):
             self.assertRegex(
                 lifecycle.find_leftover(self.ws),
-                r"^the sidecars cannot be listed: docker ps .*cannot connect",
+                r"^the sidecars cannot be listed: 'docker ps .*cannot connect",
             )
 
     def test_a_failed_start_cleans_up_through_the_context(self):

@@ -24,6 +24,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from .devtools_pipe import CommandSender, Connection, Message, ReplyHandler
+from .terminal_text import quote_untrusted_text
 
 _OPENED_SCHEMES = frozenset({"http", "https"})
 # Without a new scope, a browser that xdg-open starts would stay in
@@ -147,7 +148,9 @@ class LinkHook:
         self._connection.send(
             "Fetch.continueRequest",
             params={"requestId": request.request_id},
-            then=self._build_rejection_handler(f"the command that loads {request.url}"),
+            then=self._build_rejection_handler(
+                f"the command that loads {quote_untrusted_text(request.url)}"
+            ),
         )
 
     def _abort(self, request: _PausedRequest) -> None:
@@ -158,7 +161,9 @@ class LinkHook:
         self._connection.send(
             "Fetch.failRequest",
             params={"requestId": request.request_id, "errorReason": "Aborted"},
-            then=self._build_rejection_handler(f"the command that stops the load of {request.url}"),
+            then=self._build_rejection_handler(
+                f"the command that stops the load of {quote_untrusted_text(request.url)}"
+            ),
         )
 
     def _close_page(self, page_id: str, *, url: str) -> None:
@@ -166,7 +171,9 @@ class LinkHook:
         self._connection.send(
             "Target.closeTarget",
             params={"targetId": page_id},
-            then=self._build_rejection_handler(f"the command that closes the page of {url}"),
+            then=self._build_rejection_handler(
+                f"the command that closes the page of {quote_untrusted_text(url)}"
+            ),
         )
 
     def _open_outside_profile(self, url: str) -> None:
@@ -182,7 +189,10 @@ class LinkHook:
             # open a URL of its choice after each action of the user.
             self._open_url(url)
         else:
-            self._warn(f"{url} was not opened, because only http and https links are opened")
+            self._warn(
+                f"{quote_untrusted_text(url)} was not opened, because only http and https"
+                " links are opened"
+            )
 
     def _move_new_page_out(self, request: _PausedRequest) -> None:
         self._abort(request)
@@ -202,7 +212,8 @@ class LinkHook:
             self._continue(request)
         else:
             self._warn(
-                f"{request.url} was not loaded, because Chrome rejected the command that tells"
+                f"{quote_untrusted_text(request.url)} was not loaded, because Chrome rejected"
+                " the command that tells"
                 f" whether its frame is a page: {target_info_reply['error'].get('message')}"
             )
             self._abort(request)
@@ -227,7 +238,8 @@ class LinkHook:
             if self._is_on_app(self._page_states[request.frame_id].url):
                 self._abort(request)
                 self._warn(
-                    f"{request.url} was not opened, because the page of the app tried to load it"
+                    f"{quote_untrusted_text(request.url)} was not opened, because the page of"
+                    " the app tried to load it"
                 )
             else:
                 self._move_new_page_out(request)
@@ -277,7 +289,8 @@ class LinkHook:
             # the transition type `typed`.
             self._close_page(page_id, url=new_page_state.url)
             self._warn(
-                f"the page of {new_page_state.url} was closed, because the page showed the site"
+                f"the page of {quote_untrusted_text(new_page_state.url)} was closed, because the"
+                " page showed the site"
                 " without a request that the link hook can stop"
             )
         else:
@@ -380,9 +393,12 @@ def _wait_for_opener(*, process: subprocess.Popen, url: str, warn: Callable[[str
     # replaces itself with the shell, and the shell replaces itself with
     # xdg-open (exec).
     if start_messages:
-        warn(f"cannot start xdg-open for {url}: {start_messages}")
+        warn(
+            f"cannot start xdg-open for {quote_untrusted_text(url)}:"
+            f" {quote_untrusted_text(start_messages)}"
+        )
     else:
-        warn(f"xdg-open exited with status {status} for {url}")
+        warn(f"xdg-open exited with status {status} for {quote_untrusted_text(url)}")
 
 
 def open_in_default_browser(url: str, *, warn: Callable[[str], None]) -> None:
@@ -399,7 +415,7 @@ def open_in_default_browser(url: str, *, warn: Callable[[str], None]) -> None:
             start_new_session=True,
         )
     except OSError as start_error:
-        warn(f"cannot start xdg-open for {url}: {start_error}")
+        warn(f"cannot start xdg-open for {quote_untrusted_text(url)}: {start_error}")
         return
     # xdg-open can keep running as long as the browser that it started, so
     # a thread waits for it.
@@ -432,7 +448,7 @@ def start_link_hook(
             try:
                 before_open(url)
             except Exception as before_open_error:
-                warn(f"{url} was not opened: {before_open_error!r}")
+                warn(f"{quote_untrusted_text(url)} was not opened: {before_open_error!r}")
                 continue
             open_in_default_browser(url, warn=warn)
 

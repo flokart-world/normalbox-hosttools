@@ -163,7 +163,7 @@ class RestrictEgressCommandTest(unittest.TestCase):
         with (
             mock.patch("subprocess.run", side_effect=results),
             self.assertRaisesRegex(
-                CommandError, "nft -f - failed with status 1: Error: Could not process rule$"
+                CommandError, "nft -f -' failed with status 1: 'Error: Could not process rule'$"
             ),
         ):
             egress.restrict_box_egress(

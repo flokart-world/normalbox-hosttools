@@ -2,6 +2,8 @@ import subprocess
 from collections.abc import Mapping
 
 from .errors import CommandError
+from .filtered_output import open_filtered_output
+from .terminal_text import quote_untrusted_text
 
 # The user can start normalbox in a workspace, and a program in the box
 # can write the workspace. No program in the box can write /, so a command
@@ -24,32 +26,42 @@ def _run_command(
     env: Mapping[str, str] | None = None,
     input_text: str | None = None,
 ) -> subprocess.CompletedProcess:
-    try:
-        result = subprocess.run(
+    def run(*, stdout: int, stderr: int) -> subprocess.CompletedProcess:
+        return subprocess.run(
             command,
             cwd=cwd,
             env=env,
             input=input_text,
             timeout=timeout_in_seconds,
-            capture_output=capture,
+            stdout=stdout,
+            stderr=stderr,
             text=capture,
             # The output can come from the box, which can print any bytes.
             errors="replace" if capture else None,
             pass_fds=pass_fds,
-            # The command runs in a new session, so the terminal does
-            # not send it SIGINT or SIGHUP. Only normalbox receives them,
-            # and it ends the command itself.
+            # The command runs in a new session, so the terminal does not
+            # send it SIGINT or SIGHUP. Only normalbox receives them, and it
+            # ends the command itself.
             start_new_session=True,
         )
+
+    # An argument can be a text that a program in the box chose.
+    command_line = quote_untrusted_text(" ".join(command))
+    try:
+        if capture:
+            result = run(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        else:
+            with open_filtered_output() as files:
+                result = run(stdout=files.stdout, stderr=files.stderr)
     except OSError as run_error:
         raise CommandError(f"cannot run {command[0]}: {run_error}") from None
     except subprocess.TimeoutExpired:
         raise CommandError(
-            f"{' '.join(command)} did not finish in {timeout_in_seconds} seconds"
+            f"{command_line} did not finish in {timeout_in_seconds} seconds"
         ) from None
     if result.returncode != 0:
-        details = f": {result.stderr.strip()}" if capture else ""
-        raise CommandError(f"{' '.join(command)} failed with status {result.returncode}{details}")
+        details = f": {quote_untrusted_text(result.stderr.strip())}" if capture else ""
+        raise CommandError(f"{command_line} failed with status {result.returncode}{details}")
     return result
 
 

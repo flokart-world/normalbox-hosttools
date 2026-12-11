@@ -38,10 +38,10 @@ class RefusalReporterTest(unittest.TestCase):
         self.assertEqual(
             warnings,
             [
-                "the app gateway refused a connection of the profile to 127.0.0.1:1, which has no"
-                " public address",
-                "the app gateway refused a connection of the profile to 127.0.0.1:2, which has no"
-                " public address",
+                "the app gateway refused a connection of the profile to the port 1 of '127.0.0.1',"
+                " which has no public address",
+                "the app gateway refused a connection of the profile to the port 2 of '127.0.0.1',"
+                " which has no public address",
                 "the app gateway warns of no other refused destination in this run",
             ],
         )
@@ -122,8 +122,8 @@ class ConnectorTest(unittest.TestCase):
         self.assertEqual(
             self.warnings,
             [
-                "the app gateway refused a connection of the profile to rebind.example:443, which"
-                " has no public address"
+                "the app gateway refused a connection of the profile to the port 443 of"
+                " 'rebind.example', which has no public address"
             ],
         )
 

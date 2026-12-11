@@ -3,13 +3,14 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 import uuid
 from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from normalbox import images
+from normalbox import images, lifecycle, seccomp
 from normalbox.features.base import ImageLayer
 from normalbox.guest_config import GuestConfig
 from normalbox.workspace import Workspace
@@ -21,6 +22,7 @@ from tests.docker_build_fixtures import (
     target_build_command,
     with_check_call,
 )
+from tests.docker_fixtures import run_docker, start_container
 from tests.docker_run_fixtures import STARTUP_MARGIN_IN_SEC, run_container
 from tests.grant_fixtures import make_grant
 
@@ -297,6 +299,51 @@ class BuildLayerTest(unittest.TestCase):
         env = {**ENTRYPOINT_ENV, "STUB_APP_EXIT_AT_ONCE": "1", "STUB_APP_STATUS": "3"}
         result, _ = self.run_entrypoint(env=env, start_script=ENDLESS_START_SCRIPT)
         self.assertEqual(result.returncode, 3)
+
+    def test_the_command_of_the_stop_script_writes_to_the_log_of_the_container(self):
+        ws, result = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        profile = Path(self.enterContext(tempfile.TemporaryDirectory())) / "seccomp.json"
+        profile.write_text(json.dumps(seccomp.build_box_profile()))
+        # The container has the init, the user, the seccomp profile and the
+        # capabilities of the box, because each of them can deny the open of
+        # a file of the process 1.
+        container_id = start_container(
+            self,
+            "sleep",
+            "600",
+            image=images.image_name(ws),
+            options=(
+                *(f"-e{name}={value}" for name, value in ENTRYPOINT_ENV.items()),
+                "--security-opt",
+                f"seccomp={profile}",
+                "--cap-drop",
+                "NET_RAW",
+            ),
+        )
+        run_docker(
+            "exec",
+            "-i",
+            container_id,
+            "sh",
+            "-c",
+            "cat >/tmp/stop.sh",
+            input_text="echo output\necho error >&2\nexit 7\n",
+        )
+        script_run = run_docker(
+            "exec",
+            container_id,
+            "bash",
+            "-c",
+            lifecycle._STOP_SCRIPT_COMMAND,
+            "bash",
+            "/tmp/stop.sh",
+            "/tmp",
+            check=False,
+        )
+        self.assertEqual((script_run.returncode, script_run.stdout, script_run.stderr), (7, "", ""))
+        logs = run_docker("logs", container_id)
+        self.assertEqual((logs.stdout, logs.stderr), ("output\n", "error\n"))
 
     def test_entrypoint_stops_without_a_command_of_the_app(self):
         result, _ = self.run_entrypoint(command=())

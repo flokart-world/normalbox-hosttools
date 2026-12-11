@@ -1,5 +1,6 @@
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ from unittest import mock
 from normalbox import commands
 from normalbox.errors import CommandError
 from tests.process_results import completed
+from tests.stderr_fd import capture_stderr_fd
 
 
 class CommandsTest(unittest.TestCase):
@@ -15,8 +17,20 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(commands.capture_checked(["printf", "a\\377b"]), "a�b")
 
     def test_reports_a_failed_command_with_its_stderr(self):
-        with self.assertRaisesRegex(CommandError, r"sh -c .* failed with status 3: bad"):
+        with self.assertRaisesRegex(CommandError, r"sh -c .* failed with status 3: 'bad'"):
             commands.capture_checked(["sh", "-c", "echo bad >&2; exit 3"])
+
+    def test_writes_the_output_of_a_command_without_a_sequence_that_writes_the_clipboard(self):
+        output_file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "output"
+        with capture_stderr_fd(output_file):
+            commands.run_checked(["sh", "-c", r'printf "a\033]52;c;ZWNobw==\007b\n" >&2'])
+        self.assertEqual(output_file.read_bytes(), b"ab\n")
+
+    def test_reports_a_failed_command_with_its_arguments_as_a_quoted_string(self):
+        with self.assertRaisesRegex(
+            CommandError, r"^'sh -c exit 3 sh \\x1b\]0;title\\x07' failed with status 3: ''$"
+        ):
+            commands.capture_checked(["sh", "-c", "exit 3", "sh", "\x1b]0;title\x07"])
 
     def test_reports_a_command_that_cannot_start(self):
         missing = Path(self.enterContext(tempfile.TemporaryDirectory())) / "missing"
@@ -24,8 +38,19 @@ class CommandsTest(unittest.TestCase):
             commands.run_checked([str(missing)])
 
     def test_ends_a_command_at_its_deadline(self):
-        with self.assertRaisesRegex(CommandError, "sleep 5 did not finish in 0.1 seconds"):
+        with self.assertRaisesRegex(CommandError, "^'sleep 5' did not finish in 0.1 seconds$"):
             commands.run_checked(["sleep", "5"], timeout_in_seconds=0.1)
+
+    def test_the_deadline_does_not_wait_for_a_program_that_the_command_left_running(self):
+        pid_file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "pid"
+        # The program in the background keeps the files of the output open
+        # after the deadline has ended the command.
+        script = f"sleep 30 & echo $! >{pid_file}; wait"
+        with self.assertRaisesRegex(CommandError, "did not finish in 1 seconds"):
+            commands.run_checked(["sh", "-c", script], timeout_in_seconds=1)
+        left_program = int(pid_file.read_text())
+        self.addCleanup(subprocess.run, ["kill", str(left_program)], capture_output=True)
+        self.assertTrue(Path(f"/proc/{left_program}").exists())
 
     def test_runs_a_command_in_a_session_of_its_own(self):
         output = commands.capture_checked(["sh", "-c", "ps -o sid= -p $$"])
