@@ -71,6 +71,10 @@ the design assumes the following conditions of the host and of Chrome:
   terminal that shows the file obeys the control sequences in it.
 - A link of an external scheme that the user allows in the dialog of
   Chrome.
+- What the user gives to a page of the app in a dialog of Chrome, such as
+  a file, a directory, a device or a shared screen. Chrome shows such a
+  dialog when the page asks for it, and the page receives what the user
+  selects.
 - A credential that the user puts in the box, such as the sign-in of
   Claude Code. A program in the box can read it and use it.
 - The availability of the host. normalbox sets no limit on the memory,

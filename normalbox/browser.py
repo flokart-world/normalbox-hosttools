@@ -347,8 +347,7 @@ class ChromeLauncher:
             "--no-default-browser-check",
             # The box can read the clipboard of the host through the app when
             # Chrome gives the app the permission. A paste by the user needs
-            # no permission. The switch also denies the other permissions that
-            # need a prompt, such as notifications.
+            # no permission.
             "--deny-permission-prompts",
             f"--proxy-server={self.endpoint.gateway_url}",
             # Without this rule, Chrome uses no proxy for a name under
