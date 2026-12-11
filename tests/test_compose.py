@@ -27,6 +27,7 @@ from normalbox.features.base import (
     GlobalScopedFeature,
     UnscopedFeature,
     UnscopedFeatureRegistry,
+    Worker,
 )
 from normalbox.features.claude import ClaudeUnscopedFeature
 from normalbox.features.vscode.feature import VscodeUnscopedFeature
@@ -51,10 +52,23 @@ BUILTIN_ENV_NAMES = frozenset(
     entry.env_name for entry in BUILTIN_UNSCOPED_REGISTRY.env_ledger.values()
 )
 APP = FakeApp()
+WARN = mock.Mock()
 _NETWORK_HOLDER_IMAGE_ID = "sha256:" + "5" * 64
 
 
 FAKE_HOST_DIRECTORY = Path("/host/fake")
+
+
+@dataclass(frozen=True, kw_only=True)
+class FakeWorker(Worker):
+    directory: Path
+    warn: Callable[[str], None]
+
+    def __enter__(self):
+        raise NotImplementedError
+
+    def __exit__(self, *exception_details):
+        raise NotImplementedError
 
 
 def _fake_contribution(*, spec, env_handle):
@@ -63,6 +77,7 @@ def _fake_contribution(*, spec, env_handle):
         workspace_volume_targets_by_name={"fake": f"{spec.container_home}/.fake"},
         bind_mounts=(BindMount(source=FAKE_HOST_DIRECTORY, target="/fake", read_only=True),),
         host_directories=(FAKE_HOST_DIRECTORY,),
+        workers=(FakeWorker(directory=spec.runtime_dir, warn=spec.warn),),
         warnings=("fake.conf is not shared",),
     )
 
@@ -166,6 +181,7 @@ class BuildPlanTest(unittest.TestCase):
             trust=Trust(
                 global_scoped_feature_registry=scope_registry_globally(unscoped_feature_registry),
             ),
+            warn=WARN,
         )
 
     def finish(self, draft, *, select_nginx_image=None):
@@ -417,6 +433,14 @@ class BuildPlanTest(unittest.TestCase):
             box["volumes"],
         )
         self.assertEqual(plan.host_directories, (FAKE_HOST_DIRECTORY,))
+        fake_runtime_dir = self.workspace().runtime_dir / "features" / "fake"
+        self.assertEqual(
+            plan.workers,
+            (FakeWorker(directory=fake_runtime_dir, warn=WARN),),
+        )
+        self.assertEqual(
+            plan.feature_runtime_dirs, (fake_runtime_dir, fake_runtime_dir.parent / "vscode")
+        )
 
     def test_the_warnings_of_a_recipe_reach_the_plan(self):
         warnings = self.finish(self.draft_with_fake_feature()).warnings
@@ -537,6 +561,7 @@ class BuildPlanTest(unittest.TestCase):
             workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
             app=APP,
             trust=BUILTIN_TRUST,
+            warn=WARN,
         )
         box = self.finish(draft).document["services"]["box"]
         self.assertNotIn("DOCKER_HOST", box["environment"])
@@ -676,6 +701,8 @@ class WritePlanTest(unittest.TestCase):
             seccomp_profile={"defaultAction": "SCMP_ACT_ERRNO"},
             proxy_config=proxy_config,
             host_directories=host_directories,
+            feature_runtime_dirs=(),
+            workers=(),
             warnings=(),
         )
 

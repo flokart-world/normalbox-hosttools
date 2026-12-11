@@ -27,10 +27,12 @@ from ..base import (
     RecipeSpec,
     UnscopedFeature,
 )
+from .agent_filter import AgentFilter
 
 _NAME = "ssh"
 _LAYER_SOURCE_DIR = Path(__file__).parent / "image"
 _AGENT_TARGET = "/run/normalbox/ssh-agent.sock"
+_FILTER_SOCKET_NAME = "agent.sock"
 _AUTH_SOCK_VAR = "SSH_AUTH_SOCK"
 _VOLUME_NAME = "ssh"
 _AGENT_KEY = "agent"
@@ -112,13 +114,15 @@ class SshContainerRecipe(ContainerRecipe):
         agent_socket = require(self._agent_socket)
         if not agent_socket.is_socket():
             raise CommandError(f"the agent {agent_socket} of {_NAME} is not a socket")
+        filter_socket = spec.runtime_dir / _FILTER_SOCKET_NAME
         return ContainerContribution(
             env={self._auth_sock_handle: _AGENT_TARGET},
             # The volume lets the programs in the box write known_hosts and
             # config. Each workspace has its own volume, so what they write
             # does not reach another workspace.
             workspace_volume_targets_by_name={_VOLUME_NAME: f"{spec.container_home}/.ssh"},
-            bind_mounts=(BindMount(source=agent_socket, target=_AGENT_TARGET),),
+            bind_mounts=(BindMount(source=filter_socket, target=_AGENT_TARGET),),
+            workers=(AgentFilter(exposed=filter_socket, original=agent_socket, warn=spec.warn),),
         )
 
 

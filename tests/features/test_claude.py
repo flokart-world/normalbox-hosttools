@@ -51,6 +51,8 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
                 workspace_name="ws",
                 container_root="/workspaces/ws",
                 container_home="/home/dev",
+                runtime_dir=Path("/run/normalbox/ws/features/claude"),
+                warn=print,
                 integrations=(),
             )
         )

@@ -74,6 +74,8 @@ class DindContainerRecipeTest(DindTestCase):
                 workspace_name=workspace_name,
                 container_root=f"/workspaces/{workspace_name}",
                 container_home="/home/dev",
+                runtime_dir=Path("/run/normalbox/ws/features/dind"),
+                warn=print,
                 integrations=(),
             )
         )

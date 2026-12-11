@@ -1,3 +1,4 @@
+import contextlib
 import ipaddress
 import json
 import os
@@ -41,6 +42,7 @@ from .compose import (
     PROXY_SERVICE,
     ProjectPlan,
     build_plan_draft,
+    feature_runtime_root,
     remove_plan_files,
     write_plan,
 )
@@ -436,6 +438,11 @@ def _remove_containers(ws: Workspace) -> None:
         )
 
 
+def _remove_feature_runtime_root(ws: Workspace) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        shutil.rmtree(feature_runtime_root(ws))
+
+
 def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded.
 
@@ -466,6 +473,11 @@ def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
     # builder.
     steps.append(("remove the builder", lambda: _remove_builder(ws)))
     steps.append(("remove the containers", lambda: _remove_containers(ws)))
+    # The step comes after the removal of the containers, because the box
+    # can use a file of a worker until then.
+    steps.append(
+        ("remove the runtime directories of the features", lambda: _remove_feature_runtime_root(ws))
+    )
     results = [_run_cleanup_step(step, description=description) for description, step in steps]
     return all(results)
 
@@ -605,6 +617,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
     relay_registry: CallbackRelayRegistry | None = None
     forward_registry: ForwardRegistry | None = None
     gateway: AppGateway | None = None
+    running_workers = contextlib.ExitStack()
     ready = False
     try:
         context = SupervisorContext(
@@ -620,6 +633,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             workspace_dependency_set=spec.workspace_dependency_set,
             app=app,
             trust=trust,
+            warn=context.warn,
         )
         egress_image_id = egress_image.build(no_cache=spec.rebuild)
         plan = draft.finish(
@@ -639,6 +653,11 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         # build it when the user first creates a forward.
         sidecar_image_id = lazy_sidecar_image.get_id() if ws.grant.callback_origins else None
         write_feature_record(ws=ws, names=spec.workspace_dependency_set.feature_names)
+        make_private_directory(feature_runtime_root(ws))
+        for directory in plan.feature_runtime_dirs:
+            make_private_directory(directory)
+        for worker in plan.workers:
+            running_workers.enter_context(worker)
         _start_containers(ws=ws, plan=plan, egress_image_id=egress_image_id)
         gateway = _start_gateway(ws=ws, endpoint=endpoint, warn=context.warn)
         _wait_ready(ws=ws, app=app, token=token, gateway=gateway)
@@ -696,11 +715,17 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
                 gateway.close, description="close the app gateway"
             )
             cleaned = _cleanup(ws, features=spec.workspace_dependency_set.global_scoped_features)
+            # The workers stop after the cleanup, because the cleanup runs the
+            # stop script in the box, and the script can use them.
+            workers_stopped = _run_cleanup_step(
+                running_workers.close, description="stop the workers of the features"
+            )
             return (
                 cleaned
                 and forwards_closed
                 and relays_closed
                 and gateway_closed
+                and workers_stopped
                 and _remove_record(ws)
             )
 

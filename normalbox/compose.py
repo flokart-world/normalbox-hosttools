@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import callback_relay, proxy, seccomp, shared_images, tokens
 from .errors import CommandError
-from .features.base import App, DependencySet, EnvEntry, EnvHandle, RecipeSpec
+from .features.base import App, DependencySet, EnvEntry, EnvHandle, RecipeSpec, Worker
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .guest_config import GUEST_CONFIG_FILE_NAME, GeneratedSource, GuestConfig
 from .images import image_name
@@ -28,6 +28,7 @@ APP_PORT = 8000
 COMPOSE_FILE_NAME = "compose.json"
 PROXY_CONFIG_FILE_NAME = "proxy.conf"
 SECCOMP_PROFILE_FILE_NAME = "seccomp.json"
+FEATURE_RUNTIME_ROOT_NAME = "features"
 
 BOX_SERVICE = "box"
 NETWORK_HOLDER_SERVICE = "network-holder"
@@ -60,12 +61,17 @@ class ProjectPlan:
     `document` holds the values as the containers must get them, without the escape of Compose.
 
     `host_directories` must exist on the host before the project starts.
+    `feature_runtime_dirs` must exist before the workers start, with a mode
+    that gives access only to the Unix user of the host. `workers` must run
+    in the supervisor before the project starts.
     """
 
     document: dict
     seccomp_profile: dict
     proxy_config: str | None
     host_directories: tuple[Path, ...]
+    feature_runtime_dirs: tuple[Path, ...]
+    workers: tuple[Worker, ...]
     warnings: tuple[str, ...]
 
 
@@ -102,6 +108,11 @@ def proxy_config_path(ws: Workspace) -> Path:
 
 def seccomp_profile_path(ws: Workspace) -> Path:
     return ws.runtime_dir / SECCOMP_PROFILE_FILE_NAME
+
+
+def feature_runtime_root(ws: Workspace) -> Path:
+    """Returns the directory that holds the runtime directory of each feature."""
+    return ws.runtime_dir / FEATURE_RUNTIME_ROOT_NAME
 
 
 def _build_bind_mount(*, source: Path, target: str, read_only: bool = False) -> dict:
@@ -224,6 +235,7 @@ def build_plan_draft(
     workspace_dependency_set: DependencySet,
     app: App,
     trust: Trust,
+    warn: Callable[[str], None],
 ) -> PlanDraft:
     """Returns the draft of the plan of the Compose project of a run of `ws`.
 
@@ -240,12 +252,6 @@ def build_plan_draft(
         config=config,
     )
     warnings: list[str] = []
-    recipe_spec = RecipeSpec(
-        workspace_name=ws.name,
-        container_root=ws.container_root,
-        container_home=f"/home/{config.user}",
-        integrations=workspace_dependency_set.integrations,
-    )
     host_env = {
         _WORKSPACE_VAR: ws.container_root,
         _APP_PORT_VAR: str(APP_PORT),
@@ -253,11 +259,23 @@ def build_plan_draft(
     volume_targets_by_docker_name: dict[str, str] = {}
     feature_mounts = []
     host_directories = []
+    feature_runtime_dirs = []
+    workers = []
     for feature in workspace_dependency_set.features:
         recipe = feature.container_recipe()
         if recipe is None:
             continue
-        contribution = recipe.contribute(recipe_spec)
+        feature_runtime_dir = feature_runtime_root(ws) / feature.name
+        contribution = recipe.contribute(
+            RecipeSpec(
+                workspace_name=ws.name,
+                container_root=ws.container_root,
+                container_home=f"/home/{config.user}",
+                runtime_dir=feature_runtime_dir,
+                warn=warn,
+                integrations=workspace_dependency_set.integrations,
+            )
+        )
         feature_env = _resolve_env(
             contribution.env,
             feature_name=feature.name,
@@ -284,6 +302,8 @@ def build_plan_draft(
             for mount in contribution.bind_mounts
         )
         host_directories.extend(contribution.host_directories)
+        feature_runtime_dirs.append(feature_runtime_dir)
+        workers.extend(contribution.workers)
         warnings.extend(contribution.warnings)
     volumes = [
         _build_bind_mount(source=ws.root, target=ws.container_root),
@@ -342,6 +362,8 @@ def build_plan_draft(
             seccomp_profile=seccomp.build_box_profile(),
             proxy_config=proxy_config,
             host_directories=tuple(host_directories),
+            feature_runtime_dirs=tuple(feature_runtime_dirs),
+            workers=tuple(workers),
             warnings=tuple(warnings),
         )
     )

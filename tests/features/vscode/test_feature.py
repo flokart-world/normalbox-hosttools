@@ -194,6 +194,8 @@ class VscodeContainerRecipeTest(unittest.TestCase):
                 workspace_name="ws",
                 container_root="/workspaces/ws",
                 container_home="/home/dev",
+                runtime_dir=Path("/run/normalbox/ws/features/vscode"),
+                warn=print,
                 integrations=integrations,
             )
         )

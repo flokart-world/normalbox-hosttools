@@ -3,6 +3,7 @@ import ipaddress
 import json
 import os
 import socket
+import stat
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -19,7 +20,7 @@ from normalbox.feature_record import (
     read_feature_record,
     write_feature_record,
 )
-from normalbox.features.base import Cleanup
+from normalbox.features.base import Cleanup, Worker
 from normalbox.features.claude import ClaudeImageLayer
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.vscode.feature import VscodeApp, VscodeImageLayer
@@ -131,6 +132,8 @@ class LifecycleTest(WorkspaceTestCase):
         compose_file_path(self.ws).write_text("{}")
         (self.ws.runtime_dir / ".context-old").mkdir()
         (self.ws.runtime_dir / ".docker-config-old" / "buildx").mkdir(parents=True)
+        (self.ws.runtime_dir / "features").mkdir()
+        (self.ws.runtime_dir / "features" / "old.sock").write_text("")
 
     def make_features_with_dind_socket(self):
         dind_dir = self.base / "dind" / "my-ws"
@@ -385,6 +388,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertFalse(compose_file_path(self.ws).exists())
         self.assertFalse((self.ws.runtime_dir / ".context-old").exists())
         self.assertFalse((self.ws.runtime_dir / ".docker-config-old").exists())
+        self.assertFalse((self.ws.runtime_dir / "features").exists())
         self.assertIn("cannot remove the containers", self.stderr.getvalue())
 
     def test_cleanup_continues_when_a_removal_fails(self):
@@ -613,6 +617,7 @@ class LifecycleTest(WorkspaceTestCase):
         profile_error=None,
         wsl=False,
         trust=None,
+        workers=(),
     ) -> _RunMocks:
         events = [] if events is None else events
         gateway_class = gateway_class or mock.Mock()
@@ -636,6 +641,10 @@ class LifecycleTest(WorkspaceTestCase):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
         draft = mock.Mock()
         draft.finish.return_value.warnings = ()
+        draft.finish.return_value.feature_runtime_dirs = (
+            self.ws.runtime_dir / "features" / "fake",
+        )
+        draft.finish.return_value.workers = workers
         if relays_callbacks:
             self.ws = Workspace(
                 make_grant(name="my-ws", path=self.root, callback_origins=_CALLBACK_ORIGINS)
@@ -730,6 +739,7 @@ class LifecycleTest(WorkspaceTestCase):
         arguments = mocks.build_plan_draft.call_args.kwargs
         self.assertIs(arguments["workspace_dependency_set"], CLAUDE_DEPENDENCY_SET)
         self.assertIs(arguments["app"], mocks.app)
+        self.assertEqual(arguments["warn"], mocks.context.warn)
 
     def test_the_image_of_the_container_has_the_layers_of_the_features_of_the_run(self):
         with mock.patch.object(lifecycle, "write_bake_file") as write_bake_file:
@@ -930,6 +940,67 @@ class LifecycleTest(WorkspaceTestCase):
         gateway_class.return_value.close.side_effect = OSError("close failed")
         self.run_with_plan(gateway_class=gateway_class, status=1)
         self.assertIn("cannot close the app gateway: close failed", self.stderr.getvalue())
+        self.assertTrue(feature_record_path(self.ws).exists())
+
+    def make_worker(self, *, name, events, start_error=None, stop_error=None):
+        test = self
+
+        class _RecordingWorker(Worker):
+            def __enter__(self):
+                root = test.ws.runtime_dir / "features"
+                for directory in (root, root / "fake"):
+                    test.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+                events.append(f"start {name}")
+                if start_error is not None:
+                    raise start_error
+
+            def __exit__(self, *exception_details):
+                events.append(f"stop {name}")
+                if stop_error is not None:
+                    raise stop_error
+
+        return _RecordingWorker()
+
+    def test_the_workers_run_from_before_the_containers_until_after_the_cleanup(self):
+        events = []
+        workers = (
+            self.make_worker(name="a", events=events),
+            self.make_worker(name="b", events=events),
+        )
+
+        def cleanup(*args, **kwargs):
+            events.append("cleanup")
+            return True
+
+        with mock.patch.object(lifecycle, "_cleanup", side_effect=cleanup):
+            self.run_with_plan(workers=workers, events=events)
+        self.assertEqual(events[:3], ["start a", "start b", "containers"])
+        self.assertEqual(events[-4:], ["cleanup", "stop b", "stop a", ("cleanup returns", True)])
+
+    def test_a_worker_that_cannot_start_ends_the_run_before_the_containers_start(self):
+        events = []
+        workers = (
+            self.make_worker(name="a", events=events),
+            self.make_worker(name="b", events=events, start_error=CommandError("cannot listen")),
+        )
+        with self.assertRaisesRegex(CommandError, "cannot listen"):
+            self.run_with_plan(workers=workers, events=events)
+        self.assertEqual(
+            events, ["start a", "start b", "stop", "stop a", ("cleanup returns", True)]
+        )
+
+    def test_a_run_reports_a_worker_that_cannot_stop(self):
+        events = []
+        workers = (
+            self.make_worker(name="a", events=events),
+            self.make_worker(name="b", events=events, stop_error=OSError("stop failed")),
+        )
+        self.run_with_plan(workers=workers, events=events, status=1)
+        self.assertIn(
+            "cannot stop the workers of the features: stop failed",
+            self.stderr.getvalue(),
+        )
+        self.assertEqual(events[-3:], ["stop b", "stop a", ("cleanup returns", False)])
         self.assertTrue(feature_record_path(self.ws).exists())
 
     def test_the_gateway_connects_to_the_address_of_the_network_holder(self):

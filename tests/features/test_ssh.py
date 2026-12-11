@@ -6,10 +6,12 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
+from normalbox.features import ssh
 from normalbox.features.base import RecipeSpec
 from normalbox.features.ssh import (
     SshGlobalConfiguration,
@@ -178,6 +180,7 @@ class SshContainerRecipeTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
         self.agent = self.base / "ai.sock"
+        self.warn = mock.Mock()
 
     def bind_agent(self):
         listener = self.enterContext(socket.socket(socket.AF_UNIX))
@@ -192,16 +195,24 @@ class SshContainerRecipeTest(unittest.TestCase):
                 workspace_name="my-ws",
                 container_root="/workspaces/my-ws",
                 container_home="/home/dev",
+                runtime_dir=self.base / "features" / "ssh",
+                warn=self.warn,
                 integrations=(),
             )
         )
 
-    def test_the_recipe_mounts_the_agent_with_ssh_auth_sock_and_keeps_ssh_in_a_volume(self):
+    def test_the_recipe_mounts_the_filter_with_ssh_auth_sock_and_keeps_ssh_in_a_volume(self):
         self.bind_agent()
-        contribution = self.contribute()
+        with mock.patch.object(ssh, "AgentFilter") as agent_filter:
+            contribution = self.contribute()
+        filter_socket = self.base / "features" / "ssh" / "agent.sock"
         self.assertEqual(
             [(mount.source, mount.target, mount.read_only) for mount in contribution.bind_mounts],
-            [(self.agent, "/run/normalbox/ssh-agent.sock", False)],
+            [(filter_socket, "/run/normalbox/ssh-agent.sock", False)],
+        )
+        self.assertEqual(contribution.workers, (agent_filter.return_value,))
+        agent_filter.assert_called_once_with(
+            exposed=filter_socket, original=self.agent, warn=self.warn
         )
         self.assertEqual(
             {

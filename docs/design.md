@@ -193,19 +193,6 @@ the design assumes the following conditions of the host and of Chrome:
   the keys in the ssh-agent that the flavor chooses allow. So the agent
   must hold only the keys of the services that the programs in the box
   may use.
-- An attacker can prevent the user from using the ssh-agent in the
-  following ways:
-  - The attacker removes the keys. The user must then add the keys
-    again.
-  - The attacker locks the agent with a passphrase that the user does
-    not know. A locked agent signs nothing until a client unlocks it
-    with the same passphrase, so the user cannot unlock it.
-
-  The attacker can do so because the box gets the socket of the agent,
-  and normalbox does not filter the requests to the agent. The protocol
-  of the agent has requests that add a key, that remove the keys, and
-  that lock the agent with a passphrase (sections 5.2, 5.4 and 5.7 of
-  RFC 9987).
 - An attacker can do on an upstream whatever the secret of the upstream
   allows. The proxy adds the secret to each request that carries the
   token for the proxy, and the box has the token. So a secret must allow
@@ -420,6 +407,9 @@ the design assumes the following conditions of the host and of Chrome:
   another workspace can give instructions to the AI of another
   workspace. A workspace that writes `settings.json` can add a hook that
   Claude Code of another workspace runs as a command.
+- **The socket of the ssh-agent in the box.** A client of the agent can
+  do more than the programs in the box need, so the box gets the socket
+  of [a filter](features/ssh.md#the-filter).
 - **`ssh-add -h`.** The keys in the agent are already limited to the
   hosts that the programs in the box may use.
 

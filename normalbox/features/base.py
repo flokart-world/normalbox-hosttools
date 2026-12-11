@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -101,6 +102,9 @@ class RecipeSpec:
     workspace_name: str
     container_root: str
     container_home: str
+    runtime_dir: Path
+    # Must be callable from any thread.
+    warn: Callable[[str], None]
     integrations: tuple[Integration, ...]
 
 
@@ -113,6 +117,28 @@ class BindMount:
     read_only: bool = False
 
 
+class Worker(AbstractContextManager[None]):
+    """A part of a feature that runs in the supervisor during a run.
+
+    The worker is a context manager. The supervisor enters it before the
+    container starts, so the worker can create the source of a bind mount of
+    the container. The supervisor exits it after it removed the container.
+    The entry raises CommandError when the worker cannot start, and the exit
+    raises CommandError or OSError when the stop fails.
+
+    The worker must create its files in the directory that `runtime_dir` of
+    the RecipeSpec names. The directory is for this feature alone, and only
+    the Unix user of the host can read it. The directory exists when the
+    worker starts, and each cleanup of the run removes it, also after a
+    supervisor that was killed.
+
+    The worker gives its warnings to `warn` of the RecipeSpec.
+    """
+
+    @abstractmethod
+    def __enter__(self) -> None: ...
+
+
 @dataclass(frozen=True, kw_only=True)
 class ContainerContribution:
     """What a feature adds to the container in a run."""
@@ -122,6 +148,7 @@ class ContainerContribution:
     bind_mounts: tuple[BindMount, ...] = ()
     # The directories that must exist on the host before the container starts.
     host_directories: tuple[Path, ...] = ()
+    workers: tuple[Worker, ...] = ()
     warnings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:

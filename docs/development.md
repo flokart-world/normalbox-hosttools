@@ -6,6 +6,9 @@ env NORMALBOX_WINDOWS_TEST=<mode> scripts/check.sh
 
 `scripts/check.sh` runs ruff, shellcheck and the tests.
 
+The tests of the filter of the ssh-agent run `ssh-agent`, `ssh-add` and
+`ssh-keygen` of OpenSSH, and fail without them.
+
 The tests that build images or run containers need
 `NORMALBOX_DOCKER_TESTS=1` and a Docker daemon. Without the variable, they
 are skipped.
