@@ -286,6 +286,13 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
         name: _parse_workspace(value, name=name, grantable=grantable)
         for name, value in _named_entries(context="workspaces", value=document.get("workspaces"))
     }
+    # TODO: Reject `trust.yaml` when the directory of a workspace holds one
+    # of the following paths, because a program in the box can read and
+    # write each file of the workspace:
+    # - `trust.yaml` itself.
+    # - The secret of an upstream.
+    # - A path of the host that the configuration of a feature references.
+    # - The tools that are currently running.
     owners: dict[Path, str] = {}
     for grant in workspaces.values():
         if grant.path in owners:
