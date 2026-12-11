@@ -27,13 +27,12 @@ following:
 
 ### Assumptions
 
-The design assumes the following conditions of the host and of Chrome:
+In addition to
+[the requirements on the host](../README.md#requirements-on-the-host),
+the design assumes the following conditions of the host and of Chrome:
 
 - The box shares the kernel with the host.
 - The Docker Engine of the host is rootful.
-- The kernel of the host supports nftables with the hook `egress` of the
-  family `netdev`. The egress limits need this hook.
-- The host runs systemd with the user manager.
 - Chrome sends each connection of the profile of the workspace to the
   proxy that normalbox starts it with, which is the app gateway.
 - The supervisor can connect to the address of the box in a bridge
@@ -518,6 +517,23 @@ The design assumes the following conditions of the host and of Chrome:
   sends the connections of a published port to the address of `eth0` of
   the box. The program in the box that receives a callback listens on
   `127.0.0.1`, so it does not receive these connections.
+- **A direct call of `rundll32.exe url.dll,FileProtocolHandler` in
+  WSL, in place of `xdg-open`.** It ignores the setting that the user
+  gave to `xdg-open`.
+- **Percent-encoding the characters of a URL before `xdg-open` receives
+  it.** It changes a string that the hook does not own, and a server
+  can treat `%28` and `(` as different. It also does not remove `&` and
+  `%`, which `cmd.exe` interprets.
+- **Refusing a URL that does not pass a check of its characters.** A
+  check of validity is not enough, because
+  `https://example.com/$(Get-Date)` is a valid URL. A check that also
+  refuses `$` does not remove `&`, which `cmd.exe` interprets.
+- **A port of the supervisor that redirects to the URL, so that
+  `xdg-open` receives only a URL that normalbox made.** It adds a
+  listener to the supervisor, and a host that meets
+  [the requirements of `xdg-open`](xdg-open.md) does not need it.
+- **A command that checks `xdg-open`.** The written procedure in
+  [xdg-open.md](xdg-open.md) is enough.
 
 ### Forwards of ports
 

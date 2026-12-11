@@ -67,6 +67,9 @@ setting that allows the popups of the page (`ShouldBlockPopup()` in
 not hold for a page whose popups the user allows in the settings of the
 profile.
 
+The hook also relies on `xdg-open` of the host, which must meet
+[the requirements of `xdg-open`](xdg-open.md).
+
 ## The basis of each row
 
 The column "Basis" of each table names what supports the row. It has the

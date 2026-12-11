@@ -56,7 +56,7 @@ normalbox needs no hypervisor such as KVM.
   When the daemon has the setting `dns`, each of its servers must have a
   public address, as ["Names"](docs/egress.md#names) states.
 - A kernel that supports nftables with the hook `egress` of the family
-  `netdev`.
+  `netdev`. The egress limits need this hook.
 - Chrome or Chromium. In WSL, the tools use only Chrome of Windows.
 - In WSL, `powershell.exe`, `wsl.exe` and `setpriv` of util-linux. The
   tools start the window of the app through `powershell.exe`. The tools
@@ -64,6 +64,7 @@ normalbox needs no hypervisor such as KVM.
   the terminal that ran `start` closes.
 - `xdg-open` that opens your default browser. Without it, a site that a
   new window or a new tab of the app tries to load is not opened.
+  It must meet [the requirements of `xdg-open`](docs/xdg-open.md).
 
 ## Getting started
 
@@ -119,6 +120,8 @@ The following documents describe how to use normalbox:
   in `.normalbox/`.
 - [docs/dind-host.md](docs/dind-host.md): 1 way to set up the host for
   the feature `dind`.
+- [docs/xdg-open.md](docs/xdg-open.md): the requirements of `xdg-open`
+  of the host, and how to check them.
 
 The following documents describe the design and the parts of normalbox:
 
