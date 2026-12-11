@@ -111,8 +111,11 @@ site that has a private address. normalbox has no setting that allows
 such a site. The supervisor warns of each destination that the gateway refuses,
 up to a limit for each run, and `status` shows the warnings.
 
-The gateway does not limit the port of a public destination.
-["Accepted risks"](design.md#accepted-risks) states the reason.
+The gateway decides from the address alone. A device in the network of
+the host can have a public address, and a firewall between that network
+and the Internet does not protect such a device from a page of the app.
+The gateway also does not limit the port of a public destination.
+["Accepted risks"](design.md#accepted-risks) lists both risks.
 
 ## The switches of Chrome
 

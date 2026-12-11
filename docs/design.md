@@ -58,6 +58,8 @@ the design assumes the following conditions of the host and of Chrome:
 ### What normalbox does not protect
 
 - A vulnerability of the kernel.
+- A vulnerability of a program that runs the containers or that builds
+  the image, such as Docker Engine, containerd, runc or BuildKit.
 - A vulnerability of the browser, because the browser is the last
   boundary.
 - Data that leaves the box. A program in the box can send data to any
@@ -108,7 +110,20 @@ the design assumes the following conditions of the host and of Chrome:
   page chooses appears in the directory where Chrome saves the downloads
   of the profile.
 - While a relay of a callback runs, any program or page on the host can
-  reach the program in the box that listens on the port.
+  reach the program in the box that listens on the port. A program in
+  the box chooses the port, from 20000 to 29999. So the port can be one
+  that a service of the host uses at another time. While the relay runs,
+  a client of that service that connects to the port without a check
+  that the service runs reaches the program in the box, and not the
+  service.
+- A firewall between the network of the host and the Internet does not
+  protect a device of that network from the box, because a connection of
+  the box or of the app gateway starts inside that network and does not
+  pass that firewall. The egress limits and the app gateway refuse no
+  connection to a public address, and they decide whether an address is
+  public from the address alone. An example of such a device is one on
+  the LAN that has a global IPv6 address, behind a router that refuses
+  the connections from the Internet.
 - Any program on the host can connect to a forwarded port, and so can
   any page that a browser on the host shows. The user forwards each port
   explicitly with `forward`.

@@ -44,6 +44,10 @@ The following notes apply to the table:
   addresses and the multicast addresses.
 - An address of `64:ff9b::/96` holds an IPv4 address, which could be a
   private one.
+- The definition uses only the address. A device in the network of the
+  host can have a public address, and a firewall between that network
+  and the Internet does not protect such a device from the box.
+  ["Accepted risks"](design.md#accepted-risks) lists this risk.
 
 The sources of the table are the special-purpose address registries of
 IANA for
