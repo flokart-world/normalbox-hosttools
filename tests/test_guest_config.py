@@ -65,7 +65,6 @@ class ParseGuestConfigTest(unittest.TestCase):
     def test_errors_of_the_yaml_library_are_reported(self):
         # These inputs make safe_load raise errors of several types, and
         # each one must reach the user as a CommandError.
-        depth = sys.getrecursionlimit() * 3
         cases = {
             "python tag": b"env: !!python/object/apply:os.system ['id']\n",
             "unhashable key": b"? [a]\n: 1\n",
@@ -74,7 +73,6 @@ class ParseGuestConfigTest(unittest.TestCase):
             "timestamp tag": b"env:\n  A: !!timestamp x\n",
             "invalid date": b"user: 2020-99-99\n",
             "long integer": b"user: " + b"9" * (sys.get_int_max_str_digits() + 1) + b"\n",
-            "deep nesting": b"features: " + b"[" * depth + b"]" * depth + b"\n",
         }
         for label, data in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, "not valid YAML"):
@@ -160,15 +158,56 @@ class ParseGuestConfigTest(unittest.TestCase):
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
                 parse_guest_config(data)
 
-    def test_aliased_item_is_not_expanded_in_the_message(self):
-        # Each level doubles the size of the repr, so 40 levels would be
-        # about 2**40 items if the message expanded the item.
-        levels = ["&l0 [x, x]"] + [
-            f"&l{level} [*l{level - 1}, *l{level - 1}]" for level in range(1, 40)
+    def test_rejects_an_alias(self):
+        with self.assertRaisesRegex(CommandError, "^config.yaml must not have an alias$"):
+            parse_guest_config(b'env:\n  A: &value "x"\n  B: *value\n')
+
+    def test_rejects_mappings_that_merge_aliases_before_safe_load_constructs_them(self):
+        # Each level doubles the keys that safe_load would copy, so 40
+        # levels would be about 2**40 copies.
+        levels = ["x0: &m0 {k: v}"] + [
+            f"x{level}: &m{level} {{<<: [*m{level - 1}, *m{level - 1}]}}" for level in range(1, 40)
         ]
-        data = ("features:\n  - [" + ", ".join(levels) + "]\n").encode()
-        with self.assertRaisesRegex(CommandError, "item of type list"):
-            parse_guest_config(data)
+        with self.assertRaisesRegex(CommandError, "must not have an alias"):
+            parse_guest_config("\n".join(levels).encode())
+
+    def test_accepts_8_levels_and_rejects_9_levels(self):
+        # The sequence of `features` is the level 2.
+        with self.assertRaisesRegex(CommandError, "^features has an item of type list$"):
+            parse_guest_config(b"features: " + b"[" * 7 + b"]" * 7 + b"\n")
+        cases = {
+            "sequences": b"features: " + b"[" * 8 + b"]" * 8 + b"\n",
+            "mappings": b"env: " + b"{a: " * 8 + b"x" + b"}" * 8 + b"\n",
+        }
+        for label, data in cases.items():
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(
+                    CommandError, "^config.yaml must not nest more than 8 levels$"
+                ),
+            ):
+                parse_guest_config(data)
+
+    def test_the_levels_that_have_ended_do_not_count(self):
+        cases = {
+            "sequences": b"features: [" + b"[], " * 9 + b"]\n",
+            "mappings": b"features: [" + b"{}, " * 9 + b"]\n",
+        }
+        for label, data in cases.items():
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(CommandError, "^features has an item of type"),
+            ):
+                parse_guest_config(data)
+
+    def test_rejects_the_level_9_before_the_parser_reads_the_rest(self):
+        # The sequences have no end, so the parser reports an error when it
+        # reads the whole input.
+        with self.assertRaisesRegex(CommandError, "must not nest more than 8 levels"):
+            parse_guest_config(b"features: " + b"[" * 8 + b"\n")
+
+    def test_accepts_an_anchor_that_no_alias_names(self):
+        self.assertEqual(parse_guest_config(b"user: &name dev\n"), GuestConfig(user="dev"))
 
 
 if __name__ == "__main__":

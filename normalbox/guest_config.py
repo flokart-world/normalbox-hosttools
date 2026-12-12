@@ -105,6 +105,37 @@ def _check_proxy_token(config: GuestConfig) -> None:
         )
 
 
+# The deepest value of the file is the mapping of a variable of `env`, at
+# the level 3.
+_MAX_DEPTH = 8
+
+
+def _load_document(text: str) -> object:
+    # A program in the box can write the file. The checks below read the
+    # events of the parser, which gives an alias as 1 event and does not
+    # read what the alias names.
+    depth = 0
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        # The constructor of PyYAML 6.0.2 copies the keys of each mapping
+        # that a merge key names (`flatten_mapping` in yaml/constructor.py).
+        # When each mapping names an alias of the previous mapping twice
+        # in its merge key, each mapping doubles the time and the memory
+        # of safe_load.
+        if isinstance(event, yaml.AliasEvent):
+            raise CommandError(f"{GUEST_CONFIG_FILE_NAME} must not have an alias")
+        # PyYAML 6.0.2 took more than twice as long to read twice as many
+        # nested sequences.
+        if isinstance(event, (yaml.SequenceStartEvent, yaml.MappingStartEvent)):
+            depth += 1
+            if depth > _MAX_DEPTH:
+                raise CommandError(
+                    f"{GUEST_CONFIG_FILE_NAME} must not nest more than {_MAX_DEPTH} levels"
+                )
+        elif isinstance(event, (yaml.SequenceEndEvent, yaml.MappingEndEvent)):
+            depth -= 1
+    return yaml.safe_load(text)
+
+
 def parse_guest_config(data: bytes) -> GuestConfig:
     """Returns the configuration that `data` describes.
 
@@ -115,7 +146,9 @@ def parse_guest_config(data: bytes) -> GuestConfig:
     except UnicodeDecodeError as decode_error:
         raise CommandError(f"{GUEST_CONFIG_FILE_NAME} is not UTF-8: {decode_error}") from None
     try:
-        document = yaml.safe_load(text)
+        document = _load_document(text)
+    except CommandError:
+        raise
     except Exception as load_error:
         raise CommandError(f"{GUEST_CONFIG_FILE_NAME} is not valid YAML: {load_error}") from None
 

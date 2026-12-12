@@ -1,7 +1,7 @@
 import unittest
 
 from normalbox.errors import CommandError
-from normalbox.parsing import MappingReader, MissingKey, require
+from normalbox.parsing import MappingReader, MissingKey, parse_unique_strings, require
 
 
 def _parse_text(value, *, context):
@@ -63,6 +63,17 @@ class RequireTest(unittest.TestCase):
     def test_rejects_a_missing_key(self):
         with self.assertRaisesRegex(CommandError, "^m must have the keys: a$"):
             require(MissingKey(context="m", key="a"))
+
+
+class ParseUniqueStringsTest(unittest.TestCase):
+    def test_the_message_does_not_expand_an_item_of_nested_shared_lists(self):
+        # Each level doubles the size of the repr, so 40 levels would be
+        # about 2**40 items if the message expanded the item.
+        item = ["x", "x"]
+        for _ in range(39):
+            item = [item, item]
+        with self.assertRaisesRegex(CommandError, "^features has an item of type list$"):
+            parse_unique_strings([item], context="features")
 
 
 if __name__ == "__main__":

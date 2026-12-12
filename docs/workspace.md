@@ -65,6 +65,8 @@ features: [dind]        # features that the workspace requests
 upstreams: [gitlab]     # upstreams of the credential proxy
 ```
 
+`config.yaml` must not have an alias of YAML, such as `*name`.
+
 A request in `config.yaml` grants nothing. A run stops when the workspace
 requests an upstream that `trust.yaml` does not grant to it. `features`
 may name only the features whose documents state that `config.yaml` can
