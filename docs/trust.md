@@ -49,7 +49,7 @@ workspaces:
 | `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See ["Flavors"](#flavors). |
 | `upstreams` | Optional. Named services that the credential proxy relays to. See ["Upstreams"](#upstreams). |
 | `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See ["Callbacks of sign-ins"](link-hook.md#callbacks-of-sign-ins). |
-| `workspaces` | The registered workspaces. `path` must be the real path of the directory. `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
+| `workspaces` | The registered workspaces. `path` must be the real path of the directory. The directory of a workspace must not be inside the directory of another workspace. `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
 
 The names of the entries of `flavors`, `upstreams`, `callback_sites` and
 `workspaces`, and the names of the agents of the feature `ssh`, must be

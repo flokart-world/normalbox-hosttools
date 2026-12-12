@@ -300,6 +300,16 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
                 f"workspaces {owners[grant.path]} and {grant.name} have the same path"
             )
         owners[grant.path] = grant.name
+    # A program in the box of the outer workspace can write the parent of
+    # the directory of the inner workspace. So it can replace that directory
+    # with a symbolic link after `start` has checked the real path, and the
+    # daemon of Docker then mounts the target of the link into the inner
+    # box. Docker Engine 29.10.1 followed a symbolic link in the source of
+    # a bind mount.
+    for grant in workspaces.values():
+        for parent in grant.path.parents:
+            if parent in owners:
+                raise CommandError(f"workspace {grant.name} is inside workspace {owners[parent]}")
     return Trust(
         global_scoped_feature_registry=global_scoped_feature_registry,
         workspaces=workspaces,

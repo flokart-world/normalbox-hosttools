@@ -242,6 +242,21 @@ class ParseTrustTest(unittest.TestCase):
             DEFAULT_FLAVOR,
         )
 
+    def test_accepts_workspaces_of_which_none_is_inside_another(self):
+        paths = {"a": "/src/a", "ab": "/src/ab", "c": "/src/x/c"}
+        trust = parse_trust(
+            yaml_document(
+                {
+                    "flavors": _default_flavors_mapping(),
+                    "workspaces": {name: {"path": path} for name, path in paths.items()},
+                }
+            ),
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
+        )
+        self.assertEqual(
+            {name: os.fspath(grant.path) for name, grant in trust.workspaces.items()}, paths
+        )
+
     def test_rejects_an_undefined_flavor(self):
         cases = {
             "undefined flavor": (
@@ -391,6 +406,24 @@ class ParseTrustTest(unittest.TestCase):
                     }
                 ),
                 "workspaces a and b have the same path",
+            ),
+            "inner workspace after the outer one": (
+                yaml_document(
+                    {
+                        "flavors": _default_flavors_mapping(),
+                        "workspaces": {"a": {"path": "/src/a"}, "b": {"path": "/src/a/x/b"}},
+                    }
+                ),
+                "workspace b is inside workspace a",
+            ),
+            "inner workspace before the outer one": (
+                yaml_document(
+                    {
+                        "flavors": _default_flavors_mapping(),
+                        "workspaces": {"b": {"path": "/src/a/b"}, "a": {"path": "/src/a"}},
+                    }
+                ),
+                "workspace b is inside workspace a",
             ),
             "unknown type": (
                 upstream({"type": "basic", "url": "https://a", "secret": "/s"}),
