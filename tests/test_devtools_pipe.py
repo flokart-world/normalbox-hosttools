@@ -25,6 +25,26 @@ class ConnectionTest(unittest.TestCase):
         from_chrome.close.assert_called_once_with()
         to_chrome.close.assert_called_once_with()
 
+    def test_refuses_a_command_after_finish_sending_and_keeps_the_reading_end_open(self):
+        from_chrome = mock.Mock(**{"read1.return_value": b""})
+        to_chrome = mock.Mock()
+        connection = Connection(from_chrome=from_chrome, to_chrome=to_chrome)
+        connection.finish_sending()
+        to_chrome.close.assert_called_once_with()
+        from_chrome.close.assert_not_called()
+        with self.assertRaises(BrokenPipeError):
+            connection.send("Browser.close", then=mock.Mock())
+        to_chrome.write.assert_not_called()
+        connection.drain_until_end()
+        from_chrome.close.assert_called_once_with()
+
+    def test_the_sending_end_closes_also_when_its_flush_fails(self):
+        to_chrome = mock.Mock(**{"close.side_effect": OSError("flush failed")})
+        connection = Connection(from_chrome=mock.Mock(), to_chrome=to_chrome)
+        connection.finish_sending()
+        with self.assertRaises(BrokenPipeError):
+            connection.send("Browser.close", then=mock.Mock())
+
     def test_the_end_of_the_pipe_closes_the_pipe(self):
         from_chrome = mock.Mock(**{"read1.return_value": b""})
         to_chrome = mock.Mock()

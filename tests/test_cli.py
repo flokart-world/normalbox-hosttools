@@ -263,12 +263,12 @@ class CliTest(WorkspaceTestCase):
         self.assertEqual(self.stderr.getvalue(), "")
 
     def test_open_tells_the_warnings_since_the_start(self):
-        reply = {"warnings": {"count": 2, "last": "the link hook ended"}}
+        reply = {"warnings": {"count": 2, "last": "the link hook died"}}
         with mock.patch.object(cli, "send_request_to_supervisor", return_value=reply):
             self.assertEqual(cli._open(self.ws), 0)
         self.assertIn(
             "normalbox: the supervisor of my-ws has given warnings since the start. The count"
-            " is 2, and the last one is 'the link hook ended'. See ",
+            " is 2, and the last one is 'the link hook died'. See ",
             self.stderr.getvalue(),
         )
         self.assertIn("supervisor.log for each one.", self.stderr.getvalue())

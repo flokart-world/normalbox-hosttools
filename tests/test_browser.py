@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +17,8 @@ from normalbox.workspace import Workspace
 from tests import TESTS_ROOT
 from tests.app_fixtures import ENDPOINT, GATEWAY_PORT, FakeApp
 from tests.grant_fixtures import make_grant
+
+_TIMEOUT_IN_SEC = 5
 
 TOKEN = "0123456789abcdef"
 APP = FakeApp()
@@ -427,6 +430,56 @@ class BrowserTest(unittest.TestCase):
             warn=self.warnings.append,
         )
 
+    def terminate_chrome_after_a_hook_failure(self, process):
+        piped_chrome = mock.MagicMock(process=process, executable="/opt/chrome")
+        launcher = mock.Mock()
+        launcher.start_with_pipe.return_value = piped_chrome
+        with mock.patch.object(browser, "start_link_hook") as start_link_hook:
+            self.start_window(launcher)
+        threads_before = set(threading.enumerate())
+        start_link_hook.call_args.kwargs["terminate_chrome"]()
+        for thread in set(threading.enumerate()) - threads_before:
+            thread.join(_TIMEOUT_IN_SEC)
+            self.assertFalse(thread.is_alive())
+
+    def test_leaves_chrome_that_exits_after_the_link_hook_fails(self):
+        process = mock.Mock()
+        self.terminate_chrome_after_a_hook_failure(process)
+        process.wait.assert_called_once_with(timeout=15)
+        process.kill.assert_not_called()
+        self.assertEqual(self.warnings, [])
+
+    def test_terminates_chrome_that_does_not_exit_after_the_link_hook_fails(self):
+        process = mock.Mock(**{"wait.side_effect": subprocess.TimeoutExpired("chrome", 15)})
+        self.terminate_chrome_after_a_hook_failure(process)
+        process.kill.assert_called_once_with()
+        self.assertEqual(
+            self.warnings,
+            [
+                "/opt/chrome did not exit in 15 seconds after the link hook died, so normalbox"
+                " terminated its process"
+            ],
+        )
+
+    def test_the_request_to_terminate_chrome_returns_before_chrome_exits(self):
+        exit_allowed = threading.Event()
+        wait_ended = threading.Event()
+
+        def wait(timeout):
+            exit_allowed.wait(_TIMEOUT_IN_SEC)
+            wait_ended.set()
+
+        process = mock.Mock(**{"wait.side_effect": wait})
+        piped_chrome = mock.MagicMock(process=process)
+        launcher = mock.Mock()
+        launcher.start_with_pipe.return_value = piped_chrome
+        with mock.patch.object(browser, "start_link_hook") as start_link_hook:
+            self.start_window(launcher)
+        start_link_hook.call_args.kwargs["terminate_chrome"]()
+        self.assertFalse(wait_ended.is_set())
+        exit_allowed.set()
+        self.assertTrue(wait_ended.wait(_TIMEOUT_IN_SEC))
+
     def test_ends_chrome_when_the_link_hook_cannot_start(self):
         piped_chrome = mock.MagicMock()
         launcher = mock.Mock()
@@ -456,6 +509,7 @@ class BrowserTest(unittest.TestCase):
                 "to_chrome": writer,
                 "app_url": APP_URL,
                 "before_open": self.before_open,
+                "terminate_chrome": mock.ANY,
                 "warn": self.warnings.append,
             },
         )
@@ -474,6 +528,7 @@ class BrowserTest(unittest.TestCase):
                 "to_chrome": bridge.stdin,
                 "app_url": APP_URL,
                 "before_open": self.before_open,
+                "terminate_chrome": mock.ANY,
                 "warn": self.warnings.append,
             },
         )

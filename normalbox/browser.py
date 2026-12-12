@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -64,6 +65,12 @@ _ACCEPT_LANGUAGE = "en-US"
 
 _PROFILE_SETUP_VIRTUAL_TIME_IN_MS = 10_000
 _PROFILE_SETUP_TIMEOUT_IN_SEC = 60
+
+# The bridge terminates Chrome of Windows 10 seconds after its input ends
+# (CloseTimeoutInMs in chrome-bridge.cs), and then exits. The timeout is
+# longer, so that normalbox does not terminate a bridge that is terminating
+# Chrome.
+_EXIT_AFTER_HOOK_TIMEOUT_IN_SEC = 15
 
 # A debugging port would be reachable from the box, so Chrome gets a pipe.
 # Chrome reads the DevTools pipe from fd 3 and writes it to fd 4
@@ -515,6 +522,19 @@ def _run_headless_chrome(*, launcher: ChromeLauncher, page_url: str) -> None:
         raise CommandError(f"headless {launcher.executable} exited with status {status}")
 
 
+def _terminate_chrome_unless_it_exits(
+    piped_chrome: _ChromeWithDevToolsPipe, *, warn: Callable[[str], None]
+) -> None:
+    try:
+        piped_chrome.process.wait(timeout=_EXIT_AFTER_HOOK_TIMEOUT_IN_SEC)
+    except subprocess.TimeoutExpired:
+        warn(
+            f"{piped_chrome.executable} did not exit in {_EXIT_AFTER_HOOK_TIMEOUT_IN_SEC}"
+            " seconds after the link hook died, so normalbox terminated its process"
+        )
+        piped_chrome.process.kill()
+
+
 def _build_app_switch(url: str) -> str:
     return f"--app={url}"
 
@@ -626,6 +646,10 @@ def start_chrome_with_link_hook(
     receives each URL that the link hook opens in the default browser, as
     start_link_hook describes.
 
+    When the hook asks to terminate Chrome, and the process that this
+    function started still runs _EXIT_AFTER_HOOK_TIMEOUT_IN_SEC seconds
+    later, normalbox terminates that process and warns.
+
     Every Chrome that this function starts gets a hook, because a Chrome of
     the profile can start while another one exits. The design expects the
     following behavior of the ProcessSingleton of Chromium. When a Chrome of
@@ -642,12 +666,22 @@ def start_chrome_with_link_hook(
     """
     window_url = app.window_url(launcher.endpoint)
     piped_chrome = launcher.start_with_pipe(_build_app_switch(window_url))
+
+    def terminate_chrome() -> None:
+        threading.Thread(
+            target=_terminate_chrome_unless_it_exits,
+            args=(piped_chrome,),
+            kwargs={"warn": warn},
+            daemon=True,
+        ).start()
+
     try:
         send_command = start_link_hook(
             from_chrome=piped_chrome.from_chrome,
             to_chrome=piped_chrome.to_chrome,
             app_url=window_url,
             before_open=before_open,
+            terminate_chrome=terminate_chrome,
             warn=warn,
         )
     except BaseException:

@@ -70,6 +70,28 @@ profile.
 The hook also relies on `xdg-open` of the host, which must meet
 [the requirements of `xdg-open`](xdg-open.md).
 
+## When the hook cannot continue
+
+Without the hook, the links of the app would open in the profile of the
+workspace. So normalbox closes Chrome and warns in the following cases:
+
+- Chrome rejects the command that reports the pages, or the command that
+  pauses the requests of documents.
+- The hook cannot read the DevTools pipe of Chrome.
+- Chrome sends a message that the hook cannot handle.
+
+normalbox closes the input of the DevTools pipe, and does not end the
+pause of the requests. Chrome 159 on Linux exited when that input ended.
+On WSL, the bridge asks Chrome of Windows to close when its input ends,
+and terminates Chrome 10 seconds later when Chrome still runs. When the
+process that normalbox started still runs after 15 seconds, normalbox
+terminates the process and warns again. The workspace keeps running, and
+[`open`](commands.md#open) opens a new window.
+
+The hook keeps running after a URL that it cannot parse. The hook handles
+such a URL as a URL of another site, and does not give it to `xdg-open`.
+An example is a URL whose port is greater than 65535.
+
 ## The basis of each row
 
 The column "Basis" of each table names what supports the row. It has the

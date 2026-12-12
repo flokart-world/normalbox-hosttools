@@ -57,6 +57,20 @@ class Connection:
             with contextlib.suppress(BrokenPipeError):
                 self._to_chrome.close()
 
+    def finish_sending(self) -> None:
+        """Closes the end that Chrome reads, and refuses each later command with BrokenPipeError.
+
+        Chrome 158 and Chrome 159 on Linux exited when the input of their pipe
+        ended. Chrome 159 did so also while it paused a request for the
+        connection. The reading methods still read the other end to its close.
+        """
+        with self._send_lock:
+            self._refuses_commands = True
+            # The flush of the close can fail. With Python 3.13.5, the close
+            # still closed the file descriptor after such a failure.
+            with contextlib.suppress(OSError):
+                self._to_chrome.close()
+
     def send(self, method: str, *, params: Message | None = None, then: ReplyHandler) -> None:
         """Sends a command, and calls `then` in the reading thread with the reply when it arrives.
 

@@ -301,12 +301,12 @@ class SupervisorContextTest(unittest.TestCase):
     def test_counts_the_warnings_for_the_status_and_the_open(self):
         self.enter_running()
         self.context.warn("the relay cannot start")
-        self.context.warn("the link hook ended")
+        self.context.warn("the link hook died")
         for command in ("status", "open"):
             with self.subTest(command):
                 reply = self.request(command)
-                self.assertEqual(reply["warnings"], {"count": 2, "last": "the link hook ended"})
-        self.assertEqual(self.warnings, ["the relay cannot start", "the link hook ended"])
+                self.assertEqual(reply["warnings"], {"count": 2, "last": "the link hook died"})
+        self.assertEqual(self.warnings, ["the relay cannot start", "the link hook died"])
 
     def test_answers_each_command_other_than_stop(self):
         self.enter_running()

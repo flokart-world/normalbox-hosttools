@@ -30,6 +30,11 @@ REJECTED = {"error": {"code": -32000, "message": "no"}}
 NOT_A_TARGET = {"error": {"code": -32602, "message": "No target with given id found"}}
 
 
+# urlsplit rejects the host of the first URL, and the result of urlsplit
+# rejects the port of the second URL.
+UNPARSED_URLS = ("http://[x/", "http://example.com:99999/")
+
+
 class _FakeChrome:
     def _close(self) -> None:
         if self._to_hook is not None:
@@ -47,11 +52,13 @@ class _FakeChrome:
         self._writer = os.fdopen(from_hook_write, "wb")
         self.opened: list[str] = []
         self.warnings: list[str] = []
+        self.terminate_chrome = mock.Mock()
         self._hook = link_hook.LinkHook(
             from_chrome=self._reader,
             to_chrome=self._writer,
             app_url=APP_URL,
             open_url=self.opened.append,
+            terminate_chrome=self.terminate_chrome,
             warn=self.warnings.append,
         )
         self.send_command = self._hook.send
@@ -146,6 +153,7 @@ class _WiredFakeChrome(_FakeChrome):
             to_chrome=self._writer,
             app_url=APP_URL,
             before_open=self._before_open,
+            terminate_chrome=self.terminate_chrome,
             warn=self.warnings.append,
         )
 
@@ -400,6 +408,64 @@ class LinkHookTest(unittest.TestCase):
             ["'ms-settings:privacy' was not opened, because only http and https links are opened"],
         )
 
+    def test_keeps_the_app_in_a_page_that_tries_to_load_a_url_that_cannot_be_parsed(self):
+        for url in UNPARSED_URLS:
+            with self.subTest(url):
+                self.chrome.send_paused_request(url, frame=APP_PAGE)
+                self.chrome.expect("Fetch.failRequest", params=ABORT)
+                # The hook still answers the next request.
+                self.chrome.send_paused_request(APP_URL, frame=APP_PAGE)
+                self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [])
+        self.assertEqual(
+            self.chrome.warnings,
+            [
+                f"{url!r} was not opened, because the page of the app tried to load it"
+                for url in UNPARSED_URLS
+            ],
+        )
+        self.chrome.terminate_chrome.assert_not_called()
+
+    def test_closes_a_new_page_of_a_url_that_cannot_be_parsed_and_does_not_open_the_url(self):
+        for number, url in enumerate(UNPARSED_URLS):
+            with self.subTest(url):
+                page = f"new-page-{number}"
+                self.chrome.announce(page, url="")
+                self.chrome.send_paused_request(url, frame=page)
+                self.chrome.expect("Fetch.failRequest", params=ABORT)
+                self.chrome.expect("Target.closeTarget", params={"targetId": page})
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [])
+        self.assertEqual(
+            self.chrome.warnings,
+            [
+                f"{url!r} was not opened, because normalbox cannot read its scheme, its host and"
+                " its port"
+                for url in UNPARSED_URLS
+            ],
+        )
+        self.chrome.terminate_chrome.assert_not_called()
+
+    def test_closes_a_page_that_shows_a_url_that_cannot_be_parsed(self):
+        for number, url in enumerate(UNPARSED_URLS):
+            with self.subTest(url):
+                page = f"new-page-{number}"
+                self.chrome.announce(page, url="about:blank")
+                self.chrome.announce(page, url=url, event="Target.targetInfoChanged")
+                self.chrome.expect("Target.closeTarget", params={"targetId": page})
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [])
+        self.assertEqual(
+            self.chrome.warnings,
+            [
+                f"the page of {url!r} was closed, because normalbox cannot read the scheme, the"
+                " host and the port of the URL"
+                for url in UNPARSED_URLS
+            ],
+        )
+        self.chrome.terminate_chrome.assert_not_called()
+
     def test_reads_messages_that_are_split_or_joined(self):
         created_message = {
             "method": "Target.targetCreated",
@@ -451,37 +517,60 @@ class RejectedCommandTest(unittest.TestCase):
 
 
 class LinkHookProblemTest(unittest.TestCase):
-    def test_reports_that_chrome_rejected_the_hook(self):
-        chrome = _FakeChrome(self)
-        chrome.start()
-        chrome.reply(ACCEPTED, method="Target.setDiscoverTargets", params={"discover": True})
-        chrome.reply(REJECTED, method="Fetch.enable", params=DOCUMENT_PATTERNS)
-        chrome.close_pipe()
-        self.assertEqual(
-            chrome.warnings,
-            [
-                "the links of the app open in the profile of the workspace, because"
-                " Chrome rejected the interception of documents: no"
-            ],
+    def make_hook(self, *, reader, writer):
+        self.warnings = []
+        self.terminate_chrome = mock.Mock()
+        return link_hook.LinkHook(
+            from_chrome=reader,
+            to_chrome=writer,
+            app_url=APP_URL,
+            open_url=mock.Mock(),
+            terminate_chrome=self.terminate_chrome,
+            warn=self.warnings.append,
         )
 
-    def test_ends_the_hook_when_chrome_rejects_the_discovery_of_pages(self):
-        chrome = _FakeChrome(self)
-        chrome.start()
-        chrome.reply(REJECTED, method="Target.setDiscoverTargets", params={"discover": True})
-        chrome.reply(ACCEPTED, method="Fetch.enable", params=DOCUMENT_PATTERNS)
-        chrome.reply(ACCEPTED, method="Fetch.disable", params=None)
-        chrome.close_pipe()
-        chrome.expect_closed()
-        self.assertEqual(
-            chrome.warnings,
-            [
-                "the link hook ended: RuntimeError('Chrome rejected the discovery of pages: no')",
-                "the links of the app now open in the profile of the workspace",
-            ],
-        )
+    def test_refuses_the_url_of_an_app_that_cannot_be_parsed(self):
+        for url in UNPARSED_URLS:
+            with (
+                self.subTest(url),
+                self.assertRaisesRegex(ValueError, "^cannot parse the URL .* of the app$"),
+            ):
+                link_hook.LinkHook(
+                    from_chrome=mock.Mock(),
+                    to_chrome=mock.Mock(),
+                    app_url=url,
+                    open_url=mock.Mock(),
+                    terminate_chrome=mock.Mock(),
+                    warn=mock.Mock(),
+                )
 
-    def test_ends_the_interception_when_the_hook_fails(self):
+    def test_closes_chrome_when_chrome_rejects_a_command_that_the_hook_needs(self):
+        cases = {
+            "Chrome rejected the discovery of pages: no": (REJECTED, ACCEPTED),
+            "Chrome rejected the interception of documents: no": (ACCEPTED, REJECTED),
+        }
+        for message, (discovery_reply, interception_reply) in cases.items():
+            with self.subTest(message):
+                chrome = _FakeChrome(self)
+                chrome.start()
+                chrome.reply(
+                    discovery_reply, method="Target.setDiscoverTargets", params={"discover": True}
+                )
+                chrome.reply(interception_reply, method="Fetch.enable", params=DOCUMENT_PATTERNS)
+                # The hook closes the input of Chrome, and sends no command
+                # that ends the interception.
+                chrome.expect_closed()
+                chrome.close_pipe()
+                self.assertEqual(
+                    chrome.warnings,
+                    [
+                        "normalbox closes Chrome, because the link hook died:"
+                        f" RuntimeError({message!r})"
+                    ],
+                )
+                chrome.terminate_chrome.assert_called_once_with()
+
+    def test_closes_chrome_when_the_hook_fails(self):
         cases = {
             "not JSON": b"{\0",
             "unknown form": b'{"method": "Fetch.requestPaused", "params": {}}\0',
@@ -492,140 +581,118 @@ class LinkHookProblemTest(unittest.TestCase):
                 chrome.start()
                 chrome.finish_hook()
                 chrome.write(data)
-                # Chrome then pauses no document, and the hook keeps the pipe
-                # open until Chrome closes it.
-                chrome.expect("Fetch.disable")
-                chrome.close_pipe()
                 chrome.expect_closed()
+                chrome.close_pipe()
                 self.assertEqual(len(chrome.warnings), 1)
-                self.assertRegex(chrome.warnings[0], "^the link hook ended: ")
+                self.assertRegex(
+                    chrome.warnings[0], "^normalbox closes Chrome, because the link hook died: "
+                )
+                chrome.terminate_chrome.assert_called_once_with()
 
-    def test_reports_that_the_links_open_in_the_profile_after_the_hook_ends(self):
+    def test_refuses_a_command_after_it_closes_the_input_of_chrome(self):
         chrome = _FakeChrome(self)
         chrome.start()
         chrome.finish_hook()
         chrome.write(b"{\0")
-        chrome.reply(ACCEPTED, method="Fetch.disable", params=None)
-        chrome.close_pipe()
         chrome.expect_closed()
-        self.assertEqual(
-            chrome.warnings[1:],
-            ["the links of the app now open in the profile of the workspace"],
-        )
+        with self.assertRaises(BrokenPipeError):
+            chrome.send_command("Browser.close", then=mock.Mock())
 
-    def test_reports_a_rejected_end_of_the_interception_while_it_drains(self):
+    def test_reads_the_pipe_to_its_end_after_it_closes_the_input_of_chrome(self):
         chrome = _FakeChrome(self)
         chrome.start()
         chrome.finish_hook()
         chrome.write(b"{\0")
-        stop = chrome.expect("Fetch.disable")
-        # The drain drops messages that are not JSON objects, and still
-        # handles the reply.
+        chrome.expect_closed()
+        # Chrome can write until it exits. The drain drops the messages that
+        # are not JSON objects.
         chrome.write(b"{\0" + b"1\0")
-        chrome.send({"id": stop["id"], **REJECTED})
+        chrome.announce(NEW_PAGE, url="https://example.com/")
         chrome.close_pipe()
-        chrome.expect_closed()
-        self.assertEqual(
-            chrome.warnings[1:],
-            [
-                "pages may stop loading, because Chrome rejected the command that ends the"
-                " interception of documents: no"
-            ],
-        )
+        self.assertEqual(len(chrome.warnings), 1)
+        chrome.terminate_chrome.assert_called_once_with()
 
-    def test_keeps_the_pipe_open_after_a_read_error(self):
+    def test_reports_a_failure_of_the_drain_after_it_closes_the_input_of_chrome(self):
+        # The first message is not JSON. The reply has no handler, so the
+        # drain fails.
+        reader = mock.Mock(**{"read1.side_effect": [b"{\0", b'{"id": 99}\0', b""]})
+        hook = self.make_hook(reader=reader, writer=mock.Mock())
+        hook.run()
+        self.assertEqual(len(self.warnings), 2)
+        self.assertRegex(
+            self.warnings[0],
+            "^normalbox closes Chrome, because the link hook died: JSONDecodeError",
+        )
+        self.assertEqual(
+            self.warnings[1], "the link hook stopped reading the pipe of Chrome: KeyError(99)"
+        )
+        self.terminate_chrome.assert_called_once_with()
+
+    def test_closes_the_input_of_chrome_after_a_read_error(self):
         reader = mock.Mock(**{"read1.side_effect": OSError("read failed")})
         writer = mock.Mock()
-        warnings = []
-        hook = link_hook.LinkHook(
-            from_chrome=reader,
-            to_chrome=writer,
-            app_url=APP_URL,
-            open_url=mock.Mock(),
-            warn=warnings.append,
-        )
+        hook = self.make_hook(reader=reader, writer=writer)
         hook.run()
         # The drain after the failure cannot read the pipe either.
-        self.assertEqual(len(warnings), 2)
-        self.assertIn("the link hook ended: OSError('read failed')", warnings[0])
         self.assertEqual(
-            warnings[1],
-            "pages may stop loading, because the link hook cannot use the pipe of Chrome:"
-            " read failed",
+            self.warnings,
+            [
+                "normalbox closes Chrome, because the link hook died: OSError('read failed')",
+                "the link hook stopped reading the pipe of Chrome: OSError('read failed')",
+            ],
         )
-        reader.close.assert_not_called()
-        writer.close.assert_not_called()
-
-    def test_closes_the_pipe_with_no_second_warning_when_chrome_exits_at_the_end(self):
-        # The first message is not JSON, and Chrome has exited when the hook
-        # sends the command that ends the interception.
-        reader = mock.Mock(**{"read1.side_effect": [b"{\0", b""]})
-        writer = mock.Mock(**{"flush.side_effect": [None, None, BrokenPipeError()]})
-        warnings = []
-        hook = link_hook.LinkHook(
-            from_chrome=reader,
-            to_chrome=writer,
-            app_url=APP_URL,
-            open_url=mock.Mock(),
-            warn=warnings.append,
-        )
-        hook.run()
-        self.assertEqual(len(warnings), 1)
-        self.assertRegex(warnings[0], "^the link hook ended: JSONDecodeError")
-        reader.close.assert_called_once_with()
         writer.close.assert_called_once_with()
+        self.terminate_chrome.assert_called_once_with()
+
+    def test_asks_to_terminate_chrome_when_the_input_of_chrome_cannot_close(self):
+        reader = mock.Mock(**{"read1.side_effect": [b"{\0", b""]})
+        # A closed file accepts a second close.
+        writer = mock.Mock(**{"close.side_effect": [OSError("flush failed"), None]})
+        hook = self.make_hook(reader=reader, writer=writer)
+        hook.run()
+        self.assertEqual(len(self.warnings), 1)
+        self.terminate_chrome.assert_called_once_with()
+
+    def test_reads_the_pipe_to_its_end_when_the_request_to_terminate_chrome_fails(self):
+        reader = mock.Mock(**{"read1.side_effect": [b"{\0", b""]})
+        hook = self.make_hook(reader=reader, writer=mock.Mock())
+        self.terminate_chrome.side_effect = RuntimeError("no thread")
+        hook.run()
+        self.assertEqual(len(self.warnings), 2)
+        self.assertEqual(
+            self.warnings[1], "cannot make sure that Chrome exits: RuntimeError('no thread')"
+        )
+        # The drain reads the end of the pipe, and closes the pipe.
+        reader.close.assert_called_once_with()
 
     def test_reads_the_pipe_to_its_end_after_chrome_closes_its_input(self):
         reader = mock.Mock(**{"read1.return_value": b""})
         writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
-        warnings = []
-        hook = link_hook.LinkHook(
-            from_chrome=reader,
-            to_chrome=writer,
-            app_url=APP_URL,
-            open_url=mock.Mock(),
-            warn=warnings.append,
-        )
+        hook = self.make_hook(reader=reader, writer=writer)
         hook.run()
-        self.assertEqual(warnings, [])
+        self.assertEqual(self.warnings, [])
         reader.read1.assert_called()
         reader.close.assert_called_once_with()
         writer.close.assert_called_once_with()
+        self.terminate_chrome.assert_not_called()
 
-    def test_reports_a_failure_of_the_drain_after_chrome_closes_its_input(self):
-        # The reply has no handler, so the drain fails.
-        reader = mock.Mock(**{"read1.side_effect": [b'{"id": 99}\0', b""]})
-        writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
-        warnings = []
-        hook = link_hook.LinkHook(
-            from_chrome=reader,
-            to_chrome=writer,
-            app_url=APP_URL,
-            open_url=mock.Mock(),
-            warn=warnings.append,
-        )
-        hook.run()
-        self.assertEqual(warnings, ["the link hook ended: KeyError(99)"])
-
-    def test_reports_a_pipe_that_the_drain_cannot_read(self):
-        reader = mock.Mock(**{"read1.side_effect": OSError("read failed")})
-        writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
-        warnings = []
-        hook = link_hook.LinkHook(
-            from_chrome=reader,
-            to_chrome=writer,
-            app_url=APP_URL,
-            open_url=mock.Mock(),
-            warn=warnings.append,
-        )
-        hook.run()
-        self.assertEqual(
-            warnings,
-            [
-                "pages may stop loading, because the link hook cannot use the pipe of Chrome:"
-                " read failed"
-            ],
-        )
+    def test_closes_chrome_when_the_drain_fails_after_chrome_closes_its_input(self):
+        cases = {
+            # The reply has no handler.
+            "KeyError(99)": [b'{"id": 99}\0', b""],
+            "OSError('read failed')": OSError("read failed"),
+        }
+        for error, reads in cases.items():
+            with self.subTest(error):
+                reader = mock.Mock(**{"read1.side_effect": reads})
+                writer = mock.Mock(**{"flush.side_effect": BrokenPipeError()})
+                hook = self.make_hook(reader=reader, writer=writer)
+                hook.run()
+                self.assertEqual(
+                    self.warnings,
+                    [f"normalbox closes Chrome, because the link hook died: {error}"],
+                )
+                self.terminate_chrome.assert_called_once_with()
 
     def test_ends_without_a_warning_when_chrome_has_exited(self):
         chrome = _FakeChrome(self)
@@ -648,6 +715,7 @@ class StartLinkHookTest(unittest.TestCase):
                 to_chrome=mock.Mock(),
                 app_url=APP_URL,
                 before_open=mock.Mock(),
+                terminate_chrome=mock.Mock(),
                 warn=mock.Mock(),
             )
         self.assertIs(send, link_hook_class.return_value.send)

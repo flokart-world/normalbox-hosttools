@@ -255,9 +255,9 @@ class ControlTest(unittest.TestCase):
 
     def test_an_open_reply_has_a_fixed_form(self):
         reply = supervisor_control.OpenReply(
-            warnings=supervisor_control.WarningSummary(count=1, last="the link hook ended")
+            warnings=supervisor_control.WarningSummary(count=1, last="the link hook died")
         )
-        message = {"warnings": {"count": 1, "last": "the link hook ended"}}
+        message = {"warnings": {"count": 1, "last": "the link hook died"}}
         self.assertEqual(reply.to_message(), message)
         self.assertEqual(supervisor_control.OpenReply.from_message(message), reply)
 

@@ -54,9 +54,13 @@ class _Origin(NamedTuple):
     port: int | None
 
 
-def _parse_origin(url: str) -> _Origin:
-    parts = urlsplit(url)
-    return _Origin(scheme=parts.scheme, host=parts.hostname, port=parts.port)
+def _parse_origin(url: str) -> _Origin | None:
+    """Returns the origin of `url`, or None when urlsplit or its result rejects `url`."""
+    try:
+        parts = urlsplit(url)
+        return _Origin(scheme=parts.scheme, host=parts.hostname, port=parts.port)
+    except ValueError:
+        return None
 
 
 class _PausedRequest(NamedTuple):
@@ -83,8 +87,18 @@ class LinkHook:
     such as a response that Chrome loaded in advance. So the hook also
     closes a page when Chrome reports that the page shows another site.
 
+    The hook closes Chrome when it cannot continue, because the links of
+    the app would open in the profile of the workspace without the hook. It
+    closes the end of the pipe that Chrome reads, and then calls
+    `terminate_chrome`. `terminate_chrome` must terminate Chrome when Chrome does not exit by
+    itself, and must return without a wait, because the hook reads the pipe
+    until Chrome closes it.
+
     `send` sends another command on the pipe of the hook, and any thread can
     call it. The hook calls the `then` of the command in its own thread.
+
+    Raises ValueError when `app_url` cannot be parsed into a scheme, a host
+    and a port.
     """
 
     def __init__(
@@ -94,12 +108,17 @@ class LinkHook:
         to_chrome: BufferedWriter,
         app_url: str,
         open_url: Callable[[str], None],
+        terminate_chrome: Callable[[], None],
         warn: Callable[[str], None],
     ) -> None:
+        app_origin = _parse_origin(app_url)
+        if app_origin is None:
+            raise ValueError(f"cannot parse the URL {app_url!r} of the app")
         self._connection = Connection(from_chrome=from_chrome, to_chrome=to_chrome)
         self.send: CommandSender = self._connection.send
-        self._app_origin = _parse_origin(app_url)
+        self._app_origin = app_origin
         self._open_url = open_url
+        self._terminate_chrome = terminate_chrome
         self._warn = warn
         # The hook records the URL of each page from the events of the
         # targets. With Chrome 158 on Linux, Target.getTargetInfo gave the URL
@@ -128,20 +147,23 @@ class LinkHook:
 
     def _on_discovery_set(self, reply: Message) -> None:
         # Without the discovery, the hook would close the page of the app
-        # as a new page, so the failure ends the hook.
+        # as a new page, so the hook dies on the failure.
         if "error" in reply:
             raise RuntimeError(
                 f"Chrome rejected the discovery of pages: {reply['error'].get('message')}"
             )
 
     def _on_interception_started(self, reply: Message) -> None:
+        # Without the interception, the hook can stop no request, so the
+        # hook dies on the failure.
         if "error" in reply:
-            self._warn(
-                "the links of the app open in the profile of the workspace, because"
-                f" Chrome rejected the interception of documents: {reply['error'].get('message')}"
+            raise RuntimeError(
+                f"Chrome rejected the interception of documents: {reply['error'].get('message')}"
             )
 
     def _is_on_app(self, url: str) -> bool:
+        # The origin of the app is not None, so the result is False for a URL
+        # that the hook cannot parse.
         return _parse_origin(url) == self._app_origin
 
     def _continue(self, request: _PausedRequest) -> None:
@@ -183,7 +205,13 @@ class LinkHook:
         # documentation of Windows). With Chrome 158 on Linux, the hook received
         # only requests of http and https, but the scheme decides which program
         # starts, so the hook checks the scheme itself.
-        if urlsplit(url).scheme in _OPENED_SCHEMES:
+        origin = _parse_origin(url)
+        if origin is None:
+            self._warn(
+                f"{quote_untrusted_text(url)} was not opened, because normalbox cannot read"
+                " its scheme, its host and its port"
+            )
+        elif origin.scheme in _OPENED_SCHEMES:
             # Nothing checks that the user chose the URL. Chrome opens a new
             # page only right after an action of the user, so the app can
             # open a URL of its choice after each action of the user.
@@ -254,10 +282,10 @@ class LinkHook:
                 ),
             )
 
-    def _shows_another_site(self, url: str) -> bool:
+    def _is_another_site(self, origin: _Origin) -> bool:
         # Chrome also reports URLs that are not URLs of sites, such as
         # chrome://newtab/ and about:blank.
-        return urlsplit(url).scheme in _OPENED_SCHEMES and not self._is_on_app(url)
+        return origin.scheme in _OPENED_SCHEMES and origin != self._app_origin
 
     def _on_page_changed(self, *, page_id: str, new_page_state: _PageState) -> None:
         if page_id in self._closing_pages:
@@ -277,16 +305,27 @@ class LinkHook:
             # navigation commits in that case, so the hook keeps the URL
             # that it knows.
             self._page_states[page_id] = old_page_state._replace(attached=new_page_state.attached)
-        elif (
-            old_page_state is not None
-            and new_page_state.url != old_page_state.url
-            and self._shows_another_site(new_page_state.url)
-        ):
-            # A request that the hook stops does not lead here. With Chrome
-            # 159 on Linux, Chrome sent no event after the hook stopped a
-            # request of a page. This held for a navigation that a script of
-            # the page started, and for one that Page.navigate started with
-            # the transition type `typed`.
+        elif old_page_state is None or new_page_state.url == old_page_state.url:
+            self._page_states[page_id] = new_page_state
+        else:
+            self._on_page_navigated(page_id=page_id, new_page_state=new_page_state)
+
+    def _on_page_navigated(self, *, page_id: str, new_page_state: _PageState) -> None:
+        # A request that the hook stops does not lead here. With Chrome
+        # 159 on Linux, Chrome sent no event after the hook stopped a
+        # request of a page. This held for a navigation that a script of
+        # the page started, and for one that Page.navigate started with
+        # the transition type `typed`.
+        origin = _parse_origin(new_page_state.url)
+        if origin is None:
+            # The hook cannot tell whether the page shows a site, and a page
+            # that shows a site must not stay.
+            self._close_page(page_id, url=new_page_state.url)
+            self._warn(
+                f"the page of {quote_untrusted_text(new_page_state.url)} was closed, because"
+                " normalbox cannot read the scheme, the host and the port of the URL"
+            )
+        elif self._is_another_site(origin):
             self._close_page(page_id, url=new_page_state.url)
             self._warn(
                 f"the page of {quote_untrusted_text(new_page_state.url)} was closed, because the"
@@ -315,49 +354,14 @@ class LinkHook:
         elif method == "Fetch.requestPaused":
             self._on_request_paused(params)
 
-    def _on_interception_stopped(self, reply: Message) -> None:
-        if "error" in reply:
-            self._warn(
-                "pages may stop loading, because Chrome rejected the command that ends the"
-                f" interception of documents: {reply['error'].get('message')}"
-            )
-        else:
-            # With Chrome 158 on Linux, the end of the interception also let a
-            # paused request load in the profile.
-            self._warn("the links of the app now open in the profile of the workspace")
-
-    def _warn_of_pipe_error(self, pipe_error: OSError) -> None:
-        self._warn(
-            "pages may stop loading, because the link hook cannot use the pipe of Chrome:"
-            f" {pipe_error}"
-        )
-
-    def _drain(self) -> None:
-        """Reads the pipe until Chrome closes it.
-
-        A write of Chrome waits while the pipe is full, so the hook keeps
-        reading.
-        """
+    def _on_death(self, cause: Exception) -> None:
+        self._warn(f"normalbox closes Chrome, because the link hook died: {cause!r}")
+        self._connection.finish_sending()
+        # The hook must still read the pipe after this failure.
         try:
-            self._connection.drain_until_end()
-        except OSError as pipe_error:
-            self._warn_of_pipe_error(pipe_error)
-        except Exception as drain_error:
-            self._warn(f"the link hook ended: {drain_error!r}")
-
-    def _stop_interception_and_drain(self) -> None:
-        try:
-            self._connection.send("Fetch.disable", then=self._on_interception_stopped)
-        # Chrome has closed the end that it reads, as it does when it exits,
-        # and then nothing is paused. The drain below still reads the other end.
-        except BrokenPipeError:
-            pass
-        # The pipe stays open, because Chrome may still run, and Chrome 158 on
-        # Linux exited when the input of its pipe ended (Connection._close).
-        except OSError as pipe_error:
-            self._warn_of_pipe_error(pipe_error)
-            return
-        self._drain()
+            self._terminate_chrome()
+        except Exception as termination_error:
+            self._warn(f"cannot make sure that Chrome exits: {termination_error!r}")
 
     def run(self) -> None:
         try:
@@ -373,14 +377,20 @@ class LinkHook:
         # Chrome has closed the end that it reads, but it can write to the hook
         # until it exits, so the hook reads that end to its close.
         except BrokenPipeError:
-            self._drain()
-        # The thread of the hook is the only place that can report a failure
-        # of the hook.
+            try:
+                self._connection.drain_until_end()
+            except Exception as drain_error:
+                self._on_death(drain_error)
         except Exception as hook_error:
-            self._warn(f"the link hook ended: {hook_error!r}")
-            # Chrome keeps each request of a document paused until the hook
-            # answers it, so any failure must end the interception.
-            self._stop_interception_and_drain()
+            self._on_death(hook_error)
+            # A write of Chrome waits while the pipe is full, so the hook
+            # keeps reading.
+            try:
+                self._connection.drain_until_end()
+            # The thread of the hook is the only place that can report a
+            # failure of the hook.
+            except Exception as drain_error:
+                self._warn(f"the link hook stopped reading the pipe of Chrome: {drain_error!r}")
 
 
 def _wait_for_opener(*, process: subprocess.Popen, url: str, warn: Callable[[str], None]) -> None:
@@ -432,6 +442,7 @@ def start_link_hook(
     to_chrome: BufferedWriter,
     app_url: str,
     before_open: Callable[[str], None],
+    terminate_chrome: Callable[[], None],
     warn: Callable[[str], None],
 ) -> CommandSender:
     """Starts a thread that runs a LinkHook with xdg-open, and returns LinkHook.send of the hook.
@@ -439,6 +450,8 @@ def start_link_hook(
     `before_open` receives each URL before xdg-open starts for the URL. It
     runs in a second thread that this function starts, in the order in
     which the hook opens the URLs. The hook does not wait for it.
+
+    `terminate_chrome` must meet what LinkHook requires of it.
     """
     urls: queue.SimpleQueue[str] = queue.SimpleQueue()
 
@@ -453,7 +466,12 @@ def start_link_hook(
             open_in_default_browser(url, warn=warn)
 
     hook = LinkHook(
-        from_chrome=from_chrome, to_chrome=to_chrome, app_url=app_url, open_url=urls.put, warn=warn
+        from_chrome=from_chrome,
+        to_chrome=to_chrome,
+        app_url=app_url,
+        open_url=urls.put,
+        terminate_chrome=terminate_chrome,
+        warn=warn,
     )
     # The threads are daemons, so that normalbox can exit while a thread
     # waits. The thread of the hook can wait for a pipe that another process
