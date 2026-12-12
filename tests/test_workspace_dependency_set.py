@@ -1,17 +1,18 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import MappingProxyType
 
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import UnscopedFeatureRegistry
+from normalbox.features.base import NameEffect, UnscopedFeatureRegistry
 from normalbox.features.git import GitImageLayer
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
 from normalbox.trust import parse_trust
 from normalbox.workspace_dependency_set import resolve_workspace_dependency_set
 from tests.app_fixtures import FakeApp
-from tests.feature_fixtures import BareUnscopedFeature, Plain
+from tests.feature_fixtures import BareUnscopedFeature, GuestRequests, HostOnly, Plain
 from tests.flavor_fixtures import VSCODE_ONLY_FLAVOR, make_flavor
 from tests.trust_fixtures import scope_registry_globally
 from tests.yaml_fixtures import yaml_document
@@ -19,19 +20,36 @@ from tests.yaml_fixtures import yaml_document
 
 class _App(BareUnscopedFeature):
     name = "app"
-    allowed_initiators = frozenset({Realm.HOST})
+    name_effects_by_realm = MappingProxyType({Realm.HOST: NameEffect.ENABLES})
 
     def app(self):
         return FakeApp()
 
 
-class _HostOnly(BareUnscopedFeature):
-    name = "host-only"
-    allowed_initiators = frozenset({Realm.HOST})
+class _HostRequests(BareUnscopedFeature):
+    name = "host-requests"
+    name_effects_by_realm = MappingProxyType(
+        {Realm.HOST: NameEffect.REQUESTS, Realm.GUEST: NameEffect.ENABLES}
+    )
+
+
+class _OnlyRequested(BareUnscopedFeature):
+    name = "only-requested"
+    name_effects_by_realm = MappingProxyType(dict.fromkeys(Realm, NameEffect.REQUESTS))
 
 
 _GLOBAL_SCOPED_WITH_REALMS = scope_registry_globally(
-    UnscopedFeatureRegistry(feature_factories=[_App, _HostOnly, Plain], integrations=[])
+    UnscopedFeatureRegistry(
+        feature_factories=[
+            _App,
+            HostOnly,
+            GuestRequests,
+            _HostRequests,
+            _OnlyRequested,
+            Plain,
+        ],
+        integrations=[],
+    )
 )
 
 
@@ -65,7 +83,7 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                 (),
                 {"vscode", "claude"},
             ),
-            "features of config.yaml": (vscode_flavor(), ("dind",), {"vscode", "dind"}),
+            "features of config.yaml": (vscode_flavor(), ("claude",), {"vscode", "claude"}),
         }
         for label, (flavor, requested_names, expected) in cases.items():
             with self.subTest(label):
@@ -143,10 +161,82 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
                     requested_names=("plain", "host-only"),
                 )
 
+    def test_accepts_a_request_of_the_guest_for_a_feature_that_the_flavor_lists(self):
+        workspace_dependency_set = resolve_workspace_dependency_set(
+            flavor=make_flavor(
+                app_name="app",
+                features=frozenset({"guest-requests"}),
+                global_scoped_feature_registry=_GLOBAL_SCOPED_WITH_REALMS,
+            ),
+            requested_names=("guest-requests",),
+        )
+        self.assertEqual(
+            workspace_dependency_set.feature_names, frozenset({"app", "guest-requests"})
+        )
+
+    def test_rejects_a_request_of_the_guest_for_a_feature_that_trust_yaml_does_not_enable(self):
+        with self.assertRaisesRegex(
+            CommandError,
+            "^config.yaml requests features that trust.yaml does not enable: guest-requests$",
+        ):
+            resolve_workspace_dependency_set(
+                flavor=make_flavor(
+                    app_name="app", global_scoped_feature_registry=_GLOBAL_SCOPED_WITH_REALMS
+                ),
+                requested_names=("plain", "guest-requests"),
+            )
+
+    def test_accepts_a_request_of_the_host_for_a_feature_that_the_guest_enables(self):
+        workspace_dependency_set = resolve_workspace_dependency_set(
+            flavor=make_flavor(
+                app_name="app",
+                features=frozenset({"host-requests"}),
+                global_scoped_feature_registry=_GLOBAL_SCOPED_WITH_REALMS,
+            ),
+            requested_names=("host-requests",),
+        )
+        self.assertEqual(
+            workspace_dependency_set.feature_names, frozenset({"app", "host-requests"})
+        )
+
+    def test_rejects_a_request_of_the_host_for_a_feature_that_the_guest_does_not_name(self):
+        with self.assertRaisesRegex(
+            CommandError,
+            "^trust.yaml requests features that config.yaml does not enable: host-requests$",
+        ):
+            resolve_workspace_dependency_set(
+                flavor=make_flavor(
+                    app_name="app",
+                    features=frozenset({"host-requests"}),
+                    global_scoped_feature_registry=_GLOBAL_SCOPED_WITH_REALMS,
+                ),
+                requested_names=("plain",),
+            )
+
+    def test_rejects_a_feature_that_each_realm_only_requests(self):
+        with self.assertRaisesRegex(
+            CommandError,
+            "^trust.yaml requests features that config.yaml does not"
+            " enable: only-requested. config.yaml requests features that trust.yaml"
+            " does not enable: only-requested$",
+        ):
+            resolve_workspace_dependency_set(
+                flavor=make_flavor(
+                    app_name="app",
+                    features=frozenset({"only-requested"}),
+                    global_scoped_feature_registry=_GLOBAL_SCOPED_WITH_REALMS,
+                ),
+                requested_names=("only-requested",),
+            )
+
     def test_rejects_a_requested_feature_that_is_not_in_the_registry(self):
         cases = {
             "unknown feature": ("gpu", "feature 'gpu' in features of config.yaml must be one of"),
             "feature in capitals": ("DIND", "feature 'DIND' in features of config.yaml"),
+            "long name": (
+                "x" * 2000,
+                "^feature 'x{1000}' and 1000 more character\\(s\\) in features of config.yaml",
+            ),
         }
         for label, (name, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):

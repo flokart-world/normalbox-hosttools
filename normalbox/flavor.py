@@ -2,7 +2,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .errors import CommandError
-from .feature_selection import check_initiator, check_integrated_feature_names, parse_feature_names
+from .feature_selection import (
+    check_integrated_feature_names,
+    check_realm_can_name,
+    parse_feature_names,
+)
 from .features.base import FlavorScopedFeatureRegistry, GlobalScopedFeatureRegistry
 from .parsing import MappingReader, check_mapping, entry_context
 from .realm import Realm
@@ -32,7 +36,7 @@ def _parse_app(
     )
     if not isinstance(value, str) or value not in app_names:
         raise CommandError(f"{context} must be one of: {', '.join(app_names)}")
-    check_initiator(
+    check_realm_can_name(
         Realm.HOST,
         context=context,
         names=(value,),
@@ -47,7 +51,7 @@ def _parse_features(
     names = parse_feature_names(
         value, context=context, global_scoped_feature_registry=global_scoped_feature_registry
     )
-    check_initiator(
+    check_realm_can_name(
         Realm.HOST,
         context=context,
         names=names,
@@ -76,7 +80,7 @@ def _scope_features_to_flavor(
                 target=name,
                 global_scoped_feature_registry=global_scoped_feature_registry,
             )
-            check_initiator(
+            check_realm_can_name(
                 Realm.HOST,
                 context=names_context,
                 names=names,

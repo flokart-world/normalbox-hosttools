@@ -18,6 +18,7 @@ from .entry_names import ENTRY_NAME_RE, ENTRY_NAME_RULE
 from .errors import CommandError
 from .feature_selection import parse_unchecked_feature_names
 from .parsing import check_keys, parse_matching_strings, parse_member
+from .terminal_text import quote_untrusted_text
 
 GUEST_CONFIG_FILE_NAME = "config.yaml"
 MAX_GUEST_CONFIG_BYTES = 64 * 1024
@@ -62,7 +63,7 @@ def _parse_env(value: object) -> Mapping[str, str | GeneratedSource]:
         if not isinstance(name, str):
             raise CommandError(f"env has a name of type {type(name).__name__}")
         if not _ENV_NAME_RE.fullmatch(name):
-            raise CommandError(f"env has an invalid name: {name!r}")
+            raise CommandError(f"env has an invalid name: {quote_untrusted_text(name)}")
         env[name] = _parse_env_value(item, name=name)
     return env
 

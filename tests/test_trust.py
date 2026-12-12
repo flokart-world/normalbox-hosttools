@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
@@ -10,6 +11,7 @@ from normalbox.errors import CommandError
 from normalbox.features.base import (
     FlavorScopedFeature,
     GlobalScopedFeature,
+    NameEffect,
     UnscopedFeature,
     UnscopedFeatureRegistry,
 )
@@ -47,7 +49,7 @@ class _CheckedAppGlobalScoped(GlobalScopedFeature):
 
 class _CheckedApp(UnscopedFeature):
     name = "checked-app"
-    allowed_initiators = frozenset({Realm.HOST})
+    name_effects_by_realm = MappingProxyType({Realm.HOST: NameEffect.ENABLES})
 
     def __init__(self, reservation):
         self.checks = []
@@ -87,7 +89,10 @@ class TempDirTest(unittest.TestCase):
 # when trust.yaml gives them none.
 _EMPTY_GLOBAL_CONFIGURATIONS = {
     "claude": ClaudeGlobalConfiguration(),
-    "dind": DindGlobalConfiguration(root=MissingKey(context="configurations.dind", key="root")),
+    "dind": DindGlobalConfiguration(
+        root=MissingKey(context="configurations.dind", key="root"),
+        run=MissingKey(context="configurations.dind", key="run"),
+    ),
     "git": GitGlobalConfiguration(system=MissingKey(context="configurations.git", key="system")),
     "ssh": SshGlobalConfiguration(agents=MissingKey(context="configurations.ssh", key="agents")),
 }
@@ -137,7 +142,10 @@ class ParseTrustTest(unittest.TestCase):
                 "claude": ClaudeGlobalConfiguration(
                     config_dir=Path("/home/person/devcontainer-home/.claude")
                 ),
-                "dind": DindGlobalConfiguration(root=Path("/run/dockerbot")),
+                "dind": DindGlobalConfiguration(
+                    root=Path("/run/dockerbot"),
+                    run=("dind-control", "run"),
+                ),
                 "git": GitGlobalConfiguration(
                     system={
                         GitName(section="user", subsection=None, variable="name"): "AI of Example"

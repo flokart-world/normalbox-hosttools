@@ -1,11 +1,13 @@
-"""Tests the egress limits of dockerbot in a container that runs systemd."""
+"""Tests the files of dind_host/ in a container that runs systemd."""
 
 import os
+import subprocess
 import time
 import unittest
 
 from normalbox import HOSTTOOLS_ROOT
 from tests import TESTS_ROOT
+from tests.dind_host import fake_docker
 from tests.docker_fixtures import inspect_network_field, run_docker, start_container
 
 _IMAGE = "normalbox-dind-host-test"
@@ -13,6 +15,9 @@ _TEST_DIR = TESTS_ROOT / "dind_host"
 _DIND_HOST_DIR = HOSTTOOLS_ROOT / "dind_host"
 _UNIT = "dockerbot-egress.service"
 _UNIT_DIR = "/etc/systemd/system"
+_DIND_PROGRAM = "/usr/local/libexec/dockerbot-dind"
+_DIND_SOCKET = "/run/dockerbot/ws/docker.sock"
+_TOOLS_USER = "bystander"
 _CONNECT_SCRIPT = "/usr/local/libexec/connect.py"
 _IPV6_LOOPBACK = "::1"
 _SLIRP4NETNS_READY_FILE = "/tmp/slirp4netns-ready"
@@ -22,6 +27,11 @@ _OTHER_PORT = 80
 _UNUSED_NAME_SERVER = "192.0.2.53"
 _TIMEOUT_IN_SECONDS = 60
 _POLL_INTERVAL_IN_SECONDS = 0.5
+# The command line of dockerbot-dind without that of the sudo that runs it.
+_RUN_PROGRAM_PATTERN = f"^/usr/bin/python3 -I {_DIND_PROGRAM} run "
+# The programs between the process that holds the input and the input unit.
+_PROGRAM_PATTERNS = ("^sudo ", _RUN_PROGRAM_PATTERN, "^/usr/bin/systemd-run ")
+_INTERRUPTED_STATUS = 130
 # The outcomes that tests/dind_host/connect.py prints.
 _CONNECTED = "connected\n"
 _REJECTED = "EHOSTUNREACH\n"
@@ -35,8 +45,9 @@ needs_docker = unittest.skipUnless(
 )
 
 
-@needs_docker
-class DockerbotEgressTest(unittest.TestCase):
+class HostTestCase(unittest.TestCase):
+    """A test with a container that runs systemd and has the user dockerbot."""
+
     @classmethod
     def setUpClass(cls):
         run_docker("build", "-q", "-t", _IMAGE, str(_TEST_DIR))
@@ -70,11 +81,31 @@ class DockerbotEgressTest(unittest.TestCase):
         state = self.run_on_host("systemctl", "is-system-running", check=False).stdout.strip()
         return state in ("running", "degraded")
 
-    def set_name_server(self, name_server):
-        self.write("/etc/resolv.conf", text=f"nameserver {name_server}\n")
+    def start_host(self):
+        # systemd must be the process 1 of the container, so the container
+        # runs without the init of Docker.
+        self.host = run_docker(
+            "run",
+            "-d",
+            "--privileged",
+            "--cgroupns=private",
+            "--tmpfs=/run",
+            "--tmpfs=/run/lock",
+            _IMAGE,
+        ).stdout.strip()
+        self.addCleanup(run_docker, "rm", "-f", self.host, check=False)
+        self.wait_until(self.has_booted)
+        self.dockerbot_uid = self.run_on_host("id", "-u", "dockerbot").stdout.strip()
+        self.user_manager = f"user@{self.dockerbot_uid}.service"
 
     def state(self, unit):
         return self.run_on_host("systemctl", "is-active", unit, check=False).stdout.strip()
+
+
+@needs_docker
+class DockerbotEgressTest(HostTestCase):
+    def set_name_server(self, name_server):
+        self.write("/etc/resolv.conf", text=f"nameserver {name_server}\n")
 
     def start_user_manager(self, *, name_server):
         """Starts the user manager of dockerbot, which starts the program first."""
@@ -149,21 +180,7 @@ class DockerbotEgressTest(unittest.TestCase):
             image="busybox",
         )
         self.peer_address = inspect_network_field(peer, field="IPAddress")
-        # systemd must be the process 1 of the container, so the container
-        # runs without the init of Docker.
-        self.host = run_docker(
-            "run",
-            "-d",
-            "--privileged",
-            "--cgroupns=private",
-            "--tmpfs=/run",
-            "--tmpfs=/run/lock",
-            _IMAGE,
-        ).stdout.strip()
-        self.addCleanup(run_docker, "rm", "-f", self.host, check=False)
-        self.wait_until(self.has_booted)
-        uid = self.run_on_host("id", "-u", "dockerbot").stdout.strip()
-        self.user_manager = f"user@{uid}.service"
+        self.start_host()
         self.install(
             _DIND_HOST_DIR / "dockerbot_egress.py", path="/usr/local/libexec/dockerbot-egress"
         )
@@ -321,6 +338,194 @@ class DockerbotEgressTest(unittest.TestCase):
             return self.connect(_NAME_SERVER_PORT, user="dockerbot") == _CONNECTED
 
         self.wait_until(dockerbot_connects_to_the_name_server)
+
+
+@needs_docker
+class DindUnitTest(HostTestCase):
+    """Tests dind@.service and dockerbot-dind with a program that replaces Docker."""
+
+    def setUp(self):
+        self.start_host()
+        home = self.run_on_host("sh", "-c", "echo ~dockerbot").stdout.strip()
+        unit_dir = f"{home}/.config/systemd/user"
+        self.install(_DIND_HOST_DIR / "dockerbot_dind.py", path=_DIND_PROGRAM)
+        self.install(_DIND_HOST_DIR / "dind@.service", path=f"{unit_dir}/dind@.service")
+        # The unit requires the unit of the rootless daemon.
+        self.write(f"{unit_dir}/docker.service", text="[Service]\nExecStart=/bin/sleep infinity\n")
+        self.install(_TEST_DIR / "fake_docker.py", path="/usr/bin/docker")
+        self.write(
+            "/etc/sudoers.d/dockerbot-dind",
+            text=f"{_TOOLS_USER} ALL=(dockerbot) NOPASSWD: {_DIND_PROGRAM}\n",
+        )
+        self.run_on_host("chmod", "0440", "/etc/sudoers.d/dockerbot-dind")
+        self.run_on_host("install", "-d", "-o", "dockerbot", "/run/dockerbot")
+        self.run_on_host("loginctl", "enable-linger", "dockerbot")
+        self.run_on_host("systemctl", "start", self.user_manager)
+
+    def end_process(self, process):
+        process.kill()
+        process.wait()
+        for stream in (process.stdin, process.stdout, process.stderr):
+            stream.close()
+
+    def start_run(self, name="ws"):
+        """Starts dockerbot-dind in the way of `run` in trust.yaml, and returns its process."""
+        process = subprocess.Popen(
+            [
+                "docker",
+                "exec",
+                "-i",
+                "-u",
+                _TOOLS_USER,
+                self.host,
+                "sudo",
+                "-n",
+                "-u",
+                "dockerbot",
+                _DIND_PROGRAM,
+                "run",
+                name,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(self.end_process, process)
+        return process
+
+    def start_ready_run(self):
+        process = self.start_run()
+        self.assertEqual(process.stdout.readline(), "READY\n")
+        return process
+
+    def end_input(self, process):
+        """Closes the standard input of `process`, and returns its exit status."""
+        process.stdin.close()
+        return process.wait(timeout=_TIMEOUT_IN_SECONDS)
+
+    def kill_on_host(self, pattern, *, signal="KILL"):
+        self.run_on_host("pkill", f"-{signal}", "-f", pattern)
+
+    def no_program_runs(self):
+        pattern = "|".join(_PROGRAM_PATTERNS)
+        return self.run_on_host("pgrep", "-f", pattern, check=False).returncode != 0
+
+    def run_systemctl_of_dockerbot(self, *arguments):
+        return self.run_on_host(
+            "env",
+            f"XDG_RUNTIME_DIR=/run/user/{self.dockerbot_uid}",
+            "systemctl",
+            "--user",
+            *arguments,
+            user="dockerbot",
+            check=False,
+        )
+
+    def dind_state(self):
+        return self.run_systemctl_of_dockerbot("is-active", "dind@ws.service").stdout.strip()
+
+    def the_socket_exists(self):
+        return self.run_on_host("test", "-S", _DIND_SOCKET, check=False).returncode == 0
+
+    def the_container_runs(self):
+        script = f"kill -0 $(cat {fake_docker.PID_PATH})"
+        return self.run_on_host("sh", "-c", script, check=False).returncode == 0
+
+    def the_dind_has_stopped(self):
+        return self.dind_state() == "inactive" and not self.the_container_runs()
+
+    def test_prints_ready_after_the_dind_has_created_its_socket(self):
+        self.start_ready_run()
+        self.assertTrue(self.the_socket_exists())
+        self.assertEqual(self.dind_state(), "active")
+
+    def test_returns_after_the_dind_has_stopped_when_the_input_ends(self):
+        process = self.start_ready_run()
+        self.assertTrue(self.the_container_runs())
+        self.assertEqual(self.end_input(process), 0)
+        self.assertTrue(self.the_dind_has_stopped())
+
+    def test_the_dind_stops_when_the_process_that_holds_the_input_is_killed(self):
+        process = self.start_ready_run()
+        process.kill()
+        self.wait_until(self.the_dind_has_stopped)
+
+    def test_the_dind_runs_until_the_input_ends_after_the_program_is_killed(self):
+        process = self.start_ready_run()
+        for pattern in _PROGRAM_PATTERNS:
+            self.kill_on_host(pattern)
+        self.wait_until(self.no_program_runs)
+        # The premise of the last step is that the DinD still runs.
+        self.assertEqual(self.dind_state(), "active")
+        self.assertTrue(self.the_container_runs())
+        process.stdin.close()
+        self.wait_until(self.the_dind_has_stopped)
+
+    def test_the_dind_stops_when_the_process_of_the_input_unit_is_killed(self):
+        self.start_ready_run()
+        self.kill_on_host("dockerbot-dind hold-input")
+        self.wait_until(self.the_dind_has_stopped)
+
+    def test_fails_when_the_container_fails_and_an_earlier_run_left_its_socket(self):
+        self.assertEqual(self.end_input(self.start_ready_run()), 0)
+        # The premise of the test is that the earlier run left its socket.
+        self.assertTrue(self.the_socket_exists())
+        self.write(str(fake_docker.MODE_PATH), text="fail\n")
+        process = self.start_run()
+        # The input stays open, so the program ends because the unit failed.
+        self.assertEqual(process.stdout.readline(), "")
+        self.assertNotEqual(process.wait(timeout=_TIMEOUT_IN_SECONDS), 0)
+        self.assertIn("dind@ws.service failed", process.stderr.read())
+        self.assertFalse(self.the_socket_exists())
+
+    def test_removes_a_directory_at_the_path_of_the_socket(self):
+        self.run_on_host("mkdir", "-p", f"{_DIND_SOCKET}/directory", user="dockerbot")
+        self.start_ready_run()
+        self.assertTrue(self.the_socket_exists())
+
+    def test_returns_when_the_input_ends_before_the_dind_is_ready(self):
+        process = self.start_run()
+        process.stdin.close()
+        self.assertEqual(process.stdout.readline(), "")
+        self.assertEqual(process.wait(timeout=_TIMEOUT_IN_SECONDS), 0)
+        self.assertTrue(self.the_dind_has_stopped())
+
+    def test_fails_when_the_dind_fails_while_it_runs(self):
+        process = self.start_ready_run()
+        self.run_on_host("sh", "-c", f"kill -KILL $(cat {fake_docker.PID_PATH})")
+        # The input stays open, so the program ends because the unit failed.
+        self.assertNotEqual(process.wait(timeout=_TIMEOUT_IN_SECONDS), 0)
+        self.assertIn("dind@ws.service failed", process.stderr.read())
+
+    def test_fails_when_the_container_remains_after_the_stop(self):
+        process = self.start_ready_run()
+        self.write(str(fake_docker.MODE_PATH), text="remain\n")
+        self.assertNotEqual(self.end_input(process), 0)
+        self.assertIn("the container dind-ws remains after the stop", process.stderr.read())
+
+    def test_the_next_run_starts_after_a_container_remained(self):
+        process = self.start_ready_run()
+        self.write(str(fake_docker.MODE_PATH), text="remain\n")
+        self.assertNotEqual(self.end_input(process), 0)
+        self.start_ready_run()
+
+    def test_stops_the_dind_after_an_interrupt(self):
+        process = self.start_ready_run()
+        self.kill_on_host(_RUN_PROGRAM_PATTERN, signal="INT")
+        self.assertEqual(process.wait(timeout=_TIMEOUT_IN_SECONDS), _INTERRUPTED_STATUS)
+        self.assertTrue(self.the_dind_has_stopped())
+
+    def test_the_unit_of_the_dind_does_not_start_without_the_input_unit(self):
+        result = self.run_systemctl_of_dockerbot("start", "dind@ws.service")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.the_container_runs())
+
+    def test_refuses_a_name_that_is_not_the_name_of_a_workspace(self):
+        process = self.start_run("..")
+        _, errors = process.communicate(timeout=_TIMEOUT_IN_SECONDS)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn("'..' is not the name of a workspace", errors)
 
 
 if __name__ == "__main__":

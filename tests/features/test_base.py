@@ -1,10 +1,12 @@
 import unittest
+from types import MappingProxyType
 
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import (
     DependencySet,
     EnvEntry,
+    NameEffect,
     UnscopedFeatureRegistry,
 )
 from normalbox.features.claude import ClaudeImageLayer, ClaudeUnscopedFeature
@@ -35,25 +37,25 @@ class FeatureTest(unittest.TestCase):
     def test_a_feature_takes_no_integration_by_default(self):
         self.assertEqual(_scope_plain_to_flavor().integrated_feature_names_by_key(), {})
 
-    def test_a_feature_must_define_its_allowed_initiators(self):
+    def test_a_feature_must_define_its_name_effects(self):
         class Unrealmed(BareUnscopedFeature):
             name = "unrealmed"
 
-        with self.assertRaisesRegex(TypeError, "allowed_initiators"):
+        with self.assertRaisesRegex(TypeError, "name_effects_by_realm"):
             UnscopedFeatureRegistry(feature_factories=[Unrealmed], integrations=[])
 
-    def test_the_built_in_features_allow_their_realms(self):
+    def test_the_built_in_features_have_their_name_effects(self):
         self.assertEqual(
             {
-                name: feature.allowed_initiators
+                name: feature.name_effects_by_realm
                 for name, feature in BUILTIN_UNSCOPED_REGISTRY.items()
             },
             {
-                "claude": {Realm.HOST, Realm.GUEST},
-                "dind": {Realm.HOST, Realm.GUEST},
-                "git": {Realm.HOST},
-                "ssh": {Realm.HOST},
-                "vscode": {Realm.HOST},
+                "claude": {Realm.HOST: NameEffect.ENABLES, Realm.GUEST: NameEffect.ENABLES},
+                "dind": {Realm.HOST: NameEffect.ENABLES, Realm.GUEST: NameEffect.REQUESTS},
+                "git": {Realm.HOST: NameEffect.ENABLES},
+                "ssh": {Realm.HOST: NameEffect.ENABLES},
+                "vscode": {Realm.HOST: NameEffect.ENABLES},
             },
         )
 
@@ -177,10 +179,10 @@ class FlavorScopedFeatureRegistryTest(unittest.TestCase):
         )
         self.assertIsNone(flavor_scoped.find_integration(source="other", target="plain"))
 
-    def test_a_feature_gives_the_realms_of_its_global_scoped_feature(self):
+    def test_a_feature_gives_the_name_effects_of_its_global_scoped_feature(self):
         self.assertEqual(
-            scope_registry_to_flavor(self.global_scoped)["plain"].allowed_initiators,
-            Plain.allowed_initiators,
+            scope_registry_to_flavor(self.global_scoped)["plain"].name_effects_by_realm,
+            Plain.name_effects_by_realm,
         )
 
 
@@ -193,7 +195,7 @@ class UnscopedFeatureRegistryTest(unittest.TestCase):
 
     def test_rejects_a_variable_that_another_feature_reserved(self):
         class Reserving(BareUnscopedFeature):
-            allowed_initiators = frozenset(Realm)
+            name_effects_by_realm = MappingProxyType(dict.fromkeys(Realm, NameEffect.ENABLES))
 
             def __init__(self, reservation, *, name):
                 self._name = name
@@ -215,7 +217,7 @@ class UnscopedFeatureRegistryTest(unittest.TestCase):
     def test_the_ledger_gives_the_feature_and_the_name_of_each_handle(self):
         class Reserving(BareUnscopedFeature):
             name = "reserving"
-            allowed_initiators = frozenset(Realm)
+            name_effects_by_realm = MappingProxyType(dict.fromkeys(Realm, NameEffect.ENABLES))
 
             def __init__(self, reservation):
                 self.handles = (reservation.reserve("A_VAR"), reservation.reserve("B_VAR"))

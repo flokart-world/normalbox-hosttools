@@ -1,9 +1,12 @@
+from types import MappingProxyType
+
 from normalbox.configuration_scope import ConfigurationScope, check_no_configuration
 from normalbox.features.base import (
     FeatureFactory,
     FlavorScopedFeature,
     GlobalScopedFeature,
     Integration,
+    NameEffect,
     UnscopedFeature,
     UnscopedFeatureRegistry,
 )
@@ -28,12 +31,24 @@ class BareUnscopedFeature(UnscopedFeature):
 
 class Plain(BareUnscopedFeature):
     name = "plain"
-    allowed_initiators = frozenset(Realm)
+    name_effects_by_realm = MappingProxyType(dict.fromkeys(Realm, NameEffect.ENABLES))
 
 
 class Other(BareUnscopedFeature):
     name = "other"
-    allowed_initiators = frozenset(Realm)
+    name_effects_by_realm = MappingProxyType(dict.fromkeys(Realm, NameEffect.ENABLES))
+
+
+class HostOnly(BareUnscopedFeature):
+    name = "host-only"
+    name_effects_by_realm = MappingProxyType({Realm.HOST: NameEffect.ENABLES})
+
+
+class GuestRequests(BareUnscopedFeature):
+    name = "guest-requests"
+    name_effects_by_realm = MappingProxyType(
+        {Realm.HOST: NameEffect.ENABLES, Realm.GUEST: NameEffect.REQUESTS}
+    )
 
 
 class PlainOther(Integration):

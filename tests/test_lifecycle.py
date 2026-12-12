@@ -3,12 +3,12 @@ import ipaddress
 import json
 import os
 import re
-import socket
 import stat
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import MappingProxyType
 from typing import NamedTuple
 from unittest import mock
 
@@ -21,7 +21,7 @@ from normalbox.feature_record import (
     read_feature_record,
     write_feature_record,
 )
-from normalbox.features.base import Cleanup, Worker
+from normalbox.features.base import Cleanup, NameEffect, Worker
 from normalbox.features.claude import ClaudeImageLayer
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.vscode.feature import VscodeApp, VscodeImageLayer
@@ -37,8 +37,9 @@ from tests.trust_fixtures import BUILTIN_TRUST
 from tests.workspace_case import WorkspaceTestCase
 from tests.workspace_dependency_set_fixtures import (
     CLAUDE_DEPENDENCY_SET,
+    DIND_RUN_COMMAND,
     VSCODE_ONLY_DEPENDENCY_SET,
-    dind_dependency_set,
+    dind_config,
 )
 from tests.yaml_fixtures import yaml_document
 
@@ -79,7 +80,7 @@ def _feature_with_cleanup(*, feature_name, calls, error=None):
 
     class _Feature(BareUnscopedFeature):
         name = feature_name
-        allowed_initiators = frozenset(Realm)
+        name_effects_by_realm = MappingProxyType(dict.fromkeys(Realm, NameEffect.ENABLES))
 
     class _GlobalScopedFeature(BareGlobalScopedFeature):
         def cleanup(self):
@@ -135,13 +136,6 @@ class LifecycleTest(WorkspaceTestCase):
         (self.ws.runtime_dir / ".docker-config-old" / "buildx").mkdir(parents=True)
         (self.ws.runtime_dir / "features").mkdir()
         (self.ws.runtime_dir / "features" / "old.sock").write_text("")
-
-    def make_features_with_dind_socket(self):
-        dind_dir = self.base / "dind" / "my-ws"
-        dind_dir.mkdir(parents=True)
-        server = self.enterContext(socket.socket(socket.AF_UNIX))
-        server.bind(str(dind_dir / "docker.sock"))
-        return dind_dependency_set(self.base / "dind").global_scoped_features
 
     def start_spec(
         self,
@@ -1239,39 +1233,7 @@ class LifecycleTest(WorkspaceTestCase):
             lifecycle._open_box_process(self.ws)
         open_process.assert_not_called()
 
-    def test_cleanup_stops_the_services_on_dind(self):
-        features = self.make_features_with_dind_socket()
-        results = [
-            completed(stdout="box-id\n"),
-            completed(),
-            completed(stdout="a\nb\n"),
-            completed(),
-            completed(stdout=""),
-            completed(),
-        ]
-        with mock.patch("subprocess.run", side_effect=results) as run:
-            lifecycle._cleanup(self.ws, features=features)
-        commands = [call.args[0] for call in run.call_args_list]
-        compose_cwds = {
-            call.kwargs.get("cwd") for call in run.call_args_list if call.args[0][1] == "compose"
-        }
-        self.assertEqual(compose_cwds, {"/"})
-        self.assertEqual(commands[1][4:6], ["exec", "-T"])
-        self.assertIn("/workspaces/my-ws/.normalbox/stop.sh", commands[1])
-        # The output of the stop script and of the stop on the DinD is not
-        # shown.
-        for hidden in (run.call_args_list[1], run.call_args_list[3]):
-            self.assertEqual(hidden.kwargs["stdout"], subprocess.PIPE)
-            self.assertEqual(hidden.kwargs["stderr"], subprocess.PIPE)
-        self.assertEqual(commands[2][-2:], ["ps", "-q"])
-        self.assertEqual(commands[2][2], commands[3][2])
-        self.assertRegex(commands[3][2], r"^unix:///proc/self/fd/[0-9]+$")
-        self.assertEqual(commands[3][-4:], ["stop", "--", "a", "b"])
-        self.assertEqual(commands[4][:2], ["docker", "ps"])
-        self.assertEqual(commands[5][-2:], ["down", "--remove-orphans"])
-        self.assertEqual(self.stderr.getvalue(), "")
-
-    def test_cleanup_runs_the_stop_script_without_dind(self):
+    def test_cleanup_runs_the_stop_script(self):
         results = [completed(stdout="box-id\n"), completed(), completed(stdout=""), completed()]
         with mock.patch("subprocess.run", side_effect=results) as run:
             self.assertTrue(
@@ -1280,8 +1242,16 @@ class LifecycleTest(WorkspaceTestCase):
                 )
             )
         commands = [call.args[0] for call in run.call_args_list]
+        compose_cwds = {
+            call.kwargs.get("cwd") for call in run.call_args_list if call.args[0][1] == "compose"
+        }
+        self.assertEqual(compose_cwds, {"/"})
         self.assertEqual(commands[1][4:6], ["exec", "-T"])
         self.assertIn("/workspaces/my-ws/.normalbox/stop.sh", commands[1])
+        # The output of the stop script is not shown.
+        self.assertEqual(run.call_args_list[1].kwargs["stdout"], subprocess.PIPE)
+        self.assertEqual(run.call_args_list[1].kwargs["stderr"], subprocess.PIPE)
+        self.assertEqual(self.stderr.getvalue(), "")
         self.assertEqual(commands[3][-2:], ["down", "--remove-orphans"])
 
     def test_cleanup_skips_stop_script_when_the_box_is_not_running(self):
@@ -1329,19 +1299,6 @@ class LifecycleTest(WorkspaceTestCase):
             r"stop\.sh .* did not finish in 120 seconds\. The log of the box cannot be saved: "
             r".* failed with status 1: 'no daemon'\n",
         )
-
-    def test_cleanup_warns_when_dind_cannot_list_its_containers(self):
-        features = self.make_features_with_dind_socket()
-        results = [
-            completed(),
-            completed(returncode=1, stderr="cannot connect"),
-            completed(),
-            completed(),
-        ]
-        with mock.patch("subprocess.run", side_effect=results):
-            lifecycle._cleanup(self.ws, features=features)
-        self.assertIn("cannot clean up feature dind: 'docker -H", self.stderr.getvalue())
-        self.assertIn("cannot connect", self.stderr.getvalue())
 
     def test_cleanup_removes_the_sidecars_before_the_box(self):
         results = [completed(stdout=""), completed(stdout="s1\ns2\n"), completed(), completed()]
@@ -1418,7 +1375,7 @@ class LifecycleTest(WorkspaceTestCase):
     def test_a_stop_cleans_up_with_the_configurations_of_trust_yaml(self):
         write_feature_record(ws=self.ws, names=["dind", "vscode"])
         trust = parse_trust(
-            yaml_document({"configurations": {"dind": {"root": "/run/dockerbot"}}}),
+            yaml_document({"configurations": {"dind": dind_config(Path("/run/dockerbot"))}}),
             unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
         with (
@@ -1427,7 +1384,10 @@ class LifecycleTest(WorkspaceTestCase):
         ):
             lifecycle._down_locked(self.ws, trust=trust)
         dind, _ = cleanup.call_args.kwargs["features"]
-        self.assertEqual(dind.configuration, DindGlobalConfiguration(root=Path("/run/dockerbot")))
+        self.assertEqual(
+            dind.configuration,
+            DindGlobalConfiguration(root=Path("/run/dockerbot"), run=DIND_RUN_COMMAND),
+        )
 
     def test_cleanup_removes_the_box_when_the_sidecars_cannot_be_listed(self):
         results = [

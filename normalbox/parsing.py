@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Protocol, TypeVar
 
 from .errors import CommandError
+from .terminal_text import quote_untrusted_text
 
 _MemberT = TypeVar("_MemberT", bound=Enum)
 _ValueT = TypeVar("_ValueT")
@@ -93,6 +94,15 @@ def parse_path(value: object, *, context: str) -> Path:
     return Path(path)
 
 
+def parse_command(value: object, *, context: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value:
+        raise CommandError(f"{context} must be a list with 1 or more items")
+    for item in value:
+        if not isinstance(item, str):
+            raise CommandError(f"{context} has an item of type {type(item).__name__}")
+    return tuple(value)
+
+
 def parse_unique_strings(value: object, *, context: str) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise CommandError(f"{context} must be a list")
@@ -101,7 +111,7 @@ def parse_unique_strings(value: object, *, context: str) -> tuple[str, ...]:
         if not isinstance(item, str):
             raise CommandError(f"{context} has an item of type {type(item).__name__}")
         if item in result:
-            raise CommandError(f"{context} has {item!r} twice")
+            raise CommandError(f"{context} has {quote_untrusted_text(item)} twice")
         result.append(item)
     return tuple(result)
 
@@ -113,7 +123,8 @@ def parse_matching_strings(
     for item in items:
         if not pattern.fullmatch(item):
             raise CommandError(
-                f"{context} has an invalid item: {item!r}. An item must have {rule}."
+                f"{context} has an invalid item: {quote_untrusted_text(item)}. An item must have"
+                f" {rule}."
             )
     return items
 

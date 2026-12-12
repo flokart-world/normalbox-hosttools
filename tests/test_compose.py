@@ -6,6 +6,7 @@ import unittest
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT
@@ -25,6 +26,7 @@ from normalbox.features.base import (
     EnvHandle,
     FlavorScopedFeature,
     GlobalScopedFeature,
+    NameEffect,
     UnscopedFeature,
     UnscopedFeatureRegistry,
     Worker,
@@ -44,6 +46,7 @@ from tests.workspace_dependency_set_fixtures import (
     CLAUDE_DEPENDENCY_SET,
     VSCODE_ONLY_DEPENDENCY_SET,
     claude_dependency_set,
+    dind_config,
     dind_dependency_set,
     select_dependency_set,
 )
@@ -117,7 +120,7 @@ class FakeGlobalScopedFeature(GlobalScopedFeature):
 
 class FakeUnscopedFeature(UnscopedFeature):
     name = "fake"
-    allowed_initiators = frozenset(Realm)
+    name_effects_by_realm = MappingProxyType(dict.fromkeys(Realm, NameEffect.ENABLES))
 
     def __init__(self, reservation, *, make_contribution=_fake_contribution, env_name="FAKE_VAR"):
         self.make_contribution = make_contribution
@@ -383,13 +386,12 @@ class BuildPlanTest(unittest.TestCase):
         agent = self.base / "agent.sock"
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(os.fspath(agent))
-            (self.base / "dockerbot" / "ws").mkdir(parents=True)
             plan = self.build(
                 workspace_dependency_set=select_dependency_set(
                     BUILTIN_UNSCOPED_REGISTRY,
                     feature_names=BUILTIN_UNSCOPED_REGISTRY,
                     configs={
-                        "dind": {"root": str(self.base / "dockerbot")},
+                        "dind": dind_config(self.base / "dockerbot"),
                         "ssh": {"agents": {"ai": str(agent)}},
                     },
                     flavor_configs={"ssh": {"agent": "ai"}},
@@ -569,12 +571,15 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_an_error_of_a_recipe_stops_the_plan(self):
         with self.assertRaisesRegex(
-            CommandError, "Start the DinD of workspace ws on the host first"
+            CommandError, r"^configurations\.dind must have the keys: root$"
         ):
-            self.build(workspace_dependency_set=dind_dependency_set(self.base / "dockerbot"))
+            self.build(
+                workspace_dependency_set=select_dependency_set(
+                    BUILTIN_UNSCOPED_REGISTRY, feature_names={"vscode", "dind"}
+                )
+            )
 
     def test_a_run_with_dind_mounts_the_directory_of_its_dind(self):
-        (self.base / "dockerbot" / "ws").mkdir(parents=True)
         box = self.build(
             workspace_dependency_set=dind_dependency_set(self.base / "dockerbot")
         ).document["services"]["box"]

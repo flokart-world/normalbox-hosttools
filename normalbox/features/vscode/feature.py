@@ -21,6 +21,7 @@ from ..base import (
     GlobalScopedFeature,
     ImageLayer,
     Integration,
+    NameEffect,
     RecipeSpec,
     UnscopedFeature,
 )
@@ -174,7 +175,7 @@ class VscodeUnscopedFeature(UnscopedFeature):
     name = _NAME
     # The feature is the app of a flavor, so the guest has no need to
     # request it.
-    allowed_initiators = frozenset({Realm.HOST})
+    name_effects_by_realm = MappingProxyType({Realm.HOST: NameEffect.ENABLES})
 
     def __init__(self, reservation: EnvReservation) -> None:
         self._extensions_handle = reservation.reserve(_EXTENSIONS_VAR)

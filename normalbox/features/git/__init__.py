@@ -9,7 +9,7 @@ from ...configuration_scope import ConfigurationScope, check_no_configuration
 from ...errors import CommandError
 from ...parsing import MappingReader, MissingKey, check_mapping, entry_context, require
 from ...realm import Realm
-from ..base import FlavorScopedFeature, GlobalScopedFeature, ImageLayer, UnscopedFeature
+from ..base import FlavorScopedFeature, GlobalScopedFeature, ImageLayer, NameEffect, UnscopedFeature
 
 _NAME = "git"
 _LAYER_SOURCE_DIR = Path(__file__).parent / "image"
@@ -170,7 +170,7 @@ class GitUnscopedFeature(UnscopedFeature):
     # The global scope can hold values that the host gives only to some
     # workspaces, such as the name of an author, so only the host may decide
     # which workspaces get them.
-    allowed_initiators = frozenset({Realm.HOST})
+    name_effects_by_realm = MappingProxyType({Realm.HOST: NameEffect.ENABLES})
 
     def scope_globally(self, *, config: object, context: str) -> GitGlobalScopedFeature:
         return GitGlobalScopedFeature(

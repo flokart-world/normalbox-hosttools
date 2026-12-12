@@ -37,9 +37,16 @@ def claude_dependency_set(config_dir: Path) -> DependencySet:
     )
 
 
+DIND_RUN_COMMAND = ("dind-control", "run")
+
+
+def dind_config(dind_root: Path) -> dict[str, object]:
+    return {"root": str(dind_root), "run": list(DIND_RUN_COMMAND)}
+
+
 def dind_dependency_set(dind_root: Path) -> DependencySet:
     return select_dependency_set(
         BUILTIN_UNSCOPED_REGISTRY,
         feature_names={"vscode", "dind"},
-        configs={"dind": {"root": str(dind_root)}},
+        configs={"dind": dind_config(dind_root)},
     )

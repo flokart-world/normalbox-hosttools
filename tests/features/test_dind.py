@@ -1,16 +1,56 @@
-import socket
+import contextlib
+import io
+import os
+import re
+import signal
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
-from normalbox.features.base import CleanupSpec, RecipeSpec
-from normalbox.features.dind import DindGlobalConfiguration, stop_dind_containers
+from normalbox.features import dind
+from normalbox.features.base import RecipeSpec
+from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.parsing import MissingKey
-from tests.process_results import completed
 from tests.trust_fixtures import scope_builtin_feature_globally
+from tests.workspace_dependency_set_fixtures import DIND_RUN_COMMAND, dind_config
+
+# The parts of a run command. The arguments of the command are the root and
+# the name of the workspace.
+_DIRECTORY_SCRIPT = (
+    "import pathlib, sys\n"
+    "directory = pathlib.Path(sys.argv[1], sys.argv[2])\n"
+    "directory.mkdir(parents=True)\n"
+)
+_READY_STATEMENT = "print('READY', flush=True)\n"
+_READY_SCRIPT = _DIRECTORY_SCRIPT + _READY_STATEMENT
+# A run command that reports that the DinD is ready without its directory,
+# and then waits for the end of its input.
+_READY_WITHOUT_DIRECTORY_SCRIPT = "import sys\n" + _READY_STATEMENT + "sys.stdin.read()\n"
+# A run command that also writes the file `stopped` when its input ends.
+_RUN_SCRIPT = _READY_SCRIPT + "sys.stdin.read()\n(directory / 'stopped').write_text('')\n"
+
+
+_TIMEOUT_IN_SECONDS = 10
+_POLL_INTERVAL_IN_SECONDS = 0.01
+_SHORT_STOP_TIMEOUT_IN_SECONDS = 0.2
+_NO_RETURN_PATTERN = (
+    rf"did not return in {re.escape(str(_SHORT_STOP_TIMEOUT_IN_SECONDS))} seconds"
+    r" after the end of its input$"
+)
+_INTERRUPT_DELAY_IN_SECONDS = 0.2
+# The time for which a command that must not return sleeps.
+_LONGER_THAN_A_TEST_IN_SECONDS = 600
+# The end of the command line in a message. The quote of the command line
+# depends on the quotes in the script.
+_COMMAND_LINE_END = r""" my-ws["']"""
+# A count of bytes that a write to a pipe without a reader cannot complete.
+_MORE_THAN_A_PIPE_HOLDS = 1_000_000
 
 
 def _scope_globally(config):
@@ -23,34 +63,20 @@ def _scope_to_flavor(global_config, *, config=None):
     )
 
 
-class DindTestCase(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.base = Path(self.tmp.name).resolve()
-        self.dind_dir = self.base / "dind" / "my-ws"
-        self.dind_dir.mkdir(parents=True)
-        self.configuration = DindGlobalConfiguration(root=self.base / "dind")
-
-    def config_value(self):
-        return {"root": str(self.configuration.root)}
-
-    def bind_socket(self, path):
-        server = self.enterContext(socket.socket(socket.AF_UNIX))
-        server.bind(str(path))
-
-
 class DindGlobalConfigurationTest(unittest.TestCase):
-    def test_the_configuration_gives_the_root(self):
+    def test_the_configuration_gives_the_root_and_the_run_command(self):
         self.assertEqual(
-            _scope_globally({"root": "/run/dockerbot"}).configuration,
-            DindGlobalConfiguration(root=Path("/run/dockerbot")),
+            _scope_globally(dind_config(Path("/run/dockerbot"))).configuration,
+            DindGlobalConfiguration(root=Path("/run/dockerbot"), run=DIND_RUN_COMMAND),
         )
 
-    def test_a_configuration_without_the_root_records_the_missing_key(self):
+    def test_an_empty_configuration_records_the_missing_keys(self):
         self.assertEqual(
             _scope_globally({}).configuration,
-            DindGlobalConfiguration(root=MissingKey(context="configurations.dind", key="root")),
+            DindGlobalConfiguration(
+                root=MissingKey(context="configurations.dind", key="root"),
+                run=MissingKey(context="configurations.dind", key="run"),
+            ),
         )
 
     def test_the_feature_takes_no_configuration_in_a_flavor(self):
@@ -65,20 +91,58 @@ class DindGlobalConfigurationTest(unittest.TestCase):
         with self.assertRaisesRegex(CommandError, r"configurations\.dind has unknown keys: 'sock'"):
             _scope_globally({"root": "/run/dockerbot", "sock": "/a"})
 
+    def test_rejects_a_command_that_is_not_a_list_with_an_item(self):
+        for command in ("dind-control run", []):
+            with (
+                self.subTest(command=command),
+                self.assertRaisesRegex(
+                    CommandError,
+                    r"^configurations\.dind\.run must be a list with 1 or more items$",
+                ),
+            ):
+                _scope_globally({"run": command})
 
-class DindContainerRecipeTest(DindTestCase):
-    def contribute(self, *, workspace_name="my-ws", config=None):
+    def test_rejects_an_item_of_a_command_that_is_not_a_string(self):
+        with self.assertRaisesRegex(
+            CommandError, r"^configurations\.dind\.run has an item of type int$"
+        ):
+            _scope_globally({"run": ["dind-control", 1]})
+
+    def test_the_feature_has_no_cleanup_part(self):
+        self.assertIsNone(_scope_globally({}).cleanup())
+
+
+class DindContainerRecipeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dind_root = Path(self.tmp.name).resolve() / "dind"
+        self.dind_dir = self.dind_root / "my-ws"
+        self.warnings = []
+        self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def config_value(self, script=_RUN_SCRIPT):
+        return {
+            "root": str(self.dind_root),
+            "run": [sys.executable, "-c", script, str(self.dind_root)],
+        }
+
+    def contribute(self, config=None):
         feature = _scope_to_flavor(self.config_value() if config is None else config)
         return feature.container_recipe().contribute(
             RecipeSpec(
-                workspace_name=workspace_name,
-                container_root=f"/workspaces/{workspace_name}",
+                workspace_name="my-ws",
+                container_root="/workspaces/my-ws",
                 container_home="/home/dev",
                 runtime_dir=Path("/run/normalbox/ws/features/dind"),
-                warn=print,
+                warn=self.warnings.append,
                 integrations=(),
             )
         )
+
+    def worker(self, script=_RUN_SCRIPT):
+        (worker,) = self.contribute(self.config_value(script)).workers
+        return worker
 
     def test_the_recipe_mounts_the_directory_of_the_dind_and_sets_docker_host(self):
         contribution = self.contribute()
@@ -94,103 +158,264 @@ class DindContainerRecipeTest(DindTestCase):
             {"DOCKER_HOST": "unix:///run/dind/docker.sock"},
         )
 
-    def test_the_recipe_requires_the_root(self):
-        with self.assertRaisesRegex(
-            CommandError, r"^configurations\.dind must have the keys: root$"
-        ):
-            self.contribute(config={})
+    def test_the_recipe_requires_each_key(self):
+        for key in ("root", "run"):
+            config = {name: value for name, value in self.config_value().items() if name != key}
+            with (
+                self.subTest(key=key),
+                self.assertRaisesRegex(
+                    CommandError, rf"^configurations\.dind must have the keys: {key}$"
+                ),
+            ):
+                self.contribute(config)
 
-    def test_the_recipe_requires_the_directory_of_the_dind_of_the_workspace(self):
-        with self.assertRaisesRegex(
-            CommandError,
-            r"other does not exist\. Start the DinD of workspace other on the host first\.",
-        ):
-            self.contribute(workspace_name="other")
+    def test_the_recipe_runs_no_command(self):
+        with mock.patch("subprocess.Popen") as popen:
+            self.contribute()
+        popen.assert_not_called()
 
+    def test_the_worker_runs_the_dind_until_it_stops(self):
+        with self.worker():
+            self.assertTrue(self.dind_dir.is_dir())
+            self.assertFalse((self.dind_dir / "stopped").exists())
+        self.assertTrue((self.dind_dir / "stopped").exists())
+        self.assertEqual(self.warnings, [])
 
-class DindCleanupTest(DindTestCase):
-    def run_cleanup(self, *, config=None):
-        feature = _scope_globally(self.config_value() if config is None else config)
-        feature.cleanup().run(CleanupSpec(workspace_name="my-ws", timeout_in_seconds=5))
+    def run_until_a_warning(self, script):
+        """Runs a worker until it warns, and returns the error of its stop."""
+        with self.assertRaises(CommandError) as raised, self.worker(script):
+            deadline = time.monotonic() + _TIMEOUT_IN_SECONDS
+            while not self.warnings and time.monotonic() < deadline:
+                time.sleep(_POLL_INTERVAL_IN_SECONDS)
+        return str(raised.exception)
 
-    def test_the_cleanup_stops_the_containers_on_the_dind_of_the_workspace(self):
-        self.bind_socket(self.dind_dir / "docker.sock")
-        with mock.patch(
-            "subprocess.run", side_effect=[completed(stdout="a\n"), completed()]
-        ) as run:
-            self.run_cleanup()
-        self.assertEqual(run.call_args_list[1].args[0][3:], ["stop", "--", "a"])
-        self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
+    def test_the_worker_warns_when_the_command_returns_while_the_workspace_runs(self):
+        script = _READY_SCRIPT + "sys.exit('dind@my-ws.service failed')\n"
+        stop_error = self.run_until_a_warning(script)
+        (warning,) = self.warnings
+        self.assertRegex(
+            warning,
+            r"""^workspace my-ws has no DinD, because .*"""
+            + _COMMAND_LINE_END
+            + r""" returned with status 1"""
+            r" while the workspace runs$",
+        )
+        self.assertRegex(
+            stop_error,
+            _COMMAND_LINE_END + r""" returned with status 1 while the workspace ran:"""
+            r" 'dind@my-ws\.service failed'$",
+        )
 
-    def test_the_cleanup_requires_the_root(self):
+    def test_the_warning_and_the_stop_give_the_same_status_for_a_command_that_a_signal_ended(self):
+        script = _READY_SCRIPT + "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n"
+        stop_error = self.run_until_a_warning(script)
+        (warning,) = self.warnings
+        self.assertRegex(warning, r" returned with status -9 while the workspace runs$")
+        self.assertRegex(stop_error, r" returned with status -9 while the workspace ran$")
+
+    def test_the_stop_fails_when_the_command_returned_with_the_status_0(self):
+        stop_error = self.run_until_a_warning(_READY_SCRIPT)
+        self.assertEqual(len(self.warnings), 1)
+        self.assertRegex(
+            stop_error, _COMMAND_LINE_END + r""" returned with status 0 while the workspace ran$"""
+        )
+
+    def test_the_command_runs_in_a_directory_that_the_box_cannot_write(self):
+        script = _RUN_SCRIPT + "(directory / 'cwd').write_text(__import__('os').getcwd())\n"
+        with self.worker(script):
+            pass
+        self.assertEqual((self.dind_dir / "cwd").read_text(), "/")
+
+    def test_the_worker_reports_a_command_that_cannot_run(self):
+        config = {"root": str(self.dind_root), "run": [str(self.dind_root / "missing")]}
+        (worker,) = self.contribute(config).workers
+        with self.assertRaisesRegex(CommandError, r"^cannot run .*missing: "), worker:
+            pass
+
+    def test_the_worker_reports_a_command_that_ends_before_it_is_ready(self):
+        script = "import sys; sys.exit('no such unit')"
         with (
-            mock.patch("subprocess.run") as run,
-            self.assertRaisesRegex(
-                CommandError, r"^configurations\.dind must have the keys: root$"
-            ),
-        ):
-            self.run_cleanup(config={})
-        run.assert_not_called()
-
-
-class StopDindContainersTest(DindTestCase):
-    def test_docker_reaches_the_opened_socket_through_its_descriptor(self):
-        self.bind_socket(self.dind_dir / "docker.sock")
-        with mock.patch(
-            "subprocess.run", side_effect=[completed(stdout="a\nb\n"), completed()]
-        ) as run:
-            stop_dind_containers(
-                configuration=self.configuration,
-                workspace_name="my-ws",
-                timeout_in_seconds=5,
-            )
-        for call in run.call_args_list:
-            (socket_fd,) = call.kwargs["pass_fds"]
-            self.assertEqual(
-                call.args[0][:3], ["docker", "-H", f"unix:///proc/self/fd/{socket_fd}"]
-            )
-            self.assertTrue(call.kwargs["start_new_session"])
-        self.assertEqual(run.call_args_list[0].args[0][3:], ["ps", "-q"])
-        self.assertEqual(run.call_args_list[1].args[0][3:], ["stop", "--", "a", "b"])
-
-    def test_stops_nothing_when_no_container_runs(self):
-        self.bind_socket(self.dind_dir / "docker.sock")
-        with mock.patch("subprocess.run", return_value=completed(stdout="")) as run:
-            stop_dind_containers(
-                configuration=self.configuration,
-                workspace_name="my-ws",
-                timeout_in_seconds=5,
-            )
-        run.assert_called_once()
-
-    def test_refuses_a_link_to_another_socket(self):
-        self.bind_socket(self.base / "host.sock")
-        (self.dind_dir / "docker.sock").symlink_to(self.base / "host.sock")
-        with (
-            mock.patch("subprocess.run") as run,
-            self.assertRaisesRegex(CommandError, "docker.sock is not a socket"),
-        ):
-            stop_dind_containers(
-                configuration=self.configuration,
-                workspace_name="my-ws",
-                timeout_in_seconds=5,
-            )
-        run.assert_not_called()
-
-    def test_reports_a_missing_socket(self):
-        with (
-            mock.patch("subprocess.run") as run,
             self.assertRaisesRegex(
                 CommandError,
-                "cannot open .*docker.sock.*Start the DinD of workspace my-ws, or restart it",
+                _COMMAND_LINE_END + r""" ended its output before it printed 'READY'$""",
             ),
+            self.worker(script),
         ):
-            stop_dind_containers(
-                configuration=self.configuration,
-                workspace_name="my-ws",
-                timeout_in_seconds=5,
-            )
-        run.assert_not_called()
+            pass
+        (warning,) = self.warnings
+        self.assertRegex(warning, _COMMAND_LINE_END + r""" failed with status 1: 'no such unit'$""")
+
+    def test_the_worker_gives_no_warning_when_such_a_command_returns_the_status_0(self):
+        with self.assertRaisesRegex(CommandError, "before it printed 'READY'$"), self.worker(""):
+            pass
+        self.assertEqual(self.warnings, [])
+
+    def test_the_worker_reports_another_first_line(self):
+        script = "import sys; print('password:', flush=True); sys.stdin.read()"
+        with (
+            self.assertRaisesRegex(
+                CommandError,
+                _COMMAND_LINE_END + r""" printed 'password:' in place of 'READY'$""",
+            ),
+            self.worker(script),
+        ):
+            pass
+
+    def test_the_worker_warns_when_the_command_fails_after_another_first_line(self):
+        script = "import sys; print('password:', flush=True); sys.stdin.read(); sys.exit(4)"
+        with self.assertRaisesRegex(CommandError, "in place of 'READY'$"), self.worker(script):
+            pass
+        (warning,) = self.warnings
+        self.assertRegex(warning, _COMMAND_LINE_END + r""" failed with status 4$""")
+
+    def test_the_worker_tells_that_it_waits_for_the_dind_and_that_the_dind_is_ready(self):
+        with self.worker():
+            pass
+        self.assertEqual(
+            self.output.getvalue(),
+            "normalbox: waiting for the DinD\nnormalbox: the DinD is ready\n",
+        )
+
+    def test_the_worker_does_not_tell_that_the_dind_is_ready_when_the_start_fails(self):
+        self.dind_root.mkdir()
+        with self.assertRaises(CommandError), self.worker(_READY_WITHOUT_DIRECTORY_SCRIPT):
+            pass
+        self.assertEqual(self.output.getvalue(), "normalbox: waiting for the DinD\n")
+
+    def test_an_error_after_the_line_ends_the_command(self):
+        with (
+            mock.patch.object(dind, "say", side_effect=[None, RuntimeError("no output")]),
+            self.assertRaisesRegex(RuntimeError, "^no output$"),
+            self.worker(),
+        ):
+            pass
+        self.assertTrue((self.dind_dir / "stopped").exists())
+
+    def test_an_interrupt_of_the_wait_ends_the_command(self):
+        script = (
+            "import pathlib, sys; sys.stdin.read();"
+            " pathlib.Path(sys.argv[1], 'ended').write_text('')"
+        )
+        self.dind_root.mkdir()
+        interrupt = threading.Timer(
+            _INTERRUPT_DELAY_IN_SECONDS, os.kill, args=(os.getpid(), signal.SIGINT)
+        )
+        interrupt.start()
+        self.addCleanup(interrupt.cancel)
+        with self.assertRaises(KeyboardInterrupt), self.worker(script):
+            pass
+        self.assertTrue((self.dind_root / "ended").exists())
+        self.assertEqual(self.warnings, [])
+
+    def test_the_worker_ends_the_command_when_the_start_fails(self):
+        script = (
+            _READY_WITHOUT_DIRECTORY_SCRIPT + "import pathlib\n"
+            "pathlib.Path(sys.argv[1], 'ended').write_text('')\n"
+        )
+        self.dind_root.mkdir()
+        with (
+            self.assertRaisesRegex(
+                CommandError,
+                r"my-ws does not exist after the start of the DinD of workspace my-ws\."
+                r" The run command must create the directory, and the setting `root` of"
+                r" feature dind must name the directory that holds it\.$",
+            ),
+            self.worker(script),
+        ):
+            pass
+        self.assertTrue((self.dind_root / "ended").exists())
+        self.assertEqual(self.warnings, [])
+
+    def test_the_worker_warns_when_the_command_fails_after_a_start_that_failed(self):
+        script = _READY_WITHOUT_DIRECTORY_SCRIPT + "sys.exit('the container remains')\n"
+        self.dind_root.mkdir()
+        with (
+            self.assertRaisesRegex(CommandError, r"must name the directory that holds it\.$"),
+            self.worker(script),
+        ):
+            pass
+        (warning,) = self.warnings
+        self.assertRegex(
+            warning, _COMMAND_LINE_END + r""" failed with status 1: 'the container remains'$"""
+        )
+
+    def test_the_worker_warns_when_the_command_does_not_return_after_a_start_that_failed(self):
+        script = (
+            "import time\n" + _READY_STATEMENT + f"time.sleep({_LONGER_THAN_A_TEST_IN_SECONDS})\n"
+        )
+        self.dind_root.mkdir()
+        with (
+            mock.patch.object(dind, "_STOP_TIMEOUT_IN_SECONDS", _SHORT_STOP_TIMEOUT_IN_SECONDS),
+            self.assertRaisesRegex(CommandError, r"must name the directory that holds it\.$"),
+            self.worker(script),
+        ):
+            pass
+        (warning,) = self.warnings
+        self.assertRegex(warning, _NO_RETURN_PATTERN)
+
+    def test_the_stop_does_not_wait_when_the_command_prints_after_the_line(self):
+        script = (
+            _READY_SCRIPT + "sys.stdin.read()\n"
+            "try:\n"
+            f"    sys.stdout.write('x' * {_MORE_THAN_A_PIPE_HOLDS})\n"
+            "    sys.stdout.flush()\n"
+            "except BrokenPipeError:\n"
+            "    sys.stdout = None\n"
+            "    sys.exit(3)\n"
+        )
+        with (
+            self.assertRaisesRegex(CommandError, _COMMAND_LINE_END + r""" failed with status 3$"""),
+            self.worker(script),
+        ):
+            pass
+
+    def test_the_stop_reports_a_command_that_fails(self):
+        script = _RUN_SCRIPT + "sys.exit('the container remains')\n"
+        with (
+            self.assertRaisesRegex(
+                CommandError,
+                _COMMAND_LINE_END + r""" failed with status 1: 'the container remains'$""",
+            ),
+            self.worker(script),
+        ):
+            pass
+
+    def test_the_stop_kills_a_command_that_does_not_return(self):
+        script = (
+            "import os, time\n"
+            + _DIRECTORY_SCRIPT
+            + "(directory / 'pid').write_text(str(os.getpid()))\n"
+            + _READY_STATEMENT
+            + f"time.sleep({_LONGER_THAN_A_TEST_IN_SECONDS})\n"
+        )
+        with (
+            mock.patch.object(dind, "_STOP_TIMEOUT_IN_SECONDS", _SHORT_STOP_TIMEOUT_IN_SECONDS),
+            self.assertRaisesRegex(CommandError, _NO_RETURN_PATTERN),
+            self.worker(script),
+        ):
+            pass
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.dind_dir / "pid").read_text()), 0)
+
+    def test_the_stop_does_not_wait_for_a_program_that_the_command_started(self):
+        # The program inherits the output of the command, as the programs
+        # that `sudo` starts do.
+        script = (
+            "import subprocess, time\n"
+            + _DIRECTORY_SCRIPT
+            + f"program = subprocess.Popen(['sleep', '{_LONGER_THAN_A_TEST_IN_SECONDS}'])\n"
+            "(directory / 'pid').write_text(str(program.pid))\n"
+            + _READY_STATEMENT
+            + f"time.sleep({_LONGER_THAN_A_TEST_IN_SECONDS})\n"
+        )
+        with (
+            mock.patch.object(dind, "_STOP_TIMEOUT_IN_SECONDS", _SHORT_STOP_TIMEOUT_IN_SECONDS),
+            self.assertRaisesRegex(CommandError, _NO_RETURN_PATTERN),
+            self.worker(script),
+        ):
+            pass
+        # The premise of the test is that the program still runs.
+        os.kill(int((self.dind_dir / "pid").read_text()), signal.SIGKILL)
 
 
 if __name__ == "__main__":

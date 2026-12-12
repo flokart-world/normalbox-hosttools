@@ -1,7 +1,8 @@
+from types import MappingProxyType
 from unittest import mock
 
 from normalbox.app_endpoint import AppEndpoint
-from normalbox.features.base import App, UnscopedFeatureRegistry
+from normalbox.features.base import App, NameEffect, UnscopedFeatureRegistry
 from normalbox.realm import Realm
 from tests.feature_fixtures import BareUnscopedFeature
 from tests.trust_fixtures import scope_registry_globally
@@ -39,7 +40,7 @@ def registry_with_app(app):
 
     class FakeAppUnscopedFeature(BareUnscopedFeature):
         name = "fake-app"
-        allowed_initiators = frozenset({Realm.HOST})
+        name_effects_by_realm = MappingProxyType({Realm.HOST: NameEffect.ENABLES})
 
         def app(self):
             return app

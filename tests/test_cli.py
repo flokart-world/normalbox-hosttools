@@ -695,9 +695,9 @@ class CliTest(WorkspaceTestCase):
 
     def test_start_runs_with_the_features_of_the_flavor_and_of_the_guest_config(self):
         (self.root / ".normalbox" / "config.yaml").write_bytes(
-            yaml_document({"features": ["dind"]})
+            yaml_document({"features": ["claude"]})
         )
-        flavor = make_flavor(app_name="vscode", features=frozenset({"claude"}))
+        flavor = make_flavor(app_name="vscode", features=frozenset({"dind"}))
         ws = Workspace(make_grant(name="my-ws", path=self.root, flavor=flavor))
         spec = self.start_with_mocked_lifecycle(ws).call_args.kwargs["spec"]
         self.assertEqual(

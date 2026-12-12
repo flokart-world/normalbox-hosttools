@@ -331,9 +331,10 @@ the design assumes the following conditions of the host and of Chrome:
   could create a directory with the name of another workspace elsewhere
   and receive its grants, such as its upstreams, its DinD and its
   directory in `projects/`.
-- **A grant of the feature `dind` to each workspace in `trust.yaml`.**
-  The user who starts the DinD of a workspace in
-  `configurations.dind.root` grants the feature already.
+- **A cleanup that asks the DinD to stop its containers.** A program in
+  the box can start a privileged container on the DinD, so the answer of
+  the DinD does not show that its containers have stopped. The host
+  stops the DinD itself.
 - **Syntax of substitution in a string of `env`.** A generated value is
   a mapping, such as `{from: proxy_token}`, so no value needs an escape.
 - **The names of the variables of the proxy token in `trust.yaml`.**

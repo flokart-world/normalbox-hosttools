@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
 
@@ -9,6 +10,15 @@ from ..app_endpoint import AppEndpoint
 from ..errors import CommandError
 from ..parsing import entry_context
 from ..realm import Realm
+
+
+class NameEffect(Enum):
+    """What a name of a feature in the settings of a realm does."""
+
+    ENABLES = "enables"
+    # The name enables nothing. It is valid only when the settings of
+    # another realm enable the feature.
+    REQUESTS = "requests"
 
 
 class Integration(ABC):
@@ -259,9 +269,9 @@ class FlavorScopedFeature:
         return self.global_scoped_feature.name
 
     @property
-    def allowed_initiators(self) -> frozenset[Realm]:
-        """Returns the realms whose settings can enable the global scoped feature."""
-        return self.global_scoped_feature.allowed_initiators
+    def name_effects_by_realm(self) -> Mapping[Realm, NameEffect]:
+        """Returns the name effects of the global scoped feature."""
+        return self.global_scoped_feature.name_effects_by_realm
 
     def image_layer(self) -> ImageLayer | None:
         """Returns the layer that the feature adds to the image, or None when it adds none."""
@@ -292,9 +302,9 @@ class GlobalScopedFeature(ABC):
         return self.unscoped_feature.name
 
     @property
-    def allowed_initiators(self) -> frozenset[Realm]:
-        """Returns the realms whose settings can enable the unscoped feature."""
-        return self.unscoped_feature.allowed_initiators
+    def name_effects_by_realm(self) -> Mapping[Realm, NameEffect]:
+        """Returns the name effects of the unscoped feature."""
+        return self.unscoped_feature.name_effects_by_realm
 
     def app(self) -> App | None:
         """Returns the app of the unscoped feature, or None when it cannot be the app."""
@@ -334,12 +344,13 @@ class UnscopedFeature(ABC):
 
     @property
     @abstractmethod
-    def allowed_initiators(self) -> frozenset[Realm]:
-        """Returns the realms whose settings can enable the feature.
+    def name_effects_by_realm(self) -> Mapping[Realm, NameEffect]:
+        """Returns what a name of the feature does in the settings of each realm.
 
-        The realm HOST covers every place in trust.yaml that enables a
-        feature. A feature allows GUEST only when the guest may decide
-        whether its workspace has the feature.
+        The settings of a realm that the mapping lacks cannot name the
+        feature. The realm HOST covers every place in trust.yaml that names
+        a feature. A feature gives ENABLES to GUEST only when the guest may
+        decide whether its workspace has the feature.
         """
 
     def __init__(self, reservation: EnvReservation) -> None:

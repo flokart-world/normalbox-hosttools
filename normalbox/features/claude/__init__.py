@@ -18,6 +18,7 @@ from ..base import (
     FlavorScopedFeature,
     GlobalScopedFeature,
     ImageLayer,
+    NameEffect,
     RecipeSpec,
     UnscopedFeature,
 )
@@ -205,9 +206,11 @@ class ClaudeGlobalScopedFeature(GlobalScopedFeature):
 
 class ClaudeUnscopedFeature(UnscopedFeature):
     name = _NAME
-    # The guest may request the feature, because trust.yaml decides whether
+    # The guest may enable the feature, because trust.yaml decides whether
     # the feature shares files of the host.
-    allowed_initiators = frozenset({Realm.HOST, Realm.GUEST})
+    name_effects_by_realm = MappingProxyType(
+        {Realm.HOST: NameEffect.ENABLES, Realm.GUEST: NameEffect.ENABLES}
+    )
 
     def __init__(self, reservation: EnvReservation) -> None:
         self._container_config_dir_handle = reservation.reserve(_CONFIG_DIR_VAR)

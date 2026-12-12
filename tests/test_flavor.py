@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
@@ -8,6 +9,7 @@ from normalbox.features.base import (
     FlavorScopedFeature,
     GlobalScopedFeature,
     Integration,
+    NameEffect,
     UnscopedFeature,
     UnscopedFeatureRegistry,
 )
@@ -48,7 +50,7 @@ class _HostAppGlobalScoped(GlobalScopedFeature):
 
 class _HostApp(UnscopedFeature):
     name = "host-app"
-    allowed_initiators = frozenset({Realm.HOST})
+    name_effects_by_realm = MappingProxyType({Realm.HOST: NameEffect.ENABLES})
 
     def app(self):
         return FakeApp()
@@ -59,7 +61,7 @@ class _HostApp(UnscopedFeature):
 
 class _GuestApp(BareUnscopedFeature):
     name = "guest-app"
-    allowed_initiators = frozenset({Realm.GUEST})
+    name_effects_by_realm = MappingProxyType({Realm.GUEST: NameEffect.ENABLES})
 
     def app(self):
         return FakeApp()
@@ -67,7 +69,7 @@ class _GuestApp(BareUnscopedFeature):
 
 class _GuestOnly(BareUnscopedFeature):
     name = "guest-only"
-    allowed_initiators = frozenset({Realm.GUEST})
+    name_effects_by_realm = MappingProxyType({Realm.GUEST: NameEffect.ENABLES})
 
 
 class _GuestOnlyHostApp(Integration):

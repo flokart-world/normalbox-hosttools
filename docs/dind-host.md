@@ -19,12 +19,15 @@ a vulnerability, and the steps that restrict such a program limit its
 damage. The authors of normalbox know no way in which a program leaves
 its container in this setup without a vulnerability.
 
-The setup uses `/run/dockerbot` as `root`:
+The setup uses `/run/dockerbot` as `root`. normalbox runs the DinD of a
+workspace through the program `dockerbot-dind`, which the user who runs
+the tools runs as `dockerbot` with `sudo`:
 
 ```yaml
 configurations:
   dind:
     root: /run/dockerbot
+    run: [sudo, -n, -u, dockerbot, /usr/local/libexec/dockerbot-dind, run]
 ```
 
 A container on a DinD sends its packets through the rootless daemon,
@@ -153,8 +156,8 @@ remove the drop-in that selects the filter.
    bash -c 'echo > /dev/tcp/127.0.0.1/9'
    ```
 
-4. Make the user manager of `dockerbot` run without a login, so that the
-   DinD containers also start after a restart of the host:
+4. Make the user manager of `dockerbot` run without a login, so that
+   normalbox can start a DinD while `dockerbot` has no session:
 
    ```bash
    sudo loginctl enable-linger dockerbot
@@ -345,11 +348,19 @@ remove the drop-in that selects the filter.
    as_dockerbot docker pull docker:dind
    ```
 
+   Only the program of the next step starts the unit. A start with
+   `systemctl` fails.
+
    The reasons for the lines of `dind@.service` are as follows:
 
    - `Environment=DOCKER_HOST=...` makes the `docker` commands of the
      unit use the rootless daemon. `%t` is `XDG_RUNTIME_DIR` in a unit of
      a user manager.
+   - `BindsTo` and `After` name the unit `dind-input-<name>`, which
+     holds the standard input of `dockerbot-dind`. The next step
+     describes the unit. systemd stops
+     the DinD when that unit stops, and the DinD does not start without
+     that unit (`systemd.unit(5)`).
    - `docker rm -f` removes a container that an earlier failure left.
    - `docker network create` and `--network` give each DinD container
      its own network, so the DinD containers of 2 workspaces cannot
@@ -361,14 +372,86 @@ remove the drop-in that selects the filter.
      does not create TLS certificates. The default arguments make the
      DinD listen on TCP port 2375 or 2376 of every address
      (`dockerd-entrypoint.sh` of `docker:dind` 29.10.1).
-   - `dockerd` runs with `live-restore` disabled, which is its default.
+   - `docker stop` makes the rootless daemon stop the DinD container.
+     The kernel then ends each process in the PID namespace of the
+     container (`pid_namespaces(7)`), which includes the containers on
+     the DinD. So the stop does not depend on the `dockerd` of the DinD.
+   - The unit has no `Restart`. The unit `dind-input-<name>` stops when
+     the DinD fails, so the DinD cannot start again.
+   - The unit has no section `[Install]`, so `systemctl enable` cannot
+     make the DinD start at the boot of the host.
 
-10. Start the DinD of each workspace. `<name>` is the name of the
-    workspace in `trust.yaml`:
+10. Let the user who runs the tools run the DinD of a workspace.
+    Install the program `dockerbot-dind`:
 
     ```bash
-    as_dockerbot systemctl --user enable --now dind@<name>
+    sudo install -D -m 0755 dind_host/dockerbot_dind.py /usr/local/libexec/dockerbot-dind
     ```
+
+    Install the rule of `sudo` that lets the user run the program as
+    `dockerbot` without a password. Run this command as the user who
+    runs the tools:
+
+    ```bash
+    rule=$(mktemp)
+    echo "$(id -un) ALL=(dockerbot) NOPASSWD: /usr/local/libexec/dockerbot-dind" > "$rule"
+    ```
+
+    The following command must print `parsed OK`. Install the rule only
+    after it does, because `sudo` stops working when a file in
+    `/etc/sudoers.d` has a syntax error:
+
+    ```bash
+    sudo visudo -cf "$rule"
+    ```
+
+    ```bash
+    sudo install -m 0440 "$rule" /etc/sudoers.d/dockerbot-dind
+    rm "$rule"
+    ```
+
+    `dockerbot-dind run <name>` does the following in the user manager
+    of the user who runs it:
+
+    1. It stops the units of an earlier run of the workspace, and removes
+       the socket that the run left. So the socket of an earlier run does
+       not show that the DinD is ready. A program in the box can also
+       put another file at the path of the socket.
+    2. It starts the unit `dind-input-<name>` with `systemd-run --pipe`,
+       which gives the standard input and the standard output of the
+       program to the process of the unit (`systemd-run(1)`). The unit
+       is bound to `dind@<name>`, so systemd starts the DinD with it.
+    3. The process of the unit prints `READY` when the socket exists, and
+       ends when the standard input reaches its end.
+    4. systemd then stops `dind@<name>`. The program waits for the stop,
+       and fails when the rootless daemon still has the DinD container.
+
+    The reasons for the parts are as follows:
+
+    - A process of the user manager of `dockerbot` holds the standard
+      input. So the DinD stops when the input ends, also after
+      `dockerbot-dind` and `sudo` have been killed. The DinD also stops
+      when the process that holds the input is killed, because its unit
+      stops.
+    - root owns the program, so the user who runs the tools cannot
+      change what the rule of `sudo` allows.
+    - The rule allows any arguments. The program accepts only an action
+      and a name that has the form of the name of a workspace of
+      normalbox.
+
+11. Add the setting `run` to `trust.yaml`, as the example at the top of
+    this file shows. With `-n`, `sudo` fails when it needs a password,
+    and does not ask for it.
+
+    Check the setup with the DinD of 1 workspace. `<name>` is the name
+    of the workspace in `trust.yaml`. Run the DinD in a terminal. The
+    command prints `READY`, and then waits for the end of its input:
+
+    ```bash
+    sudo -n -u dockerbot /usr/local/libexec/dockerbot-dind run <name>
+    ```
+
+    Run the commands of the checks below in another terminal.
 
     The following command prints the ID of the DinD container when the
     user who runs the tools can use the socket:
@@ -378,7 +461,7 @@ remove the drop-in that selects the filter.
     ```
 
     Check the egress limits of `dockerbot` from a container on the
-    DinD. Run the following command in another terminal. It serves an
+    DinD. Run the following command in a terminal of its own. It serves an
     empty directory on port 8999 of each address of the host until you
     end it:
 
@@ -395,7 +478,17 @@ remove the drop-in that selects the filter.
     DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm busybox sh -c "wget -q -T 5 -O /dev/null http://example.com && echo public; wget -q -T 5 -O /dev/null http://$(hostname -I | cut -d' ' -f1):8999 && echo private"
     ```
 
-11. On WSL, make the Windows drives readable only by the user who runs
+    Press Ctrl+D in the terminal of `dockerbot-dind`. The end of the
+    input stops the DinD, and the program returns.
+
+    The following command must print nothing, because the DinD
+    container does not run:
+
+    ```bash
+    as_dockerbot docker ps -q --filter name=dind-<name>
+    ```
+
+12. On WSL, make the Windows drives readable only by the user who runs
     the tools. Without the option `metadata`, a file of a Windows drive
     has the same permission bits for the owner, the group and the other
     users, which WSL derives from the permissions of the Windows user.
@@ -448,8 +541,8 @@ The rules select a packet by the user of its socket (`meta skuid` in
 daemon to the networks of the host, and it runs on the host as a process
 of `dockerbot` ("user-mode networking" in `slirp4netns(1)`). So the
 packets of the DinD containers, and of the containers on them, leave the
-host from sockets of `dockerbot`. The step that starts the DinD of each
-workspace checks this on the host. The rules do not depend on the
+host from sockets of `dockerbot`. The step that adds the settings to
+`trust.yaml` checks this on the host. The rules do not depend on the
 capabilities that these containers have in their own network namespaces.
 
 A process in a user namespace of `dockerbot` can have a subordinate UID
@@ -532,11 +625,11 @@ the rules.
 
 ## Removing the DinD of a workspace
 
-The following commands remove the DinD of a workspace, with its data:
+The following commands remove the data of the DinD of a workspace. Stop
+the workspace first:
 
 ```bash
 as_dockerbot bash -s <<'OUTER'
-systemctl --user disable --now dind@<name>
 docker volume rm dind-<name>-data
 docker network rm dind-<name>-net
 rm -rf /run/dockerbot/<name>

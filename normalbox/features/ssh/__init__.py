@@ -24,6 +24,7 @@ from ..base import (
     FlavorScopedFeature,
     GlobalScopedFeature,
     ImageLayer,
+    NameEffect,
     RecipeSpec,
     UnscopedFeature,
 )
@@ -161,7 +162,7 @@ class SshUnscopedFeature(UnscopedFeature):
     name = _NAME
     # The agent gives the keys of the host to the guest, so only the host
     # may decide to give them.
-    allowed_initiators = frozenset({Realm.HOST})
+    name_effects_by_realm = MappingProxyType({Realm.HOST: NameEffect.ENABLES})
 
     def __init__(self, reservation: EnvReservation) -> None:
         self._auth_sock_handle = reservation.reserve(_AUTH_SOCK_VAR)

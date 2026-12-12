@@ -68,18 +68,21 @@ upstreams: [gitlab]     # upstreams of the credential proxy
 A request in `config.yaml` grants nothing. A run stops when the workspace
 requests an upstream that `trust.yaml` does not grant to it. `features`
 may name only the features whose documents state that `config.yaml` can
-enable them, because a program in the box can write `config.yaml`. A run
-stops when `features` names a feature that `config.yaml` cannot enable,
-even when `trust.yaml` enables it for the workspace. `config.yaml` holds
-no settings of the features. A feature in `features` gets its settings
-from `trust.yaml`, in the scopes that the feature accepts.
+enable or request them, because a program in the box can write
+`config.yaml`. A run stops when `features` names another feature, even
+when `trust.yaml` enables it for the workspace. A run also stops when
+`features` names a feature that `config.yaml` can only request, and
+`trust.yaml` does not enable that feature for the workspace.
+`config.yaml` holds no settings of the features. A feature in `features`
+gets its settings from `trust.yaml`, in the scopes that the feature
+accepts.
 
 ## stop.sh
 
 `stop.sh` runs only when the container still runs. It runs before the
-tools stop what the features leave, such as the containers that remain on
-the DinD. So it can stop the services that the workspace started, such as
-the services on the DinD.
+tools stop what the features leave and before the DinD stops. So it can
+stop the services that the workspace started, such as the services on
+the DinD.
 
 The output of `stop.sh` goes to the log of the container, as the output
 of `start.sh` does. normalbox does not show it. When the script fails or

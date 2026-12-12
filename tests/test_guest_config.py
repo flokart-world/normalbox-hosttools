@@ -101,6 +101,10 @@ class ParseGuestConfigTest(unittest.TestCase):
                 "invalid name: '1A'",
             ),
             "env name with space": (yaml_document({"env": {"A B": "x"}}), "invalid name"),
+            "long env name": (
+                yaml_document({"env": {"1" * 2000: "x"}}),
+                r"invalid name: '1{1000}' and 1000 more character\(s\)$",
+            ),
             "env name with trailing newline": (
                 yaml_document({"env": {"A\n": "x"}}),
                 "invalid name",
@@ -143,6 +147,14 @@ class ParseGuestConfigTest(unittest.TestCase):
                 "invalid item: 'gitlab-'. An item must have 1 to 63 .* must not start or end",
             ),
             "upstream twice": (yaml_document({"upstreams": ["gitlab", "gitlab"]}), "twice"),
+            "long feature twice": (
+                yaml_document({"features": ["x" * 2000, "x" * 2000]}),
+                r"features has 'x{1000}' and 1000 more character\(s\) twice$",
+            ),
+            "long upstream": (
+                yaml_document({"upstreams": ["-" * 2000]}),
+                r"invalid item: '-{1000}' and 1000 more character\(s\)\. An item must have",
+            ),
         }
         for label, (data, message) in cases.items():
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):

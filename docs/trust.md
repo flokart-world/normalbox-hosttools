@@ -11,6 +11,7 @@ configurations:                 # settings of the features for the whole host
     config_dir: /home/me/normalbox-claude
   dind:
     root: /run/dockerbot        # parent of the per-workspace DinD directories
+    run: [sudo, -n, -u, dockerbot, /usr/local/libexec/dockerbot-dind, run]
   git:
     system:                     # /etc/gitconfig of the container
       user.name: AI of Example
@@ -95,7 +96,7 @@ what the container gets, and the settings of the feature.
 |---|---|
 | [`vscode`](features/vscode.md) | VS Code as `code serve-web`. |
 | [`claude`](features/claude.md) | Claude Code. |
-| [`dind`](features/dind.md) | The Docker daemon that the host runs for the workspace. |
+| [`dind`](features/dind.md) | The Docker daemon of the workspace, which runs only while the workspace runs. |
 | [`ssh`](features/ssh.md) | The ssh-agent that the flavor chooses. |
 | [`git`](features/git.md) | The system configuration of git. |
 
