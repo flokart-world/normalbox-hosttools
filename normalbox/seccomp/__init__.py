@@ -19,13 +19,14 @@ from pathlib import Path
 
 DOCKER_DEFAULT_PROFILE = Path(__file__).parent / "docker-default.json"
 
-# The values of linux/sched.h and linux/personality.h.
+# The values of linux/sched.h, linux/personality.h and asm-generic/errno.h.
 _CLONE_NEWTIME = 0x00000080
 _CLONE_NEWNS = 0x00020000
 _CLONE_NEWCGROUP = 0x02000000
 _CLONE_NEWUTS = 0x04000000
 _CLONE_NEWIPC = 0x08000000
 _ADDR_NO_RANDOMIZE = 0x00040000
+_ENOSYS = 38
 
 # The namespaces that the box must not create. The other namespaces, user,
 # PID and network, are allowed, because the sandbox of Chromium needs them.
@@ -69,7 +70,6 @@ _ADDED_RULES = [
 # step with a profile that lacked it.
 _BUILDER_SYSCALLS = [
     "clone",
-    "keyctl",
     "mount",
     "pivot_root",
     "sethostname",
@@ -77,6 +77,16 @@ _BUILDER_SYSCALLS = [
     "umount2",
     "unshare",
 ]
+
+# The kernel keyring is not namespaced ("Significant syscalls blocked by
+# the default profile" in "Seccomp security profiles for Docker" of the
+# Docker documentation), so no process of the builder may call keyctl.
+# The error must be ENOSYS, because runc v1.5.2 creates a session keyring
+# for each build step with keyctl, and starts the build step without one
+# only after that error (`Init` in libcontainer/standard_init_linux.go).
+# The option `--no-new-keyring` of runc also starts a container without a
+# session keyring of its own (man/runc-run.8.md).
+_BUILDER_KEYCTL_RULE = {"names": ["keyctl"], "action": "SCMP_ACT_ERRNO", "errnoRet": _ENOSYS}
 
 
 def _load_native_profile() -> dict:
@@ -105,4 +115,5 @@ def build_box_profile() -> dict:
 def build_builder_profile() -> dict:
     profile = _load_native_profile()
     profile["syscalls"].append({"names": list(_BUILDER_SYSCALLS), "action": "SCMP_ACT_ALLOW"})
+    profile["syscalls"].append(copy.deepcopy(_BUILDER_KEYCTL_RULE))
     return profile

@@ -88,7 +88,7 @@ class BuildBuilderProfileTest(unittest.TestCase):
     def test_keeps_only_the_native_abi_of_each_architecture(self):
         self.assertEqual(self.profile["archMap"], build_box_profile()["archMap"])
 
-    def test_adds_1_rule_after_the_rules_of_docker(self):
+    def test_adds_its_rules_after_the_rules_of_docker(self):
         docker_rules = self.docker_default["syscalls"]
         self.assertEqual(self.profile["defaultAction"], "SCMP_ACT_ERRNO")
         self.assertEqual(
@@ -98,7 +98,6 @@ class BuildBuilderProfileTest(unittest.TestCase):
                 {
                     "names": [
                         "clone",
-                        "keyctl",
                         "mount",
                         "pivot_root",
                         "sethostname",
@@ -108,6 +107,8 @@ class BuildBuilderProfileTest(unittest.TestCase):
                     ],
                     "action": "SCMP_ACT_ALLOW",
                 },
+                # 38 is ENOSYS of asm-generic/errno.h.
+                {"names": ["keyctl"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38},
             ],
         )
 

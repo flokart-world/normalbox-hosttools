@@ -141,7 +141,7 @@ BuildKit and to each build step.
 
 The default profile of Docker is `seccomp/default.json` of v0.3.0 of the
 same module, as Docker Engine v29.10.1 vendors it. The profile of the
-builder is the default profile of Docker with the following 2 changes:
+builder is the default profile of Docker with the following changes:
 
 - It keeps only the native ABI of each architecture. With the profile of
   the builder, the kernel ends a program that makes a system call of
@@ -163,18 +163,22 @@ builder is the default profile of Docker with the following 2 changes:
     have x32 (`_gen_bpf_arch` in `src/gen_bpf.c`). The documentation of
     libseccomp does not state this, so normalbox does not guarantee it
     with a later release of libseccomp.
-- It allows the system calls `clone`, `keyctl`, `mount`, `pivot_root`,
+- It allows the system calls `clone`, `mount`, `pivot_root`,
   `sethostname`, `setns`, `umount2` and `unshare` for rootless BuildKit.
   The comment of `_BUILDER_SYSCALLS` in `normalbox/seccomp/__init__.py`
   states how each of them came into the list. The default profile of
   Docker limits them as follows:
-  - The default profile has no rule for `keyctl` and `pivot_root`, so
-    it never allows them.
+  - The default profile has no rule for `pivot_root`, so it never
+    allows it.
   - The default profile allows `mount`, `sethostname`, `setns`,
     `umount2` and `unshare` only to a container that has the capability
     `SYS_ADMIN`.
   - The default profile allows `clone` to a container that lacks the
     capability only when the call creates no namespace.
+- It makes the system call `keyctl` fail with the error `ENOSYS`, and
+  not with the error `EPERM` of the default profile. The comment of
+  `_BUILDER_KEYCTL_RULE` in `normalbox/seccomp/__init__.py` states the
+  reason.
 
 `start` pulls the release of BuildKit that the tag names at the time of
 the build, so a build can run a release that is later than v0.35.1. A
