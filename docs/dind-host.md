@@ -330,56 +330,11 @@ remove the drop-in that selects the filter.
    OUTER
    ```
 
-9. Install the systemd unit that runs the DinD of a workspace:
-
-   ```bash
-   sudo install -o dockerbot -g dockerbot -m 0644 dind_host/dind@.service ~dockerbot/.config/systemd/user/dind@.service
-   ```
-
-   Make the user manager read the unit:
-
-   ```bash
-   as_dockerbot systemctl --user daemon-reload
-   ```
-
-   Pull the image of the DinD:
+9. Pull the image of the DinD:
 
    ```bash
    as_dockerbot docker pull docker:dind
    ```
-
-   Only the program of the next step starts the unit. A start with
-   `systemctl` fails.
-
-   The reasons for the lines of `dind@.service` are as follows:
-
-   - `Environment=DOCKER_HOST=...` makes the `docker` commands of the
-     unit use the rootless daemon. `%t` is `XDG_RUNTIME_DIR` in a unit of
-     a user manager.
-   - `BindsTo` and `After` name the unit `dind-input-<name>`, which
-     holds the standard input of `dockerbot-dind`. The next step
-     describes the unit. systemd stops
-     the DinD when that unit stops, and the DinD does not start without
-     that unit (`systemd.unit(5)`).
-   - `docker rm -f` removes a container that an earlier failure left.
-   - `docker network create` and `--network` give each DinD container
-     its own network, so the DinD containers of 2 workspaces cannot
-     reach each other.
-   - `-v dind-%i-data:/var/lib/docker` keeps the data of the DinD in the
-     volume `dind-<name>-data`, which `--rm` does not remove.
-   - The command of the container starts with `dockerd`, so the
-     entrypoint of the image does not add its default arguments, and
-     does not create TLS certificates. The default arguments make the
-     DinD listen on TCP port 2375 or 2376 of every address
-     (`dockerd-entrypoint.sh` of `docker:dind` 29.10.1).
-   - `docker stop` makes the rootless daemon stop the DinD container.
-     The kernel then ends each process in the PID namespace of the
-     container (`pid_namespaces(7)`), which includes the containers on
-     the DinD. So the stop does not depend on the `dockerd` of the DinD.
-   - The unit has no `Restart`. The unit `dind-input-<name>` stops when
-     the DinD fails, so the DinD cannot start again.
-   - The unit has no section `[Install]`, so `systemctl enable` cannot
-     make the DinD start at the boot of the host.
 
 10. Let the user who runs the tools run the DinD of a workspace.
     Install the program `dockerbot-dind`:
@@ -410,29 +365,25 @@ remove the drop-in that selects the filter.
     rm "$rule"
     ```
 
-    `dockerbot-dind run <name>` does the following in the user manager
-    of the user who runs it:
+    `dockerbot-dind run <name>` runs the DinD of the workspace `<name>`
+    as the unit `dind-<name>` of the user manager of the user who runs
+    the program:
 
-    1. It stops the units of an earlier run of the workspace, and removes
-       the socket that the run left. So the socket of an earlier run does
-       not show that the DinD is ready. A program in the box can also
-       put another file at the path of the socket.
-    2. It starts the unit `dind-input-<name>` with `systemd-run --pipe`,
-       which gives the standard input and the standard output of the
-       program to the process of the unit (`systemd-run(1)`). The unit
-       is bound to `dind@<name>`, so systemd starts the DinD with it.
-    3. The process of the unit prints `READY` when the socket exists, and
-       ends when the standard input reaches its end.
-    4. systemd then stops `dind@<name>`. The program waits for the stop,
-       and fails when the rootless daemon still has the DinD container.
+    - The program prints `READY` when the DinD has created its socket.
+    - The DinD stops when the standard input of the program reaches its
+      end, also after `dockerbot-dind` and `sudo` have been killed.
+    - systemd creates the unit when the program runs, so the setup
+      installs no file for the unit, and nothing starts the DinD at the
+      boot of the host.
+    - The output of the DinD container goes to the journal. The
+      following command shows it:
 
-    The reasons for the parts are as follows:
+      ```bash
+      sudo journalctl --identifier=dind-<name>
+      ```
 
-    - A process of the user manager of `dockerbot` holds the standard
-      input. So the DinD stops when the input ends, also after
-      `dockerbot-dind` and `sudo` have been killed. The DinD also stops
-      when the process that holds the input is killed, because its unit
-      stops.
+    The reasons for the parts of the installation are as follows:
+
     - root owns the program, so the user who runs the tools cannot
       change what the rule of `sudo` allows.
     - The rule allows any arguments. The program accepts only an action

@@ -14,8 +14,8 @@ The tests that build images or run containers need
 are skipped.
 
 The tests of the files of `dind_host/` run a privileged container with
-systemd, in which they install these files. The tests of `dind@.service`
-run a program that replaces Docker.
+systemd, in which they install these files. The tests of
+`dockerbot-dind` run a program that replaces Docker.
 [dind-host.md](dind-host.md) describes these files.
 
 The tests of the builder run the image `moby/buildkit:rootless`, which

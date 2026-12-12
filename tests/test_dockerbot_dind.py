@@ -18,9 +18,19 @@ class ReadyLineTest(unittest.TestCase):
         self.assertEqual(dockerbot_dind.READY_LINE.encode(), dind._READY_LINE)
 
 
+class WorkspaceNameTest(unittest.TestCase):
+    def test_refuses_a_text_that_systemd_can_read_as_syntax(self):
+        for text in ("a b", "%n", "$HOME", "a;b", '"a"', "a\\b"):
+            with (
+                self.subTest(text=text),
+                self.assertRaisesRegex(ValueError, "is not the name of a workspace$"),
+            ):
+                dockerbot_dind.WorkspaceName(text)
+
+
 class ParseArgumentsTest(unittest.TestCase):
     def test_returns_the_action_and_the_name(self):
-        for action in ("run", "hold-input"):
+        for action in ("run", "run-in-unit"):
             with self.subTest(action=action):
                 self.assertEqual(
                     dockerbot_dind.parse_arguments([action, "my-ws"]), (action, "my-ws")
@@ -28,7 +38,7 @@ class ParseArgumentsTest(unittest.TestCase):
 
     def test_refuses_another_action(self):
         with self.assertRaisesRegex(
-            ValueError, "^the action must be one of run, hold-input, and not 'enable'$"
+            ValueError, "^the action must be one of run, run-in-unit, and not 'enable'$"
         ):
             dockerbot_dind.parse_arguments(["enable", "my-ws"])
 
@@ -69,13 +79,35 @@ class IsSocketTest(unittest.TestCase):
             dockerbot_dind._is_socket(f"{self.path}/docker.sock")
 
 
-class BuildHoldInputCommandTest(unittest.TestCase):
-    def test_the_input_unit_gets_the_streams_and_is_bound_to_the_unit_of_the_dind(self):
-        command = dockerbot_dind.build_hold_input_command("my-ws")
-        self.assertIn("--pipe", command)
-        self.assertIn("--unit=dind-input-my-ws.service", command)
-        self.assertIn("--property=BindsTo=dind@my-ws.service", command)
-        self.assertEqual(command[-3:], ["/usr/local/libexec/dockerbot-dind", "hold-input", "my-ws"])
+class BuildUnitCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.command = dockerbot_dind.build_unit_command(dockerbot_dind.WorkspaceName("my-ws"))
+
+    def test_the_unit_gets_the_streams_of_the_caller(self):
+        self.assertIn("--pipe", self.command)
+        self.assertIn("--unit=dind-my-ws.service", self.command)
+        self.assertEqual(
+            self.command[-3:], ["/usr/local/libexec/dockerbot-dind", "run-in-unit", "my-ws"]
+        )
+
+    def test_the_unit_has_the_stop_command_as_exec_stop_and_as_exec_stop_post(self):
+        stop = "-/usr/bin/systemd-cat --identifier=dind-my-ws /usr/bin/docker stop -t 20 dind-my-ws"
+        self.assertIn(f"--property=ExecStop={stop}", self.command)
+        self.assertIn(f"--property=ExecStopPost={stop}", self.command)
+
+
+class BuildContainerCommandTest(unittest.TestCase):
+    def test_the_container_has_its_own_network_and_the_directory_of_the_workspace(self):
+        command = dockerbot_dind.build_container_command(dockerbot_dind.WorkspaceName("my-ws"))
+        self.assertIn("dind-my-ws-net", command)
+        self.assertIn("/run/dockerbot/my-ws:/run/dind", command)
+        self.assertIn("dind-my-ws-data:/var/lib/docker", command)
+
+    def test_the_dind_listens_only_on_its_socket(self):
+        command = dockerbot_dind.build_container_command(dockerbot_dind.WorkspaceName("my-ws"))
+        self.assertEqual(
+            command[-3:], ["docker:dind", "dockerd", "--host=unix:///run/dind/docker.sock"]
+        )
 
 
 if __name__ == "__main__":

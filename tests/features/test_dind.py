@@ -190,7 +190,7 @@ class DindContainerRecipeTest(unittest.TestCase):
         return str(raised.exception)
 
     def test_the_worker_warns_when_the_command_returns_while_the_workspace_runs(self):
-        script = _READY_SCRIPT + "sys.exit('dind@my-ws.service failed')\n"
+        script = _READY_SCRIPT + "sys.exit('the DinD failed')\n"
         stop_error = self.run_until_a_warning(script)
         (warning,) = self.warnings
         self.assertRegex(
@@ -203,7 +203,7 @@ class DindContainerRecipeTest(unittest.TestCase):
         self.assertRegex(
             stop_error,
             _COMMAND_LINE_END + r""" returned with status 1 while the workspace ran:"""
-            r" 'dind@my-ws\.service failed'$",
+            r" 'the DinD failed'$",
         )
 
     def test_the_warning_and_the_stop_give_the_same_status_for_a_command_that_a_signal_ended(self):
