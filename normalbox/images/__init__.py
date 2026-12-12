@@ -14,6 +14,7 @@ LAYER_CONTEXT = Path(__file__).parent / "image"
 BASE_TARGET = "base"
 IMAGE_TARGET = "image"
 _BAKE_FILE_NAME = "bake.json"
+_IMAGE_TAG = "latest"
 # A Dockerfile of a layer names the image below it by the build arg BASE.
 # The bake file binds this name to the target of that image.
 _IMAGE_BELOW_CONTEXT = "normalbox-image-below"
@@ -21,6 +22,11 @@ _IMAGE_BELOW_CONTEXT = "normalbox-image-below"
 
 def image_name(ws: Workspace) -> str:
     return f"normalbox-{ws.name}"
+
+
+def tagged_image_name(ws: Workspace) -> str:
+    """Returns the name and the tag that the build gives the image of the container of `ws`."""
+    return f"{image_name(ws)}:{_IMAGE_TAG}"
 
 
 def feature_target(index: int) -> str:
@@ -55,8 +61,9 @@ def write_bake_file(
     The target BASE_TARGET builds `dockerfile` with `context_dir`. A target
     for each layer of `image_layers` follows in order, and each one builds on
     the target before it. The target IMAGE_TARGET is the last one. It builds
-    the layer of the host tools, and it loads the result into Docker as the
-    image of the container. The build of that layer requires that the Unix
+    the layer of the host tools, and it names the result as the image of
+    the container. The file states no output, so the caller of the build
+    states one. The build of that layer requires that the Unix
     user that `config` names has the uid of the current process.
 
     The build must run inside the `with` block, because it reads the files
@@ -89,8 +96,7 @@ def write_bake_file(
                 build_args={"USER": config.user, "HOST_UID": str(os.getuid())},
                 target_below=target_below,
             ),
-            "tags": [image_name(ws)],
-            "output": ["type=docker"],
+            "tags": [tagged_image_name(ws)],
         }
         path = build_dir / _BAKE_FILE_NAME
         path.write_text(json.dumps({"target": targets}))

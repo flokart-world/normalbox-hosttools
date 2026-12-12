@@ -27,8 +27,12 @@ of https://github.com/moby/buildkit:
    of the container.
 5. It runs the build through the `remote` driver of Docker Buildx.
    Buildx connects to BuildKit through the daemon of Docker, so the
-   container publishes no port.
-6. It removes the container.
+   container publishes no port. The build gives the digest of the
+   manifest of the image.
+6. It loads the image into Docker, unless Docker has an image of the
+   workspace whose ID is that digest. ["The load"](#the-load) states
+   when the 2 values are equal.
+7. It removes the container.
 
 When a step fails and the container has exited, `start` shows the
 output of the container before it removes the container.
@@ -61,6 +65,38 @@ rootless document states the following 2 facts about a build step:
 
 So a build step runs in the network namespace of the container, which
 has the egress limits.
+
+## The load
+
+`start` loads the image when the ID of the image in Docker differs from
+the digest that the build gives. So the following 2 facts decide only
+whether a `start` loads an image that Docker already has, and not which
+image the container gets:
+
+- A daemon with the containerd image store makes the ID of an image
+  from the digest of the manifest or of the index that the image names
+  (`daemon/containerd/image_list.go` of Docker Engine 29.10.1). The
+  image that `start` loads names a manifest. For such a daemon, Buildx
+  asks BuildKit for that digest and not for the digest of the image
+  config (`build/opt.go` of Buildx v0.39.1). On a daemon that makes the
+  ID from another value, each `start` loads the image.
+- BuildKit does not state that 2 builds give the same digest. In
+  BuildKit v0.35.1, a build writes no time of its own into the image
+  when no `SOURCE_DATE_EPOCH` is set. The Dockerfile frontend removes
+  the creation time of the image config and gives each history entry
+  the time of `SOURCE_DATE_EPOCH` or no time
+  (`frontend/dockerfile/dockerfile2llb/convert.go`). The exporter then
+  takes the missing times from the records of the layers
+  (`exporter/containerimage/writer.go`). So a build whose steps all
+  come from the cache gave the digest of the build before it. When the
+  digests differ, `start` loads the image.
+
+When the 2 values are equal, `start` does not load the image, and the
+container gets the image that Docker has. Docker Engine 29.10.1 keeps
+an image that it loaded but could not unpack (`LoadImage` in
+`daemon/containerd/image_exporter.go`). It unpacks an image that is not
+unpacked when it creates a container from the image (`getImageSnapshot`
+in `daemon/containerd/image_snapshot.go`).
 
 ## The seccomp profile
 

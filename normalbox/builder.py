@@ -16,7 +16,7 @@ from pathlib import Path
 from . import seccomp
 from .commands import UNWRITABLE_CWD, capture_checked, run_checked
 from .errors import CommandError
-from .images import IMAGE_TARGET, BakeFile
+from .images import IMAGE_TARGET, BakeFile, tagged_image_name
 from .log import warn
 from .workspace import Workspace
 
@@ -26,6 +26,12 @@ _IMAGE = "moby/buildkit:rootless"
 # volume at this path.
 _STATE_DIR = "/home/user/.local/share/buildkit"
 _SECCOMP_PROFILE_FILE_NAME = "seccomp.json"
+_METADATA_FILE_NAME = "metadata.json"
+# `ExporterImageDigestKey` in exporter/containerimage/exptypes/types.go of
+# BuildKit v0.35.1
+_DIGEST_KEY = "containerimage.digest"
+_OUTPUT_TO_BUILDER = "type=image"
+_OUTPUT_TO_DOCKER = "type=docker"
 # The limit of each command that neither pulls nor builds.
 _COMMAND_TIMEOUT_IN_SECONDS = 300
 
@@ -177,7 +183,7 @@ def _show_output_of_exited_builder(ws: Workspace, *, environment: Mapping[str, s
         warn(f"cannot show the output of the builder: {output_error}")
 
 
-def _build_bake_command(ws: Workspace, *, bake_file: BakeFile) -> list[str]:
+def _build_bake_command(ws: Workspace, *, bake_file: BakeFile, options: list[str]) -> list[str]:
     return [
         "docker",
         "buildx",
@@ -190,8 +196,79 @@ def _build_bake_command(ws: Workspace, *, bake_file: BakeFile) -> list[str]:
         *(f"--allow=fs.read={directory}" for directory in bake_file.context_dirs),
         "-f",
         str(bake_file.path),
+        # Buildx adds a provenance attestation to an image by default
+        # ("Creating attestations" in "Build attestations" of the Docker
+        # documentation), and BuildKit stores an attestation as a manifest
+        # of an image index (docs/attestations/attestation-storage.md of
+        # BuildKit v0.35.1). The digest of the build must be the digest of
+        # the manifest of the image, and not of an index.
+        "--provenance=false",
+        *options,
         IMAGE_TARGET,
     ]
+
+
+def _build_digest_command(ws: Workspace, *, bake_file: BakeFile, metadata_file: Path) -> list[str]:
+    return _build_bake_command(
+        ws,
+        bake_file=bake_file,
+        options=[
+            f"--set={IMAGE_TARGET}.output={_OUTPUT_TO_BUILDER}",
+            f"--metadata-file={metadata_file}",
+        ],
+    )
+
+
+def _build_load_command(ws: Workspace, *, bake_file: BakeFile) -> list[str]:
+    return _build_bake_command(
+        ws, bake_file=bake_file, options=[f"--set={IMAGE_TARGET}.output={_OUTPUT_TO_DOCKER}"]
+    )
+
+
+def _build_and_read_digest(
+    ws: Workspace, *, bake_file: BakeFile, environment: Mapping[str, str]
+) -> str:
+    """Builds the image of `ws` without loading it, and returns the digest of its manifest."""
+    with tempfile.TemporaryDirectory() as metadata_dir:
+        metadata_file = Path(metadata_dir) / _METADATA_FILE_NAME
+        run_checked(
+            _build_digest_command(ws, bake_file=bake_file, metadata_file=metadata_file),
+            cwd=UNWRITABLE_CWD,
+            env=environment,
+        )
+        try:
+            digest = json.loads(metadata_file.read_text())[IMAGE_TARGET][_DIGEST_KEY]
+        except (OSError, ValueError, LookupError, TypeError) as metadata_error:
+            raise CommandError(
+                f"cannot read the digest of the built image: {metadata_error!r}"
+            ) from None
+    if not isinstance(digest, str) or not digest:
+        raise CommandError(f"cannot read the digest of the built image: {digest!r} is no digest")
+    return digest
+
+
+def _read_loaded_image_id(ws: Workspace, *, environment: Mapping[str, str]) -> str:
+    """Returns the ID of the image of `ws` in Docker, or an empty text when Docker has none."""
+    return capture_checked(
+        ["docker", "image", "ls", "--quiet", "--no-trunc", tagged_image_name(ws)],
+        env=environment,
+        timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
+    ).strip()
+
+
+def _build_and_load(ws: Workspace, *, bake_file: BakeFile, environment: Mapping[str, str]) -> None:
+    # The output to Docker is a tarball of the whole image, which Buildx
+    # loads into Docker (`docker` under `--output` in
+    # docs/reference/buildx_build.md of Buildx v0.39.1). So the build that
+    # has this output runs only for an image that Docker does not have.
+    digest = _build_and_read_digest(ws, bake_file=bake_file, environment=environment)
+    if _read_loaded_image_id(ws, environment=environment) == digest:
+        return
+    run_checked(
+        _build_load_command(ws, bake_file=bake_file),
+        cwd=UNWRITABLE_CWD,
+        env=environment,
+    )
 
 
 def build_image(
@@ -231,9 +308,7 @@ def build_image(
         _start(ws, builder_image=builder_image, environment=environment)
         restrict_egress(_container_name(ws))
         _register(ws, environment=environment)
-        run_checked(
-            _build_bake_command(ws, bake_file=bake_file), cwd=UNWRITABLE_CWD, env=environment
-        )
+        _build_and_load(ws, bake_file=bake_file, environment=environment)
     except BaseException as build_error:
         try:
             if isinstance(build_error, CommandError):

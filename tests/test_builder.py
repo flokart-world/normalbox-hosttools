@@ -88,7 +88,7 @@ _REGISTER = [
     "remote",
     "docker-container://normalbox-ws-builder",
 ]
-_BAKE = [
+_BAKE_COMMAND_PREFIX = [
     "docker",
     "buildx",
     "bake",
@@ -98,8 +98,19 @@ _BAKE = [
     "--allow=fs.read=/l",
     "-f",
     "/b/bake.json",
+    "--provenance=false",
+]
+_METADATA_OPTION_PREFIX = "--metadata-file="
+_BUILD_FOR_DIGEST = [
+    *_BAKE_COMMAND_PREFIX,
+    "--set=image.output=type=image",
+    f"{_METADATA_OPTION_PREFIX}<metadata>",
     "image",
 ]
+_FIND_LOADED = ["docker", "image", "ls", "--quiet", "--no-trunc", "normalbox-ws:latest"]
+_LOAD = [*_BAKE_COMMAND_PREFIX, "--set=image.output=type=docker", "image"]
+_DIGEST_KEY = "containerimage.digest"
+_DIGEST = "sha256:1234"
 # The shell reports 128 plus the number of the signal that ended a program.
 _STATUS_AFTER_SIGSYS = 128 + signal.SIGSYS
 
@@ -108,13 +119,46 @@ def _is_start(command):
     return command[:2] == ["docker", "run"]
 
 
+def _find_metadata_file(command):
+    for argument in command:
+        if argument.startswith(_METADATA_OPTION_PREFIX):
+            return Path(argument.removeprefix(_METADATA_OPTION_PREFIX))
+    return None
+
+
 def _commands(run):
-    """Returns the commands of the calls of `run`, without the path of the seccomp profile."""
+    """Returns the commands of the calls of `run`, without the paths of the temporary files."""
     commands = [list(call.args[0]) for call in run.call_args_list]
     for command in commands:
         if _is_start(command):
             command[_SECCOMP_OPTION_INDEX] = "seccomp=<profile>"
+        for index, argument in enumerate(command):
+            if argument.startswith(_METADATA_OPTION_PREFIX):
+                command[index] = f"{_METADATA_OPTION_PREFIX}<metadata>"
     return commands
+
+
+def _fake_run(results=None, *, metadata=None):
+    """Returns a replacement of `subprocess.run` that writes the metadata file of a build.
+
+    The calls return `results` in order, or raise the result that is an
+    exception. Without `results`, each call succeeds with no output. A
+    build that succeeds writes `metadata`, which by default states _DIGEST.
+    """
+    remaining_results = None if results is None else iter(results)
+    if metadata is None:
+        metadata = {"image": {_DIGEST_KEY: _DIGEST}}
+
+    def run(command, **kwargs):
+        result = completed() if remaining_results is None else next(remaining_results)
+        if isinstance(result, BaseException):
+            raise result
+        metadata_file = _find_metadata_file(command)
+        if metadata_file is not None and result.returncode == 0:
+            metadata_file.write_text(json.dumps(metadata))
+        return result
+
+    return run
 
 
 class BuilderCommandTest(unittest.TestCase):
@@ -146,25 +190,91 @@ class BuilderCommandTest(unittest.TestCase):
         self.assertIsNotNone(inspect.kwargs["timeout"])
 
     def test_a_build_runs_on_a_builder_that_exists_only_during_the_build(self):
-        with mock.patch("subprocess.run", return_value=completed()) as run:
+        with mock.patch("subprocess.run", side_effect=_fake_run()) as run:
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _REMOVE])
+        self.assertEqual(
+            _commands(run),
+            [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_LOADED, _LOAD, _REMOVE],
+        )
         for call in run.call_args_list:
             self.assertEqual(call.kwargs["env"], _ENVIRONMENT)
-        remove_stale, start, register, bake, remove = run.call_args_list
-        self.assertEqual(bake.kwargs["cwd"], "/")
-        self.assertIsNone(bake.kwargs["timeout"])
-        for call in (remove_stale, start, register, remove):
+        remove_stale, start, register, build, find_loaded, load, remove = run.call_args_list
+        for call in (build, load):
+            self.assertEqual(call.kwargs["cwd"], "/")
+            self.assertIsNone(call.kwargs["timeout"])
+        for call in (remove_stale, start, register, find_loaded, remove):
             self.assertIsNotNone(call.kwargs["timeout"])
+
+    def test_a_build_does_not_load_the_image_that_docker_has(self):
+        results = [completed(), completed(), completed(), completed()]
+        results += [completed(stdout=f"{_DIGEST}\n"), completed()]
+        with mock.patch("subprocess.run", side_effect=_fake_run(results)) as run:
+            self.build()
+        self.assertEqual(
+            _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_LOADED, _REMOVE]
+        )
+
+    def test_a_build_loads_the_image_when_docker_has_another_image(self):
+        results = [completed(), completed(), completed(), completed()]
+        results += [completed(stdout="sha256:5678\n"), completed(), completed()]
+        with mock.patch("subprocess.run", side_effect=_fake_run(results)) as run:
+            self.build()
+        self.assertEqual(
+            _commands(run),
+            [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_LOADED, _LOAD, _REMOVE],
+        )
+
+    def test_a_build_fails_when_the_metadata_of_the_build_states_no_digest(self):
+        without_digest = (
+            {},
+            {"image": {}},
+            {"image": []},
+            [],
+            {"image": {_DIGEST_KEY: 1}},
+            {"image": {_DIGEST_KEY: ""}},
+        )
+        for metadata in without_digest:
+            with (
+                self.subTest(metadata=metadata),
+                mock.patch("subprocess.run", side_effect=_fake_run(metadata=metadata)) as run,
+                self.assertRaisesRegex(CommandError, "^cannot read the digest of the built image"),
+            ):
+                self.build()
+            self.assertEqual(
+                _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE]
+            )
+
+    def test_a_failed_load_removes_the_builder(self):
+        results = [completed(), completed(), completed(), completed(), completed()]
+        results += [completed(returncode=1), completed(), completed()]
+        with (
+            mock.patch("subprocess.run", side_effect=_fake_run(results)) as run,
+            self.assertRaisesRegex(CommandError, "output=type=docker .*' failed with status 1"),
+        ):
+            self.build()
+        self.assertEqual(
+            _commands(run),
+            [
+                _REMOVE,
+                _RUN,
+                _REGISTER,
+                _BUILD_FOR_DIGEST,
+                _FIND_LOADED,
+                _LOAD,
+                _FIND_EXITED,
+                _REMOVE,
+            ],
+        )
 
     def test_the_builder_starts_with_the_seccomp_profile_of_the_builder(self):
         profiles = []
+        write_metadata = _fake_run()
 
         def read_profile(command, **kwargs):
             if _is_start(command):
                 path = command[_SECCOMP_OPTION_INDEX].removeprefix("seccomp=")
                 profiles.append(json.loads(Path(path).read_text()))
-            return completed()
+            return write_metadata(command, **kwargs)
 
         with mock.patch("subprocess.run", side_effect=read_profile):
             self.build()
@@ -172,7 +282,7 @@ class BuilderCommandTest(unittest.TestCase):
 
     def test_the_container_of_the_builder_gets_the_egress_limits_before_the_build(self):
         commands_before_the_limits = []
-        with mock.patch("subprocess.run", return_value=completed()) as run:
+        with mock.patch("subprocess.run", side_effect=_fake_run()) as run:
             self.restrict_egress.side_effect = lambda container_name: (
                 commands_before_the_limits.extend(_commands(run))
             )
@@ -190,9 +300,21 @@ class BuilderCommandTest(unittest.TestCase):
         self.assertEqual(_commands(run), [_REMOVE, _RUN, _FIND_EXITED, _REMOVE])
 
     def test_a_build_can_discard_the_state_of_the_builder_first(self):
-        with mock.patch("subprocess.run", return_value=completed()) as run:
+        with mock.patch("subprocess.run", side_effect=_fake_run()) as run:
             self.build(discard_state=True)
-        self.assertEqual(_commands(run), [_REMOVE, _DISCARD_STATE, _RUN, _REGISTER, _BAKE, _REMOVE])
+        self.assertEqual(
+            _commands(run),
+            [
+                _REMOVE,
+                _DISCARD_STATE,
+                _RUN,
+                _REGISTER,
+                _BUILD_FOR_DIGEST,
+                _FIND_LOADED,
+                _LOAD,
+                _REMOVE,
+            ],
+        )
 
     def test_a_build_does_not_start_a_builder_when_the_old_container_cannot_be_removed(self):
         with (
@@ -226,7 +348,9 @@ class BuilderCommandTest(unittest.TestCase):
             self.assertRaisesRegex(CommandError, "'docker buildx bake .*' failed with status 1"),
         ):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _FIND_EXITED, _REMOVE])
+        self.assertEqual(
+            _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE]
+        )
         self.assertEqual(self.stderr.getvalue(), "")
 
     def test_a_failed_build_shows_the_output_of_a_builder_that_exited(self):
@@ -262,7 +386,9 @@ class BuilderCommandTest(unittest.TestCase):
             self.assertRaises(KeyboardInterrupt),
         ):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _FIND_EXITED, _REMOVE])
+        self.assertEqual(
+            _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE]
+        )
 
     def test_a_failed_build_reports_its_error_when_the_output_cannot_be_shown(self):
         results = [
@@ -278,7 +404,9 @@ class BuilderCommandTest(unittest.TestCase):
             self.assertRaisesRegex(CommandError, "'docker buildx bake .*' failed with status 1"),
         ):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _FIND_EXITED, _REMOVE])
+        self.assertEqual(
+            _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE]
+        )
         self.assertRegex(
             self.stderr.getvalue(),
             "warning: cannot show the output of the builder: 'docker ps .*' failed with status 2",
@@ -291,7 +419,7 @@ class BuilderCommandTest(unittest.TestCase):
             self.assertRaises(KeyboardInterrupt),
         ):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BAKE, _REMOVE])
+        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _REMOVE])
 
     def test_a_failed_build_reports_its_error_when_the_builder_cannot_be_removed(self):
         results = [
@@ -313,9 +441,10 @@ class BuilderCommandTest(unittest.TestCase):
         )
 
     def test_a_build_fails_when_the_builder_cannot_be_removed(self):
-        results = [completed(), completed(), completed(), completed(), completed(returncode=2)]
+        results = [completed(), completed(), completed(), completed(), completed(), completed()]
+        results += [completed(returncode=2)]
         with (
-            mock.patch("subprocess.run", side_effect=results),
+            mock.patch("subprocess.run", side_effect=_fake_run(results)),
             self.assertRaisesRegex(CommandError, "'docker rm .*' failed with status 2"),
         ):
             self.build()
@@ -329,6 +458,8 @@ class BuilderCommandTest(unittest.TestCase):
 
 
 _BASE_DOCKERFILE = 'FROM busybox\nARG HOST_UID\nRUN adduser -D -u "$HOST_UID" dev\n'
+_FIRST_DOCKERFILE = _BASE_DOCKERFILE + "RUN echo first > /text\n"
+_SECOND_DOCKERFILE = _BASE_DOCKERFILE + "RUN echo second > /text\n"
 
 
 class _FileLayer(ImageLayer):
@@ -427,6 +558,13 @@ class BuildOnBuilderTest(unittest.TestCase):
                 restrict_egress=self.restrict_builder_egress if limits_egress else mock.Mock(),
             )
 
+    def build_and_count_loads(self, dockerfile_text):
+        """Builds `dockerfile_text`, and returns how many commands loaded the image into Docker."""
+        with mock.patch.object(builder, "run_checked", wraps=builder.run_checked) as run_checked:
+            self.build(dockerfile_text)
+        commands = [call.args[0] for call in run_checked.call_args_list]
+        return sum("--set=image.output=type=docker" in command for command in commands)
+
     def read_from_image(self, path):
         return subprocess.run(
             ["docker", "run", "--rm", "--entrypoint", "cat", images.image_name(self.ws), path],
@@ -452,6 +590,22 @@ class BuildOnBuilderTest(unittest.TestCase):
         self.assertEqual(self.read_from_image("/base"), "base\n")
         self.assertEqual(self.read_from_image("/layer-user"), "dev\n")
         self.assert_only_the_state_of_the_builder_remains()
+
+    def test_a_build_of_the_same_files_does_not_load_the_image_again(self):
+        self.assertEqual(self.build_and_count_loads(_FIRST_DOCKERFILE), 1)
+        self.assertEqual(self.build_and_count_loads(_FIRST_DOCKERFILE), 0)
+        self.assertEqual(self.read_from_image("/text"), "first\n")
+
+    def test_a_build_of_a_changed_dockerfile_loads_the_image(self):
+        self.build(_FIRST_DOCKERFILE)
+        self.assertEqual(self.build_and_count_loads(_SECOND_DOCKERFILE), 1)
+        self.assertEqual(self.read_from_image("/text"), "second\n")
+
+    def test_a_build_loads_the_image_that_was_removed_from_docker(self):
+        self.build(_FIRST_DOCKERFILE)
+        run_docker("rmi", "-f", images.image_name(self.ws))
+        self.assertEqual(self.build_and_count_loads(_FIRST_DOCKERFILE), 1)
+        self.assertEqual(self.read_from_image("/text"), "first\n")
 
     def test_a_build_does_not_ask_the_default_credential_helper(self):
         self.build(_BASE_DOCKERFILE)

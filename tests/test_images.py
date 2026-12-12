@@ -120,14 +120,15 @@ class BakeFileTest(unittest.TestCase):
             self.assertEqual(args["USER"], "dev")
             self.assertEqual(list(targets["feature-0"]["contexts"]), [args["BASE"]])
 
-    def test_only_the_image_target_loads_an_image_into_docker(self):
+    def test_only_the_image_target_names_an_image_and_no_target_states_an_output(self):
         with bake_targets(ws=self.ws) as (targets, _):
             image = targets["image"]
             self.assertEqual(image["context"], str(images.LAYER_CONTEXT))
             self.assertEqual(image["contexts"], {image["args"]["BASE"]: "target:base"})
-            self.assertEqual(image["tags"], ["normalbox-ws"])
-            self.assertEqual(image["output"], ["type=docker"])
-            self.assertNotIn("output", targets["base"])
+            self.assertEqual(image["tags"], ["normalbox-ws:latest"])
+            self.assertNotIn("tags", targets["base"])
+            for target in targets.values():
+                self.assertNotIn("output", target)
 
     def test_the_image_target_gets_the_user_and_the_uid_of_the_host_user(self):
         with mock.patch("os.getuid", return_value=1234), bake_targets(ws=self.ws) as (targets, _):
