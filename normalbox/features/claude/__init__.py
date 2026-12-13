@@ -197,7 +197,7 @@ class ClaudeGlobalScopedFeature(GlobalScopedFeature):
     configuration: ClaudeGlobalConfiguration
     container_config_dir_handle: EnvHandle
 
-    def paths_that_no_workspace_may_hold(self) -> tuple[Path, ...]:
+    def paths_that_no_workspace_may_overlap(self) -> tuple[Path, ...]:
         config_dir = self.configuration.config_dir
         return () if config_dir is None else (config_dir,)
 

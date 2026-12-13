@@ -40,7 +40,7 @@ class _CheckedAppGlobalScoped(GlobalScopedFeature):
     configuration: object
     checks: list
 
-    def paths_that_no_workspace_may_hold(self):
+    def paths_that_no_workspace_may_overlap(self):
         return ()
 
     def scope_to_flavor(self, *, config, context):
@@ -529,6 +529,49 @@ class FindGrantTest(TempDirTest):
             self.trust(missing).find_grant(str(missing))
 
 
+class CheckThatEachWorkspaceIsApartFromTest(TempDirTest):
+    def setUp(self):
+        super().setUp()
+        self.trust = parse_trust(
+            yaml_document(
+                {
+                    "flavors": _default_flavors_mapping(),
+                    "workspaces": {
+                        "a": {"path": str(self.base / "a")},
+                        "b": {"path": str(self.base / "b")},
+                    },
+                }
+            ),
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
+        )
+
+    def test_accepts_a_directory_beside_each_workspace(self):
+        self.trust.check_that_each_workspace_is_apart_from(self.base / "profiles")
+
+    def test_rejects_a_directory_that_overlaps_a_workspace(self):
+        cases = {
+            "b holds": self.base / "b" / "profiles",
+            "b is": self.base / "b",
+            "a is inside": self.base,
+        }
+        for workspace_and_relation, directory in cases.items():
+            with (
+                self.subTest(workspace_and_relation),
+                self.assertRaisesRegex(
+                    CommandError,
+                    f"^the directory of workspace {workspace_and_relation} '{directory}', and",
+                ),
+            ):
+                self.trust.check_that_each_workspace_is_apart_from(directory)
+
+    def test_rejects_a_link_to_a_directory_that_overlaps_a_workspace(self):
+        (self.base / "b").mkdir()
+        link = self.base / "link"
+        link.symlink_to(self.base / "b")
+        with self.assertRaisesRegex(CommandError, f"workspace b holds '{self.base}/b/profiles'"):
+            self.trust.check_that_each_workspace_is_apart_from(link / "profiles")
+
+
 class ReadSecretTest(TempDirTest):
     def upstream(self, path):
         return Upstream(name="gitlab", type=UpstreamType.BEARER, url="https://a", secret_path=path)
@@ -675,9 +718,14 @@ class LoadTrustTest(TempDirTest):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
     def write_trust_with_workspace(
-        self, *, upstream_secret=None, configurations=None, name="config/normalbox/trust.yaml"
+        self,
+        *,
+        workspace_path=None,
+        upstream_secret=None,
+        configurations=None,
+        name="config/normalbox/trust.yaml",
     ):
-        workspace = {"path": str(self.base / "ws")}
+        workspace = {"path": str(workspace_path or self.base / "ws")}
         document = {
             "configurations": configurations or {},
             "flavors": _default_flavors_mapping(),
@@ -705,9 +753,7 @@ class LoadTrustTest(TempDirTest):
             with (
                 self.subTest(variable),
                 mock.patch.dict(os.environ, {variable: str(home)}),
-                self.assertRaisesRegex(
-                    CommandError, f"workspace ws must not hold '{home}/normalbox'"
-                ),
+                self.assertRaisesRegex(CommandError, f"workspace ws holds '{home}/normalbox'"),
             ):
                 load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
@@ -716,7 +762,7 @@ class LoadTrustTest(TempDirTest):
         home = self.base / "ws" / "config"
         with (
             mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(home)}),
-            self.assertRaisesRegex(CommandError, f"workspace ws must not hold '{home}/normalbox'"),
+            self.assertRaisesRegex(CommandError, f"workspace ws holds '{home}/normalbox'"),
         ):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
@@ -725,14 +771,14 @@ class LoadTrustTest(TempDirTest):
         tools = self.base / "ws" / "src" / "hosttools"
         with (
             mock.patch("normalbox.trust.HOSTTOOLS_ROOT", tools),
-            self.assertRaisesRegex(CommandError, f"workspace ws must not hold '{tools}'"),
+            self.assertRaisesRegex(CommandError, f"workspace ws holds '{tools}'"),
         ):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
     def test_rejects_a_workspace_that_holds_the_secret_of_an_upstream(self):
         secret = self.base / "ws" / "secret"
         self.write_trust_with_workspace(upstream_secret=secret)
-        with self.assertRaisesRegex(CommandError, f"workspace ws must not hold '{secret}'"):
+        with self.assertRaisesRegex(CommandError, f"workspace ws holds '{secret}'"):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
     def test_rejects_a_workspace_that_holds_a_path_of_the_configuration_of_a_feature(self):
@@ -747,7 +793,7 @@ class LoadTrustTest(TempDirTest):
             self.write_trust_with_workspace(configurations=configurations)
             with (
                 self.subTest(case),
-                self.assertRaisesRegex(CommandError, f"workspace ws must not hold '{path}'"),
+                self.assertRaisesRegex(CommandError, f"workspace ws holds '{path}'"),
             ):
                 load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
@@ -762,6 +808,24 @@ class LoadTrustTest(TempDirTest):
         )
         self.assertEqual(load_trust(BUILTIN_UNSCOPED_REGISTRY).workspaces.keys(), {"ws"})
 
+    def test_rejects_a_workspace_inside_a_directory_of_the_tools(self):
+        state_dir = self.base / "state" / "normalbox"
+        self.write_trust_with_workspace(workspace_path=state_dir / "other")
+        with (
+            mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.base / "state")}),
+            self.assertRaisesRegex(CommandError, f"workspace ws is inside '{state_dir}'"),
+        ):
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+    def test_rejects_a_workspace_inside_a_directory_of_the_configuration_of_a_feature(self):
+        root = self.base / "dind"
+        self.write_trust_with_workspace(
+            workspace_path=root / "other",
+            configurations={"dind": {"root": str(root), "command": ["dockerbot-dind"]}},
+        )
+        with self.assertRaisesRegex(CommandError, f"workspace ws is inside '{root}'"):
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
     def test_rejects_a_workspace_that_holds_the_target_of_a_link(self):
         self.write_trust_with_workspace()
         (self.base / "ws").mkdir()
@@ -769,9 +833,7 @@ class LoadTrustTest(TempDirTest):
         link.symlink_to(self.base / "ws")
         with (
             mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(link)}),
-            self.assertRaisesRegex(
-                CommandError, f"workspace ws must not hold '{self.base}/ws/normalbox'"
-            ),
+            self.assertRaisesRegex(CommandError, f"workspace ws holds '{self.base}/ws/normalbox'"),
         ):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
 

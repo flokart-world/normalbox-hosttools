@@ -625,9 +625,11 @@ class LifecycleTest(WorkspaceTestCase):
 
         def start_containers(**kwargs):
             self.record_at_container_start = read_feature_record(self.ws)
+            self.launcher_prepared_at_container_start = prepare_launcher.called
             events.append("containers")
 
         browser_steps = mock.Mock()
+        launcher_function_name = "prepare_wsl_launcher" if wsl else "prepare_native_launcher"
         app = app or mock_app(responds=True)
         with (
             mock.patch.object(
@@ -637,7 +639,7 @@ class LifecycleTest(WorkspaceTestCase):
                 lifecycle, "_start_containers", side_effect=start_containers
             ) as start_containers_mock,
             mock.patch.object(lifecycle.browser, "is_wsl", return_value=wsl),
-            mock.patch.object(lifecycle.browser, "prepare_launcher") as prepare_launcher,
+            mock.patch.object(lifecycle.browser, launcher_function_name) as prepare_launcher,
             mock.patch.object(
                 lifecycle.wsl_interop, "start_interop_keeper"
             ) as start_interop_keeper,
@@ -656,7 +658,7 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "_inspect_ip_address", return_value=_HOLDER_IP_ADDRESS),
             mock.patch("subprocess.run", side_effect=run_command) as run,
         ):
-            browser_steps.attach_mock(prepare_launcher, "prepare_launcher")
+            browser_steps.attach_mock(prepare_launcher, launcher_function_name)
             browser_steps.attach_mock(start_interop_keeper, "start_interop_keeper")
             self.assertEqual(
                 lifecycle._run_supervisor(
@@ -693,9 +695,17 @@ class LifecycleTest(WorkspaceTestCase):
             mocks.browser_steps.mock_calls,
             [
                 mock.call.start_interop_keeper(),
-                mock.call.prepare_launcher(self.ws, endpoint=ENDPOINT),
+                mock.call.prepare_wsl_launcher(
+                    self.ws,
+                    endpoint=ENDPOINT,
+                    check_profile_root=BUILTIN_TRUST.check_that_each_workspace_is_apart_from,
+                ),
             ],
         )
+
+    def test_the_supervisor_prepares_the_launcher_before_the_containers_start(self):
+        self.run_with_plan(wsl=True)
+        self.assertTrue(self.launcher_prepared_at_container_start)
 
     def test_the_plan_of_the_container_has_the_features_of_the_run(self):
         mocks = self.run_with_plan(workspace_dependency_set=CLAUDE_DEPENDENCY_SET)

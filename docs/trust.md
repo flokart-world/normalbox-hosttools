@@ -63,14 +63,16 @@ The `path` of a workspace must meet the following conditions:
 
 - It is the real path of the directory.
 - The directory is not inside the directory of another workspace.
-- The directory holds none of the following, because a program in the
-  box can write each file of the directory:
+- The directory overlaps none of the following paths, because a program
+  in the box can write each file of the directory. A directory overlaps a
+  path when the directory is the path, holds the path or is inside the
+  path.
   - The secret of an upstream.
   - The tools.
   - A directory where the tools keep their files, such as the directory
     of `trust.yaml`.
-  - A path of a setting of a feature that must be outside each
-    workspace. The document of each feature states these settings.
+  - A path of a setting of a feature that no workspace may overlap. The
+    document of each feature states these settings.
 - The directory meets the conditions of
   ["Paths that the box can write"](#paths-that-the-box-can-write).
 

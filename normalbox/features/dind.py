@@ -298,7 +298,7 @@ class DindGlobalScopedFeature(GlobalScopedFeature):
     def cleanup(self) -> Cleanup:
         return DindCleanup(self.configuration)
 
-    def paths_that_no_workspace_may_hold(self) -> tuple[Path, ...]:
+    def paths_that_no_workspace_may_overlap(self) -> tuple[Path, ...]:
         root = self.configuration.root
         return () if isinstance(root, MissingKey) else (root,)
 

@@ -158,7 +158,7 @@ class GitFlavorScopedFeature(FlavorScopedFeature):
 class GitGlobalScopedFeature(GlobalScopedFeature):
     configuration: GitGlobalConfiguration
 
-    def paths_that_no_workspace_may_hold(self) -> tuple[Path, ...]:
+    def paths_that_no_workspace_may_overlap(self) -> tuple[Path, ...]:
         return ()
 
     def scope_to_flavor(self, *, config: object, context: str) -> GitFlavorScopedFeature:

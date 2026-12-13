@@ -69,6 +69,7 @@ class _FakeWindows:
         cmd_error=None,
         cmd_output=None,
     ):
+        self.base = base
         self.variables = {"LOCALAPPDATA": "C:\\Local"} if variables is None else variables
         self.linux_paths = linux_paths or {}
         self.unc = unc
@@ -96,9 +97,15 @@ class _FakeWindows:
         if command[0] == "wslpath" and self.wslpath_cannot_run:
             raise self.wslpath_cannot_run
         if command[:2] == ["wslpath", "-u"]:
-            if command[2] not in self.linux_paths:
+            windows_path = command[2]
+            if windows_path in self.linux_paths:
+                linux_path = self.linux_paths[windows_path]
+            elif windows_path.endswith("chrome.exe"):
                 raise subprocess.CalledProcessError(1, command)
-            return mock.Mock(stdout=(self.linux_paths[command[2]] + "\n").encode())
+            else:
+                drive, rest = windows_path[0].lower(), windows_path[3:].replace("\\", "/")
+                linux_path = f"{self.base}/mnt/{drive}/{rest}"
+            return mock.Mock(stdout=(linux_path + "\n").encode())
         if command[:2] == ["wslpath", "-w"]:
             if command[2] in self.unconvertible_paths:
                 raise subprocess.CalledProcessError(1, command)
@@ -180,6 +187,7 @@ class BrowserTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.ws = Workspace(make_grant(name="my-ws", path=self.base / "ws"))
+        self.check_profile_root = mock.Mock()
         self.page = self.base / "run" / "normalbox" / "my-ws" / "launch.html"
         self.warnings = []
         self.before_open = mock.Mock()
@@ -219,6 +227,13 @@ class BrowserTest(unittest.TestCase):
             warn=self.warnings.append,
         )
 
+    def prepare_launcher(self, *, wsl: bool):
+        if wsl:
+            return browser.prepare_wsl_launcher(
+                self.ws, endpoint=ENDPOINT, check_profile_root=self.check_profile_root
+            )
+        return browser.prepare_native_launcher(self.ws, endpoint=ENDPOINT)
+
     def run_chrome_with_link_hook(
         self,
         *,
@@ -238,7 +253,7 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser, "is_wsl", return_value=wsl),
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
-            launcher = browser.prepare_launcher(self.ws, endpoint=ENDPOINT)
+            launcher = self.prepare_launcher(wsl=wsl)
             browser.set_up_profile(launcher=launcher, app=APP, token=TOKEN)
             self.start_window(launcher).wait()
         return popen
@@ -541,7 +556,7 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser, "is_wsl", return_value=False),
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
-            self.start_window(browser.prepare_launcher(self.ws, endpoint=ENDPOINT)).wait()
+            self.start_window(self.prepare_launcher(wsl=False)).wait()
         self.assertEqual(
             [command[-2:] for command in self.commands(popen)],
             [[f"--app={APP_URL}", "--remote-debugging-pipe"]],
@@ -715,6 +730,43 @@ class BrowserTest(unittest.TestCase):
             ):
                 self.run_wsl(_FakeWindows(base=self.base, **case))
             self.assertFalse(self.page.exists())
+
+    def test_wsl_gives_the_wsl_path_of_the_profile_root_to_the_check(self):
+        linux_root = self.base / "profiles"
+        windows = _FakeWindows(base=self.base, linux_paths={"C:\\p": str(linux_root)})
+        with mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}):
+            popen = self.run_wsl(windows)
+        self.check_profile_root.assert_called_once_with(linux_root)
+        self.assertIn("--user-data-dir=C:\\p\\my-ws", self.commands(popen)[0])
+
+    def test_wsl_starts_no_chrome_when_the_check_refuses_the_profile_root(self):
+        self.check_profile_root.side_effect = CommandError("refused")
+        with (
+            mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
+            self.assertRaisesRegex(
+                CommandError,
+                r"^cannot use the profile root 'C:\\\\p': refused\."
+                r" Set NORMALBOX_PROFILE_ROOT\.$",
+            ),
+        ):
+            self.run_wsl(_FakeWindows(base=self.base))
+        self.assertFalse(self.page.exists())
+
+    def test_wsl_rejects_a_profile_root_that_wslpath_cannot_convert(self):
+        def reject(command, **kwargs):
+            raise subprocess.CalledProcessError(1, command)
+
+        with (
+            mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
+            mock.patch.object(browser.shutil, "which", return_value=None),
+            mock.patch.object(browser.subprocess, "run", side_effect=reject),
+            self.assertRaisesRegex(
+                CommandError,
+                r"cannot convert the profile root 'C:\\\\p' to a WSL path\."
+                r" Set NORMALBOX_PROFILE_ROOT\.$",
+            ),
+        ):
+            self.run_chrome_with_link_hook(wsl=True)
 
     def test_wsl_rejects_a_profile_root_that_is_not_a_windows_path(self):
         cases = {

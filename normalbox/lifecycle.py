@@ -702,15 +702,21 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             make_private_directory(directory)
         for worker in plan.workers:
             running_workers.enter_context(worker)
-        _start_containers(ws=ws, plan=plan, egress_image_id=egress_image_id)
-        gateway = _start_gateway(ws=ws, endpoint=endpoint, warn=context.warn)
-        _wait_ready(ws=ws, app=app, token=token, gateway=gateway)
         if browser.is_wsl():
             # The window of the app must stay open after the terminal of
             # the start closes. The search of Chrome also starts programs of
             # Windows.
             wsl_interop.start_interop_keeper()
-        launcher = browser.prepare_launcher(ws, endpoint=endpoint)
+            launcher = browser.prepare_wsl_launcher(
+                ws,
+                endpoint=endpoint,
+                check_profile_root=trust.check_that_each_workspace_is_apart_from,
+            )
+        else:
+            launcher = browser.prepare_native_launcher(ws, endpoint=endpoint)
+        _start_containers(ws=ws, plan=plan, egress_image_id=egress_image_id)
+        gateway = _start_gateway(ws=ws, endpoint=endpoint, warn=context.warn)
+        _wait_ready(ws=ws, app=app, token=token, gateway=gateway)
         forward_registry = ForwardRegistry(
             project=ws.project,
             find_box_id=lambda: _require_box_id(ws),

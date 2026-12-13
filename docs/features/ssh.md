@@ -25,7 +25,7 @@ The global scope accepts these settings:
 
 | Setting | Use |
 |---|---|
-| `agents` | Required. The named sockets of the agents. Each socket must be outside the directory of each workspace. |
+| `agents` | Required. The named sockets of the agents. The `path` of no workspace may hold a socket. |
 
 The flavor scope accepts these settings:
 

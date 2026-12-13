@@ -128,6 +128,29 @@ class Trust:
             f"{quote_untrusted_path(real)} is not the path of a workspace in {TRUST_FILE_NAME}"
         )
 
+    def check_that_each_workspace_is_apart_from(self, path: Path) -> None:
+        """Raises CommandError when the directory of a workspace overlaps `path`.
+
+        The directory overlaps `path` when the directory is `path`, holds
+        `path` or is inside `path`.
+        """
+        real_path = path.resolve()
+        for grant in self.workspaces.values():
+            workspace_directory = grant.path.resolve()
+            if workspace_directory == real_path:
+                relation = "is"
+            elif real_path.is_relative_to(workspace_directory):
+                relation = "holds"
+            elif workspace_directory.is_relative_to(real_path):
+                relation = "is inside"
+            else:
+                continue
+            raise CommandError(
+                f"the directory of workspace {grant.name} {relation}"
+                f" {quote_untrusted_path(real_path)}, and a program in the box can write"
+                " each file of the directory of the workspace"
+            )
+
 
 def _named_entries(*, context: str, value: object) -> list[tuple[str, object]]:
     if value is None:
@@ -321,14 +344,12 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
 
 
 def _find_paths_that_the_tools_rely_on(trust: Trust) -> list[Path]:
-    # TODO: Add the directory of the Chrome profiles on WSL, which is a
-    # directory of Windows.
     paths = [hosttools_config_dir(), hosttools_state_dir(), hosttools_data_dir(), HOSTTOOLS_ROOT]
     runtime_dir = hosttools_runtime_dir()
     if runtime_dir is not None:
         paths.append(runtime_dir)
     for feature in trust.global_scoped_feature_registry.values():
-        paths.extend(feature.paths_that_no_workspace_may_hold())
+        paths.extend(feature.paths_that_no_workspace_may_overlap())
     paths.extend(
         upstream.secret_path
         for grant in trust.workspaces.values()
@@ -337,23 +358,11 @@ def _find_paths_that_the_tools_rely_on(trust: Trust) -> list[Path]:
     return paths
 
 
-def _check_that_no_workspace_holds(paths: Sequence[Path], *, trust: Trust) -> None:
-    real_paths = [path.resolve() for path in paths]
-    for grant in trust.workspaces.values():
-        directory = grant.path.resolve()
-        for real_path in real_paths:
-            if real_path.is_relative_to(directory):
-                raise CommandError(
-                    f"the directory of workspace {grant.name} must not hold"
-                    f" {quote_untrusted_path(real_path)}, because a program in the box can"
-                    " write each file of that directory"
-                )
-
-
 def load_trust(unscoped_feature_registry: UnscopedFeatureRegistry) -> Trust:
     data = _read_owned_file(
         trust_path(), forbidden_mode=_TRUST_FORBIDDEN_MODE, limit=MAX_TRUST_BYTES
     )
     trust = parse_trust(data, unscoped_feature_registry=unscoped_feature_registry)
-    _check_that_no_workspace_holds(_find_paths_that_the_tools_rely_on(trust), trust=trust)
+    for path in _find_paths_that_the_tools_rely_on(trust):
+        trust.check_that_each_workspace_is_apart_from(path)
     return trust

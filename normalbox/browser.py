@@ -433,7 +433,18 @@ def _with_hint(*, error: CommandError, variable: str) -> CommandError:
     return CommandError(f"{error}. Set {variable}.")
 
 
-def _prepare_wsl_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLauncher:
+def prepare_wsl_launcher(
+    ws: Workspace, *, endpoint: AppEndpoint, check_profile_root: Callable[[Path], None]
+) -> ChromeLauncher:
+    """Returns the launcher of the Chrome of Windows with the profile of `ws`.
+
+    Each Chrome of the launcher opens the app at `endpoint`. The search
+    starts cmd.exe for each variable of Windows that it reads.
+
+    `check_profile_root` receives the WSL path of the directory of Windows
+    that holds the Chrome profiles of the workspaces. `check_profile_root`
+    must raise CommandError to refuse the directory.
+    """
     reader = _WindowsVariableReader()
     executable = os.environ.get(_CHROME_VAR)
     if not executable:
@@ -463,6 +474,23 @@ def _prepare_wsl_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLaun
             f"the profile root {quote_untrusted_path(root)} must be a path on a Windows drive,"
             " such as C:\\..."
         )
+    linux_root = _convert_to_linux_path(root)
+    if linux_root is None:
+        raise _with_hint(
+            error=CommandError(
+                f"cannot convert the profile root {quote_untrusted_path(root)} to a WSL path"
+            ),
+            variable=_PROFILE_ROOT_VAR,
+        )
+    try:
+        check_profile_root(Path(linux_root))
+    except CommandError as check_error:
+        raise _with_hint(
+            error=CommandError(
+                f"cannot use the profile root {quote_untrusted_path(root)}: {check_error}"
+            ),
+            variable=_PROFILE_ROOT_VAR,
+        ) from None
     return ChromeLauncher(
         ws=ws,
         endpoint=endpoint,
@@ -474,7 +502,11 @@ def _prepare_wsl_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLaun
     )
 
 
-def _prepare_native_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLauncher:
+def prepare_native_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLauncher:
+    """Returns the launcher of the Chrome of Linux with the profile of `ws`.
+
+    Each Chrome of the launcher opens the app at `endpoint`.
+    """
     executable = os.environ.get(_CHROME_VAR) or next(
         (path for path in map(shutil.which, _LINUX_CHROMES) if path), None
     )
@@ -492,17 +524,6 @@ def _prepare_native_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeL
         to_file_url=Path.as_uri,
         chrome_class=_FdPipedChrome,
     )
-
-
-def prepare_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLauncher:
-    """Returns the launcher of the Chrome of this platform with the profile of `ws`.
-
-    Each Chrome of the launcher opens the app at `endpoint`. On WSL, the
-    search starts cmd.exe for each variable of Windows that it reads.
-    """
-    if is_wsl():
-        return _prepare_wsl_launcher(ws, endpoint=endpoint)
-    return _prepare_native_launcher(ws, endpoint=endpoint)
 
 
 def _run_headless_chrome(*, launcher: ChromeLauncher, page_url: str) -> None:

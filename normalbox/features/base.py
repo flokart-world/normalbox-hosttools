@@ -322,15 +322,17 @@ class GlobalScopedFeature(ABC):
         return None
 
     # TODO: Make a feature get each path of the host of its configuration
-    # through a registration that also takes whether a workspace may hold
+    # through a registration that also takes whether a workspace may overlap
     # the path, as EnvReservation does for the names of the environment
     # variables. A feature then cannot leave out a path of this method.
     @abstractmethod
-    def paths_that_no_workspace_may_hold(self) -> tuple[Path, ...]:
+    def paths_that_no_workspace_may_overlap(self) -> tuple[Path, ...]:
         """Returns the paths of the configuration in the global scope that the box must not change.
 
         A program in the box can write each file of the directory of a
-        workspace, so that directory must hold none of these paths.
+        workspace, so that directory must overlap none of these paths. A
+        directory overlaps a path when it is the path, holds the path or is
+        inside the path.
         """
 
     @abstractmethod
