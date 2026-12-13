@@ -84,6 +84,10 @@ the design assumes the following conditions of the host and of Chrome:
   a file, a directory, a device or a shared screen. Chrome shows such a
   dialog when the page asks for it, and the page receives what the user
   selects.
+- A Chrome that the user starts with the profile of a workspace in
+  another way than with the commands of normalbox, for example from a
+  shortcut. Such a Chrome has neither the app gateway nor the link hook.
+  normalbox does not support this use of the profile.
 - A credential that the user puts in the box, such as the sign-in of
   Claude Code. A program in the box can read it and use it.
 - The availability of the host. normalbox sets no limit on the memory,
@@ -124,13 +128,13 @@ the design assumes the following conditions of the host and of Chrome:
   that the service runs reaches the program in the box, and not the
   service.
 - A firewall between the network of the host and the Internet does not
-  protect a device of that network from the box, because a connection of
-  the box or of the app gateway starts inside that network and does not
-  pass that firewall. The egress limits and the app gateway refuse no
-  connection to a public address, and they decide whether an address is
-  public from the address alone. An example of such a device is one on
-  the LAN that has a global IPv6 address, behind a router that refuses
-  the connections from the Internet.
+  protect a device of that network, including the host itself, from the
+  box, because a connection of the box or of the app gateway starts
+  inside that network and does not pass that firewall. The egress limits
+  and the app gateway refuse no connection to a public address, and they
+  decide whether an address is public from the address alone. An example
+  of such a device is one on the LAN that has a global IPv6 address,
+  behind a router that refuses the connections from the Internet.
 - Any program on the host can connect to a forwarded port, and so can
   any page that a browser on the host shows. The user forwards each port
   explicitly with `forward`.
