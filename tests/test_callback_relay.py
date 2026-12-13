@@ -101,6 +101,24 @@ class FindCallbackPortTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNone(self.find(_sign_in_url(value)))
 
+    def test_ignores_a_value_with_a_control_character_a_space_or_a_backslash(self):
+        for value in (
+            " http://localhost:20000/",
+            "\x01http://localhost:20000/",
+            "ht\ntp://localhost:20000/",
+            "http://local\thost:20000/",
+            "http://localhost:2\r0000/",
+            "http://localhost:20000/a b",
+            "http://localhost:20000/\x7f",
+            "http://other.example\\@localhost:20000/",
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(self.find(_sign_in_url(value)))
+
+    def test_finds_the_port_of_a_callback_with_a_userinfo_a_query_and_a_fragment(self):
+        url = _sign_in_url("http://user:word@localhost:20000/callback?a=b%20c#d")
+        self.assertEqual(self.find(url), 20000)
+
     def test_ignores_different_ports(self):
         url = _sign_in_url("http://localhost:20000/", "http://localhost:20001/")
         self.assertIsNone(self.find(url))

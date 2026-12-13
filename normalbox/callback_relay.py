@@ -1,5 +1,6 @@
 import contextlib
 import os
+import re
 import socket
 import struct
 import threading
@@ -23,9 +24,20 @@ _CALLBACK_SCHEMES = frozenset({"http", "https"})
 # The relay listens on 127.0.0.1 of the host, so the browser reaches it only
 # through these hosts.
 _CALLBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
+# A value that holds a control character or a space is not a URL. urlsplit of
+# CPython 3.13.5 reads such a value as a URL, because it removes a control
+# character and a space at the start of the value, and a tab and a line break
+# at any place.
+#
+# A browser ends the authority of an http or https URL at "\" (WHATWG, "URL",
+# "authority state"), and urlsplit does not. So the browser can go to a host
+# other than the host that urlsplit gives.
+_REFUSED_CALLBACK_CHARACTER_PATTERN = re.compile(r"[\x00-\x20\x7f\\]")
 
 
 def _parse_callback_port(value: str) -> int | None:
+    if _REFUSED_CALLBACK_CHARACTER_PATTERN.search(value):
+        return None
     try:
         parts = urlsplit(value)
         port = parts.port
