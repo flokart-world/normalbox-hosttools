@@ -171,7 +171,7 @@ class StartInteropKeeperTest(unittest.TestCase):
         # shutil.which skips a file that cannot run, so the test gives the path.
         with (
             mock.patch.object(wsl_interop.shutil, "which", side_effect=program_paths.get),
-            self.assertRaisesRegex(CommandError, f"^cannot start {setpriv}: "),
+            self.assertRaisesRegex(CommandError, f"^cannot start {str(setpriv)!r}: "),
         ):
             wsl_interop.start_interop_keeper()
 

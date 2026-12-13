@@ -15,7 +15,7 @@ from ..errors import CommandError
 from ..log import say
 from ..parsing import MappingReader, MissingKey, parse_command, parse_path, require
 from ..realm import Realm
-from ..terminal_text import quote_untrusted_text
+from ..terminal_text import quote_untrusted_path, quote_untrusted_text
 from .base import (
     BindMount,
     ContainerContribution,
@@ -77,7 +77,9 @@ class _CommandProcess:
                     start_new_session=True,
                 )
             except OSError as run_error:
-                raise CommandError(f"cannot run {command[0]}: {run_error}") from None
+                raise CommandError(
+                    f"cannot run {quote_untrusted_path(command[0])}: {run_error}"
+                ) from None
             # `end` closes the file.
             stack.pop_all()
         assert process.stdin is not None and process.stdout is not None
@@ -209,8 +211,9 @@ class DindRun(Worker):
             process.wait_until_ready()
             if not self._dind_dir.is_dir():
                 raise CommandError(
-                    f"{self._dind_dir} does not exist after the start of the DinD of workspace"
-                    f" {self._workspace_name}. The run command must create the directory, and"
+                    f"{quote_untrusted_path(self._dind_dir)} does not exist after the start of"
+                    f" the DinD of workspace {self._workspace_name}. The run command must create"
+                    " the directory, and"
                     " the setting `root` of feature dind must name the directory that holds it."
                 )
             say("the DinD is ready")

@@ -16,6 +16,7 @@ from typing import NoReturn
 
 from .errors import CommandError
 from .files import PRIVATE_FILE_MODE, make_private_directory
+from .terminal_text import quote_untrusted_path
 
 _READY_MESSAGE = b"R"
 _STDIN_FD = 0
@@ -38,7 +39,7 @@ def _move_output_to(log_path: Path) -> None:
             log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, PRIVATE_FILE_MODE
         )
     except OSError as open_error:
-        raise CommandError(f"cannot open {log_path}: {open_error}") from None
+        raise CommandError(f"cannot open {quote_untrusted_path(log_path)}: {open_error}") from None
     _flush_standard_streams()
     # The descriptors are those of the process, because sys.stdout can be
     # replaced.

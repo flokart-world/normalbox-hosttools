@@ -370,7 +370,8 @@ class BrowserTest(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
             self.assertRaisesRegex(
-                CommandError, f"the bridge of .*chrome exited with status {status}: no handle list$"
+                CommandError,
+                f"the bridge of '.*chrome' exited with status {status}: no handle list$",
             ),
         ):
             self.run_wsl(
@@ -383,7 +384,7 @@ class BrowserTest(unittest.TestCase):
         status = 21
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
-            self.assertRaisesRegex(CommandError, f"^[^ ]*chrome exited with status {status}$"),
+            self.assertRaisesRegex(CommandError, f"^'[^ ]*chrome' exited with status {status}$"),
         ):
             self.run_wsl(_FakeWindows(base=self.base), window_exit_status=status)
 
@@ -400,7 +401,7 @@ class BrowserTest(unittest.TestCase):
     def test_wsl_reports_a_bridge_that_cannot_start(self):
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
-            self.assertRaisesRegex(CommandError, "cannot start .*powershell.exe: denied$"),
+            self.assertRaisesRegex(CommandError, "cannot start '.*powershell.exe': denied$"),
         ):
             self.run_wsl(
                 _FakeWindows(base=self.base), popen_errors={"window": PermissionError("denied")}
@@ -411,7 +412,7 @@ class BrowserTest(unittest.TestCase):
         windows = _FakeWindows(base=self.base, unconvertible_paths=(str(self.chrome),))
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
-            self.assertRaisesRegex(CommandError, "cannot convert .*chrome to a Windows path"),
+            self.assertRaisesRegex(CommandError, "cannot convert '.*chrome' to a Windows path"),
         ):
             self.run_wsl(windows)
         self.assert_page_kept_for_the_cleanup()
@@ -457,7 +458,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(
             self.warnings,
             [
-                "/opt/chrome did not exit in 15 seconds after the link hook died, so normalbox"
+                "'/opt/chrome' did not exit in 15 seconds after the link hook died, so normalbox"
                 " terminated its process"
             ],
         )
@@ -556,7 +557,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.processes["headless"].timeouts, [60])
 
     def test_reports_headless_chrome_that_fails_and_removes_the_page(self):
-        with self.assertRaisesRegex(CommandError, "headless .*chrome exited with status 3"):
+        with self.assertRaisesRegex(CommandError, "headless '.*chrome' exited with status 3"):
             self.run_chrome_with_link_hook(wsl=False, headless_waits=(3,))
         self.assertEqual(self.events, ["start headless", "wait headless"])
         self.assertFalse(self.page.exists())
@@ -566,7 +567,7 @@ class BrowserTest(unittest.TestCase):
             "timeout": (
                 subprocess.TimeoutExpired("chrome", 60),
                 CommandError,
-                "headless .*chrome did not exit in 60 seconds",
+                "headless '.*chrome' did not exit in 60 seconds",
             ),
             "interrupt": (KeyboardInterrupt(), KeyboardInterrupt, ""),
         }
@@ -591,7 +592,7 @@ class BrowserTest(unittest.TestCase):
                 mock.patch.object(browser.shutil, "which", side_effect=windows.which),
                 mock.patch.object(browser.subprocess, "run", side_effect=windows.run),
                 self.assertRaisesRegex(
-                    CommandError, "cannot start .*chrome: no file. Set NORMALBOX_CHROME"
+                    CommandError, "cannot start '.*chrome': no file. Set NORMALBOX_CHROME"
                 ),
             ):
                 self.run_chrome_with_link_hook(
@@ -600,7 +601,7 @@ class BrowserTest(unittest.TestCase):
             self.assertFalse(self.page.exists())
 
     def test_reports_a_browser_that_fails(self):
-        with self.assertRaisesRegex(CommandError, "chrome exited with status 21"):
+        with self.assertRaisesRegex(CommandError, "chrome' exited with status 21"):
             self.run_chrome_with_link_hook(wsl=False, window_exit_status=21)
 
     def test_linux_finds_chrome_on_the_path(self):
@@ -679,7 +680,8 @@ class BrowserTest(unittest.TestCase):
             with (
                 self.subTest(label),
                 self.assertRaisesRegex(
-                    CommandError, r"cannot convert C:\\P\\.* to a WSL path.*Set NORMALBOX_CHROME"
+                    CommandError,
+                    r"cannot convert 'C:\\\\P\\\\.*' to a WSL path.*Set NORMALBOX_CHROME",
                 ),
             ):
                 self.run_wsl(windows)
@@ -736,11 +738,11 @@ class BrowserTest(unittest.TestCase):
         cases = {
             "failed": (
                 {"unconvertible_paths": (str(self.page),)},
-                "cannot convert .* to a Windows path",
+                "cannot convert '.*' to a Windows path",
             ),
             "relative": (
                 {"unc": "x\\launch.html"},
-                "cannot convert x\\\\launch.html to a file URL",
+                "cannot convert 'x\\\\\\\\launch.html' to a file URL",
             ),
         }
         for label, (case, message) in cases.items():
@@ -846,7 +848,7 @@ class FdPipeTest(unittest.TestCase):
         echo.to_chrome.close()
 
     def test_reports_a_command_that_cannot_start(self):
-        with self.assertRaisesRegex(CommandError, "cannot start /nonexistent"):
+        with self.assertRaisesRegex(CommandError, "cannot start '/nonexistent'"):
             browser._FdPipedChrome.start(["/nonexistent"])
 
     def test_a_start_without_the_second_pipe_leaves_no_descriptor_open(self):

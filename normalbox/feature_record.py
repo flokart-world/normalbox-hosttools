@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .errors import CommandError
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
+from .terminal_text import quote_untrusted_path
 from .workspace import Workspace
 
 _RECORD_FILE_NAME = "features.json"
@@ -39,13 +40,15 @@ def read_feature_record(ws: Workspace) -> frozenset[str]:
         # record, no part of a feature remains.
         return frozenset()
     except (OSError, UnicodeDecodeError) as read_error:
-        raise CommandError(f"cannot read {path}: {read_error}") from None
+        raise CommandError(f"cannot read {quote_untrusted_path(path)}: {read_error}") from None
     try:
         names = json.loads(text)
     except json.JSONDecodeError as decode_error:
-        raise CommandError(f"{path} is not valid JSON: {decode_error}") from None
+        raise CommandError(
+            f"{quote_untrusted_path(path)} is not valid JSON: {decode_error}"
+        ) from None
     if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
-        raise CommandError(f"{path} must be a list of the names of features")
+        raise CommandError(f"{quote_untrusted_path(path)} must be a list of the names of features")
     return frozenset(names)
 
 

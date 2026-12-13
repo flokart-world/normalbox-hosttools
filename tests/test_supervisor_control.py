@@ -93,7 +93,7 @@ class ControlTest(unittest.TestCase):
             mock.patch.object(
                 supervisor_control.socket.socket, "connect", side_effect=PermissionError("denied")
             ),
-            self.assertRaisesRegex(CommandError, "cannot connect to .*control.sock: denied"),
+            self.assertRaisesRegex(CommandError, "cannot connect to '.*control.sock': denied"),
         ):
             supervisor_control.send_request_to_supervisor(
                 {}, ws=self.ws, timeout_in_seconds=_TIMEOUT_IN_SEC

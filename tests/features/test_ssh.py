@@ -239,7 +239,7 @@ class SshContainerRecipeTest(unittest.TestCase):
                 self.agent.unlink(missing_ok=True)
                 create()
                 with self.assertRaisesRegex(
-                    CommandError, f"the agent {self.agent} of ssh is not a socket"
+                    CommandError, f"the agent {str(self.agent)!r} of ssh is not a socket"
                 ):
                     self.contribute()
 

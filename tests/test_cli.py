@@ -154,7 +154,7 @@ class CliTest(WorkspaceTestCase):
         self.assertEqual(feature_record_path(self.ws).read_text(), "{")
         self.assertRegex(
             self.stderr.getvalue(),
-            r"features\.json is not valid JSON.*Cleaning up without the parts of the features",
+            r"features\.json' is not valid JSON.*Cleaning up without the parts of the features",
         )
 
     def test_wait_for_lock_release_fails_at_the_deadline(self):
@@ -271,7 +271,7 @@ class CliTest(WorkspaceTestCase):
             " is 2, and the last one is 'the link hook died'. See ",
             self.stderr.getvalue(),
         )
-        self.assertIn("supervisor.log for each one.", self.stderr.getvalue())
+        self.assertIn("supervisor.log' for each one.", self.stderr.getvalue())
 
     def test_start_tells_the_warnings_of_a_running_workspace(self):
         reply = _status_message("running", warnings={"count": 1, "last": "the relay failed"})

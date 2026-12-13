@@ -310,7 +310,7 @@ class AgentFilterTest(_FilterTestCase):
             self.warnings,
             [
                 "the filter of the ssh-agent ended a connection from a client, because the agent"
-                f" {self.agent_socket} sent a message of the length 10"
+                f" {str(self.agent_socket)!r} sent a message of the length 10"
             ],
         )
 
@@ -324,7 +324,7 @@ class AgentFilterTest(_FilterTestCase):
             self.warnings,
             [
                 "the filter of the ssh-agent ended a connection from a client, because the agent"
-                f" {self.agent_socket} ended the connection before its answer"
+                f" {str(self.agent_socket)!r} ended the connection before its answer"
             ],
         )
 
@@ -338,7 +338,7 @@ class AgentFilterTest(_FilterTestCase):
         self.assertRegex(
             self.warnings[0],
             "^the filter of the ssh-agent ended a connection from a client, because the agent"
-            f" {self.agent_socket} failed: ",
+            f" {str(self.agent_socket)!r} failed: ",
         )
 
     def test_does_not_warn_when_the_box_ends_a_connection_before_the_answer(self):
@@ -460,7 +460,7 @@ class AgentFilterTest(_FilterTestCase):
         self.assertEqual(len(self.warnings), 1)
         self.assertRegex(
             self.warnings[0],
-            f"^the filter of the ssh-agent cannot connect to {self.agent_socket}: ",
+            f"^the filter of the ssh-agent cannot connect to {str(self.agent_socket)!r}: ",
         )
 
     def fail_on_a_connection(self, defect):
@@ -511,7 +511,7 @@ class AgentFilterTest(_FilterTestCase):
                     failure,
                     self.assertRaisesRegex(
                         CommandError,
-                        f"^cannot start the filter on {self.filter_socket}: denied$",
+                        f"^cannot start the filter on {str(self.filter_socket)!r}: denied$",
                     ),
                 ):
                     self.start_filter()
@@ -546,7 +546,7 @@ class AgentFilterTest(_FilterTestCase):
     def test_reports_a_path_on_which_it_cannot_listen(self):
         self.filter_socket.write_text("")
         with self.assertRaisesRegex(
-            CommandError, f"^cannot start the filter on {self.filter_socket}: "
+            CommandError, f"^cannot start the filter on {str(self.filter_socket)!r}: "
         ):
             self.start_filter()
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .errors import CommandError
 from .files import write_atomically
+from .terminal_text import quote_untrusted_path
 
 PORT_FIRST = 47100
 PORT_LAST = 47999
@@ -19,7 +20,7 @@ def _read_port(path: Path) -> int | None:
     except FileNotFoundError:
         return None
     except OSError as read_error:
-        raise CommandError(f"cannot read {path}: {read_error}") from None
+        raise CommandError(f"cannot read {quote_untrusted_path(path)}: {read_error}") from None
     except UnicodeDecodeError:
         # Bytes that are not UTF-8 hold no valid port either.
         text = ""
@@ -28,7 +29,7 @@ def _read_port(path: Path) -> int | None:
     valid = stripped.isascii() and stripped.isdigit()
     if not valid or not PORT_FIRST <= int(stripped) <= PORT_LAST:
         raise CommandError(
-            f"{path} must hold a port in {PORT_FIRST}-{PORT_LAST}. "
+            f"{quote_untrusted_path(path)} must hold a port in {PORT_FIRST}-{PORT_LAST}. "
             "Remove the file to reserve a new port."
         )
     return int(stripped)

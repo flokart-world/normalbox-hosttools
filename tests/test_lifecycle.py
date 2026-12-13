@@ -429,7 +429,7 @@ class LifecycleTest(WorkspaceTestCase):
         with mock.patch("subprocess.run", side_effect=FileNotFoundError("docker")):
             lifecycle._cleanup(self.ws, features=VSCODE_ONLY_DEPENDENCY_SET.global_scoped_features)
         self.assertFalse(self.ws.token_path.exists())
-        self.assertIn("cannot run docker", self.stderr.getvalue())
+        self.assertIn("cannot run 'docker'", self.stderr.getvalue())
 
     def test_the_stop_signals_raise_a_stop_request(self):
         lifecycle._install_signal_handlers()
@@ -1280,7 +1280,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertRegex(
             self.stderr.getvalue(),
             r"cannot run stop\.sh: .*stop\.sh .* failed with status 3: ''\. The log of the box"
-            rf" is in {re.escape(str(box_log))}\n",
+            rf" is in {re.escape(repr(str(box_log)))}\n",
         )
         self.assertEqual(box_log.read_text(), "the output of the script\n")
 
@@ -1473,7 +1473,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertFalse(context_dir.exists())
 
     def test_build_requires_a_dockerfile(self):
-        with self.assertRaisesRegex(CommandError, r"\.normalbox/Dockerfile does not exist"):
+        with self.assertRaisesRegex(CommandError, r"\.normalbox/Dockerfile' does not exist"):
             self.build_images(rebuild=False)
         self.builder.build_image.assert_not_called()
 
@@ -1565,7 +1565,9 @@ class LifecycleTest(WorkspaceTestCase):
         log = self.ws.state_dir / "box.log"
         with (
             mock.patch("subprocess.run", side_effect=results) as run,
-            self.assertRaisesRegex(CommandError, f"the container stopped. See its log in {log}"),
+            self.assertRaisesRegex(
+                CommandError, f"the container stopped. See its log in {str(log)!r}"
+            ),
         ):
             lifecycle._wait_ready(
                 ws=self.ws,

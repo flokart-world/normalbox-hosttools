@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import assert_never
 
 from ..errors import CommandError
+from ..terminal_text import quote_untrusted_path
 from ..trust import TRUST_FILE_NAME, Upstream, UpstreamType
 
 CONFIG_TARGET = "/etc/nginx/conf.d/default.conf"
@@ -78,7 +79,8 @@ def _validate_bearer_secret(upstream: Upstream) -> None:
     # the run at the start, with a message for the user.
     if not _BEARER_SECRET_RE.fullmatch(upstream.read_secret()):
         raise CommandError(
-            f"{upstream.secret_path} must hold a secret that has {_BEARER_SECRET_RULE}"
+            f"{quote_untrusted_path(upstream.secret_path)} must hold a secret that has"
+            f" {_BEARER_SECRET_RULE}"
         )
 
 

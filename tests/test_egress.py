@@ -75,7 +75,7 @@ class ParseNameServersTest(unittest.TestCase):
 
     def test_rejects_a_name_server_that_is_not_an_address(self):
         with self.assertRaisesRegex(
-            CommandError, "has a name server that is not an IP address: dns.example$"
+            CommandError, "has a name server that is not an IP address: 'dns.example'$"
         ):
             egress.parse_name_servers("nameserver dns.example\n")
 

@@ -33,6 +33,7 @@ import threading
 from typing import IO
 
 from .errors import CommandError
+from .terminal_text import quote_untrusted_path
 
 # The keeper itself starts through the server of the terminal, so a pipe
 # from this process to the watcher depends on the relay that ends when the
@@ -141,7 +142,9 @@ def start_interop_keeper() -> None:
                 stderr=stderr_file,
             )
         except OSError as start_error:
-            raise CommandError(f"cannot start {setpriv}: {start_error}") from None
+            raise CommandError(
+                f"cannot start {quote_untrusted_path(setpriv)}: {start_error}"
+            ) from None
         try:
             interop_path = _read_interop_path(keeper=keeper, stderr_file=stderr_file)
         except BaseException:

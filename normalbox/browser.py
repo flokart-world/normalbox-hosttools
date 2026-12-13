@@ -44,6 +44,7 @@ from .file_descriptors import wrap_descriptor_pair
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .hosttools_dirs import hosttools_data_dir
 from .link_hook import start_link_hook
+from .terminal_text import quote_untrusted_path
 from .workspace import Workspace
 
 LAUNCH_PAGE_NAME = "launch.html"
@@ -164,7 +165,9 @@ def _convert_to_linux_path(windows_path: str) -> str | None:
     except subprocess.CalledProcessError:
         return None
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as run_error:
-        raise CommandError(f"cannot convert {windows_path} to a WSL path: {run_error}") from None
+        raise CommandError(
+            f"cannot convert {quote_untrusted_path(windows_path)} to a WSL path: {run_error}"
+        ) from None
 
 
 def _find_windows_chrome(reader: _WindowsVariableReader) -> str:
@@ -183,7 +186,9 @@ def _convert_to_windows_path(path: str) -> str:
     try:
         return _capture_stdout(command=["wslpath", "-w", path]).decode().strip()
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as convert_error:
-        raise CommandError(f"cannot convert {path} to a Windows path: {convert_error}") from None
+        raise CommandError(
+            f"cannot convert {quote_untrusted_path(path)} to a Windows path: {convert_error}"
+        ) from None
 
 
 def _convert_to_windows_file_url(path: Path) -> str:
@@ -192,12 +197,14 @@ def _convert_to_windows_file_url(path: Path) -> str:
         return PureWindowsPath(windows_path).as_uri()
     except ValueError as convert_error:
         raise CommandError(
-            f"cannot convert {windows_path} to a file URL: {convert_error}"
+            f"cannot convert {quote_untrusted_path(windows_path)} to a file URL: {convert_error}"
         ) from None
 
 
 def _build_chrome_start_error(*, program: str, start_error: Exception) -> CommandError:
-    return CommandError(f"cannot start {program}: {start_error}. Set {_CHROME_VAR}.")
+    return CommandError(
+        f"cannot start {quote_untrusted_path(program)}: {start_error}. Set {_CHROME_VAR}."
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -224,7 +231,7 @@ class _ChromeWithDevToolsPipe(ABC):
         """
 
     def describe_exit(self, status: int) -> str:
-        return f"{self.executable} exited with status {status}"
+        return f"{quote_untrusted_path(self.executable)} exited with status {status}"
 
     def __enter__(self) -> Self:
         return self
@@ -320,7 +327,9 @@ class _BridgedChrome(_ChromeWithDevToolsPipe):
             )
         except OSError as start_error:
             bridge_errors.close()
-            raise CommandError(f"cannot start {powershell}: {start_error}") from None
+            raise CommandError(
+                f"cannot start {quote_untrusted_path(powershell)}: {start_error}"
+            ) from None
         return cls(
             executable=command[0],
             process=process,
@@ -335,7 +344,10 @@ class _BridgedChrome(_ChromeWithDevToolsPipe):
         self.bridge_errors.seek(0)
         text = self.bridge_errors.read().decode(errors="replace").strip()
         if text:
-            return f"the bridge of {self.executable} exited with status {status}: {text}"
+            return (
+                f"the bridge of {quote_untrusted_path(self.executable)} exited with status"
+                f" {status}: {text}"
+            )
         return super().describe_exit(status)
 
     def __exit__(self, *exception: object) -> None:
@@ -443,12 +455,13 @@ def _prepare_wsl_launcher(ws: Workspace, *, endpoint: AppEndpoint) -> ChromeLaun
     # A Windows file name cannot hold a quote, so a quote is a mistake, such
     # as the quotes that "Copy as path" of Explorer adds.
     if '"' in root:
-        raise CommandError(f"the profile root {root!r} must not contain quotes")
+        raise CommandError(f"the profile root {quote_untrusted_path(root)} must not contain quotes")
     # chrome.exe reads the path as a Windows path. The default under
     # %LOCALAPPDATA% has a drive letter, and no other form is needed.
     if not re.match(r"[A-Za-z]:\\", root):
         raise CommandError(
-            f"the profile root {root!r} must be a path on a Windows drive, such as C:\\..."
+            f"the profile root {quote_untrusted_path(root)} must be a path on a Windows drive,"
+            " such as C:\\..."
         )
     return ChromeLauncher(
         ws=ws,
@@ -514,7 +527,7 @@ def _run_headless_chrome(*, launcher: ChromeLauncher, page_url: str) -> None:
         status = process.wait(timeout=_PROFILE_SETUP_TIMEOUT_IN_SEC)
     except subprocess.TimeoutExpired:
         raise CommandError(
-            f"headless {launcher.executable} did not exit in"
+            f"headless {quote_untrusted_path(launcher.executable)} did not exit in"
             f" {_PROFILE_SETUP_TIMEOUT_IN_SEC} seconds"
         ) from None
     finally:
@@ -530,7 +543,9 @@ def _run_headless_chrome(*, launcher: ChromeLauncher, page_url: str) -> None:
     # chrome/browser/chrome_browser_main.cc at the tags 158.0.8127.107 and
     # 159.0.8154.33).
     if status != 0:
-        raise CommandError(f"headless {launcher.executable} exited with status {status}")
+        raise CommandError(
+            f"headless {quote_untrusted_path(launcher.executable)} exited with status {status}"
+        )
 
 
 def _terminate_chrome_unless_it_exits(
@@ -540,8 +555,9 @@ def _terminate_chrome_unless_it_exits(
         piped_chrome.process.wait(timeout=_EXIT_AFTER_HOOK_TIMEOUT_IN_SEC)
     except subprocess.TimeoutExpired:
         warn(
-            f"{piped_chrome.executable} did not exit in {_EXIT_AFTER_HOOK_TIMEOUT_IN_SEC}"
-            " seconds after the link hook died, so normalbox terminated its process"
+            f"{quote_untrusted_path(piped_chrome.executable)} did not exit in"
+            f" {_EXIT_AFTER_HOOK_TIMEOUT_IN_SEC} seconds after the link hook died, so normalbox"
+            " terminated its process"
         )
         piped_chrome.process.kill()
 

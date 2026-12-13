@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from ..errors import CommandError
+from ..terminal_text import quote_untrusted_path
 
 POWERSHELL_SCRIPT_PATH = Path(__file__).parent / "chrome-bridge.ps1"
 BRIDGE_SOURCE_PATH = Path(__file__).parent / "chrome-bridge.cs"
@@ -75,7 +76,7 @@ def build_powershell_command(*, powershell: str, script: str) -> list[str]:
     length = len(subprocess.list2cmdline(command))
     if length >= COMMAND_LINE_LIMIT:
         raise CommandError(
-            f"the command of {powershell} has {length} characters,"
+            f"the command of {quote_untrusted_path(powershell)} has {length} characters,"
             f" and Windows accepts fewer than {COMMAND_LINE_LIMIT}"
         )
     return command

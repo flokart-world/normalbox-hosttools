@@ -68,6 +68,7 @@ from .images import write_bake_file
 from .log import say, warn
 from .nginx_release import select_nginx_image
 from .supervisor import SupervisorContext
+from .terminal_text import quote_untrusted_path
 from .trust import Trust
 from .workspace import NORMALBOX_DIR_NAME, Workspace
 
@@ -176,7 +177,10 @@ def _build_images(
         ws.copy_normalbox_dir(context_dir)
         dockerfile = context_dir / _DOCKERFILE_NAME
         if not dockerfile.is_file():
-            raise CommandError(f"{ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME} does not exist")
+            raise CommandError(
+                f"{quote_untrusted_path(ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME)}"
+                " does not exist"
+            )
         with (
             write_bake_file(
                 ws=ws,
@@ -302,7 +306,7 @@ def _save_box_log(ws: Workspace) -> Path:
         # token.
         write_atomically(log, path=path, mode=PRIVATE_FILE_MODE)
     except OSError as write_error:
-        raise CommandError(f"cannot write {path}: {write_error}") from None
+        raise CommandError(f"cannot write {quote_untrusted_path(path)}: {write_error}") from None
     return path
 
 
@@ -314,7 +318,7 @@ def _save_box_log_for_report(ws: Workspace) -> str:
     # A stopped box is the reason for the error, and the cleanup after the
     # error removes the container and its log.
     try:
-        return f"See its log in {_save_box_log(ws)}"
+        return f"See its log in {quote_untrusted_path(_save_box_log(ws))}"
     except CommandError as save_error:
         return f"Its log cannot be saved: {save_error}"
 
@@ -393,7 +397,7 @@ def _run_stop_script(ws: Workspace) -> None:
         # The log of the box has the output of the script, and the cleanup
         # after the script removes the container and its log.
         try:
-            log_note = f"The log of the box is in {_save_box_log(ws)}"
+            log_note = f"The log of the box is in {quote_untrusted_path(_save_box_log(ws))}"
         except CommandError as save_error:
             log_note = f"The log of the box cannot be saved: {save_error}"
         raise CommandError(f"{script_error}. {log_note}") from None
@@ -521,7 +525,8 @@ def _down_locked(ws: Workspace, *, trust: Trust) -> int:
     except CommandError as record_error:
         warn(
             f"{record_error}. Cleaning up without the parts of the features. Remove"
-            f" {feature_record_path(ws)} after you stop the parts of the features."
+            f" {quote_untrusted_path(feature_record_path(ws))} after you stop the parts of the"
+            " features."
         )
         # The parts of the features were not removed, so the cleanup is not
         # complete, and the record stays for the user to check.
@@ -538,7 +543,8 @@ def _down_locked(ws: Workspace, *, trust: Trust) -> int:
         warn(
             "the host tools do not have the features that the run used: "
             + ", ".join(unknown_names)
-            + f". Remove {feature_record_path(ws)} after you stop what they left."
+            + f". Remove {quote_untrusted_path(feature_record_path(ws))} after you stop what they"
+            " left."
         )
     known_features = tuple(
         global_scoped_feature_registry[name] for name in sorted(feature_names - set(unknown_names))
@@ -793,7 +799,7 @@ def _start_locked(spec: StartSpec) -> int:
     if child_exit_status is not None:
         return child_exit_status
     say(f"{ws.name} is ready. Open a window with `normalbox open`.")
-    say(f"The log of the supervisor is in {supervisor_log_path(ws)}")
+    say(f"The log of the supervisor is in {quote_untrusted_path(supervisor_log_path(ws))}")
     return exit_statuses.SUCCESS
 
 

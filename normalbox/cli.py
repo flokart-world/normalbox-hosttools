@@ -26,6 +26,7 @@ from .supervisor_control import (
     find_error,
     send_request_to_supervisor,
 )
+from .terminal_text import quote_untrusted_path
 from .trust import Trust, load_trust
 from .workspace import Workspace
 from .workspace_dependency_set import resolve_workspace_dependency_set
@@ -91,7 +92,7 @@ def _say_warnings(warnings: WarningSummary, *, ws: Workspace) -> None:
         say(
             f"the supervisor of {ws.name} has given warnings since the start. The count is"
             f" {warnings.count}, and the last one is {warnings.last!r}. See"
-            f" {lifecycle.supervisor_log_path(ws)} for each one.",
+            f" {quote_untrusted_path(lifecycle.supervisor_log_path(ws))} for each one.",
             file=sys.stderr,
         )
 
@@ -171,7 +172,7 @@ def _stop_supervisor(ws: Workspace) -> int:
     except SupervisorTimeout as timeout_error:
         raise CommandError(
             f"{timeout_error}. The cleanup can still run. Run `normalbox status`, and see"
-            f" {lifecycle.supervisor_log_path(ws)}"
+            f" {quote_untrusted_path(lifecycle.supervisor_log_path(ws))}"
         ) from None
     all_steps_succeeded = StopReply.from_message(reply).all_steps_succeeded
     _wait_for_lock_release(ws)
@@ -179,7 +180,8 @@ def _stop_supervisor(ws: Workspace) -> int:
     # would only delay the report of the problems.
     if not all_steps_succeeded:
         raise CommandError(
-            f"{ws.name} stopped with problems. See {lifecycle.supervisor_log_path(ws)}"
+            f"{ws.name} stopped with problems. See"
+            f" {quote_untrusted_path(lifecycle.supervisor_log_path(ws))}"
         )
     # The stop returns after the whole run has ended, and the scope is a part
     # of the run.
@@ -263,7 +265,7 @@ def _print_status(
         print("  warnings: none")
     else:
         print(f"  warnings: {status.warnings.count}. The last one: {status.warnings.last}")
-    print(f"  log: {lifecycle.supervisor_log_path(ws)}")
+    print(f"  log: {quote_untrusted_path(lifecycle.supervisor_log_path(ws))}")
     return exit_statuses.SUCCESS
 
 
@@ -290,7 +292,7 @@ def _forward(*, ws: Workspace, change: ForwardChange, list_forwards: bool) -> in
     except SupervisorTimeout as timeout_error:
         raise CommandError(
             f"{timeout_error}. The change can still be applied. Run `normalbox status`, and see"
-            f" {lifecycle.supervisor_log_path(ws)}"
+            f" {quote_untrusted_path(lifecycle.supervisor_log_path(ws))}"
         ) from None
     if list_forwards:
         for forward in ForwardReply.from_message(reply).forwards:

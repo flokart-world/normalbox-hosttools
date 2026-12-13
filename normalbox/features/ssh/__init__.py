@@ -15,6 +15,7 @@ from ...parsing import (
     require,
 )
 from ...realm import Realm
+from ...terminal_text import quote_untrusted_path
 from ..base import (
     BindMount,
     ContainerContribution,
@@ -114,7 +115,9 @@ class SshContainerRecipe(ContainerRecipe):
     def contribute(self, spec: RecipeSpec) -> ContainerContribution:
         agent_socket = require(self._agent_socket)
         if not agent_socket.is_socket():
-            raise CommandError(f"the agent {agent_socket} of {_NAME} is not a socket")
+            raise CommandError(
+                f"the agent {quote_untrusted_path(agent_socket)} of {_NAME} is not a socket"
+            )
         filter_socket = spec.runtime_dir / _FILTER_SOCKET_NAME
         return ContainerContribution(
             env={self._auth_sock_handle: _AGENT_TARGET},

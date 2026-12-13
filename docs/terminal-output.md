@@ -28,11 +28,28 @@ terminal, because normalbox gives it a pty.
 
 ## The messages of normalbox
 
-A message of normalbox shows a text that a program in the box chose, such
-as a URL or the error text of a command, as a quoted string. The string
-shows each control character in the escaped form of Python, such as
-`\x1b`. Of a long text, the string holds only the first characters, and
-then tells how many characters it leaves out.
+A message of normalbox shows the following texts as quoted strings:
+
+- A text that a program in the box chose, such as a URL or the error text
+  of a command.
+- A path that normalbox did not choose as a whole, such as the path of a
+  workspace, of a log or of a program. Such a path can hold any character
+  other than NUL, and the quotes show where the path ends.
+
+A quoted string shows each control character in the escaped form of
+Python, such as `\x1b`. Of a long text, the string holds only the first
+characters, and then tells how many characters it leaves out.
+
+The message for a `config.yaml` that is not valid YAML shows parts of the
+lines of the file without quotes, as the YAML parser gives them. Those
+parts hold no control character other than the tab, for the following
+reasons, which are those of PyYAML 6.0.2:
+
+- The parser rejects a file that has a control character other than the
+  tab, the line feed, the carriage return and U+0085
+  (`Reader.NON_PRINTABLE`).
+- A part of a line ends before the line feed, the carriage return and
+  U+0085 (`Mark.get_snippet`).
 
 ## What normalbox does not change
 

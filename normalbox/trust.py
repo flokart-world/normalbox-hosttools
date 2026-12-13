@@ -23,6 +23,7 @@ from .flavor import DEFAULT_FLAVOR_NAME, Flavor, parse_flavor
 from .hosttools_dirs import hosttools_config_dir
 from .origins import extract_https_origin
 from .parsing import check_keys, check_mapping, parse_member, parse_path
+from .terminal_text import quote_untrusted_path
 
 TRUST_FILE_NAME = "trust.yaml"
 MAX_TRUST_BYTES = 64 * 1024
@@ -40,9 +41,11 @@ def trust_path() -> Path:
 def _read_owned_file(path: Path, *, forbidden_mode: int, limit: int) -> bytes:
     owned_file = read_regular_file(path, limit=limit, follow_links=True)
     if owned_file.status.st_uid != os.getuid():
-        raise CommandError(f"{path} must be owned by the current user")
+        raise CommandError(f"{quote_untrusted_path(path)} must be owned by the current user")
     if owned_file.status.st_mode & forbidden_mode:
-        raise CommandError(f"{path} must not have the mode bits {forbidden_mode:04o}")
+        raise CommandError(
+            f"{quote_untrusted_path(path)} must not have the mode bits {forbidden_mode:04o}"
+        )
     return owned_file.data
 
 
@@ -64,9 +67,9 @@ class Upstream:
         try:
             text = data.decode("utf-8").removesuffix("\n")
         except UnicodeDecodeError:
-            raise CommandError(f"{self.secret_path} is not UTF-8") from None
+            raise CommandError(f"{quote_untrusted_path(self.secret_path)} is not UTF-8") from None
         if not text or "\n" in text:
-            raise CommandError(f"{self.secret_path} must hold 1 line")
+            raise CommandError(f"{quote_untrusted_path(self.secret_path)} must hold 1 line")
         return text
 
 
@@ -102,7 +105,7 @@ class Trust:
     def find_grant(self, directory: str) -> WorkspaceGrant:
         real = os.path.realpath(directory)
         if not os.path.isdir(real):
-            raise CommandError(f"{directory} is not a directory")
+            raise CommandError(f"{quote_untrusted_path(directory)} is not a directory")
         for grant in self.workspaces.values():
             if os.fspath(grant.path) == real:
                 return grant
@@ -113,9 +116,11 @@ class Trust:
             if os.path.realpath(grant.path) == real:
                 raise CommandError(
                     f"path of workspace {grant.name} in {TRUST_FILE_NAME} must not contain "
-                    f"a symbolic link. Register {real} instead."
+                    f"a symbolic link. Register {quote_untrusted_path(real)} instead."
                 )
-        raise CommandError(f"{real} is not the path of a workspace in {TRUST_FILE_NAME}")
+        raise CommandError(
+            f"{quote_untrusted_path(real)} is not the path of a workspace in {TRUST_FILE_NAME}"
+        )
 
 
 def _named_entries(*, context: str, value: object) -> list[tuple[str, object]]:

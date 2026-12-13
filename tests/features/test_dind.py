@@ -229,7 +229,7 @@ class DindContainerRecipeTest(unittest.TestCase):
     def test_the_worker_reports_a_command_that_cannot_run(self):
         config = {"root": str(self.dind_root), "run": [str(self.dind_root / "missing")]}
         (worker,) = self.contribute(config).workers
-        with self.assertRaisesRegex(CommandError, r"^cannot run .*missing: "), worker:
+        with self.assertRaisesRegex(CommandError, r"^cannot run '.*missing': "), worker:
             pass
 
     def test_the_worker_reports_a_command_that_ends_before_it_is_ready(self):
@@ -316,7 +316,7 @@ class DindContainerRecipeTest(unittest.TestCase):
         with (
             self.assertRaisesRegex(
                 CommandError,
-                r"my-ws does not exist after the start of the DinD of workspace my-ws\."
+                r"my-ws' does not exist after the start of the DinD of workspace my-ws\."
                 r" The run command must create the directory, and the setting `root` of"
                 r" feature dind must name the directory that holds it\.$",
             ),

@@ -516,7 +516,7 @@ class FindGrantTest(TempDirTest):
         root.mkdir()
         (self.base / "link").symlink_to(root)
         with self.assertRaisesRegex(
-            CommandError, f"must not contain a symbolic link. Register {root} instead"
+            CommandError, f"must not contain a symbolic link. Register {str(root)!r} instead"
         ):
             self.trust(self.base / "link").find_grant(str(root))
 

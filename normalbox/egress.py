@@ -26,6 +26,7 @@ from .errors import CommandError
 from .joined_containers import build_joined_container_options
 from .public_addresses import NON_PUBLIC_NETWORKS
 from .shared_images import NOBODY_USER
+from .terminal_text import quote_untrusted_text
 
 IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -57,7 +58,7 @@ def parse_name_servers(resolv_conf: str) -> tuple[IpAddress, ...]:
         except ValueError:
             raise CommandError(
                 f"{_RESOLV_CONF} of the container has a name server that is not an IP address:"
-                f" {words[1]}"
+                f" {quote_untrusted_text(words[1])}"
             ) from None
     return tuple(name_servers)
 

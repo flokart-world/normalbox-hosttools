@@ -34,7 +34,7 @@ class CommandsTest(unittest.TestCase):
 
     def test_reports_a_command_that_cannot_start(self):
         missing = Path(self.enterContext(tempfile.TemporaryDirectory())) / "missing"
-        with self.assertRaisesRegex(CommandError, f"cannot run {re.escape(str(missing))}"):
+        with self.assertRaisesRegex(CommandError, f"cannot run {re.escape(repr(str(missing)))}"):
             commands.run_checked([str(missing)])
 
     def test_ends_a_command_at_its_deadline(self):

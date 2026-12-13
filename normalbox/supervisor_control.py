@@ -26,6 +26,7 @@ from typing import Self
 from .errors import CommandError
 from .files import PRIVATE_FILE_MODE, make_private_directory
 from .forward import Forward, ForwardChange
+from .terminal_text import quote_untrusted_path
 from .workspace import Workspace
 
 CONTROL_SOCKET_NAME = "control.sock"
@@ -219,7 +220,9 @@ def send_request_to_supervisor(
         except (FileNotFoundError, ConnectionRefusedError):
             raise SupervisorUnreachable() from None
         except OSError as connect_error:
-            raise CommandError(f"cannot connect to {path}: {connect_error}") from None
+            raise CommandError(
+                f"cannot connect to {quote_untrusted_path(path)}: {connect_error}"
+            ) from None
         try:
             _send_message(request, sock=sock)
             return _receive_message(sock)
@@ -249,7 +252,7 @@ def _take_server_lock(path: Path) -> int:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(lock_fd)
-        raise ControlServerExists(f"another server holds {path}") from None
+        raise ControlServerExists(f"another server holds {quote_untrusted_path(path)}") from None
     except BaseException:
         os.close(lock_fd)
         raise

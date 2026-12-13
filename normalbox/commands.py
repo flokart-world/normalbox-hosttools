@@ -3,7 +3,7 @@ from collections.abc import Mapping
 
 from .errors import CommandError
 from .filtered_output import open_filtered_output
-from .terminal_text import quote_untrusted_text
+from .terminal_text import quote_untrusted_path, quote_untrusted_text
 
 # The user can start normalbox in a workspace, and a program in the box
 # can write the workspace. No program in the box can write /, so a command
@@ -54,7 +54,7 @@ def _run_command(
             with open_filtered_output() as files:
                 result = run(stdout=files.stdout, stderr=files.stderr)
     except OSError as run_error:
-        raise CommandError(f"cannot run {command[0]}: {run_error}") from None
+        raise CommandError(f"cannot run {quote_untrusted_path(command[0])}: {run_error}") from None
     except subprocess.TimeoutExpired:
         raise CommandError(
             f"{command_line} did not finish in {timeout_in_seconds} seconds"

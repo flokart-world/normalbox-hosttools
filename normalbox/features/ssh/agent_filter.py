@@ -16,6 +16,7 @@ from pathlib import Path
 
 from ...errors import CommandError
 from ...files import PRIVATE_FILE_MODE
+from ...terminal_text import quote_untrusted_path
 from ..base import Worker
 
 # The message types that RFC 9987 defines in section 8.
@@ -200,7 +201,8 @@ class _ConnectionRelay:
                 return reply
             problem = "ended the connection before its answer"
         self._reporter.warn_once(
-            f"ended a connection from a client, because the agent {self._agent_socket} {problem}",
+            "ended a connection from a client, because the agent"
+            f" {quote_untrusted_path(self._agent_socket)} {problem}",
             kind=_ProblemKind.FAILURE_OF_AGENT,
         )
         return None
@@ -237,7 +239,8 @@ class _ConnectionRelay:
                 agent_connection.connect(os.fspath(self._agent_socket))
             except OSError as connect_error:
                 self._reporter.warn_once(
-                    f"cannot connect to {self._agent_socket}: {connect_error}",
+                    f"cannot connect to {quote_untrusted_path(self._agent_socket)}:"
+                    f" {connect_error}",
                     kind=_ProblemKind.UNREACHABLE_AGENT,
                 )
                 return
@@ -281,7 +284,7 @@ class _Listener:
         except (OSError, RuntimeError) as start_error:
             self._socket.close()
             raise CommandError(
-                f"cannot start the filter on {filter_socket}: {start_error}"
+                f"cannot start the filter on {quote_untrusted_path(filter_socket)}: {start_error}"
             ) from None
 
     def _warn_of_unexpected_error(self, error: Exception) -> None:

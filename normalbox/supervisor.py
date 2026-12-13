@@ -23,6 +23,7 @@ from .supervisor_control import (
     parse_command,
     parse_forward_change,
 )
+from .terminal_text import quote_untrusted_path
 from .workspace import Workspace
 
 _CHROME_CLOSE_TIMEOUT_IN_SECONDS = 10
@@ -266,7 +267,7 @@ class SupervisorContext:
             )
         except (OSError, ControlServerExists) as listen_error:
             raise CommandError(
-                f"cannot listen on {control_socket_path(ws)}: {listen_error}"
+                f"cannot listen on {quote_untrusted_path(control_socket_path(ws))}: {listen_error}"
             ) from None
         self._reply_builders: dict[ControlCommand, Callable[[], ControlMessage]] = {
             ControlCommand.STATUS: self._describe,
