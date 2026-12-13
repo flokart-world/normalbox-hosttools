@@ -71,6 +71,7 @@ from .supervisor import SupervisorContext
 from .terminal_text import quote_untrusted_path
 from .trust import Trust
 from .workspace import NORMALBOX_DIR_NAME, Workspace
+from .writable_bind_sources import check_writable_bind_source
 
 _READY_TIMEOUT_IN_SECONDS = 600
 _READY_POLL_INTERVAL_IN_SECONDS = 2
@@ -272,6 +273,8 @@ def _inspect_ip_address(container_id: str) -> egress.IpAddress:
 def _start_containers(*, ws: Workspace, plan: ProjectPlan, egress_image_id: str) -> None:
     """Starts the containers of `plan`, with the egress limits in the namespace of the box."""
     compose_file = write_plan(plan, ws=ws)
+    for source in plan.writable_bind_sources:
+        check_writable_bind_source(source)
     up_arguments = ["-f", str(compose_file), "up", "-d", "--remove-orphans"]
     # The limits must be in the network namespace before the box starts, and
     # they name the address of the proxy.

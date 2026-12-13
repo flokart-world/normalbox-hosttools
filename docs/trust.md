@@ -49,7 +49,7 @@ workspaces:
 | `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See ["Flavors"](#flavors). |
 | `upstreams` | Optional. Named services that the credential proxy relays to. See ["Upstreams"](#upstreams). |
 | `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See ["Callbacks of sign-ins"](link-hook.md#callbacks-of-sign-ins). |
-| `workspaces` | The registered workspaces. `path` must be the real path of the directory. The directory of a workspace must not be inside the directory of another workspace. `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
+| `workspaces` | The registered workspaces. `path` must be the real path of the directory. The directory of a workspace must not be inside the directory of another workspace. The directory must meet the conditions of ["Paths that the box can write"](#paths-that-the-box-can-write). `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
 
 The names of the entries of `flavors`, `upstreams`, `callback_sites` and
 `workspaces`, and the names of the agents of the feature `ssh`, must be
@@ -62,6 +62,49 @@ rule. A path must be absolute, and `~` is expanded.
 A subcommand accepts `<dir>` only when the real path of `<dir>` is the
 `path` of a workspace. The workspace takes its name from this
 registration.
+
+## Paths that the box can write
+
+The box mounts `path` of the workspace, and a program in the box can
+write it. A feature can add more paths of the host that the box mounts
+and can write. The document of each feature states these paths.
+
+A program in the box can be root in the box, and the Docker Engine of
+the host is rootful. So root in the box is root for the files of these
+paths, and the program can create the following files in them:
+
+- A file of root with the set-user-ID bit, or a file with capabilities.
+  A user of the host who runs the file gets the privileges of root.
+- A device file, such as the device of a disk. A user of the host who
+  opens the file reads and writes the device.
+
+The Unix user who runs the tools can already become root, because the
+user can use the rootful daemon of Docker. But the files give root to
+each other user of the host who reaches them. `dockerbot` of
+[dind-host.md](dind-host.md) is such a user, and a program that escapes
+a DinD runs as `dockerbot`.
+
+Therefore each of these paths must meet either of the following
+conditions:
+
+- Its file system is mounted with the options `nosuid` and `nodev`.
+  With these options, the kernel ignores the set-user-ID bit and the
+  capabilities of a file, and does not open a device file (`mount(8)`).
+- A directory above the path belongs to the user who runs the tools or
+  to root, and gives no access to the group and to the others, such as a
+  directory with the mode `0700`. The mode of the path does not count,
+  because root in the box can change it.
+
+Before the box starts, the tools check each of these paths. The tools
+do not start a workspace with a path that meets neither condition. The check has the
+following limits:
+
+- The tools check the paths only when the box starts. A later change of
+  a mount or of a mode on the host is not detected.
+- The tools do not check the volumes of Docker, which are in the data
+  root of the daemon.
+- The tools do not detect a second place where the same file system is
+  mounted.
 
 ## Upstreams
 

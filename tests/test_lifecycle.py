@@ -1053,7 +1053,7 @@ class LifecycleTest(WorkspaceTestCase):
             ):
                 lifecycle._inspect_ip_address("holder-id")
 
-    def start_containers(self, *, proxy_config, run, restrict_box_egress):
+    def start_containers(self, *, proxy_config, run, restrict_box_egress, writable_bind_sources=()):
         with (
             mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
             mock.patch("subprocess.run", run),
@@ -1061,9 +1061,31 @@ class LifecycleTest(WorkspaceTestCase):
         ):
             lifecycle._start_containers(
                 ws=self.ws,
-                plan=mock.Mock(proxy_config=proxy_config),
+                plan=mock.Mock(
+                    proxy_config=proxy_config, writable_bind_sources=writable_bind_sources
+                ),
                 egress_image_id=_EGRESS_IMAGE_ID,
             )
+
+    def test_no_container_starts_when_another_user_can_reach_a_path_that_the_box_writes(self):
+        run = mock.Mock()
+        sources = (Path("/home/user/ws"), Path("/run/dockerbot/ws"))
+        refusal = CommandError("another user of the host can reach '/run/dockerbot/ws'")
+        with (
+            mock.patch.object(
+                lifecycle, "check_writable_bind_source", side_effect=[None, refusal]
+            ) as check,
+            self.assertRaises(CommandError) as raised,
+        ):
+            self.start_containers(
+                proxy_config=None,
+                run=run,
+                restrict_box_egress=mock.Mock(),
+                writable_bind_sources=sources,
+            )
+        self.assertIs(raised.exception, refusal)
+        self.assertEqual([call.args[0] for call in check.call_args_list], list(sources))
+        run.assert_not_called()
 
     def test_the_box_starts_after_the_egress_limits_are_in_its_network_namespace(self):
         run = mock.Mock(side_effect=[completed(), completed(stdout="holder-id\n"), completed()])

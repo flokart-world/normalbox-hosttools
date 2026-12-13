@@ -324,6 +324,29 @@ class BuildPlanTest(unittest.TestCase):
             {"type": "bind", "source": str(self.root), "target": "/workspaces/ws"}, box["volumes"]
         )
 
+    def test_the_plan_lists_each_path_of_the_host_that_the_box_can_write(self):
+        claude_config_dir = self.base / "claude"
+        claude_config_dir.mkdir()
+        (claude_config_dir / "CLAUDE.md").write_text("x")
+        cases = {
+            "no feature": (None, [self.root]),
+            "claude": (
+                claude_dependency_set(claude_config_dir),
+                [self.root, claude_config_dir / "projects/-workspaces-ws"],
+            ),
+            "dind": (
+                dind_dependency_set(self.base / "dockerbot"),
+                [self.root, self.base / "dockerbot" / "ws"],
+            ),
+        }
+        for label, (dependency_set, expected) in cases.items():
+            with self.subTest(label):
+                options = (
+                    {} if dependency_set is None else {"workspace_dependency_set": dependency_set}
+                )
+                plan = self.build(**options)
+                self.assertEqual(list(plan.writable_bind_sources), expected)
+
     def test_no_proxy_runs_without_upstreams(self):
         plan = self.build()
         self.assertNotIn("proxy", plan.document["services"])
@@ -706,6 +729,7 @@ class WritePlanTest(unittest.TestCase):
             seccomp_profile={"defaultAction": "SCMP_ACT_ERRNO"},
             proxy_config=proxy_config,
             host_directories=host_directories,
+            writable_bind_sources=(),
             feature_runtime_dirs=(),
             workers=(),
             warnings=(),

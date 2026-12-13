@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import callback_relay, proxy, seccomp, shared_images, tokens
 from .errors import CommandError
-from .features.base import App, DependencySet, EnvEntry, EnvHandle, RecipeSpec, Worker
+from .features.base import App, BindMount, DependencySet, EnvEntry, EnvHandle, RecipeSpec, Worker
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .guest_config import GUEST_CONFIG_FILE_NAME, GeneratedSource, GuestConfig
 from .images import image_name
@@ -61,6 +61,8 @@ class ProjectPlan:
     `document` holds the values as the containers must get them, without the escape of Compose.
 
     `host_directories` must exist on the host before the project starts.
+    `writable_bind_sources` are the paths of the host that the box mounts
+    and can write.
     `feature_runtime_dirs` must exist before the workers start, with a mode
     that gives access only to the Unix user of the host. `workers` must run
     in the supervisor before the project starts.
@@ -70,6 +72,7 @@ class ProjectPlan:
     seccomp_profile: dict
     proxy_config: str | None
     host_directories: tuple[Path, ...]
+    writable_bind_sources: tuple[Path, ...]
     feature_runtime_dirs: tuple[Path, ...]
     workers: tuple[Worker, ...]
     warnings: tuple[str, ...]
@@ -297,27 +300,30 @@ def build_plan_draft(
         )
         host_env.update(feature_env)
         volume_targets_by_docker_name.update(feature_volume_targets_by_docker_name)
-        feature_mounts.extend(
-            _build_bind_mount(source=mount.source, target=mount.target, read_only=mount.read_only)
-            for mount in contribution.bind_mounts
-        )
+        feature_mounts.extend(contribution.bind_mounts)
         host_directories.extend(contribution.host_directories)
         feature_runtime_dirs.append(feature_runtime_dir)
         workers.extend(contribution.workers)
         warnings.extend(contribution.warnings)
+    bind_mounts = [
+        BindMount(source=ws.root, target=ws.container_root),
+        BindMount(source=ws.token_path, target=_TOKEN_TARGET, read_only=True),
+    ]
+    if Path(_TIMEZONE_FILE).is_file():
+        bind_mounts.append(
+            BindMount(source=Path(_TIMEZONE_FILE), target=_TIMEZONE_FILE, read_only=True)
+        )
+    bind_mounts.extend(feature_mounts)
     volumes = [
-        _build_bind_mount(source=ws.root, target=ws.container_root),
-        _build_bind_mount(source=ws.token_path, target=_TOKEN_TARGET, read_only=True),
+        *(
+            _build_bind_mount(source=mount.source, target=mount.target, read_only=mount.read_only)
+            for mount in bind_mounts
+        ),
         *(
             _build_volume_mount(name=name, target=target)
             for name, target in volume_targets_by_docker_name.items()
         ),
     ]
-    if Path(_TIMEZONE_FILE).is_file():
-        volumes.append(
-            _build_bind_mount(source=Path(_TIMEZONE_FILE), target=_TIMEZONE_FILE, read_only=True)
-        )
-    volumes.extend(feature_mounts)
 
     box: dict = {
         "image": image_name(ws),
@@ -362,6 +368,9 @@ def build_plan_draft(
             seccomp_profile=seccomp.build_box_profile(),
             proxy_config=proxy_config,
             host_directories=tuple(host_directories),
+            writable_bind_sources=tuple(
+                mount.source for mount in bind_mounts if not mount.read_only
+            ),
             feature_runtime_dirs=tuple(feature_runtime_dirs),
             workers=tuple(workers),
             warnings=tuple(warnings),
