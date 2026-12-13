@@ -107,7 +107,7 @@ _BUILD_FOR_DIGEST = [
     f"{_METADATA_OPTION_PREFIX}<metadata>",
     "image",
 ]
-_FIND_LOADED = ["docker", "image", "ls", "--quiet", "--no-trunc", "normalbox-ws:latest"]
+_FIND_LOADED = ["docker", "image", "ls", "--quiet", "--no-trunc", "normalbox-workspace-ws:latest"]
 _LOAD = [*_BAKE_COMMAND_PREFIX, "--set=image.output=type=docker", "image"]
 _DIGEST_KEY = "containerimage.digest"
 _DIGEST = "sha256:1234"

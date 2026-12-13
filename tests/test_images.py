@@ -125,7 +125,7 @@ class BakeFileTest(unittest.TestCase):
             image = targets["image"]
             self.assertEqual(image["context"], str(images.LAYER_CONTEXT))
             self.assertEqual(image["contexts"], {image["args"]["BASE"]: "target:base"})
-            self.assertEqual(image["tags"], ["normalbox-ws:latest"])
+            self.assertEqual(image["tags"], ["normalbox-workspace-ws:latest"])
             self.assertNotIn("tags", targets["base"])
             for target in targets.values():
                 self.assertNotIn("output", target)

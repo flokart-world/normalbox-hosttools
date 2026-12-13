@@ -21,7 +21,7 @@ _IMAGE_BELOW_CONTEXT = "normalbox-image-below"
 
 
 def image_name(ws: Workspace) -> str:
-    return f"normalbox-{ws.name}"
+    return f"normalbox-workspace-{ws.name}"
 
 
 def tagged_image_name(ws: Workspace) -> str:

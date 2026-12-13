@@ -201,7 +201,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_box_runs_the_image_of_the_workspace_as_the_user(self):
         box = self.build(GuestConfig(user="dev")).document["services"]["box"]
-        self.assertEqual(box["image"], "normalbox-ws")
+        self.assertEqual(box["image"], "normalbox-workspace-ws")
         self.assertEqual(box["user"], "dev")
         self.assertEqual(box["working_dir"], "/workspaces/ws")
         self.assertIs(box["init"], True)
