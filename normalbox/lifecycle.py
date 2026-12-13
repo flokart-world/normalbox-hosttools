@@ -468,10 +468,11 @@ def _remove_feature_runtime_root(ws: Workspace) -> None:
         shutil.rmtree(feature_runtime_root(ws))
 
 
-def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
+def _cleanup(ws: Workspace) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded.
 
-    Does not remove the record of the features.
+    Does not run the cleanup parts of the features, and does not remove the
+    record of the features.
     """
     say("cleaning up")
     # The files hold the tokens. They are removed first, so that a cleanup
@@ -483,14 +484,6 @@ def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
         ("remove the leftovers of the builds", lambda: _remove_build_leftovers(ws)),
     ]
     steps.append((f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws)))
-    cleanup_spec = CleanupSpec(
-        workspace_name=ws.name,
-        timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
-    )
-    for feature in features:
-        cleanup = feature.cleanup()
-        if cleanup is not None:
-            steps.append((f"clean up feature {feature.name}", partial(cleanup.run, cleanup_spec)))
     # Compose does not manage the sidecars, and a supervisor that was killed
     # leaves them.
     steps.append(("remove the sidecars", lambda: _remove_sidecars(ws)))
@@ -504,6 +497,25 @@ def _cleanup(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
         ("remove the runtime directories of the features", lambda: _remove_feature_runtime_root(ws))
     )
     results = [_run_cleanup_step(step, description=description) for description, step in steps]
+    return all(results)
+
+
+def _run_cleanup_parts(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
+    """Runs the cleanup part of each of `features`, and returns whether every part succeeded."""
+    cleanup_spec = CleanupSpec(
+        workspace_name=ws.name,
+        timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
+    )
+    results = []
+    for feature in features:
+        cleanup = feature.cleanup()
+        if cleanup is not None:
+            results.append(
+                _run_cleanup_step(
+                    partial(cleanup.run, cleanup_spec),
+                    description=f"clean up feature {feature.name}",
+                )
+            )
     return all(results)
 
 
@@ -530,7 +542,7 @@ def _down_locked(ws: Workspace, *, trust: Trust) -> int:
         )
         # The parts of the features were not removed, so the cleanup is not
         # complete, and the record stays for the user to check.
-        _cleanup(ws, features=())
+        _cleanup(ws)
         return exit_statuses.FAILURE
     # A custom feature can be removed from the host after the run. The other
     # features are still cleaned up, but the record stays, because what the
@@ -549,8 +561,10 @@ def _down_locked(ws: Workspace, *, trust: Trust) -> int:
     known_features = tuple(
         global_scoped_feature_registry[name] for name in sorted(feature_names - set(unknown_names))
     )
-    cleaned = _cleanup(ws, features=known_features) and not unknown_names and _remove_record(ws)
-    return exit_statuses.SUCCESS if cleaned else exit_statuses.FAILURE
+    cleaned = _cleanup(ws)
+    parts_succeeded = _run_cleanup_parts(ws, features=known_features)
+    all_steps_succeeded = cleaned and parts_succeeded and not unknown_names and _remove_record(ws)
+    return exit_statuses.SUCCESS if all_steps_succeeded else exit_statuses.FAILURE
 
 
 def find_leftover(ws: Workspace) -> str | None:
@@ -741,11 +755,14 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             gateway_closed = gateway is None or _run_cleanup_step(
                 gateway.close, description="close the app gateway"
             )
-            cleaned = _cleanup(ws, features=spec.workspace_dependency_set.global_scoped_features)
+            cleaned = _cleanup(ws)
             # The workers stop after the cleanup, because the cleanup runs the
             # stop script in the box, and the script can use them.
             workers_stopped = _run_cleanup_step(
                 running_workers.close, description="stop the workers of the features"
+            )
+            parts_succeeded = _run_cleanup_parts(
+                ws, features=spec.workspace_dependency_set.global_scoped_features
             )
             return (
                 cleaned
@@ -753,6 +770,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
                 and relays_closed
                 and gateway_closed
                 and workers_stopped
+                and parts_succeeded
                 and _remove_record(ws)
             )
 

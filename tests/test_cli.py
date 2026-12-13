@@ -110,7 +110,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
         ):
             self.assertEqual(cli._stop(self.ws, trust=BUILTIN_TRUST), 0)
-        cleanup.assert_called_once_with(self.ws, features=())
+        cleanup.assert_called_once_with(self.ws)
 
     def test_stop_cleans_up_the_containers_that_a_run_left(self):
         self.assert_stop_cleans_up(containers="box-id\n")
@@ -120,21 +120,25 @@ class CliTest(WorkspaceTestCase):
         self.assert_stop_cleans_up(containers="")
 
     def stop_with_leftover(self):
+        """Stops the workspace, and returns the status and the mock that ran the cleanup parts."""
         with (
             mock.patch.object(lifecycle, "find_leftover", return_value="a run left containers"),
-            mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
+            mock.patch.object(lifecycle, "_cleanup", return_value=True),
+            mock.patch.object(
+                lifecycle, "_run_cleanup_parts", return_value=True
+            ) as run_cleanup_parts,
         ):
             status = cli._stop(self.ws, trust=BUILTIN_TRUST)
-        return status, cleanup
+        return status, run_cleanup_parts
 
     def test_stop_cleans_up_the_recorded_features_and_not_those_of_the_guest_config(self):
         (self.root / ".normalbox" / "config.yaml").write_bytes(
             yaml_document({"features": ["claude"]})
         )
         write_feature_record(ws=self.ws, names=["vscode", "dind"])
-        status, cleanup = self.stop_with_leftover()
+        status, run_cleanup_parts = self.stop_with_leftover()
         self.assertEqual(status, 0)
-        cleanup.assert_called_once_with(
+        run_cleanup_parts.assert_called_once_with(
             self.ws,
             features=(
                 BUILTIN_TRUST.global_scoped_feature_registry["dind"],

@@ -37,11 +37,11 @@ def claude_dependency_set(config_dir: Path) -> DependencySet:
     )
 
 
-DIND_RUN_COMMAND = ("dind-control", "run")
+DIND_COMMAND = ("sudo", "dind-control")
 
 
 def dind_config(dind_root: Path) -> dict[str, object]:
-    return {"root": str(dind_root), "run": list(DIND_RUN_COMMAND)}
+    return {"root": str(dind_root), "command": list(DIND_COMMAND)}
 
 
 def dind_dependency_set(dind_root: Path) -> DependencySet:

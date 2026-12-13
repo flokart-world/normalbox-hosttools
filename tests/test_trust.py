@@ -91,7 +91,7 @@ _EMPTY_GLOBAL_CONFIGURATIONS = {
     "claude": ClaudeGlobalConfiguration(),
     "dind": DindGlobalConfiguration(
         root=MissingKey(context="configurations.dind", key="root"),
-        run=MissingKey(context="configurations.dind", key="run"),
+        command=MissingKey(context="configurations.dind", key="command"),
     ),
     "git": GitGlobalConfiguration(system=MissingKey(context="configurations.git", key="system")),
     "ssh": SshGlobalConfiguration(agents=MissingKey(context="configurations.ssh", key="agents")),
@@ -144,7 +144,7 @@ class ParseTrustTest(unittest.TestCase):
                 ),
                 "dind": DindGlobalConfiguration(
                     root=Path("/run/dockerbot"),
-                    run=("dind-control", "run"),
+                    command=("sudo", "dind-control"),
                 ),
                 "git": GitGlobalConfiguration(
                     system={

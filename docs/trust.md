@@ -11,7 +11,7 @@ configurations:                 # settings of the features for the whole host
     config_dir: /home/me/normalbox-claude
   dind:
     root: /run/dockerbot        # parent of the per-workspace DinD directories
-    run: [sudo, -n, -u, dockerbot, /usr/local/libexec/dockerbot-dind, run]
+    command: [sudo, -n, -u, dockerbot, /usr/local/libexec/dockerbot-dind]
   git:
     system:                     # /etc/gitconfig of the container
       user.name: AI of Example

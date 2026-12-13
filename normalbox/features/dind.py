@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 
-from ..commands import UNWRITABLE_CWD
+from ..commands import UNWRITABLE_CWD, capture_checked
 from ..configuration_scope import ConfigurationScope, check_no_configuration
 from ..errors import CommandError
 from ..log import say
@@ -18,6 +18,8 @@ from ..realm import Realm
 from ..terminal_text import quote_untrusted_path, quote_untrusted_text
 from .base import (
     BindMount,
+    Cleanup,
+    CleanupSpec,
     ContainerContribution,
     ContainerRecipe,
     EnvHandle,
@@ -35,20 +37,22 @@ _TARGET = "/run/dind"
 _DOCKER_HOST_VAR = "DOCKER_HOST"
 _SOCKET_NAME = "docker.sock"
 _READY_LINE = b"READY"
+_RUN_ACTION = "run"
+_STOP_ACTION = "stop"
 _STOP_TIMEOUT_IN_SECONDS = 120
 
 
 @dataclass(frozen=True)
 class DindGlobalConfiguration:
     root: Path | MissingKey
-    run: tuple[str, ...] | MissingKey
+    command: tuple[str, ...] | MissingKey
 
 
 def _parse_global_configuration(value: object, *, context: str) -> DindGlobalConfiguration:
     with MappingReader(context=context, value=value) as reader:
         return DindGlobalConfiguration(
             root=reader.required_on_use(key="root", parse=parse_path),
-            run=reader.required_on_use(key="run", parse=parse_command),
+            command=reader.required_on_use(key="command", parse=parse_command),
         )
 
 
@@ -57,7 +61,7 @@ def _find_dind_dir(*, configuration: DindGlobalConfiguration, workspace_name: st
 
 
 class _CommandProcess:
-    """The process of a run command, with its pipes and its error output."""
+    """The process of the action `run` of the command, with its pipes and its error output."""
 
     def __init__(self, command: list[str]) -> None:
         """Starts `command`. Raises CommandError when the command cannot start."""
@@ -177,9 +181,9 @@ class _CommandProcess:
 class DindRun(Worker):
     """Runs the DinD of a workspace from the start of the worker to its stop.
 
-    The worker holds the standard input of the run command. The command
-    stops the DinD when the input ends, so the DinD also stops when the
-    process of the worker is killed.
+    The worker holds the standard input of the action `run` of the command.
+    The action stops the DinD when the input ends, so the DinD also stops
+    when the process of the worker is killed.
     """
 
     def __init__(
@@ -190,7 +194,7 @@ class DindRun(Worker):
         dind_dir: Path,
         warn: Callable[[str], None],
     ) -> None:
-        self._command = [*command, workspace_name]
+        self._command = [*command, _RUN_ACTION, workspace_name]
         self._workspace_name = workspace_name
         self._dind_dir = dind_dir
         self._warn = warn
@@ -212,8 +216,8 @@ class DindRun(Worker):
             if not self._dind_dir.is_dir():
                 raise CommandError(
                     f"{quote_untrusted_path(self._dind_dir)} does not exist after the start of"
-                    f" the DinD of workspace {self._workspace_name}. The run command must create"
-                    " the directory, and"
+                    f" the DinD of workspace {self._workspace_name}. The action `{_RUN_ACTION}` of"
+                    " the command must create the directory, and"
                     " the setting `root` of feature dind must name the directory that holds it."
                 )
             say("the DinD is ready")
@@ -236,6 +240,20 @@ class DindRun(Worker):
         self._process.end()
 
 
+class DindCleanup(Cleanup):
+    """Stops the DinD that a run left, with the action `stop` of the command."""
+
+    def __init__(self, configuration: DindGlobalConfiguration) -> None:
+        self._configuration = configuration
+
+    def run(self, spec: CleanupSpec) -> None:
+        capture_checked(
+            [*require(self._configuration.command), _STOP_ACTION, spec.workspace_name],
+            cwd=UNWRITABLE_CWD,
+            timeout_in_seconds=spec.timeout_in_seconds,
+        )
+
+
 class DindContainerRecipe(ContainerRecipe):
     def __init__(
         self, *, configuration: DindGlobalConfiguration, docker_host_handle: EnvHandle
@@ -252,7 +270,7 @@ class DindContainerRecipe(ContainerRecipe):
             bind_mounts=(BindMount(source=dind_dir, target=_TARGET),),
             workers=(
                 DindRun(
-                    command=require(self._configuration.run),
+                    command=require(self._configuration.command),
                     workspace_name=spec.workspace_name,
                     dind_dir=dind_dir,
                     warn=spec.warn,
@@ -276,6 +294,9 @@ class DindFlavorScopedFeature(FlavorScopedFeature):
 class DindGlobalScopedFeature(GlobalScopedFeature):
     configuration: DindGlobalConfiguration
     docker_host_handle: EnvHandle
+
+    def cleanup(self) -> Cleanup:
+        return DindCleanup(self.configuration)
 
     def scope_to_flavor(self, *, config: object, context: str) -> DindFlavorScopedFeature:
         check_no_configuration(

@@ -27,7 +27,7 @@ the tools runs as `dockerbot` with `sudo`:
 configurations:
   dind:
     root: /run/dockerbot
-    run: [sudo, -n, -u, dockerbot, /usr/local/libexec/dockerbot-dind, run]
+    command: [sudo, -n, -u, dockerbot, /usr/local/libexec/dockerbot-dind]
 ```
 
 A container on a DinD sends its packets through the rootless daemon,
@@ -382,6 +382,11 @@ remove the drop-in that selects the filter.
       sudo journalctl --identifier=dind-<name>
       ```
 
+    `dockerbot-dind stop <name>` stops the unit `dind-<name>` and
+    removes the DinD container, which a run whose stop failed can leave.
+    The program returns the status 0 only when the container does not
+    exist after that.
+
     The reasons for the parts of the installation are as follows:
 
     - root owns the program, so the user who runs the tools cannot
@@ -390,7 +395,7 @@ remove the drop-in that selects the filter.
       and a name that has the form of the name of a workspace of
       normalbox.
 
-11. Add the setting `run` to `trust.yaml`, as the example at the top of
+11. Add the setting `command` to `trust.yaml`, as the example at the top of
     this file shows. With `-n`, `sudo` fails when it needs a password,
     and does not ask for it.
 

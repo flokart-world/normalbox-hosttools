@@ -34,6 +34,8 @@ _PROGRAM_PATTERNS = ("^sudo ", _RUN_PROGRAM_PATTERN, "^/usr/bin/systemd-run --us
 _UNIT_PROCESS_PATTERN = f"^/usr/bin/python3 -I {_DIND_PROGRAM} run-in-unit "
 _CONTAINER_CLIENT_PATTERN = f"^systemd-run .* --unit={fake_docker.CONTAINER_UNIT} "
 _INTERRUPTED_STATUS = 130
+# The command of the setting `command` in trust.yaml.
+_COMMAND = ("sudo", "-n", "-u", "dockerbot", _DIND_PROGRAM)
 # The outcomes that tests/dind_host/connect.py prints.
 _CONNECTED = "connected\n"
 _REJECTED = "EHOSTUNREACH\n"
@@ -370,23 +372,9 @@ class DindUnitTest(HostTestCase):
             stream.close()
 
     def start_run(self, name="ws"):
-        """Starts dockerbot-dind in the way of `run` in trust.yaml, and returns its process."""
+        """Starts the action `run` in the way of normalbox, and returns its process."""
         process = subprocess.Popen(
-            [
-                "docker",
-                "exec",
-                "-i",
-                "-u",
-                _TOOLS_USER,
-                self.host,
-                "sudo",
-                "-n",
-                "-u",
-                "dockerbot",
-                _DIND_PROGRAM,
-                "run",
-                name,
-            ],
+            ["docker", "exec", "-i", "-u", _TOOLS_USER, self.host, *_COMMAND, "run", name],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -404,6 +392,10 @@ class DindUnitTest(HostTestCase):
         """Closes the standard input of `process`, and returns its exit status."""
         process.stdin.close()
         return process.wait(timeout=_TIMEOUT_IN_SECONDS)
+
+    def stop(self):
+        """Runs the action `stop` in the way of normalbox, and returns its result."""
+        return self.run_on_host(*_COMMAND, "stop", "ws", user=_TOOLS_USER, check=False)
 
     def run_as_dockerbot(self, *arguments):
         return self.run_on_host(_DIND_PROGRAM, *arguments, user="dockerbot", check=False)
@@ -455,7 +447,7 @@ class DindUnitTest(HostTestCase):
         self.assertEqual(self.end_input(process), 0)
         self.assertEqual(process.stdout.read(), "")
 
-    def test_fails_when_the_unit_of_an_earlier_run_does_not_stop(self):
+    def start_unit_that_refuses_a_stop(self):
         self.run_on_host(
             "env",
             f"XDG_RUNTIME_DIR=/run/user/{self.dockerbot_uid}",
@@ -467,6 +459,9 @@ class DindUnitTest(HostTestCase):
             "infinity",
             user="dockerbot",
         )
+
+    def test_fails_when_the_unit_of_an_earlier_run_does_not_stop(self):
+        self.start_unit_that_refuses_a_stop()
         process = self.start_run()
         self.assertEqual(process.stdout.readline(), "")
         self.assertNotEqual(process.wait(timeout=_TIMEOUT_IN_SECONDS), 0)
@@ -572,6 +567,34 @@ class DindUnitTest(HostTestCase):
         self.write(str(fake_docker.MODE_PATH), text="remain\n")
         self.assertNotEqual(self.end_input(process), 0)
         self.start_ready_run()
+
+    def test_the_stop_removes_a_container_that_remained(self):
+        process = self.start_ready_run()
+        self.write(str(fake_docker.MODE_PATH), text="remain\n")
+        self.assertNotEqual(self.end_input(process), 0)
+        self.assertEqual(self.stop().returncode, 0)
+
+    def test_the_stop_stops_a_dind_that_runs(self):
+        process = self.start_ready_run()
+        self.assertEqual(self.stop().returncode, 0)
+        self.assertTrue(self.the_dind_has_stopped())
+        process.wait(timeout=_TIMEOUT_IN_SECONDS)
+
+    def test_the_stop_succeeds_when_no_dind_ran(self):
+        result = self.stop()
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+
+    def test_the_stop_succeeds_after_the_process_that_holds_the_input_is_killed(self):
+        process = self.start_ready_run()
+        process.kill()
+        self.assertEqual(self.stop().returncode, 0)
+        self.assertTrue(self.the_dind_has_stopped())
+
+    def test_the_stop_fails_when_the_unit_does_not_stop(self):
+        self.start_unit_that_refuses_a_stop()
+        result = self.stop()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("dockerbot-dind: dind-ws.service did not stop: ", result.stderr)
 
     def test_stops_the_dind_after_an_interrupt(self):
         process = self.start_ready_run()

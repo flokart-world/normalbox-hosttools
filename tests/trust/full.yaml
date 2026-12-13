@@ -6,7 +6,7 @@ configurations:
     config_dir: ~/devcontainer-home/.claude
   dind:
     root: /run/dockerbot
-    run: [dind-control, run]
+    command: [sudo, dind-control]
   git:
     system:
       user.name: AI of Example

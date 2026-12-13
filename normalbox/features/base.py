@@ -194,9 +194,11 @@ class CleanupSpec:
 class Cleanup(ABC):
     """The part of a feature that stops what the feature leaves on the host after a run.
 
-    The host tools run the part after a run that used the feature, before
-    they remove the containers of the run. The containers can have stopped
-    already, and only the files of the run can remain.
+    The host tools run the part after a run that used the feature. They run
+    it after the steps that remove the containers of the run and stop the
+    workers of the run, also when such a step failed. So the part can stop
+    what a worker of the feature left, and a container or a worker can still
+    run when the part runs. The part also runs when the run left nothing.
     """
 
     @abstractmethod

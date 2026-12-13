@@ -16,6 +16,10 @@ has no file, and nothing starts the DinD at the boot of the host.
 
 `run-in-unit <name>` is the process of the unit `dind-<name>`. The program
 refuses the action in any other process.
+
+`stop <name>` stops the unit `dind-<name>` and removes the DinD container.
+It returns the status 0 only when the container does not exist after that,
+which is also the case when no DinD ran.
 """
 
 import os
@@ -217,6 +221,15 @@ def _read_unit_property(name: WorkspaceName, *, unit_property: str) -> str:
     ).stdout.strip()
 
 
+def _remove_container(name: WorkspaceName) -> None:
+    """Removes the DinD container of `name`, also when it runs."""
+    subprocess.run(
+        _build_journaled_command(name, [_DOCKER, "rm", "-f", _build_container_name(name)]),
+        stdin=subprocess.DEVNULL,
+        check=True,
+    )
+
+
 def _run_in_unit(name: WorkspaceName) -> None:
     # Only the unit stops the container, so a container that another
     # process started would run after the end of the input.
@@ -226,11 +239,7 @@ def _run_in_unit(name: WorkspaceName) -> None:
         )
     os.makedirs(_build_dind_dir(name), exist_ok=True)
     # An earlier run that failed can leave its container.
-    subprocess.run(
-        _build_journaled_command(name, [_DOCKER, "rm", "-f", _build_container_name(name)]),
-        stdin=subprocess.DEVNULL,
-        check=True,
-    )
+    _remove_container(name)
     # The command fails when the network exists, which is the case after
     # the first run, so its status is not checked.
     subprocess.run(
@@ -319,7 +328,14 @@ def _run(name: WorkspaceName) -> None:
     sys.exit(status)
 
 
-_ACTIONS = MappingProxyType({"run": _run, "run-in-unit": _run_in_unit})
+def _stop(name: WorkspaceName) -> None:
+    _stop_unit(name)
+    # A run whose stop failed can leave its container, and the unit that
+    # stops the container does not exist after that run.
+    _remove_container(name)
+
+
+_ACTIONS = MappingProxyType({"run": _run, "run-in-unit": _run_in_unit, "stop": _stop})
 
 
 class Invocation(NamedTuple):

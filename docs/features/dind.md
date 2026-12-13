@@ -11,18 +11,21 @@ the `app` of a flavor.
 
 ## Requirements on the host
 
-The host needs a command that runs the DinD of 1 workspace. `trust.yaml`
-describes the host in 2 settings of the feature in the global scope:
+The host needs a command that runs and stops the DinD of 1 workspace.
+`trust.yaml` describes the host in 2 settings of the feature in the global
+scope:
 
-- `run`, which is the command.
+- `command`, which is the command.
 - `root`, which is the directory in which the command creates 1 directory
   for each workspace.
 
 ["Settings"](#settings) describes the settings.
 
-The host tools run the command with the name of the workspace as its last
-argument, as the user who runs the tools. The command must do the
-following:
+The host tools run the command as the user who runs the tools, and add 2
+arguments to it. The first argument is an action, which is `run` or
+`stop`. The second argument is the name of the workspace.
+
+With the action `run`, the command must do the following:
 
 - Create the directory `<root>/<name>`, where `<name>` is the name of the
   workspace.
@@ -38,7 +41,18 @@ following:
 - Return with the status 0 after these programs have stopped, and with
   another status when it cannot stop them.
 
-The host must start the DinD only through this command. A start at the
+With the action `stop`, the command must do the following:
+
+- Stop the Docker daemon of the workspace and each program that the
+  daemon started. The stop must work without the help of the daemon, and
+  also after the command of the action `run` has returned or has been
+  killed.
+- Return with the status 0 when none of these programs runs after the
+  stop, which includes the case in which no daemon ran. Return with
+  another status in any other case.
+
+The host must start the DinD only through the action `run` of this
+command. A start at the
 boot of the host is an example of another way. A DinD that starts in
 another way runs while the workspace does not run.
 
@@ -69,17 +83,17 @@ The feature accepts settings only in the global scope.
 | Setting | Use |
 |---|---|
 | `root` | Required. The parent of the per-workspace DinD directories. |
-| `run` | Required. The command that runs the DinD of a workspace while its standard input is open, as a list of arguments. |
+| `command` | Required. The command that runs and stops the DinD of a workspace, as a list of arguments. The host tools add the action and the name of the workspace. |
 
 A workspace with `dind` does not start when a setting is missing.
 
 ## The lifetime of the DinD
 
-- The host tools start the run command before the container starts, and
-  wait until the command prints the line `READY`. The wait has no time
-  limit, because the command can take minutes, for example when the host
-  downloads an image. An interrupt of the start, such as Ctrl+C, ends the
-  wait.
+- The host tools start the action `run` of the command before the
+  container starts, and wait until the command prints the line `READY`.
+  The wait has no time limit, because the command can take minutes, for
+  example when the host downloads an image. An interrupt of the start,
+  such as Ctrl+C, ends the wait.
 - The workspace does not start when the command ends its output before
   the line, prints another line, or does not create `<root>/<name>`. The
   host tools then close the input of the command.
@@ -87,6 +101,13 @@ A workspace with `dind` does not start when a setting is missing.
   removal of the container. The stop of the workspace fails when the
   command returns with a status other than 0, or does not return in
   120 seconds.
+- The host tools run the action `stop` after that, and in each cleanup
+  of what a run left. The stop or the cleanup fails when the action
+  returns with a status other than 0, or does not return in 300 seconds.
+  So a `stop` or a `start` of the workspace after a stop that failed
+  succeeds only when the DinD has stopped. The cleanup uses the setting
+  `command`. ["Cleanup"](../supervisor.md#cleanup) states which
+  `trust.yaml` each cleanup reads.
 - The host tools do not start the DinD again when the command returns
   while the workspace runs. They give a warning, the workspace keeps
   running without a DinD, and the stop of the workspace fails.

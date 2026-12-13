@@ -14,25 +14,25 @@ from unittest import mock
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features import dind
-from normalbox.features.base import RecipeSpec
+from normalbox.features.base import CleanupSpec, RecipeSpec
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.parsing import MissingKey
 from tests.trust_fixtures import scope_builtin_feature_globally
-from tests.workspace_dependency_set_fixtures import DIND_RUN_COMMAND, dind_config
+from tests.workspace_dependency_set_fixtures import DIND_COMMAND, dind_config
 
-# The parts of a run command. The arguments of the command are the root and
-# the name of the workspace.
+# The parts of a command of the setting `command`. The arguments of the
+# command are the root, the action and the name of the workspace.
 _DIRECTORY_SCRIPT = (
     "import pathlib, sys\n"
-    "directory = pathlib.Path(sys.argv[1], sys.argv[2])\n"
+    "directory = pathlib.Path(sys.argv[1], sys.argv[3])\n"
     "directory.mkdir(parents=True)\n"
 )
 _READY_STATEMENT = "print('READY', flush=True)\n"
 _READY_SCRIPT = _DIRECTORY_SCRIPT + _READY_STATEMENT
-# A run command that reports that the DinD is ready without its directory,
+# A command that reports that the DinD is ready without its directory,
 # and then waits for the end of its input.
 _READY_WITHOUT_DIRECTORY_SCRIPT = "import sys\n" + _READY_STATEMENT + "sys.stdin.read()\n"
-# A run command that also writes the file `stopped` when its input ends.
+# A command that also writes the file `stopped` when its input ends.
 _RUN_SCRIPT = _READY_SCRIPT + "sys.stdin.read()\n(directory / 'stopped').write_text('')\n"
 
 
@@ -48,7 +48,7 @@ _INTERRUPT_DELAY_IN_SECONDS = 0.2
 _LONGER_THAN_A_TEST_IN_SECONDS = 600
 # The end of the command line in a message. The quote of the command line
 # depends on the quotes in the script.
-_COMMAND_LINE_END = r""" my-ws["']"""
+_COMMAND_LINE_END = r""" run my-ws["']"""
 # A count of bytes that a write to a pipe without a reader cannot complete.
 _MORE_THAN_A_PIPE_HOLDS = 1_000_000
 
@@ -64,10 +64,10 @@ def _scope_to_flavor(global_config, *, config=None):
 
 
 class DindGlobalConfigurationTest(unittest.TestCase):
-    def test_the_configuration_gives_the_root_and_the_run_command(self):
+    def test_the_configuration_gives_the_root_and_the_command(self):
         self.assertEqual(
             _scope_globally(dind_config(Path("/run/dockerbot"))).configuration,
-            DindGlobalConfiguration(root=Path("/run/dockerbot"), run=DIND_RUN_COMMAND),
+            DindGlobalConfiguration(root=Path("/run/dockerbot"), command=DIND_COMMAND),
         )
 
     def test_an_empty_configuration_records_the_missing_keys(self):
@@ -75,7 +75,7 @@ class DindGlobalConfigurationTest(unittest.TestCase):
             _scope_globally({}).configuration,
             DindGlobalConfiguration(
                 root=MissingKey(context="configurations.dind", key="root"),
-                run=MissingKey(context="configurations.dind", key="run"),
+                command=MissingKey(context="configurations.dind", key="command"),
             ),
         )
 
@@ -92,24 +92,65 @@ class DindGlobalConfigurationTest(unittest.TestCase):
             _scope_globally({"root": "/run/dockerbot", "sock": "/a"})
 
     def test_rejects_a_command_that_is_not_a_list_with_an_item(self):
-        for command in ("dind-control run", []):
+        for command in ("sudo dind-control", []):
             with (
                 self.subTest(command=command),
                 self.assertRaisesRegex(
                     CommandError,
-                    r"^configurations\.dind\.run must be a list with 1 or more items$",
+                    r"^configurations\.dind\.command must be a list with 1 or more items$",
                 ),
             ):
-                _scope_globally({"run": command})
+                _scope_globally({"command": command})
 
     def test_rejects_an_item_of_a_command_that_is_not_a_string(self):
         with self.assertRaisesRegex(
-            CommandError, r"^configurations\.dind\.run has an item of type int$"
+            CommandError, r"^configurations\.dind\.command has an item of type int$"
         ):
-            _scope_globally({"run": ["dind-control", 1]})
+            _scope_globally({"command": ["dind-control", 1]})
 
-    def test_the_feature_has_no_cleanup_part(self):
-        self.assertIsNone(_scope_globally({}).cleanup())
+
+class DindCleanupTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.arguments_path = Path(self.tmp.name) / "arguments"
+
+    def clean_up(self, script, *, timeout_in_seconds=_TIMEOUT_IN_SECONDS):
+        config = {"command": [sys.executable, "-c", script, str(self.arguments_path)]}
+        _scope_globally(config).cleanup().run(
+            CleanupSpec(workspace_name="my-ws", timeout_in_seconds=timeout_in_seconds)
+        )
+
+    def test_the_part_runs_the_action_stop_for_the_workspace(self):
+        self.clean_up(
+            "import os, pathlib, sys\n"
+            "pathlib.Path(sys.argv[1]).write_text(' '.join([os.getcwd(), *sys.argv[2:]]))\n"
+        )
+        self.assertEqual(self.arguments_path.read_text(), "/ stop my-ws")
+
+    def test_the_part_reports_a_command_that_fails(self):
+        with self.assertRaisesRegex(
+            CommandError, r""" stop my-ws["'] failed with status 1: 'the container remains'$"""
+        ):
+            self.clean_up("import sys; sys.exit('the container remains')")
+
+    def test_the_part_ends_a_command_that_does_not_return(self):
+        with self.assertRaisesRegex(
+            CommandError,
+            rf"did not finish in {re.escape(str(_SHORT_STOP_TIMEOUT_IN_SECONDS))} seconds$",
+        ):
+            self.clean_up(
+                f"import time; time.sleep({_LONGER_THAN_A_TEST_IN_SECONDS})",
+                timeout_in_seconds=_SHORT_STOP_TIMEOUT_IN_SECONDS,
+            )
+
+    def test_the_part_requires_the_command(self):
+        with self.assertRaisesRegex(
+            CommandError, r"^configurations\.dind must have the keys: command$"
+        ):
+            _scope_globally({}).cleanup().run(
+                CleanupSpec(workspace_name="my-ws", timeout_in_seconds=_TIMEOUT_IN_SECONDS)
+            )
 
 
 class DindContainerRecipeTest(unittest.TestCase):
@@ -124,7 +165,7 @@ class DindContainerRecipeTest(unittest.TestCase):
     def config_value(self, script=_RUN_SCRIPT):
         return {
             "root": str(self.dind_root),
-            "run": [sys.executable, "-c", script, str(self.dind_root)],
+            "command": [sys.executable, "-c", script, str(self.dind_root)],
         }
 
     def contribute(self, config=None):
@@ -159,7 +200,7 @@ class DindContainerRecipeTest(unittest.TestCase):
         )
 
     def test_the_recipe_requires_each_key(self):
-        for key in ("root", "run"):
+        for key in ("root", "command"):
             config = {name: value for name, value in self.config_value().items() if name != key}
             with (
                 self.subTest(key=key),
@@ -227,7 +268,7 @@ class DindContainerRecipeTest(unittest.TestCase):
         self.assertEqual((self.dind_dir / "cwd").read_text(), "/")
 
     def test_the_worker_reports_a_command_that_cannot_run(self):
-        config = {"root": str(self.dind_root), "run": [str(self.dind_root / "missing")]}
+        config = {"root": str(self.dind_root), "command": [str(self.dind_root / "missing")]}
         (worker,) = self.contribute(config).workers
         with self.assertRaisesRegex(CommandError, r"^cannot run '.*missing': "), worker:
             pass
@@ -317,8 +358,8 @@ class DindContainerRecipeTest(unittest.TestCase):
             self.assertRaisesRegex(
                 CommandError,
                 r"my-ws' does not exist after the start of the DinD of workspace my-ws\."
-                r" The run command must create the directory, and the setting `root` of"
-                r" feature dind must name the directory that holds it\.$",
+                r" The action `run` of the command must create the directory, and the setting"
+                r" `root` of feature dind must name the directory that holds it\.$",
             ),
             self.worker(script),
         ):

@@ -30,7 +30,7 @@ class WorkspaceNameTest(unittest.TestCase):
 
 class ParseArgumentsTest(unittest.TestCase):
     def test_returns_the_action_and_the_name(self):
-        for action in ("run", "run-in-unit"):
+        for action in ("run", "run-in-unit", "stop"):
             with self.subTest(action=action):
                 self.assertEqual(
                     dockerbot_dind.parse_arguments([action, "my-ws"]), (action, "my-ws")
@@ -38,7 +38,7 @@ class ParseArgumentsTest(unittest.TestCase):
 
     def test_refuses_another_action(self):
         with self.assertRaisesRegex(
-            ValueError, "^the action must be one of run, run-in-unit, and not 'enable'$"
+            ValueError, "^the action must be one of run, run-in-unit, stop, and not 'enable'$"
         ):
             dockerbot_dind.parse_arguments(["enable", "my-ws"])
 
