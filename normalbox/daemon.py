@@ -172,10 +172,12 @@ def start_daemon(
         if stop_requested:
             os.kill(child_pid, signal.SIGTERM)
         os.close(ready_write)
-        with os.fdopen(ready_read, "rb", buffering=0) as ready_file:
+        try:
             # The child closes the pipe when it exits, so an empty read means
             # that the child exited before it was ready.
-            message = ready_file.read(len(_READY_MESSAGE))
+            message = os.read(ready_read, len(_READY_MESSAGE))
+        finally:
+            os.close(ready_read)
     finally:
         for sig, handler in previous_handlers.items():
             signal.signal(sig, handler)

@@ -40,6 +40,7 @@ from .app_endpoint import AppEndpoint
 from .devtools_pipe import CommandSender, Message
 from .errors import CommandError
 from .features.base import App
+from .file_descriptors import wrap_descriptor_pair
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .hosttools_dirs import hosttools_data_dir
 from .link_hook import start_link_hook
@@ -272,11 +273,16 @@ class _FdPipedChrome(_ChromeWithDevToolsPipe):
             # exits.
             for end in (to_chrome_read, from_chrome_write, *chrome_ends):
                 os.close(end)
+        raw_from_chrome, raw_to_chrome = wrap_descriptor_pair(from_chrome_read, to_chrome_write)
+        try:
+            from_chrome = BufferedReader(raw_from_chrome)
+            to_chrome = BufferedWriter(raw_to_chrome)
+        except BaseException:
+            raw_to_chrome.close()
+            raw_from_chrome.close()
+            raise
         return cls(
-            executable=command[0],
-            process=process,
-            from_chrome=os.fdopen(from_chrome_read, "rb"),
-            to_chrome=os.fdopen(to_chrome_write, "wb"),
+            executable=command[0], process=process, from_chrome=from_chrome, to_chrome=to_chrome
         )
 
     def __exit__(self, *exception: object) -> None:

@@ -200,6 +200,24 @@ class StartDaemonTest(unittest.TestCase):
         self.assertIs(signal.getsignal(signal.SIGTERM), previous)
         self.assertFalse(set(daemon.STOP_SIGNALS) & signal.pthread_sigmask(signal.SIG_BLOCK, []))
 
+    def test_a_failed_read_of_the_report_closes_the_pipe(self):
+        real_fork = os.fork
+        child_pids = []
+
+        def fork_and_record():
+            child_pids.append(real_fork())
+            return child_pids[-1]
+
+        descriptors_before = set(os.listdir("/proc/self/fd"))
+        with (
+            mock.patch.object(daemon.os, "fork", side_effect=fork_and_record),
+            mock.patch.object(daemon.os, "read", side_effect=OSError("no memory")),
+            self.assertRaisesRegex(OSError, "no memory"),
+        ):
+            daemon.start_daemon(serve=lambda completion: 0, log_path=self.log, failure_status=1)
+        os.waitpid(child_pids[0], 0)
+        self.assertEqual(set(os.listdir("/proc/self/fd")), descriptors_before)
+
 
 class StartCompletionTest(unittest.TestCase):
     def test_reporting_ready_to_a_parent_that_is_gone_succeeds(self):

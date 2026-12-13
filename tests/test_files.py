@@ -384,6 +384,16 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), b"abc")
         self.assertEqual(sorted(path.name for path in self.base.iterdir()), ["file", "link"])
 
+    def test_write_without_a_writer_closes_the_descriptor_and_removes_the_new_file(self):
+        with (
+            self.assert_closes_each_descriptor(),
+            mock.patch("os.fdopen", side_effect=MemoryError),
+            self.assertRaises(MemoryError),
+        ):
+            write_atomically("new", path=self.file, mode=0o644)
+        self.assertEqual(self.file.read_bytes(), b"abc")
+        self.assertEqual(sorted(path.name for path in self.base.iterdir()), ["file", "link"])
+
 
 if __name__ == "__main__":
     unittest.main()

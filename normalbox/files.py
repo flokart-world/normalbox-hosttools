@@ -305,9 +305,17 @@ def write_atomically(text: str, *, path: Path, mode: int) -> None:
     """
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        with os.fdopen(fd, "w") as tmp_file:
-            os.fchmod(tmp_file.fileno(), mode)
-            tmp_file.write(text)
+        try:
+            # If os.fdopen fails before it creates the FileIO, it does not
+            # close fd. If it fails after that, it closes fd (_io_open_impl in
+            # Modules/_io/_iomodule.c of CPython 3.13.5). This function
+            # cannot tell which case happened, so it passes closefd=False and
+            # closes fd itself.
+            with os.fdopen(fd, "w", closefd=False) as tmp_file:
+                os.fchmod(fd, mode)
+                tmp_file.write(text)
+        finally:
+            os.close(fd)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

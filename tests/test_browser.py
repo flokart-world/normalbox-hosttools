@@ -848,6 +848,17 @@ class FdPipeTest(unittest.TestCase):
         with self.assertRaisesRegex(CommandError, "cannot start /nonexistent"):
             browser._FdPipedChrome.start(["/nonexistent"])
 
+    def test_a_start_without_a_buffered_writer_leaves_no_descriptor_open(self):
+        descriptors_before = set(os.listdir("/proc/self/fd"))
+        with (
+            mock.patch.multiple(
+                browser, BufferedWriter=mock.Mock(side_effect=MemoryError), subprocess=mock.DEFAULT
+            ),
+            self.assertRaises(MemoryError),
+        ):
+            browser._FdPipedChrome.start(["chrome"])
+        self.assertEqual(set(os.listdir("/proc/self/fd")), descriptors_before)
+
 
 if __name__ == "__main__":
     unittest.main()

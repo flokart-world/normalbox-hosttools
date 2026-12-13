@@ -17,6 +17,7 @@ from types import TracebackType
 from typing import NamedTuple
 
 from .errors import CommandError
+from .file_descriptors import wrap_descriptor_pair
 from .log import warn
 from .terminal_text import OutputFilter
 
@@ -43,8 +44,7 @@ class _Channel(contextlib.AbstractContextManager["_Channel"]):
         # More than 1 place closes a side. A second close of a descriptor
         # would close another file that has got its number, and a file
         # object closes its descriptor only 1 time.
-        self._source = os.fdopen(source, "rb", buffering=0)
-        self._command_side = os.fdopen(command_side, "wb", buffering=0)
+        self._source, self._command_side = wrap_descriptor_pair(source, command_side)
         try:
             if self._to_terminal:
                 self._leave_output_processing_to_destination()
@@ -153,9 +153,7 @@ class _Relay(contextlib.AbstractContextManager[None]):
         self._failure: BaseException | None = None
         # The thread stops when the write end is closed. A blocked read of
         # the output does not end when another thread closes its file.
-        stop_reader, stop_writer = os.pipe()
-        self._stop_reader = os.fdopen(stop_reader, "rb", buffering=0)
-        self._stop_writer = os.fdopen(stop_writer, "wb", buffering=0)
+        self._stop_reader, self._stop_writer = wrap_descriptor_pair(*os.pipe())
         self._thread = threading.Thread(target=self._run)
 
     def _run(self) -> None:
