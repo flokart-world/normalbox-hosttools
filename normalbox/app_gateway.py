@@ -355,7 +355,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         }
         # The destination gets the fields that the gateway writes also when
         # Connection names the received fields of the same names.
-        not_passed_on = (
+        removed_field_names = (
             _HOP_BY_HOP_FIELDS | named_by_connection | {name.lower() for name in written_fields}
         )
         return _ForwardedRequest(
@@ -366,7 +366,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 *(
                     (name, value)
                     for name, value in self.headers.items()
-                    if name.lower() not in not_passed_on
+                    if name.lower() not in removed_field_names
                 ),
                 ("Connection", "close"),
             ],
@@ -394,10 +394,21 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             remaining -= len(chunk)
 
     def _send_response(self, response: http.client.HTTPResponse) -> None:
+        is_delimited_by_content_length = (
+            response.getheader("Content-Length") is not None
+            and response.getheader("Transfer-Encoding") is None
+        )
+        # Transfer-Encoding overrides Content-Length, and a proxy must remove
+        # such a Content-Length (RFC 9112, section 6.3).
+        removed_field_names = (
+            _HOP_BY_HOP_FIELDS
+            if is_delimited_by_content_length
+            else _HOP_BY_HOP_FIELDS | {"content-length"}
+        )
         fields = [
             f"{name}: {value}"
             for name, value in response.getheaders()
-            if name.lower() not in _HOP_BY_HOP_FIELDS
+            if name.lower() not in removed_field_names
         ]
         has_body = (
             self.command != "HEAD"
@@ -408,7 +419,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         # without Content-Length in chunks again. Without the last chunk,
         # the client could not tell a body that the destination ended early
         # from a complete body.
-        chunked = has_body and response.getheader("Content-Length") is None
+        chunked = has_body and not is_delimited_by_content_length
         if chunked:
             fields.append("Transfer-Encoding: chunked")
         head = "\r\n".join(

@@ -327,6 +327,17 @@ class AppGatewayTest(unittest.TestCase):
                 self.assertEqual(response.getheader("Transfer-Encoding"), "chunked")
                 self.assertIsNone(response.getheader("Content-Length"))
 
+    def test_removes_the_content_length_of_a_response_with_a_transfer_encoding(self):
+        self.app.close_after_response = True
+        self.app.response = (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n"
+            b"5\r\nabcde\r\n0\r\n\r\n"
+        )
+        response, body = self.request(f"http://{_APP_HOST}/", method="GET")
+        self.assertEqual(body, b"abcde")
+        self.assertEqual(response.getheader("Transfer-Encoding"), "chunked")
+        self.assertIsNone(response.getheader("Content-Length"))
+
     def test_the_client_finds_a_body_that_the_app_ends_early(self):
         cases = {
             "in a chunk": b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabc",
