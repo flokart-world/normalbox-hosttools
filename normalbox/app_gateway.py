@@ -78,6 +78,7 @@ class _Destination(NamedTuple):
 
 class _HttpUrl(NamedTuple):
     destination: _Destination
+    authority_without_userinfo: str
     origin_form: str
 
 
@@ -130,18 +131,11 @@ def _parse_http_url(url: str) -> _HttpUrl:
         destination=_Destination(
             host=parts.hostname, port=_DEFAULT_HTTP_PORT if port is None else port
         ),
+        authority_without_userinfo=parts.netloc.rpartition("@")[2],
         # An empty query differs from no query (RFC 3986, section 6.2.3),
         # and urlsplit gives an empty string for both.
         origin_form=(parts.path or "/") + (f"?{parts.query}" if has_query else ""),
     )
-
-
-def _format_host_field_value(destination: _Destination) -> str:
-    """Returns the value of the field Host of a request to `destination`."""
-    # Only an IPv6 address holds a colon, and the field holds such an address
-    # in brackets (RFC 3986, section 3.2.2).
-    host = f"[{destination.host}]" if ":" in destination.host else destination.host
-    return host if destination.port == _DEFAULT_HTTP_PORT else f"{host}:{destination.port}"
 
 
 def _relay(*, source_read: Callable[[int], bytes], receiver: socket.socket) -> None:
@@ -355,7 +349,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 status=HTTPStatus.BAD_REQUEST, explanation="A header field holds a line break."
             )
         # A proxy must write Host from the target (RFC 9112, section 3.2.2).
-        written_fields = {"Host": _format_host_field_value(url.destination)}
+        written_fields = {"Host": url.authority_without_userinfo}
         content_length = self._read_content_length()
         if content_length is not None:
             written_fields["Content-Length"] = str(content_length)

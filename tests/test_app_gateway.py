@@ -241,7 +241,8 @@ class AppGatewayTest(unittest.TestCase):
             f"GET http://{_APP_HOST}/ HTTP/1.1\r\nHost: {_APP_HOST}\r\nConnection: Host\r\n\r\n": (
                 _APP_HOST
             ),
-            f"GET http://user:word@{_APP_HOST}:80/ HTTP/1.1\r\n\r\n": _APP_HOST,
+            f"GET http://user:word@{_APP_HOST}:80/ HTTP/1.1\r\n\r\n": f"{_APP_HOST}:80",
+            "GET http://MY-WS.LocalHost/ HTTP/1.1\r\n\r\n": "MY-WS.LocalHost",
         }
         for request, host in cases.items():
             with self.subTest(request):
