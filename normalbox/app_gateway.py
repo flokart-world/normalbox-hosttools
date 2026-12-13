@@ -9,6 +9,7 @@ a proxy.
 import contextlib
 import http.client
 import ipaddress
+import re
 import socket
 import sys
 import threading
@@ -53,6 +54,18 @@ _HOP_BY_HOP_FIELDS = frozenset(
 )
 
 
+# The control characters, the space, DEL and "#". urlsplit of CPython 3.13.5
+# removes a control character and a space at the start of a URL, and a tab
+# and a line break at any place. It takes "#" as the start of a fragment,
+# which a target does not have. A recipient should not correct a target and
+# then process the request (RFC 9112, section 3.2).
+#
+# The grammar of a URI (RFC 3986) excludes more characters, and the gateway
+# accepts them. A browser sends some of them without encoding, such as "|"
+# and "{" in a query (WHATWG, "URL", "query percent-encode set").
+_REFUSED_TARGET_CHARACTER_PATTERN = re.compile(r"[\x00-\x20\x7f#]")
+
+
 class _ClientEndedRequest(Exception):
     """Raised when the client ended its request before the end of the body."""
 
@@ -90,11 +103,20 @@ class _ForwardedRequest(NamedTuple):
     content_length: int | None
 
 
+def _check_target_characters(target: str) -> None:
+    if _REFUSED_TARGET_CHARACTER_PATTERN.search(target):
+        raise _RequestError(
+            status=HTTPStatus.BAD_REQUEST,
+            explanation='The target of the request holds a control character, a space, DEL or "#".',
+        )
+
+
 def _parse_authority(authority: str) -> _Destination:
     """Returns the destination that the target `authority` of a CONNECT request names."""
     error = _RequestError(
         status=HTTPStatus.BAD_REQUEST, explanation="The target of CONNECT must be host:port."
     )
+    _check_target_characters(authority)
     try:
         parts = urlsplit(f"//{authority}")
         port = parts.port
@@ -117,6 +139,7 @@ def _parse_http_url(url: str) -> _HttpUrl:
             " that uses it as a proxy."
         ),
     )
+    _check_target_characters(url)
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -126,7 +149,7 @@ def _parse_http_url(url: str) -> _HttpUrl:
     # gateway must refuse such a client, so that it does not reach the app.
     if parts.scheme != "http" or not parts.hostname:
         raise error
-    has_query = "?" in url.partition("#")[0]
+    has_query = "?" in url
     return _HttpUrl(
         destination=_Destination(
             host=parts.hostname, port=_DEFAULT_HTTP_PORT if port is None else port

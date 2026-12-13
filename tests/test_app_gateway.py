@@ -401,6 +401,24 @@ class AppGatewayTest(unittest.TestCase):
             with self.subTest(target):
                 self.assertEqual(self.request(target, method="GET")[0].status, 400)
 
+    def test_refuses_a_target_with_a_control_character_or_a_number_sign(self):
+        targets = (
+            f"\x01http://{_APP_HOST}/",
+            f"http://{_APP_HOST}/a\x01b",
+            f"http://{_APP_HOST}/a\x7f",
+            f"http://{_APP_HOST}/a#b",
+        )
+        for target in targets:
+            with self.subTest(target):
+                answer = receive_all(self.send_raw(f"GET {target} HTTP/1.1\r\n\r\n".encode()))
+                self.assertTrue(answer.startswith(b"HTTP/1.1 400 "))
+                self.assertIn(b'holds a control character, a space, DEL or "#"', answer)
+        self.assertEqual(self.app.requests, [])
+
+    def test_passes_the_characters_that_a_browser_does_not_encode_on(self):
+        self.request(f"http://{_APP_HOST}/a|b?c={{d}}^`", method="GET")
+        self.assertEqual(self.app.requests[0]["line"], "GET /a|b?c={d}^` HTTP/1.1")
+
     def test_refuses_an_address_that_is_not_public(self):
         targets = (
             f"http://127.0.0.1:{self.app.port}/",
@@ -599,7 +617,14 @@ class AppGatewayTest(unittest.TestCase):
         self.assertEqual(self.app.requests, [])
 
     def test_refuses_a_tunnel_without_a_host_and_a_port(self):
-        for authority in ("example.com", ":443", "example.com:x", "example.com:443/path", "u@h:1"):
+        for authority in (
+            "example.com",
+            ":443",
+            "example.com:x",
+            "example.com:443/path",
+            "u@h:1",
+            "h:1#x",
+        ):
             with self.subTest(authority):
                 status_line = self.open_tunnel(authority).status_line
                 self.assertEqual(status_line.split()[1], b"400")
