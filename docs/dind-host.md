@@ -546,7 +546,21 @@ rules, the user manager does not start, and no DinD runs.
 ### The drop-in `egress.conf` of the user manager
 
 `BindsTo` makes systemd stop the user manager of `dockerbot`, and with
-it each DinD, when the program ends. So no DinD runs without the rules.
+it each DinD, when the program ends. `After` makes systemd stop the user
+manager before the program when the unit stops or restarts. So the rules
+exist until each DinD has stopped.
+
+When the program ends without a stop of the unit, for example when a
+signal kills it, the kernel removes the table first, and systemd stops
+the user manager after that. From the end of the program until the user
+manager has stopped, no rule applies to the packets of `dockerbot`.
+`TimeoutStopSec` of the user manager limits that time.
+
+A table that also has the flag `persist` stays after the end of the
+process that created it, so the rules would apply until the user manager
+has stopped. The bundled program does not set the flag, so that it works
+with nftables earlier than version 1.1.0. If your environment supports
+this flag, you can modify the program to do so.
 
 ### The program `dockerbot-egress`
 
@@ -570,7 +584,10 @@ program stops each DinD.
 
 The reload replaces the rules in 1 transaction of nftables. When the
 name servers or the subordinate UIDs cannot be read, `systemctl reload`
-fails, and the loaded rules stay. The following command shows the error:
+fails, and the loaded rules stay. When nftables refuses the new rules,
+the loaded rules also stay, but `systemctl reload` succeeds, because the
+unit checks only the read. The following command shows the error in both
+cases:
 
 ```bash
 sudo journalctl --unit=dockerbot-egress

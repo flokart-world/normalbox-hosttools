@@ -100,7 +100,7 @@ def build_ruleset(*, uid_elements, name_servers):
     return "\n".join(lines) + "\n"
 
 
-_RULESET_READ_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
+_RULESET_READ_ERRORS = (KeyError, OSError, ValueError, subprocess.SubprocessError)
 
 
 def _read_ruleset():
@@ -121,10 +121,18 @@ def _notify_ready():
         notify_socket.sendto(b"READY=1", os.environ["NOTIFY_SOCKET"])
 
 
+class _LoadError(Exception):
+    pass
+
+
 def _load(nft, commands):
     status, _, nft_error = nft.cmd(commands)
     if status != 0:
-        sys.exit(nft_error)
+        raise _LoadError(nft_error)
+
+
+def _report_kept_rules(reason):
+    print(f"The rules keep their last state: {reason}", file=sys.stderr, flush=True)
 
 
 def _check():
@@ -150,26 +158,33 @@ def main():
 
     signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
     nft = nftables.Nftables()
-    _load(nft, _read_ruleset())
+    try:
+        _load(nft, _read_ruleset())
+    except _LoadError as load_error:
+        sys.exit(str(load_error))
     _notify_ready()
     while True:
+        # FIXME: `systemctl reload` succeeds when the reload fails, because
+        # a signal requests the reload and the program cannot return the
+        # outcome. Only the journal shows the error.
         signal.sigwait({signal.SIGHUP})
+        # The end of the program would remove the table and stop each DinD,
+        # so the program reports an error of the reload and keeps the
+        # loaded rules.
         try:
-            ruleset = _read_ruleset()
+            # The deletion and the new table are 1 command, so that nft
+            # applies them in 1 transaction. Between 2 commands, no rule
+            # would apply to the packets of dockerbot. nft applies neither
+            # of them when it refuses the new table.
+            _load(nft, f"delete table {TABLE}\n{_read_ruleset()}")
         except _RULESET_READ_ERRORS as read_error:
-            # The end of the program would remove the table and stop each
-            # DinD, so the program keeps the loaded rules and reports the
-            # error.
-            print(
-                f"The rules keep their last state: {read_error!r}",
-                file=sys.stderr,
-                flush=True,
-            )
-            continue
-        # The deletion and the new table are 1 command, so that nft applies
-        # them in 1 transaction. Between 2 commands, no rule would apply to
-        # the packets of dockerbot.
-        _load(nft, f"delete table {TABLE}\n{ruleset}")
+            # The message of such an error can lack its cause, which the
+            # type of the error names.
+            _report_kept_rules(repr(read_error))
+        except _LoadError as load_error:
+            # The message of nft has more than 1 line, and repr would join
+            # the lines into 1 line.
+            _report_kept_rules(str(load_error))
 
 
 if __name__ == "__main__":

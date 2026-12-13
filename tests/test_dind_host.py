@@ -131,6 +131,9 @@ class DockerbotEgressTest(HostTestCase):
         journal = self.run_on_host("journalctl", f"--unit={_UNIT}", "--no-pager").stdout
         return journal.count("The rules keep their last state")
 
+    def the_program_has_reported_once(self):
+        return self.report_count() == 1
+
     def connect(self, port, *, user, prefix=(), address=None):
         """Returns the outcome of a connection of `user` to `port` of `address`.
 
@@ -317,17 +320,30 @@ class DockerbotEgressTest(HostTestCase):
         self.assertEqual(self.state(self.user_manager), "active")
         self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
 
+    def test_a_reload_keeps_the_rules_when_nft_refuses_them(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        # The check of the reload accepts a range without a UID, and nft
+        # refuses the set that has such a range.
+        self.write("/etc/subuid", text="dockerbot:30000:0\n")
+        self.reload()
+        self.wait_until(self.the_program_has_reported_once)
+        self.assertEqual(self.state(self.user_manager), "active")
+        self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
+
+    def test_a_sighup_keeps_the_rules_when_dockerbot_does_not_exist(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        self.run_on_host("sed", "-i", "/^dockerbot:/d", "/etc/passwd")
+        self.send_sighup()
+        self.wait_until(self.the_program_has_reported_once)
+        self.assertEqual(self.state(_UNIT), "active")
+
     def test_a_sighup_keeps_the_rules_when_the_program_cannot_read_them(self):
         # The check of the reload can pass before a file changes, so the
         # program must also handle a failed read after SIGHUP.
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
         self.set_name_server("resolver.example")
         self.send_sighup()
-
-        def the_program_has_reported_the_file():
-            return self.report_count() == 1
-
-        self.wait_until(the_program_has_reported_the_file)
+        self.wait_until(self.the_program_has_reported_once)
         self.assertEqual(self.state(self.user_manager), "active")
         self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
 
