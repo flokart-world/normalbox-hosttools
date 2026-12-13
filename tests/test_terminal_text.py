@@ -1,6 +1,7 @@
 import unittest
+from pathlib import Path
 
-from normalbox.terminal_text import OutputFilter, quote_untrusted_text
+from normalbox.terminal_text import OutputFilter, quote_untrusted_path, quote_untrusted_text
 
 _OUTPUT_OF_A_BUILD = (
     "\x1b[?25l[+] Building 0.1s\r\n\x1b[34m => step\x1b[0m\x1b[2K\r\n\x1b[1A\x1b[2B\x1b[0G"
@@ -138,6 +139,10 @@ class OutputFilterTest(unittest.TestCase):
 class QuoteUntrustedTextTest(unittest.TestCase):
     def test_quotes_the_text(self):
         self.assertEqual(quote_untrusted_text("a é 日本"), "'a é 日本'")
+
+    def test_quotes_a_path_as_its_text(self):
+        self.assertEqual(quote_untrusted_path(Path("/a b/\x1b")), "'/a b/\\x1b'")
+        self.assertEqual(quote_untrusted_path("/a b"), "'/a b'")
 
     def test_shows_each_control_character_in_the_escaped_form(self):
         self.assertEqual(

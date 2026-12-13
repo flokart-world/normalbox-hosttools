@@ -1,6 +1,8 @@
+import errno
 import os
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -42,8 +44,12 @@ class FilesTest(unittest.TestCase):
 
     def test_follows_a_link_only_when_asked(self):
         self.assertEqual(read_regular_file(self.link, limit=3, follow_links=True).data, b"abc")
-        with self.assertRaisesRegex(CommandError, "link must not be a symbolic link"):
+        with self.assertRaisesRegex(CommandError, "link' must not be a symbolic link"):
             read_regular_file(self.link, limit=3, follow_links=False)
+
+    def test_rejects_a_directory(self):
+        with self.assertRaisesRegex(CommandError, "must be a regular file"):
+            read_regular_file(self.base, limit=3, follow_links=False)
 
     def test_opens_a_relative_path_in_the_directory(self):
         dir_fd = os.open(self.base, os.O_RDONLY | os.O_DIRECTORY)
@@ -70,12 +76,6 @@ class FilesTest(unittest.TestCase):
         with self.assertRaises(OSError):
             os.fstat(dir_fd)
 
-    def test_rejects_a_fifo_without_waiting(self):
-        fifo = self.base / "fifo"
-        os.mkfifo(fifo)
-        with self.assertRaisesRegex(CommandError, "must be a regular file"):
-            read_regular_file(fifo, limit=3, follow_links=False)
-
     def make_source(self):
         source = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.base)))
         return source
@@ -85,6 +85,86 @@ class FilesTest(unittest.TestCase):
         with open_directory(source) as dir_fd:
             copy_directory(dir_fd, source_path=source, target_dir=target, quota=quota)
         return target
+
+    @contextmanager
+    def assert_closes_each_descriptor(self):
+        """Fails unless the block calls os.open, and each descriptor is closed after the block."""
+        real_open = os.open
+        descriptors = []
+
+        def open_and_record(*args, **kwargs):
+            descriptors.append(real_open(*args, **kwargs))
+            return descriptors[-1]
+
+        with mock.patch("os.open", side_effect=open_and_record):
+            yield
+        self.assertTrue(descriptors)
+        for fd in descriptors:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    def assert_opened_only_with_o_path(self, open_spy):
+        """Fails unless `open_spy` recorded a call of os.open, and each call had O_PATH."""
+        flags_of_opens = [call.args[1] for call in open_spy.call_args_list]
+        self.assertTrue(flags_of_opens)
+        for flags in flags_of_opens:
+            self.assertTrue(flags & os.O_PATH)
+
+    @contextmanager
+    def path_swapped_after_its_o_path_open(self, path, *, os_open_argument, make):
+        """Replaces the entry `path` with the result of `make(path)` during the block.
+
+        `os_open_argument` is the first argument that the tested code gives
+        to os.open for the entry. The replacement comes right after the
+        first such call that has the flag O_PATH. The test fails when the
+        block makes no such call.
+        """
+        real_open = os.open
+        swapped = False
+
+        def open_then_swap(*args, **kwargs):
+            nonlocal swapped
+            fd = real_open(*args, **kwargs)
+            if args[0] == os_open_argument and args[1] & os.O_PATH and not swapped:
+                swapped = True
+                # A rename also moves a directory that is not empty.
+                path.rename(path.with_name("replaced"))
+                make(path)
+            return fd
+
+        with mock.patch("os.open", side_effect=open_then_swap):
+            yield
+        self.assertTrue(swapped)
+
+    def test_opens_an_entry_that_is_not_a_regular_file_only_with_o_path(self):
+        # A test cannot make a device node without root. A FIFO is another
+        # type that the function must refuse.
+        fifo = self.base / "fifo"
+        os.mkfifo(fifo)
+        for follow_links in (False, True):
+            with (
+                self.subTest(follow_links=follow_links),
+                mock.patch("os.open", wraps=os.open) as open_spy,
+            ):
+                with self.assertRaisesRegex(CommandError, "must be a regular file"):
+                    read_regular_file(fifo, limit=3, follow_links=follow_links)
+                self.assert_opened_only_with_o_path(open_spy)
+
+    def test_reads_the_file_that_it_checked_when_the_path_is_replaced(self):
+        cases = {
+            "a FIFO": os.mkfifo,
+            "a link": lambda path: path.symlink_to(self.file),
+            "another file": lambda path: path.write_bytes(b"new"),
+        }
+        for label, make in cases.items():
+            with self.subTest(label):
+                entry = self.make_source() / "entry"
+                entry.write_bytes(b"old")
+                with self.path_swapped_after_its_o_path_open(
+                    entry, os_open_argument=entry, make=make
+                ):
+                    regular_file = read_regular_file(entry, limit=3, follow_links=False)
+                self.assertEqual(regular_file.data, b"old")
 
     def test_copies_files_and_directories_with_their_modes(self):
         source = self.make_source()
@@ -137,6 +217,56 @@ class FilesTest(unittest.TestCase):
             with self.subTest(label), self.assertRaisesRegex(CommandError, message):
                 self.copy(source, quota=quota)
 
+    def test_closes_each_descriptor_when_a_read_fails(self):
+        source = self.make_source()
+        (source / "entry").write_bytes(b"data")
+        # read_regular_file reads through a reader of os.fdopen, and the
+        # copy reads with os.read.
+        cases = {
+            "a read": (
+                "os.fdopen",
+                lambda: read_regular_file(source / "entry", limit=4, follow_links=False),
+            ),
+            "a copy": ("os.read", lambda: self.copy(source)),
+        }
+        for label, (failing_function, call) in cases.items():
+            with (
+                self.subTest(label),
+                self.assert_closes_each_descriptor(),
+                mock.patch(failing_function, side_effect=MemoryError),
+                self.assertRaises(MemoryError),
+            ):
+                call()
+
+    def test_copy_closes_each_descriptor_of_a_tree(self):
+        source = self.make_source()
+        (source / "a" / "b").mkdir(parents=True)
+        (source / "a" / "b" / "file").write_bytes(b"12")
+        with self.assert_closes_each_descriptor():
+            target = self.copy(source)
+        self.assertEqual((target / "a" / "b" / "file").read_bytes(), b"12")
+
+    def test_copy_closes_the_descriptor_of_a_directory_beyond_the_depth_limit(self):
+        source = self.make_source()
+        (source / "a" / "b").mkdir(parents=True)
+        quota = CopyQuota(max_bytes=5, max_entries=4, max_depth=1)
+        with (
+            self.assert_closes_each_descriptor(),
+            self.assertRaisesRegex(CommandError, "deeper than 1"),
+        ):
+            self.copy(source, quota=quota)
+
+    def test_copy_closes_the_descriptor_of_a_directory_that_it_cannot_list(self):
+        source = self.make_source()
+        (source / "a").mkdir()
+        listings = [["a"], PermissionError(errno.EACCES, "refused")]
+        with (
+            self.assert_closes_each_descriptor(),
+            mock.patch("os.listdir", side_effect=listings),
+            self.assertRaisesRegex(CommandError, "cannot copy .*refused"),
+        ):
+            self.copy(source)
+
     def test_copy_reports_a_failed_write(self):
         source = self.make_source()
         (source / "file").write_bytes(b"data")
@@ -144,52 +274,87 @@ class FilesTest(unittest.TestCase):
         (target / "file").write_bytes(b"old")
         with (
             open_directory(source) as dir_fd,
-            self.assertRaisesRegex(CommandError, f"cannot copy {source}: "),
+            self.assertRaisesRegex(CommandError, f"cannot copy '{source}': "),
         ):
             copy_directory(dir_fd, source_path=source, target_dir=target, quota=_QUOTA)
         self.assertEqual((target / "file").read_bytes(), b"old")
 
-    def copy_with_a_swap_after_the_lstat(self, *, make, reported):
-        # The lstat of the copy reports `reported`, as it would before the
-        # entry is replaced.
+    def test_copy_opens_an_entry_that_is_not_a_file_or_a_directory_only_with_o_path(self):
         source = self.make_source()
-        make(source / "entry")
-        real_stat = os.stat
+        os.mkfifo(source / "entry")
+        target = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.base)))
+        with open_directory(source) as dir_fd, mock.patch("os.open", wraps=os.open) as open_spy:
+            with self.assertRaisesRegex(CommandError, "must be a regular file or a directory"):
+                copy_directory(dir_fd, source_path=source, target_dir=target, quota=_QUOTA)
+            self.assert_opened_only_with_o_path(open_spy)
 
-        def stat_before_the_swap(path, *args, **kwargs):
-            if path == "entry":
-                return real_stat(reported)
-            return real_stat(path, *args, **kwargs)
-
-        with mock.patch("os.stat", side_effect=stat_before_the_swap):
-            self.copy(source)
-
-    def test_copy_checks_an_entry_again_after_it_opens_it(self):
+    def test_copy_takes_the_entry_that_it_checked_when_the_entry_is_replaced(self):
         cases = {
-            "a link that was a file": (
-                lambda path: path.symlink_to(self.file),
-                self.file,
-                "cannot open .*entry",
-            ),
-            "a FIFO that was a file": (
-                os.mkfifo,
-                self.file,
-                "entry' must be a regular file or a directory",
-            ),
-            "a file that was a directory": (
-                lambda path: path.write_bytes(b"x"),
-                self.base,
-                "cannot open .*entry",
-            ),
-            "a link that was a directory": (
-                lambda path: path.symlink_to(self.base),
-                self.base,
-                "cannot open .*entry",
-            ),
+            "a FIFO": os.mkfifo,
+            "a link": lambda path: path.symlink_to(self.file),
+            "a directory": lambda path: path.mkdir(),
         }
-        for label, (make, reported, message) in cases.items():
-            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
-                self.copy_with_a_swap_after_the_lstat(make=make, reported=reported)
+        for label, make in cases.items():
+            with self.subTest(label):
+                source = self.make_source()
+                (source / "entry").write_bytes(b"old")
+                with self.path_swapped_after_its_o_path_open(
+                    source / "entry", os_open_argument="entry", make=make
+                ):
+                    target = self.copy(source)
+                self.assertEqual((target / "entry").read_bytes(), b"old")
+
+    def test_copy_takes_the_directory_that_it_checked_when_the_entry_is_replaced(self):
+        def make_other_directory(path):
+            path.mkdir()
+            (path / "file").write_bytes(b"new")
+
+        cases = {
+            "a file": lambda path: path.write_bytes(b"new"),
+            "a link": lambda path: path.symlink_to(self.base),
+            "another directory": make_other_directory,
+        }
+        for label, make in cases.items():
+            with self.subTest(label):
+                source = self.make_source()
+                (source / "entry").mkdir()
+                (source / "entry" / "file").write_bytes(b"old")
+                with self.path_swapped_after_its_o_path_open(
+                    source / "entry", os_open_argument="entry", make=make
+                ):
+                    target = self.copy(source)
+                self.assertEqual((target / "entry" / "file").read_bytes(), b"old")
+
+    def copy_with_a_failing_open_for_reading(self, open_error):
+        """Copies a directory of 1 file, while each os.open without O_PATH raises `open_error`."""
+        source = self.make_source()
+        (source / "entry").write_bytes(b"data")
+        target = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.base)))
+        real_open = os.open
+
+        def open_only_with_o_path(*args, **kwargs):
+            if args[1] & os.O_PATH:
+                return real_open(*args, **kwargs)
+            raise open_error
+
+        with (
+            open_directory(source) as dir_fd,
+            mock.patch("os.open", side_effect=open_only_with_o_path),
+        ):
+            copy_directory(dir_fd, source_path=source, target_dir=target, quota=_QUOTA)
+
+    def test_copy_reports_an_entry_that_it_cannot_open_without_a_path_in_proc(self):
+        open_error = PermissionError(errno.EACCES, "refused", "/proc/self/fd/9")
+        with self.assertRaisesRegex(CommandError, "cannot open '.*/entry': refused$"):
+            self.copy_with_a_failing_open_for_reading(open_error)
+
+    def test_copy_reports_a_missing_proc(self):
+        open_error = FileNotFoundError(errno.ENOENT, "missing", "/proc/self/fd/9")
+        with self.assertRaisesRegex(
+            CommandError,
+            "cannot open '.*/entry': .*/proc/self/fd is missing, and normalbox needs it$",
+        ):
+            self.copy_with_a_failing_open_for_reading(open_error)
 
     def test_private_directory_is_created_or_restricted(self):
         # The umask must not remove the bits, or the test passes without

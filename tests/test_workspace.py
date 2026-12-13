@@ -61,7 +61,11 @@ class WorkspaceTest(unittest.TestCase):
             self.ws.load_guest_config()
 
     def test_rejects_a_missing_guest_config(self):
-        with self.assertRaisesRegex(CommandError, r"\.normalbox: cannot open config\.yaml"):
+        # An OSError prints its errno number and its path. The message
+        # must keep only the description of the error.
+        with self.assertRaisesRegex(
+            CommandError, r"\.normalbox': cannot open 'config\.yaml': [^\[']+$"
+        ):
             self.ws.load_guest_config()
 
     def test_rejects_a_guest_config_that_is_a_fifo(self):
@@ -78,7 +82,7 @@ class WorkspaceTest(unittest.TestCase):
         secret = self.base / "secret.yaml"
         secret.write_bytes(yaml_document({"env": {"A": "secret"}}))
         (self.root / ".normalbox" / "config.yaml").symlink_to(secret)
-        with self.assertRaisesRegex(CommandError, "config.yaml must not be a symbolic link"):
+        with self.assertRaisesRegex(CommandError, "'config.yaml' must not be a symbolic link"):
             self.ws.load_guest_config()
 
     def link_normalbox_dir(self):
@@ -92,7 +96,7 @@ class WorkspaceTest(unittest.TestCase):
     def test_guest_config_in_a_linked_normalbox_dir_is_not_read(self):
         self.link_normalbox_dir()
         with self.assertRaisesRegex(
-            CommandError, r"\.normalbox must be a directory and not a symbolic link"
+            CommandError, r"\.normalbox' must be a directory and not a symbolic link"
         ):
             self.ws.load_guest_config()
 
@@ -101,7 +105,7 @@ class WorkspaceTest(unittest.TestCase):
         target = self.base / "copy"
         target.mkdir()
         with self.assertRaisesRegex(
-            CommandError, r"\.normalbox must be a directory and not a symbolic link"
+            CommandError, r"\.normalbox' must be a directory and not a symbolic link"
         ):
             self.ws.copy_normalbox_dir(target)
         self.assertEqual(list(target.iterdir()), [])

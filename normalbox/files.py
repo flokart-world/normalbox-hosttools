@@ -3,12 +3,12 @@ import os
 import stat
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import CommandError
-from .terminal_text import quote_untrusted_text
+from .terminal_text import quote_untrusted_path
 
 PRIVATE_DIR_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
@@ -33,8 +33,12 @@ def open_directory(path: Path) -> Iterator[int]:
         # O_NOFOLLOW alone makes the open of a link fail with ELOOP. With
         # O_DIRECTORY, Linux reports ENOTDIR first.
         if open_error.errno == errno.ENOTDIR:
-            raise CommandError(f"{path} must be a directory and not a symbolic link") from None
-        raise CommandError(f"cannot open {path}: {open_error}") from None
+            raise CommandError(
+                f"{quote_untrusted_path(path)} must be a directory and not a symbolic link"
+            ) from None
+        raise CommandError(
+            f"cannot open {quote_untrusted_path(path)}: {open_error.strerror}"
+        ) from None
     try:
         yield fd
     finally:
@@ -47,37 +51,114 @@ class RegularFile:
     status: os.stat_result
 
 
+class _EntryOpenError(Exception):
+    """An entry cannot be opened. The message is the reason, without the path."""
+
+
+class _RefusedTypeError(Exception):
+    def __init__(self, mode: int) -> None:
+        super().__init__(mode)
+        self.mode = mode
+
+
+@dataclass(frozen=True, kw_only=True)
+class _OpenEntry:
+    """A regular file or a directory that is open for reading."""
+
+    read_fd: int
+    status: os.stat_result
+
+    @property
+    def is_directory(self) -> bool:
+        return stat.S_ISDIR(self.status.st_mode)
+
+
+_REGULAR_FILE = frozenset({stat.S_IFREG})
+_REGULAR_FILE_OR_DIRECTORY = frozenset({stat.S_IFREG, stat.S_IFDIR})
+
+
+@contextmanager
+def _open_entry(
+    path: Path | str, *, allowed_types: frozenset[int], follow_links: bool, dir_fd: int | None
+) -> Iterator[_OpenEntry]:
+    """Yields the entry `path`, whose type must be in `allowed_types`.
+
+    `allowed_types` holds file types such as stat.S_IFREG. The descriptor of
+    the entry is open for reading until the block ends. The status and the
+    descriptor belong to the same entry, also when another process replaces
+    `path` during the call.
+
+    Raises _RefusedTypeError with the mode of the entry when the entry has
+    another type. The function does not open such an entry for reading, so
+    it does not call the driver of a device and does not block on a FIFO.
+
+    Raises _EntryOpenError when the entry cannot be opened.
+    """
+    flags = os.O_PATH
+    if not follow_links:
+        flags |= os.O_NOFOLLOW
+    try:
+        # For O_PATH, do_dentry_open in fs/open.c of Linux 6.18 returns
+        # before it calls the operation `open` of the file. For a character
+        # device, that operation is chrdev_open in fs/char_dev.c, which
+        # calls the driver.
+        path_fd = os.open(path, flags, dir_fd=dir_fd)
+    except OSError as open_error:
+        raise _EntryOpenError(open_error.strerror) from None
+    try:
+        status = os.fstat(path_fd)
+        if stat.S_IFMT(status.st_mode) not in allowed_types:
+            raise _RefusedTypeError(status.st_mode)
+        try:
+            # The link refers to the file of `path_fd` itself, and Linux does
+            # not resolve it as a path ("Magic links" in symlink(7)). So
+            # this call opens that file, and not the entry that `path` names
+            # now.
+            read_fd = os.open(f"/proc/self/fd/{path_fd}", os.O_RDONLY)
+        except FileNotFoundError:
+            # The link is what is missing, because a magic link also reaches
+            # a file that was removed ("Magic links" in symlink(7)).
+            raise _EntryOpenError("/proc/self/fd is missing, and normalbox needs it") from None
+        except OSError as open_error:
+            # The error names the link, which means nothing to the user.
+            raise _EntryOpenError(open_error.strerror) from None
+        try:
+            yield _OpenEntry(read_fd=read_fd, status=status)
+        finally:
+            os.close(read_fd)
+    finally:
+        os.close(path_fd)
+
+
 def read_regular_file(
     path: Path, *, limit: int, follow_links: bool, dir_fd: int | None = None
 ) -> RegularFile:
     """Returns the content of `path` and the status of the file.
 
-    The status comes from the opened file, so a replacement of the path after
-    the open cannot change what the caller checks.
+    The status comes from the file that is read, so a replacement of the
+    path cannot change what the caller checks.
     """
-    flags = os.O_RDONLY | os.O_NONBLOCK
-    if not follow_links:
-        flags |= os.O_NOFOLLOW
     try:
-        fd = os.open(path, flags, dir_fd=dir_fd)
-    except OSError as open_error:
-        if not follow_links and open_error.errno == errno.ELOOP:
-            raise CommandError(f"{path} must not be a symbolic link") from None
-        raise CommandError(f"cannot open {path}: {open_error}") from None
-    # The type check comes before os.fdopen, because os.fdopen raises
-    # IsADirectoryError for a directory.
-    try:
-        status = os.fstat(fd)
-        if not stat.S_ISREG(status.st_mode):
-            raise CommandError(f"{path} must be a regular file")
-    except BaseException:
-        os.close(fd)
-        raise
-    with os.fdopen(fd, "rb") as opened:
-        data = opened.read(limit + 1)
+        with (
+            _open_entry(
+                path, allowed_types=_REGULAR_FILE, follow_links=follow_links, dir_fd=dir_fd
+            ) as entry,
+            # The first context closes the descriptor, so the reader must
+            # leave it open.
+            os.fdopen(entry.read_fd, "rb", closefd=False) as reader,
+        ):
+            data = reader.read(limit + 1)
+    except _RefusedTypeError as refused_type:
+        if stat.S_ISLNK(refused_type.mode):
+            raise CommandError(
+                f"{quote_untrusted_path(path)} must not be a symbolic link"
+            ) from None
+        raise CommandError(f"{quote_untrusted_path(path)} must be a regular file") from None
+    except _EntryOpenError as open_error:
+        raise CommandError(f"cannot open {quote_untrusted_path(path)}: {open_error}") from None
     if len(data) > limit:
-        raise CommandError(f"{path} is larger than {limit} bytes")
-    return RegularFile(data=data, status=status)
+        raise CommandError(f"{quote_untrusted_path(path)} is larger than {limit} bytes")
+    return RegularFile(data=data, status=entry.status)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -87,15 +168,23 @@ class CopyQuota:
     max_depth: int
 
 
-def _open_entry(name: str, *, dir_fd: int, entry_path: Path, flags: int) -> int:
-    try:
-        # O_NONBLOCK prevents os.open from blocking when the entry has become
-        # a FIFO after the lstat.
-        return os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | flags, dir_fd=dir_fd)
-    except OSError as open_error:
-        raise CommandError(
-            f"cannot open {quote_untrusted_text(str(entry_path))}: {open_error}"
-        ) from None
+def _copy_file(source: _OpenEntry, *, target_path: Path, remaining_byte_count: int) -> int | None:
+    """Copies the regular file `source` to `target_path`.
+
+    Returns the size of the file, or None when the file holds more than
+    `remaining_byte_count` bytes.
+    """
+    size = 0
+    with open(target_path, "xb") as target_file:
+        os.fchmod(target_file.fileno(), stat.S_IMODE(source.status.st_mode))
+        # The size is counted as the data is read, because the file can
+        # grow during the copy.
+        while chunk := os.read(source.read_fd, _COPY_CHUNK_SIZE):
+            size += len(chunk)
+            if size > remaining_byte_count:
+                return None
+            target_file.write(chunk)
+    return size
 
 
 @dataclass(kw_only=True)
@@ -104,35 +193,8 @@ class _OpenDirectory:
     source_path: Path
     target_dir: Path
     names: Iterator[str]
-
-
-def _copy_file(name: str, *, directory: _OpenDirectory, remaining_byte_count: int) -> int | None:
-    """Copies the regular file `name` of `directory` to its target.
-
-    Returns the size of the file, or None when the file holds more than
-    `remaining_byte_count` bytes.
-    """
-    entry_path = directory.source_path / name
-    fd = _open_entry(name, dir_fd=directory.fd, entry_path=entry_path, flags=0)
-    with os.fdopen(fd, "rb") as source_file:
-        # The type is checked on the opened file, because the entry can be
-        # replaced after the lstat of the caller.
-        status = os.fstat(fd)
-        if not stat.S_ISREG(status.st_mode):
-            raise CommandError(
-                f"{quote_untrusted_text(str(entry_path))} must be a regular file or a directory"
-            )
-        size = 0
-        with open(directory.target_dir / name, "xb") as target_file:
-            os.fchmod(target_file.fileno(), stat.S_IMODE(status.st_mode))
-            # The size is counted as the data is read, because the file can
-            # grow after the fstat.
-            while chunk := source_file.read(_COPY_CHUNK_SIZE):
-                size += len(chunk)
-                if size > remaining_byte_count:
-                    return None
-                target_file.write(chunk)
-    return size
+    # Empty for the first level, whose descriptor the caller closes.
+    scope: ExitStack
 
 
 def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQuota) -> None:
@@ -146,6 +208,7 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQ
             source_path=source_path,
             target_dir=target_dir,
             names=iter(sorted(os.listdir(dir_fd))),
+            scope=ExitStack(),
         )
     ]
     try:
@@ -153,66 +216,65 @@ def _copy_tree(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQ
             current = stack[-1]
             name = next(current.names, None)
             if name is None:
-                # The first level belongs to the caller, which chooses the
-                # mode of `target_dir` and closes `dir_fd`.
+                # The caller chooses the mode of `target_dir`.
                 if len(stack) > 1:
                     os.chmod(current.target_dir, stat.S_IMODE(os.fstat(current.fd).st_mode))
-                    os.close(current.fd)
-                stack.pop()
+                stack.pop().scope.close()
                 continue
             entry_path = current.source_path / name
-            quoted_entry_path = quote_untrusted_text(str(entry_path))
+            quoted_entry_path = quote_untrusted_path(entry_path)
             copied_entry_count += 1
             if copied_entry_count > quota.max_entries:
-                raise CommandError(f"{source_path} has more than {quota.max_entries} entries")
+                raise CommandError(
+                    f"{quote_untrusted_path(source_path)} has more than {quota.max_entries} entries"
+                )
             try:
-                # The lstat selects the type in the normal case, so that a
-                # device or a FIFO is not opened. The opens below check the
-                # type again, because the entry can be replaced after it.
-                entry_mode = os.stat(name, dir_fd=current.fd, follow_symlinks=False).st_mode
-            except OSError as stat_error:
-                raise CommandError(f"cannot read {quoted_entry_path}: {stat_error}") from None
-            if stat.S_ISREG(entry_mode):
-                size = _copy_file(
-                    name,
-                    directory=current,
-                    remaining_byte_count=quota.max_bytes - copied_byte_count,
-                )
-                if size is None:
-                    raise CommandError(
-                        f"{quoted_entry_path} makes the copy larger than {quota.max_bytes} bytes"
+                with ExitStack() as entry_scope:
+                    entry = entry_scope.enter_context(
+                        _open_entry(
+                            name,
+                            allowed_types=_REGULAR_FILE_OR_DIRECTORY,
+                            follow_links=False,
+                            dir_fd=current.fd,
+                        )
                     )
-                copied_byte_count += size
-            elif stat.S_ISDIR(entry_mode):
-                if len(stack) > quota.max_depth:
-                    raise CommandError(
-                        f"{quoted_entry_path} is deeper than {quota.max_depth} levels"
-                    )
-                # O_DIRECTORY makes the open fail when the entry has become
-                # another type after the lstat.
-                entry_fd = _open_entry(
-                    name, dir_fd=current.fd, entry_path=entry_path, flags=os.O_DIRECTORY
-                )
-                try:
-                    names = sorted(os.listdir(entry_fd))
-                except BaseException:
-                    os.close(entry_fd)
-                    raise
-                stack.append(
-                    _OpenDirectory(
-                        fd=entry_fd,
-                        source_path=entry_path,
-                        target_dir=current.target_dir / name,
-                        names=iter(names),
-                    )
-                )
-                os.mkdir(current.target_dir / name, mode=PRIVATE_DIR_MODE)
-            else:
-                raise CommandError(f"{quoted_entry_path} must be a regular file or a directory")
+                    if entry.is_directory:
+                        if len(stack) > quota.max_depth:
+                            raise CommandError(
+                                f"{quoted_entry_path} is deeper than {quota.max_depth} levels"
+                            )
+                        names = sorted(os.listdir(entry.read_fd))
+                        stack.append(
+                            _OpenDirectory(
+                                fd=entry.read_fd,
+                                source_path=entry_path,
+                                target_dir=current.target_dir / name,
+                                names=iter(names),
+                                scope=entry_scope.pop_all(),
+                            )
+                        )
+                        os.mkdir(current.target_dir / name, mode=PRIVATE_DIR_MODE)
+                    else:
+                        size = _copy_file(
+                            entry,
+                            target_path=current.target_dir / name,
+                            remaining_byte_count=quota.max_bytes - copied_byte_count,
+                        )
+                        if size is None:
+                            raise CommandError(
+                                f"{quoted_entry_path} makes the copy larger than"
+                                f" {quota.max_bytes} bytes"
+                            )
+                        copied_byte_count += size
+            except _RefusedTypeError:
+                raise CommandError(
+                    f"{quoted_entry_path} must be a regular file or a directory"
+                ) from None
+            except _EntryOpenError as open_error:
+                raise CommandError(f"cannot open {quoted_entry_path}: {open_error}") from None
     finally:
-        # The descriptor of the first level belongs to the caller.
-        for pending in stack[1:]:
-            os.close(pending.fd)
+        for pending in stack:
+            pending.scope.close()
 
 
 def copy_directory(dir_fd: int, *, source_path: Path, target_dir: Path, quota: CopyQuota) -> None:
@@ -225,7 +287,9 @@ def copy_directory(dir_fd: int, *, source_path: Path, target_dir: Path, quota: C
     try:
         _copy_tree(dir_fd, source_path=source_path, target_dir=target_dir, quota=quota)
     except OSError as copy_error:
-        raise CommandError(f"cannot copy {source_path}: {copy_error}") from None
+        raise CommandError(
+            f"cannot copy {quote_untrusted_path(source_path)}: {copy_error}"
+        ) from None
 
 
 def make_private_directory(path: Path) -> None:

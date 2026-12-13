@@ -6,6 +6,7 @@ control characters and the control sequences in what it shows.
 
 import codecs
 import enum
+import os
 import re
 
 _ESCAPE = "\x1b"
@@ -43,6 +44,11 @@ def quote_untrusted_text(text: str) -> str:
         return repr(text)
     omitted = len(text) - _MAX_QUOTED_LENGTH
     return f"{text[:_MAX_QUOTED_LENGTH]!r} and {omitted} more character(s)"
+
+
+def quote_untrusted_path(path: os.PathLike[str] | str) -> str:
+    """Returns `path` as a quoted string, in the form that `quote_untrusted_text` gives."""
+    return quote_untrusted_text(os.fspath(path))
 
 
 # Section 5.4 of ECMA-48, 5th edition, defines the ranges of the

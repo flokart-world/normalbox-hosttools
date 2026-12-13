@@ -19,6 +19,7 @@ from .guest_config import (
 )
 from .hosttools_dirs import hosttools_runtime_dir, hosttools_state_dir, make_hosttools_state_dir
 from .ports import reserve_port
+from .terminal_text import quote_untrusted_path
 from .trust import WorkspaceGrant
 
 NORMALBOX_DIR_NAME = ".normalbox"
@@ -92,7 +93,7 @@ class Workspace:
                 )
             except CommandError as read_error:
                 # The error names the path relative to the directory.
-                raise CommandError(f"{normalbox_dir}: {read_error}") from None
+                raise CommandError(f"{quote_untrusted_path(normalbox_dir)}: {read_error}") from None
         return parse_guest_config(config_file.data)
 
     def issue_token(self) -> str:
