@@ -1,6 +1,7 @@
 import base64
 import gzip
 import io
+import itertools
 import os
 import re
 import subprocess
@@ -847,6 +848,23 @@ class FdPipeTest(unittest.TestCase):
     def test_reports_a_command_that_cannot_start(self):
         with self.assertRaisesRegex(CommandError, "cannot start /nonexistent"):
             browser._FdPipedChrome.start(["/nonexistent"])
+
+    def test_a_start_without_the_second_pipe_leaves_no_descriptor_open(self):
+        real_pipe = os.pipe
+        earlier_calls = itertools.count()
+
+        def open_first_pipe_only():
+            if next(earlier_calls):
+                raise OSError("no more files")
+            return real_pipe()
+
+        descriptors_before = set(os.listdir("/proc/self/fd"))
+        with (
+            mock.patch("os.pipe", side_effect=open_first_pipe_only),
+            self.assertRaisesRegex(OSError, "no more files"),
+        ):
+            browser._FdPipedChrome.start(["chrome"])
+        self.assertEqual(set(os.listdir("/proc/self/fd")), descriptors_before)
 
     def test_a_start_without_a_buffered_writer_leaves_no_descriptor_open(self):
         descriptors_before = set(os.listdir("/proc/self/fd"))

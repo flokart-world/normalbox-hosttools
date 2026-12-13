@@ -238,7 +238,12 @@ class _FdPipedChrome(_ChromeWithDevToolsPipe):
     @classmethod
     def start(cls, command: list[str]) -> Self:
         to_chrome_read, to_chrome_write = os.pipe()
-        from_chrome_read, from_chrome_write = os.pipe()
+        try:
+            from_chrome_read, from_chrome_write = os.pipe()
+        except BaseException:
+            os.close(to_chrome_read)
+            os.close(to_chrome_write)
+            raise
         chrome_ends = []
         try:
             # The ends of Chrome move above fd 4. Otherwise the dup2 of one end
