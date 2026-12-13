@@ -466,6 +466,17 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                         explanation=f"{forwarded_request.destination.host} gave no response:"
                         f" {destination_error!r}",
                     ) from None
+                # HTTPResponse.begin of CPython 3.13.5 decodes a body only when
+                # the value of Transfer-Encoding is "chunked". The gateway
+                # removes Transfer-Encoding, so the client of the gateway
+                # could not decode a body with any other coding.
+                transfer_encoding = response.getheader("Transfer-Encoding")
+                if transfer_encoding is not None and transfer_encoding.lower() != "chunked":
+                    raise _RequestError(
+                        status=HTTPStatus.BAD_GATEWAY,
+                        explanation=f"{forwarded_request.destination.host} sent a response with a"
+                        " transfer coding that the gateway does not decode.",
+                    )
                 # The client already has a part of the response. It finds
                 # the failure, because the connection ends before the client
                 # has the number of bytes of Content-Length, or before the

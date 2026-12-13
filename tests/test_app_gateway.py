@@ -479,6 +479,18 @@ class AppGatewayTest(unittest.TestCase):
         self.assertEqual(response.status, 502)
         self.assertIn(b"my-ws.localhost gave no response", body)
 
+    def test_reports_a_response_with_a_transfer_coding_other_than_chunked(self):
+        self.app.close_after_response = True
+        for transfer_encoding in ("gzip", "gzip, chunked"):
+            with self.subTest(transfer_encoding):
+                self.app.response = (
+                    f"HTTP/1.1 200 OK\r\nTransfer-Encoding: {transfer_encoding}\r\n\r\n".encode()
+                    + b"5\r\nabcde\r\n0\r\n\r\n"
+                )
+                response, body = self.request(f"http://{_APP_HOST}/", method="GET")
+                self.assertEqual(response.status, 502)
+                self.assertIn(b"my-ws.localhost sent a response with a transfer coding", body)
+
     def test_does_not_pass_a_challenge_of_a_proxy_from_a_destination_on(self):
         self.app.response = (
             b"HTTP/1.1 407 Proxy Authentication Required\r\n"
