@@ -224,6 +224,10 @@ class AppGatewayTest(unittest.TestCase):
         self.request(f"http://{_APP_HOST}?a=1", method="GET")
         self.assertEqual(self.app.requests[0]["line"], "GET /?a=1 HTTP/1.1")
 
+    def test_keeps_an_empty_query(self):
+        self.request(f"http://{_APP_HOST}/path?", method="GET")
+        self.assertEqual(self.app.requests[0]["line"], "GET /path? HTTP/1.1")
+
     def test_passes_the_body_of_a_request_on(self):
         self.request(f"http://{_APP_HOST}/save", method="POST", body=b"x" * 200_000)
         (request,) = self.app.requests

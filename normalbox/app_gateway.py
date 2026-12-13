@@ -125,11 +125,14 @@ def _parse_http_url(url: str) -> _HttpUrl:
     # gateway must refuse such a client, so that it does not reach the app.
     if parts.scheme != "http" or not parts.hostname:
         raise error
+    has_query = "?" in url.partition("#")[0]
     return _HttpUrl(
         destination=_Destination(
             host=parts.hostname, port=_DEFAULT_HTTP_PORT if port is None else port
         ),
-        origin_form=(parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
+        # An empty query differs from no query (RFC 3986, section 6.2.3),
+        # and urlsplit gives an empty string for both.
+        origin_form=(parts.path or "/") + (f"?{parts.query}" if has_query else ""),
     )
 
 
