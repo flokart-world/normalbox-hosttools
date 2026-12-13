@@ -335,7 +335,15 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             raise _RequestError(
                 status=HTTPStatus.BAD_REQUEST, explanation="Content-Length is not valid."
             )
-        return int(length_text)
+        try:
+            return int(length_text)
+        except ValueError:
+            # int refuses a text of more digits than the limit of
+            # sys.get_int_max_str_digits.
+            raise _RequestError(
+                status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                explanation="Content-Length has more digits than the gateway reads.",
+            ) from None
 
     def _read_forwarded_request(self) -> _ForwardedRequest:
         """Returns the request that the gateway sends for the request of the client."""

@@ -493,6 +493,7 @@ class AppGatewayTest(unittest.TestCase):
             "Content-Length: x": 400,
             "Content-Length: -1": 400,
             "Content-Length: 1\r\nContent-Length: 2": 400,
+            f"Content-Length: {'1' * 5000}": 413,
         }
         for field, status in cases.items():
             with self.subTest(field):
