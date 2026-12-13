@@ -45,7 +45,7 @@ def _container_name(ws: Workspace) -> str:
 
 
 def _state_volume_name(ws: Workspace) -> str:
-    return f"{ws.project}-builder-state"
+    return ws.docker_volume_name("builder-state")
 
 
 def pull_builder_image(*, environment: Mapping[str, str]) -> str:

@@ -53,6 +53,10 @@ class Workspace:
     def project(self) -> str:
         return f"normalbox-{self.name}"
 
+    def docker_volume_name(self, volume_name: str) -> str:
+        """Returns the name that Docker has for the volume `volume_name` of the workspace."""
+        return f"{self.project}_{volume_name}"
+
     def app_endpoint(self, *, gateway_port: int) -> AppEndpoint:
         return AppEndpoint(app_host=f"{self.name}.localhost", gateway_port=gateway_port)
 

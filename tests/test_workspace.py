@@ -43,8 +43,15 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.ws.root, self.root)
         self.assertEqual(self.ws.container_root, "/workspaces/my-ws")
         self.assertEqual(self.ws.project, "normalbox-my-ws")
+        self.assertEqual(self.ws.docker_volume_name("claude"), "normalbox-my-ws_claude")
         self.assertEqual(self.ws.state_dir, self.base / "state" / "normalbox" / "my-ws")
         self.assertEqual(self.ws.runtime_dir, self.base / "run" / "normalbox" / "my-ws")
+
+    def test_volumes_of_2_workspaces_have_different_names(self):
+        other_ws = Workspace(make_grant(name="my-ws-vscode", path=self.root))
+        self.assertNotEqual(
+            self.ws.docker_volume_name("vscode-server"), other_ws.docker_volume_name("server")
+        )
 
     def test_loads_the_guest_config_of_the_workspace(self):
         (self.root / ".normalbox" / "config.yaml").write_bytes(

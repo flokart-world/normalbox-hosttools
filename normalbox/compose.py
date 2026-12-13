@@ -287,7 +287,7 @@ def build_plan_draft(
             env_ledger=env_ledger,
         )
         feature_volume_targets_by_docker_name = {
-            f"{ws.project}-{name}": target
+            ws.docker_volume_name(name): target
             for name, target in contribution.workspace_volume_targets_by_name.items()
         }
         _check_names_not_already_set(

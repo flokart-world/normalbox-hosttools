@@ -54,7 +54,7 @@ _FIND_EXITED = [
     "status=exited",
 ]
 _SHOW_OUTPUT = ["docker", "logs", "normalbox-ws-builder"]
-_DISCARD_STATE = ["docker", "volume", "rm", "--force", "normalbox-ws-builder-state"]
+_DISCARD_STATE = ["docker", "volume", "rm", "--force", "normalbox-ws_builder-state"]
 _RUN = [
     "docker",
     "run",
@@ -74,7 +74,7 @@ _RUN = [
     "--cap-add",
     "SETGID",
     "--volume",
-    "normalbox-ws-builder-state:/home/user/.local/share/buildkit",
+    "normalbox-ws_builder-state:/home/user/.local/share/buildkit",
     "image-id",
 ]
 _SECCOMP_OPTION_INDEX = _RUN.index("seccomp=<profile>")
