@@ -525,7 +525,7 @@ class BuildOnBuilderTest(unittest.TestCase):
             mock.patch.dict(os.environ, {"PATH": f"{helper_dir}:{os.environ['PATH']}"})
         )
         self.builder_container = f"normalbox-{self.ws.name}-builder"
-        self.state_volume = f"normalbox-{self.ws.name}-builder-state"
+        self.state_volume = f"normalbox-{self.ws.name}_builder-state"
         self.addCleanup(self.remove_from_docker)
 
     def environment(self):
@@ -575,7 +575,7 @@ class BuildOnBuilderTest(unittest.TestCase):
 
     def docker_names(self, *command):
         return subprocess.run(
-            ["docker", *command, "--filter", f"name={self.builder_container}", "-q"],
+            ["docker", *command, "--filter", f"name=normalbox-{self.ws.name}", "-q"],
             text=True,
             capture_output=True,
             check=True,
