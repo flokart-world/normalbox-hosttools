@@ -230,6 +230,33 @@ class AppGatewayTest(unittest.TestCase):
         self.assertEqual(request["line"], "POST /save HTTP/1.1")
         self.assertEqual(request["body"], b"x" * 200_000)
 
+    def test_names_the_host_of_the_target_to_the_destination(self):
+        cases = {
+            f"GET http://{_APP_HOST}/ HTTP/1.1\r\nHost: other.example\r\n\r\n": _APP_HOST,
+            f"GET http://{_APP_HOST}/ HTTP/1.1\r\n\r\n": _APP_HOST,
+            f"GET http://{_APP_HOST}/ HTTP/1.1\r\nHost: {_APP_HOST}\r\nConnection: Host\r\n\r\n": (
+                _APP_HOST
+            ),
+            f"GET http://user:word@{_APP_HOST}:80/ HTTP/1.1\r\n\r\n": _APP_HOST,
+        }
+        for request, host in cases.items():
+            with self.subTest(request):
+                self.app.requests.clear()
+                receive_all(self.send_raw(request.encode()))
+                (received,) = self.app.requests
+                self.assertEqual(received["headers"]["host"], host)
+                self.assertEqual(received["field_names"].count("host"), 1)
+
+    def test_names_an_ipv6_address_and_a_port_to_the_destination(self):
+        # The test has no public address, so the check of the address is
+        # replaced.
+        with (
+            mock.patch.object(app_gateway, "_resolve", return_value=["127.0.0.1"]),
+            mock.patch.object(app_gateway, "is_public_address", return_value=True),
+        ):
+            self.request(f"http://[2001:db8::1]:{self.app.port}/", method="GET")
+        self.assertEqual(self.app.requests[0]["headers"]["host"], f"[2001:db8::1]:{self.app.port}")
+
     def test_tells_the_length_of_the_body_when_the_connection_names_the_field(self):
         head = (
             f"POST http://{_APP_HOST}/save HTTP/1.1\r\nHost: {_APP_HOST}\r\n"

@@ -12,7 +12,7 @@ import ipaddress
 import socket
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
@@ -76,10 +76,17 @@ class _Destination(NamedTuple):
     port: int
 
 
+class _HttpUrl(NamedTuple):
+    destination: _Destination
+    origin_form: str
+
+
 class _ForwardedRequest(NamedTuple):
     destination: _Destination
     # The target that the gateway sends to the destination, in the origin-form.
     target: str
+    fields: list[tuple[str, str]]
+    content_length: int | None
 
 
 def _parse_authority(authority: str) -> _Destination:
@@ -97,8 +104,11 @@ def _parse_authority(authority: str) -> _Destination:
     return _Destination(host=parts.hostname, port=port)
 
 
-def _parse_http_url(url: str) -> _ForwardedRequest:
-    """Returns what the gateway forwards for a request with the `http` URL `url` as its target."""
+def _parse_http_url(url: str) -> _HttpUrl:
+    """Returns the parts of the `http` URL `url`, which is the target of a request.
+
+    Raises _RequestError when `url` is not an `http` URL with a host.
+    """
     error = _RequestError(
         status=HTTPStatus.BAD_REQUEST,
         explanation=(
@@ -115,12 +125,20 @@ def _parse_http_url(url: str) -> _ForwardedRequest:
     # gateway must refuse such a client, so that it does not reach the app.
     if parts.scheme != "http" or not parts.hostname:
         raise error
-    return _ForwardedRequest(
+    return _HttpUrl(
         destination=_Destination(
             host=parts.hostname, port=_DEFAULT_HTTP_PORT if port is None else port
         ),
-        target=(parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
+        origin_form=(parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
     )
+
+
+def _format_host_field_value(destination: _Destination) -> str:
+    """Returns the value of the field Host of a request to `destination`."""
+    # Only an IPv6 address holds a colon, and the field holds such an address
+    # in brackets (RFC 3986, section 3.2.2).
+    host = f"[{destination.host}]" if ":" in destination.host else destination.host
+    return host if destination.port == _DEFAULT_HTTP_PORT else f"{host}:{destination.port}"
 
 
 def _relay(*, source_read: Callable[[int], bytes], receiver: socket.socket) -> None:
@@ -299,20 +317,6 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 self.connection.shutdown(socket.SHUT_RD)
             to_destination.join()
 
-    def _iter_forwarded_request_fields(self) -> Iterator[tuple[str, str]]:
-        named_by_connection = {
-            name.strip().lower()
-            for value in self.headers.get_all("Connection", [])
-            for name in value.split(",")
-        }
-        # The gateway states the length of the body in a field of its own,
-        # so that the destination gets the length also when Connection names
-        # the received field.
-        not_forwarded = _HOP_BY_HOP_FIELDS | named_by_connection | {"content-length"}
-        for name, value in self.headers.items():
-            if name.lower() not in not_forwarded:
-                yield name, value
-
     def _read_content_length(self) -> int | None:
         """Returns the length of the body of the request, or None when the request states none."""
         if self.headers.get("Transfer-Encoding") is not None:
@@ -330,16 +334,59 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             )
         return int(length_text)
 
-    def _send_request(
-        self, *, destination_socket: socket.socket, target: str, content_length: int | None
-    ) -> None:
-        fields = [f"{name}: {value}" for name, value in self._iter_forwarded_request_fields()]
+    def _read_forwarded_request(self) -> _ForwardedRequest:
+        """Returns the request that the gateway sends for the request of the client."""
+        url = _parse_http_url(self.path)
+        # The parser of the header keeps a line break of a folded field,
+        # and such a value would add a line to the request of the gateway.
+        if any("\r" in value or "\n" in value for value in self.headers.values()):
+            raise _RequestError(
+                status=HTTPStatus.BAD_REQUEST, explanation="A header field holds a line break."
+            )
+        # A proxy must write Host from the target (RFC 9112, section 3.2.2).
+        written_fields = {"Host": _format_host_field_value(url.destination)}
+        content_length = self._read_content_length()
         if content_length is not None:
-            fields.append(f"Content-Length: {content_length}")
-        head = "\r\n".join([f"{self.command} {target} HTTP/1.1", *fields, "Connection: close"])
+            written_fields["Content-Length"] = str(content_length)
+        named_by_connection = {
+            name.strip().lower()
+            for value in self.headers.get_all("Connection", [])
+            for name in value.split(",")
+        }
+        # The destination gets the fields that the gateway writes also when
+        # Connection names the received fields of the same names.
+        not_passed_on = (
+            _HOP_BY_HOP_FIELDS | named_by_connection | {name.lower() for name in written_fields}
+        )
+        return _ForwardedRequest(
+            destination=url.destination,
+            target=url.origin_form,
+            fields=[
+                *written_fields.items(),
+                *(
+                    (name, value)
+                    for name, value in self.headers.items()
+                    if name.lower() not in not_passed_on
+                ),
+                ("Connection", "close"),
+            ],
+            content_length=content_length,
+        )
+
+    def _send_request(
+        self, *, destination_socket: socket.socket, forwarded_request: _ForwardedRequest
+    ) -> None:
+        head = "\r\n".join(
+            [
+                f"{self.command} {forwarded_request.target} HTTP/1.1",
+                *(f"{name}: {value}" for name, value in forwarded_request.fields),
+            ]
+        )
         destination_socket.sendall(f"{head}\r\n\r\n".encode("iso-8859-1"))
-        remaining = content_length
-        while remaining:
+        if forwarded_request.content_length is None:
+            return
+        remaining = forwarded_request.content_length
+        while remaining > 0:
             chunk = self.rfile.read(min(remaining, _CHUNK_SIZE_IN_BYTES))
             if not chunk:
                 raise _ClientEndedRequest()
@@ -381,14 +428,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 status=HTTPStatus.HTTP_VERSION_NOT_SUPPORTED,
                 explanation="The gateway accepts only HTTP/1.1.",
             )
-        forwarded_request = _parse_http_url(self.path)
-        # The parser of the header keeps a line break of a folded field,
-        # and such a value would add a line to the request of the gateway.
-        if any("\r" in value or "\n" in value for value in self.headers.values()):
-            raise _RequestError(
-                status=HTTPStatus.BAD_REQUEST, explanation="A header field holds a line break."
-            )
-        content_length = self._read_content_length()
+        forwarded_request = self._read_forwarded_request()
         with self.server.connector.open_connection(
             forwarded_request.destination
         ) as destination_socket:
@@ -401,8 +441,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 try:
                     self._send_request(
                         destination_socket=destination_socket,
-                        target=forwarded_request.target,
-                        content_length=content_length,
+                        forwarded_request=forwarded_request,
                     )
                     response.begin()
                 except (OSError, http.client.HTTPException) as destination_error:
