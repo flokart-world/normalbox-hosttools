@@ -609,7 +609,7 @@ class ChromeWithLinkHook:
     def _report_rejected_close(self, reply: Message) -> None:
         if "error" in reply:
             message = reply["error"].get("message")
-            self._warn(f"Chrome rejected the command that closes it: {message}")
+            self._warn(f"Chrome rejected the command that closes it: {message!r}")
 
     def wait(self) -> None:
         with self._piped_chrome:

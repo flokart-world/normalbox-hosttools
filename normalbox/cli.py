@@ -91,8 +91,8 @@ def _say_warnings(warnings: WarningSummary, *, ws: Workspace) -> None:
     if warnings.last is not None:
         say(
             f"the supervisor of {ws.name} has given warnings since the start. The count is"
-            f" {warnings.count}, and the last one is {warnings.last!r}. See"
-            f" {quote_untrusted_path(lifecycle.supervisor_log_path(ws))} for each one.",
+            f" {warnings.count}. See {quote_untrusted_path(lifecycle.supervisor_log_path(ws))}"
+            f" for each one. The last one: {warnings.last}",
             file=sys.stderr,
         )
 

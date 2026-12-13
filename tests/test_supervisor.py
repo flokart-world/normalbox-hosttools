@@ -308,6 +308,16 @@ class SupervisorContextTest(unittest.TestCase):
                 self.assertEqual(reply["warnings"], {"count": 2, "last": "the link hook died"})
         self.assertEqual(self.warnings, ["the relay cannot start", "the link hook died"])
 
+    def test_the_status_holds_the_start_of_a_long_warning_and_the_log_gets_all_of_it(self):
+        self.enter_running()
+        warning = "x" * 1003
+        self.context.warn(warning)
+        self.assertEqual(
+            self.request("status")["warnings"],
+            {"count": 1, "last": "x" * 1000 + "... The log holds 3 more character(s)."},
+        )
+        self.assertEqual(self.warnings, [warning])
+
     def test_answers_each_command_other_than_stop(self):
         self.enter_running()
         self.forward_registry.apply.return_value = ()

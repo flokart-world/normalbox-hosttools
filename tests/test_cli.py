@@ -272,10 +272,13 @@ class CliTest(WorkspaceTestCase):
             self.assertEqual(cli._open(self.ws), 0)
         self.assertIn(
             "normalbox: the supervisor of my-ws has given warnings since the start. The count"
-            " is 2, and the last one is 'the link hook died'. See ",
+            " is 2. See ",
             self.stderr.getvalue(),
         )
-        self.assertIn("supervisor.log' for each one.", self.stderr.getvalue())
+        self.assertIn(
+            "supervisor.log' for each one. The last one: the link hook died\n",
+            self.stderr.getvalue(),
+        )
 
     def test_start_tells_the_warnings_of_a_running_workspace(self):
         reply = _status_message("running", warnings={"count": 1, "last": "the relay failed"})
@@ -295,9 +298,8 @@ class CliTest(WorkspaceTestCase):
                 0,
             )
         self.assertIn("my-ws is already running", self.stdout.getvalue())
-        self.assertIn(
-            "The count is 1, and the last one is 'the relay failed'", self.stderr.getvalue()
-        )
+        self.assertIn("The count is 1. See ", self.stderr.getvalue())
+        self.assertIn("The last one: the relay failed\n", self.stderr.getvalue())
 
     def start_with_open(self, *, start_status=0, open_reply=_OPEN_REPLY):
         with (

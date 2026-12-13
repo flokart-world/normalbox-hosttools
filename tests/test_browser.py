@@ -840,7 +840,7 @@ class ChromeWithLinkHookTest(unittest.TestCase):
         self.make_chrome_with_link_hook().close(timeout_in_seconds=10)
         report = self.send_command.call_args.kwargs["then"]
         report({"id": 1, "error": {"message": "no"}})
-        self.assertEqual(self.warnings, ["Chrome rejected the command that closes it: no"])
+        self.assertEqual(self.warnings, ["Chrome rejected the command that closes it: 'no'"])
 
     def test_close_ends_chrome_that_does_not_exit_in_time(self):
         chrome = self.make_chrome_with_link_hook(exits_in_time=False)

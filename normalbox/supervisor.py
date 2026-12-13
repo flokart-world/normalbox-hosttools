@@ -27,6 +27,7 @@ from .terminal_text import quote_untrusted_path
 from .workspace import Workspace
 
 _CHROME_CLOSE_TIMEOUT_IN_SECONDS = 10
+_MAX_SUMMARIZED_WARNING_LENGTH = 1000
 _SHUTDOWN_POLL_INTERVAL_IN_SECONDS = 0.5
 
 
@@ -36,6 +37,15 @@ def _build_starting_text(ws: Workspace) -> str:
 
 def _build_stopping_text(ws: Workspace) -> str:
     return f"{ws.name} is stopping"
+
+
+def _shorten_for_summary(warning: str) -> str:
+    if len(warning) <= _MAX_SUMMARIZED_WARNING_LENGTH:
+        return warning
+    omitted = len(warning) - _MAX_SUMMARIZED_WARNING_LENGTH
+    return (
+        f"{warning[:_MAX_SUMMARIZED_WARNING_LENGTH]}... The log holds {omitted} more character(s)."
+    )
 
 
 class _ChromeRegistry:
@@ -200,7 +210,9 @@ class SupervisorContext:
         Any thread can call this method.
         """
         with self._warning_lock:
-            self._warnings = WarningSummary(count=self._warnings.count + 1, last=message)
+            self._warnings = WarningSummary(
+                count=self._warnings.count + 1, last=_shorten_for_summary(message)
+            )
         self._print_warning(message)
 
     def _handle_and_report_failure(self, connection: ControlConnection) -> None:

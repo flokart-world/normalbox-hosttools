@@ -238,7 +238,7 @@ class LinkHookTest(unittest.TestCase):
             self.chrome.warnings,
             [
                 "'https://example.com/' was not loaded, because Chrome rejected the command that"
-                " tells whether its frame is a page: no"
+                " tells whether its frame is a page: 'no'"
             ],
         )
 
@@ -525,7 +525,7 @@ class RejectedCommandTest(unittest.TestCase):
         self.chrome.close_pipe()
         self.assertEqual(
             self.chrome.warnings,
-            ["Chrome rejected the command that loads 'http://localhost:47100/': no"],
+            ["Chrome rejected the command that loads 'http://localhost:47100/': 'no'"],
         )
 
     def test_reports_a_rejected_stop_and_close(self):
@@ -536,8 +536,8 @@ class RejectedCommandTest(unittest.TestCase):
         self.assertEqual(
             self.chrome.warnings,
             [
-                "Chrome rejected the command that stops the load of 'https://e/': no",
-                "Chrome rejected the command that closes the page of 'https://e/': no",
+                "Chrome rejected the command that stops the load of 'https://e/': 'no'",
+                "Chrome rejected the command that closes the page of 'https://e/': 'no'",
             ],
         )
 

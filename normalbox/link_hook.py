@@ -143,7 +143,7 @@ class LinkHook:
     def _build_rejection_handler(self, description: str) -> ReplyHandler:
         def report(reply: Message) -> None:
             if "error" in reply:
-                self._warn(f"Chrome rejected {description}: {reply['error'].get('message')}")
+                self._warn(f"Chrome rejected {description}: {reply['error'].get('message')!r}")
 
         return report
 
@@ -244,7 +244,7 @@ class LinkHook:
             self._warn(
                 f"{quote_untrusted_text(request.url)} was not loaded, because Chrome rejected"
                 " the command that tells"
-                f" whether its frame is a page: {target_info_reply['error'].get('message')}"
+                f" whether its frame is a page: {target_info_reply['error'].get('message')!r}"
             )
             self._abort(request)
 
