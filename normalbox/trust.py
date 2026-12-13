@@ -321,14 +321,14 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
 
 
 def _find_paths_that_the_tools_rely_on(trust: Trust) -> list[Path]:
-    # TODO: Add the following paths:
-    # - Each path of the host that the configuration of a feature references.
-    # - The directory of the Chrome profiles on WSL, which is a directory of
-    #   Windows.
+    # TODO: Add the directory of the Chrome profiles on WSL, which is a
+    # directory of Windows.
     paths = [hosttools_config_dir(), hosttools_state_dir(), hosttools_data_dir(), HOSTTOOLS_ROOT]
     runtime_dir = hosttools_runtime_dir()
     if runtime_dir is not None:
         paths.append(runtime_dir)
+    for feature in trust.global_scoped_feature_registry.values():
+        paths.extend(feature.paths_that_no_workspace_may_hold())
     paths.extend(
         upstream.secret_path
         for grant in trust.workspaces.values()

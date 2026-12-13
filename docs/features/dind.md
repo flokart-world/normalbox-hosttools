@@ -82,7 +82,7 @@ The feature accepts settings only in the global scope.
 
 | Setting | Use |
 |---|---|
-| `root` | Required. The parent of the per-workspace DinD directories. The directory of a workspace in it must meet the conditions of ["Paths that the box can write"](../trust.md#paths-that-the-box-can-write). |
+| `root` | Required. The parent of the per-workspace DinD directories. The directory must be outside the directory of each workspace. The directory of a workspace in it must meet the conditions of ["Paths that the box can write"](../trust.md#paths-that-the-box-can-write). |
 | `command` | Required. The command that runs and stops the DinD of a workspace, as a list of arguments. The host tools add the action and the name of the workspace. |
 
 A workspace with `dind` does not start when a setting is missing.

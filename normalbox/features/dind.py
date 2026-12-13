@@ -298,6 +298,10 @@ class DindGlobalScopedFeature(GlobalScopedFeature):
     def cleanup(self) -> Cleanup:
         return DindCleanup(self.configuration)
 
+    def paths_that_no_workspace_may_hold(self) -> tuple[Path, ...]:
+        root = self.configuration.root
+        return () if isinstance(root, MissingKey) else (root,)
+
     def scope_to_flavor(self, *, config: object, context: str) -> DindFlavorScopedFeature:
         check_no_configuration(
             config, context=context, feature_name=_NAME, scope=ConfigurationScope.FLAVOR

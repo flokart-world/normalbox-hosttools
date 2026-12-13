@@ -150,6 +150,10 @@ class SshGlobalScopedFeature(GlobalScopedFeature):
     configuration: SshGlobalConfiguration
     auth_sock_handle: EnvHandle
 
+    def paths_that_no_workspace_may_hold(self) -> tuple[Path, ...]:
+        agents = self.configuration.agents
+        return () if isinstance(agents, MissingKey) else tuple(agents.values())
+
     def scope_to_flavor(self, *, config: object, context: str) -> SshFlavorScopedFeature:
         return SshFlavorScopedFeature(
             global_scoped_feature=self,

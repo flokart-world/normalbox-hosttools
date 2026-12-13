@@ -164,6 +164,9 @@ class VscodeFlavorScopedFeature(FlavorScopedFeature):
 class VscodeGlobalScopedFeature(GlobalScopedFeature):
     extensions_handle: EnvHandle
 
+    def paths_that_no_workspace_may_hold(self) -> tuple[Path, ...]:
+        return ()
+
     def scope_to_flavor(self, *, config: object, context: str) -> VscodeFlavorScopedFeature:
         return VscodeFlavorScopedFeature(
             global_scoped_feature=self,

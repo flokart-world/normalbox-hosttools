@@ -69,6 +69,8 @@ The `path` of a workspace must meet the following conditions:
   - The tools.
   - A directory where the tools keep their files, such as the directory
     of `trust.yaml`.
+  - A path of a setting of a feature that must be outside each
+    workspace. The document of each feature states these settings.
 - The directory meets the conditions of
   ["Paths that the box can write"](#paths-that-the-box-can-write).
 

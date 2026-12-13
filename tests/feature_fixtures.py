@@ -14,6 +14,9 @@ from normalbox.realm import Realm
 
 
 class BareGlobalScopedFeature(GlobalScopedFeature):
+    def paths_that_no_workspace_may_hold(self):
+        return ()
+
     def scope_to_flavor(self, *, config: object, context: str) -> FlavorScopedFeature:
         check_no_configuration(
             config, context=context, feature_name=self.name, scope=ConfigurationScope.FLAVOR

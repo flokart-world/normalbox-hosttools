@@ -197,6 +197,10 @@ class ClaudeGlobalScopedFeature(GlobalScopedFeature):
     configuration: ClaudeGlobalConfiguration
     container_config_dir_handle: EnvHandle
 
+    def paths_that_no_workspace_may_hold(self) -> tuple[Path, ...]:
+        config_dir = self.configuration.config_dir
+        return () if config_dir is None else (config_dir,)
+
     def scope_to_flavor(self, *, config: object, context: str) -> ClaudeFlavorScopedFeature:
         return ClaudeFlavorScopedFeature(
             global_scoped_feature=self,

@@ -30,7 +30,7 @@ The global scope accepts this setting:
 
 | Setting | Use |
 |---|---|
-| `config_dir` | Optional. A directory on the host whose `CLAUDE.md` and `projects/` the container shares. Without it, the tools warn that the container does not share them. The directory of a workspace in its `projects/` must meet the conditions of ["Paths that the box can write"](../trust.md#paths-that-the-box-can-write). |
+| `config_dir` | Optional. A directory on the host whose `CLAUDE.md` and `projects/` the container shares. Without it, the tools warn that the container does not share them. The directory must be outside the directory of each workspace. The directory of a workspace in its `projects/` must meet the conditions of ["Paths that the box can write"](../trust.md#paths-that-the-box-can-write). |
 
 The flavor scope accepts these settings:
 

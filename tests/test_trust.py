@@ -40,6 +40,9 @@ class _CheckedAppGlobalScoped(GlobalScopedFeature):
     configuration: object
     checks: list
 
+    def paths_that_no_workspace_may_hold(self):
+        return ()
+
     def scope_to_flavor(self, *, config, context):
         self.checks.append((context, config, self.configuration))
         if config == "bad":
@@ -672,10 +675,14 @@ class LoadTrustTest(TempDirTest):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
     def write_trust_with_workspace(
-        self, *, upstream_secret=None, name="config/normalbox/trust.yaml"
+        self, *, upstream_secret=None, configurations=None, name="config/normalbox/trust.yaml"
     ):
         workspace = {"path": str(self.base / "ws")}
-        document = {"flavors": _default_flavors_mapping(), "workspaces": {"ws": workspace}}
+        document = {
+            "configurations": configurations or {},
+            "flavors": _default_flavors_mapping(),
+            "workspaces": {"ws": workspace},
+        }
         if upstream_secret is not None:
             document["upstreams"] = {
                 "rxkv": {
@@ -727,6 +734,33 @@ class LoadTrustTest(TempDirTest):
         self.write_trust_with_workspace(upstream_secret=secret)
         with self.assertRaisesRegex(CommandError, f"workspace ws must not hold '{secret}'"):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+    def test_rejects_a_workspace_that_holds_a_path_of_the_configuration_of_a_feature(self):
+        path = self.base / "ws" / "inside"
+        outside = str(self.base / "outside")
+        cases = {
+            "config_dir of claude": {"claude": {"config_dir": str(path)}},
+            "root of dind": {"dind": {"root": str(path), "command": ["dockerbot-dind"]}},
+            "agent of ssh": {"ssh": {"agents": {"work": outside, "home": str(path)}}},
+        }
+        for case, configurations in cases.items():
+            self.write_trust_with_workspace(configurations=configurations)
+            with (
+                self.subTest(case),
+                self.assertRaisesRegex(CommandError, f"workspace ws must not hold '{path}'"),
+            ):
+                load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+    def test_accepts_a_workspace_beside_the_paths_of_the_configurations_of_the_features(self):
+        outside = str(self.base / "outside")
+        self.write_trust_with_workspace(
+            configurations={
+                "claude": {"config_dir": outside},
+                "dind": {"root": outside, "command": ["dockerbot-dind"]},
+                "ssh": {"agents": {"work": outside}},
+            }
+        )
+        self.assertEqual(load_trust(BUILTIN_UNSCOPED_REGISTRY).workspaces.keys(), {"ws"})
 
     def test_rejects_a_workspace_that_holds_the_target_of_a_link(self):
         self.write_trust_with_workspace()

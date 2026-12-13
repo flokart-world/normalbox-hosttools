@@ -110,6 +110,9 @@ class FakeGlobalScopedFeature(GlobalScopedFeature):
     make_contribution: Callable[..., ContainerContribution]
     env_handle: EnvHandle
 
+    def paths_that_no_workspace_may_hold(self):
+        return ()
+
     def scope_to_flavor(self, *, config, context):
         return FakeFlavorScopedFeature(
             global_scoped_feature=self,

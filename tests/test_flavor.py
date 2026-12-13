@@ -41,6 +41,9 @@ class _HostAppFlavorScoped(FlavorScopedFeature):
 
 @dataclass(frozen=True, kw_only=True)
 class _HostAppGlobalScoped(GlobalScopedFeature):
+    def paths_that_no_workspace_may_hold(self):
+        return ()
+
     def scope_to_flavor(self, *, config, context):
         return _HostAppFlavorScoped(
             global_scoped_feature=self,
