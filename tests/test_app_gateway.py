@@ -138,6 +138,7 @@ class _AppHandler(http.server.BaseHTTPRequestHandler):
             {
                 "line": self.requestline,
                 "headers": {name.lower(): value for name, value in self.headers.items()},
+                "field_names": [name.lower() for name in self.headers],
                 "body": body,
             }
         )
@@ -228,6 +229,31 @@ class AppGatewayTest(unittest.TestCase):
         (request,) = self.app.requests
         self.assertEqual(request["line"], "POST /save HTTP/1.1")
         self.assertEqual(request["body"], b"x" * 200_000)
+
+    def test_tells_the_length_of_the_body_when_the_connection_names_the_field(self):
+        head = (
+            f"POST http://{_APP_HOST}/save HTTP/1.1\r\nHost: {_APP_HOST}\r\n"
+            "Connection: Content-Length\r\nContent-Length: 3\r\n\r\n"
+        )
+        answer = receive_all(self.send_raw(head.encode() + b"abc"))
+        self.assertTrue(answer.startswith(b"HTTP/1.1 200 "))
+        (request,) = self.app.requests
+        self.assertEqual(request["headers"]["content-length"], "3")
+        self.assertEqual(request["body"], b"abc")
+
+    def test_tells_the_length_of_the_body_once(self):
+        head = (
+            f"POST http://{_APP_HOST}/save HTTP/1.1\r\nHost: {_APP_HOST}\r\n"
+            "Content-Length: 3\r\nContent-Length: 3\r\n\r\n"
+        )
+        receive_all(self.send_raw(head.encode() + b"abc"))
+        (request,) = self.app.requests
+        self.assertEqual(request["field_names"].count("content-length"), 1)
+        self.assertEqual(request["body"], b"abc")
+
+    def test_tells_no_length_for_a_request_that_states_none(self):
+        self.request(f"http://{_APP_HOST}/", method="GET")
+        self.assertNotIn("content-length", self.app.requests[0]["field_names"])
 
     def test_does_not_pass_the_fields_of_the_connection_on(self):
         self.request(

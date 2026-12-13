@@ -305,11 +305,16 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             for value in self.headers.get_all("Connection", [])
             for name in value.split(",")
         }
+        # The gateway states the length of the body in a field of its own,
+        # so that the destination gets the length also when Connection names
+        # the received field.
+        not_forwarded = _HOP_BY_HOP_FIELDS | named_by_connection | {"content-length"}
         for name, value in self.headers.items():
-            if name.lower() not in _HOP_BY_HOP_FIELDS | named_by_connection:
+            if name.lower() not in not_forwarded:
                 yield name, value
 
-    def _read_content_length(self) -> int:
+    def _read_content_length(self) -> int | None:
+        """Returns the length of the body of the request, or None when the request states none."""
         if self.headers.get("Transfer-Encoding") is not None:
             raise _RequestError(
                 status=HTTPStatus.NOT_IMPLEMENTED,
@@ -317,7 +322,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             )
         lengths = set(self.headers.get_all("Content-Length", []))
         if not lengths:
-            return 0
+            return None
         length_text = lengths.pop()
         if lengths or not (length_text.isascii() and length_text.isdigit()):
             raise _RequestError(
@@ -326,9 +331,11 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         return int(length_text)
 
     def _send_request(
-        self, *, destination_socket: socket.socket, target: str, content_length: int
+        self, *, destination_socket: socket.socket, target: str, content_length: int | None
     ) -> None:
         fields = [f"{name}: {value}" for name, value in self._iter_forwarded_request_fields()]
+        if content_length is not None:
+            fields.append(f"Content-Length: {content_length}")
         head = "\r\n".join([f"{self.command} {target} HTTP/1.1", *fields, "Connection: close"])
         destination_socket.sendall(f"{head}\r\n\r\n".encode("iso-8859-1"))
         remaining = content_length
