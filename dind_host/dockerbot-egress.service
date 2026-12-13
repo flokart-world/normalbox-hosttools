@@ -3,6 +3,7 @@ Description=Egress limits of dockerbot
 
 [Service]
 Type=notify
+RuntimeDirectory=dockerbot-egress
+RuntimeDirectoryMode=0700
 ExecStart=/usr/local/libexec/dockerbot-egress
-ExecReload=/usr/local/libexec/dockerbot-egress --check
-ExecReload=/bin/kill -HUP $MAINPID
+ExecReload=/usr/local/libexec/dockerbot-egress --reload

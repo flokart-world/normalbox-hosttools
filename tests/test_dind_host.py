@@ -16,6 +16,7 @@ _DIND_HOST_DIR = HOSTTOOLS_ROOT / "dind_host"
 _UNIT = "dockerbot-egress.service"
 _UNIT_DIR = "/etc/systemd/system"
 _DIND_PROGRAM = "/usr/local/libexec/dockerbot-dind"
+_EGRESS_PROGRAM = "/usr/local/libexec/dockerbot-egress"
 _DIND_SOCKET = "/run/dockerbot/ws/docker.sock"
 _TOOLS_USER = "bystander"
 _CONNECT_SCRIPT = "/usr/local/libexec/connect.py"
@@ -42,6 +43,21 @@ _REJECTED = "EHOSTUNREACH\n"
 _TIMED_OUT = "timeout\n"
 _REJECTED_OVER_IPV6 = "EACCES\n"
 _REFUSED = "ECONNREFUSED\n"
+
+_CONNECT_AND_CLOSE_SCRIPT = """
+import socket
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+    connection.connect("/run/dockerbot-egress/reload.sock")
+"""
+
+_GETSUBIDS = "/usr/bin/getsubids"
+_REAL_GETSUBIDS = "/usr/bin/getsubids.real"
+_GETSUBIDS_CONTINUES_FILE = "/tmp/getsubids-continues"
+_REQUEST_OUTPUT_FILE = "/tmp/request-output"
+_WAITING_GETSUBIDS_SCRIPT = f"""#!/bin/sh
+until [ -e {_GETSUBIDS_CONTINUES_FILE} ]; do sleep 0.1; done
+exec {_REAL_GETSUBIDS} "$@"
+"""
 
 needs_docker = unittest.skipUnless(
     os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
@@ -118,21 +134,24 @@ class DockerbotEgressTest(HostTestCase):
         self.assertEqual(self.state(_UNIT), "active")
 
     def reload(self, *, check=True):
-        # `systemctl reload` returns before the program has loaded the rules.
         return self.run_on_host("systemctl", "reload", _UNIT, check=check)
 
-    def send_sighup(self):
-        self.run_on_host("systemctl", "kill", "--signal=HUP", _UNIT)
+    def make_getsubids_wait(self):
+        """Makes getsubids wait until _GETSUBIDS_CONTINUES_FILE exists.
+
+        The program runs getsubids before it answers a request, so the
+        program then handles a request until the file exists.
+        """
+        self.run_on_host("mv", _GETSUBIDS, _REAL_GETSUBIDS)
+        self.write(_GETSUBIDS, text=_WAITING_GETSUBIDS_SCRIPT)
+        self.run_on_host("chmod", "755", _GETSUBIDS)
 
     def tables(self):
         return self.run_on_host("nft", "list", "tables").stdout
 
-    def report_count(self):
+    def the_program_has_reported_kept_rules(self):
         journal = self.run_on_host("journalctl", f"--unit={_UNIT}", "--no-pager").stdout
-        return journal.count("The rules keep their last state")
-
-    def the_program_has_reported_once(self):
-        return self.report_count() == 1
+        return "The rules keep their last state: " in journal
 
     def connect(self, port, *, user, prefix=(), address=None):
         """Returns the outcome of a connection of `user` to `port` of `address`.
@@ -188,9 +207,7 @@ class DockerbotEgressTest(HostTestCase):
         )
         self.peer_address = inspect_network_field(peer, field="IPAddress")
         self.start_host()
-        self.install(
-            _DIND_HOST_DIR / "dockerbot_egress.py", path="/usr/local/libexec/dockerbot-egress"
-        )
+        self.install(_DIND_HOST_DIR / "dockerbot_egress.py", path=_EGRESS_PROGRAM)
         self.install(_DIND_HOST_DIR / _UNIT, path=f"{_UNIT_DIR}/{_UNIT}")
         self.install(
             _DIND_HOST_DIR / "user-manager-egress.conf",
@@ -288,23 +305,15 @@ class DockerbotEgressTest(HostTestCase):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
         self.write("/etc/subuid", text="dockerbot:30000:1000\n")
         self.reload()
-
-        def the_table_has_the_new_range():
-            table = self.run_on_host("nft", "list", "table", "inet", "dockerbot-egress").stdout
-            return "30000-30999" in table
-
-        self.wait_until(the_table_has_the_new_range)
+        table = self.run_on_host("nft", "list", "table", "inet", "dockerbot-egress").stdout
+        self.assertIn("30000-30999", table)
 
     def test_a_reload_applies_a_change_of_the_name_servers(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
         self.assertEqual(self.connect(_NAME_SERVER_PORT, user="dockerbot"), _REJECTED)
         self.set_name_server(self.peer_address)
         self.reload()
-
-        def dockerbot_connects_to_the_name_server():
-            return self.connect(_NAME_SERVER_PORT, user="dockerbot") == _CONNECTED
-
-        self.wait_until(dockerbot_connects_to_the_name_server)
+        self.assertEqual(self.connect(_NAME_SERVER_PORT, user="dockerbot"), _CONNECTED)
 
     def test_a_reload_fails_and_keeps_the_rules_when_a_name_server_is_not_an_address(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
@@ -320,32 +329,20 @@ class DockerbotEgressTest(HostTestCase):
         self.assertEqual(self.state(self.user_manager), "active")
         self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
 
-    def test_a_reload_keeps_the_rules_when_nft_refuses_them(self):
+    def test_a_reload_fails_and_keeps_the_rules_when_nft_refuses_them(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
-        # The check of the reload accepts a range without a UID, and nft
-        # refuses the set that has such a range.
+        # nft refuses a set that has a range without a UID.
         self.write("/etc/subuid", text="dockerbot:30000:0\n")
-        self.reload()
-        self.wait_until(self.the_program_has_reported_once)
+        self.assertNotEqual(self.reload(check=False).returncode, 0)
+        self.wait_until(self.the_program_has_reported_kept_rules)
         self.assertEqual(self.state(self.user_manager), "active")
         self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
 
-    def test_a_sighup_keeps_the_rules_when_dockerbot_does_not_exist(self):
+    def test_a_reload_fails_and_the_program_runs_when_dockerbot_does_not_exist(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
         self.run_on_host("sed", "-i", "/^dockerbot:/d", "/etc/passwd")
-        self.send_sighup()
-        self.wait_until(self.the_program_has_reported_once)
+        self.assertNotEqual(self.reload(check=False).returncode, 0)
         self.assertEqual(self.state(_UNIT), "active")
-
-    def test_a_sighup_keeps_the_rules_when_the_program_cannot_read_them(self):
-        # The check of the reload can pass before a file changes, so the
-        # program must also handle a failed read after SIGHUP.
-        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
-        self.set_name_server("resolver.example")
-        self.send_sighup()
-        self.wait_until(self.the_program_has_reported_once)
-        self.assertEqual(self.state(self.user_manager), "active")
-        self.assertEqual(self.connect(_OTHER_PORT, user="dockerbot"), _REJECTED)
 
     def test_a_reload_after_a_failed_reload_applies_the_change(self):
         self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
@@ -353,11 +350,58 @@ class DockerbotEgressTest(HostTestCase):
         self.assertNotEqual(self.reload(check=False).returncode, 0)
         self.set_name_server(self.peer_address)
         self.reload()
+        self.assertEqual(self.connect(_NAME_SERVER_PORT, user="dockerbot"), _CONNECTED)
 
-        def dockerbot_connects_to_the_name_server():
-            return self.connect(_NAME_SERVER_PORT, user="dockerbot") == _CONNECTED
+    def test_the_program_runs_after_a_sighup(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        self.run_on_host("systemctl", "kill", "--signal=HUP", _UNIT)
+        # The reload succeeds only when the program has answered it, which
+        # is after the signal.
+        self.reload()
 
-        self.wait_until(dockerbot_connects_to_the_name_server)
+    def test_the_program_runs_after_a_requester_that_does_not_wait(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        self.make_getsubids_wait()
+        self.run_on_host("python3", "-c", _CONNECT_AND_CLOSE_SCRIPT)
+        # The program sends its answer after this, which is after the
+        # requester has closed its connection.
+        self.run_on_host("touch", _GETSUBIDS_CONTINUES_FILE)
+        # The program answers the requests in their order, so this reload
+        # succeeds only after the program has handled the first request.
+        self.reload()
+
+    def test_a_request_reports_a_program_that_ends_without_an_answer(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        self.make_getsubids_wait()
+        self.run_on_host(
+            "sh",
+            "-c",
+            f"({_EGRESS_PROGRAM} --reload > {_REQUEST_OUTPUT_FILE} 2>&1;"
+            f" echo status=$? >> {_REQUEST_OUTPUT_FILE}) &",
+        )
+
+        def the_program_handles_the_request():
+            return self.run_on_host("pgrep", "-f", _GETSUBIDS, check=False).returncode == 0
+
+        self.wait_until(the_program_handles_the_request)
+        self.run_on_host("systemctl", "kill", "--signal=KILL", _UNIT)
+
+        def read_request_output():
+            return self.run_on_host("cat", _REQUEST_OUTPUT_FILE).stdout
+
+        def the_request_has_ended():
+            return "status=" in read_request_output()
+
+        self.wait_until(the_request_has_ended)
+        self.assertEqual(
+            read_request_output(),
+            "The running program closed the connection without an answer.\nstatus=1\n",
+        )
+
+    def test_a_user_other_than_root_cannot_request_a_reload(self):
+        self.start_user_manager(name_server=_UNUSED_NAME_SERVER)
+        request = self.run_on_host(_EGRESS_PROGRAM, "--reload", user="dockerbot", check=False)
+        self.assertIn("PermissionError", request.stderr)
 
 
 @needs_docker

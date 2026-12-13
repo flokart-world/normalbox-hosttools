@@ -582,16 +582,20 @@ example a DHCP client.
 A restart of the unit would also apply the change, but the end of the
 program stops each DinD.
 
-The reload replaces the rules in 1 transaction of nftables. When the
-name servers or the subordinate UIDs cannot be read, `systemctl reload`
-fails, and the loaded rules stay. When nftables refuses the new rules,
-the loaded rules also stay, but `systemctl reload` succeeds, because the
-unit checks only the read. The following command shows the error in both
-cases:
+The reload replaces the rules in 1 transaction of nftables.
+`systemctl reload` returns after the program has loaded the new rules.
+When the name servers or the subordinate UIDs cannot be read, or when
+nftables refuses the new rules, `systemctl reload` fails, and the loaded
+rules stay. The following command shows the error:
 
 ```bash
 sudo journalctl --unit=dockerbot-egress
 ```
+
+The unit requests the reload through the socket
+`/run/dockerbot-egress/reload.sock`. Only root can enter the directory
+of the socket, so only root can request a reload. The program ignores
+`SIGHUP`.
 
 root owns the program and the unit, so `dockerbot` cannot change them or
 the rules.

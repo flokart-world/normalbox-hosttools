@@ -4,6 +4,7 @@
 """Holds the rules of nftables that limit the destinations of the packets of dockerbot."""
 
 import argparse
+import contextlib
 import ipaddress
 import os
 import pwd
@@ -16,6 +17,13 @@ USER = "dockerbot"
 GETSUBIDS = "/usr/bin/getsubids"
 GETSUBIDS_TIMEOUT_IN_SECONDS = 30
 TABLE = "inet dockerbot-egress"
+# The unit creates the directory with RuntimeDirectory, and only root can
+# enter it.
+RELOAD_SOCKET_PATH = "/run/dockerbot-egress/reload.sock"
+# Each answer to a request for a reload has 1 byte, so that a read returns
+# the whole answer.
+RELOADED = b"1"
+KEPT = b"0"
 NON_PUBLIC_IPV4 = (
     "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,"
     " 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,"
@@ -135,56 +143,89 @@ def _report_kept_rules(reason):
     print(f"The rules keep their last state: {reason}", file=sys.stderr, flush=True)
 
 
-def _check():
+def _reload(nft):
+    """Replaces the loaded rules, and returns whether the new rules are loaded."""
+    # The end of the program would remove the table and stop each DinD, so
+    # the program reports an error of the reload and keeps the loaded rules.
     try:
-        _read_ruleset()
+        # The deletion and the new table are 1 command, so that nft applies
+        # them in 1 transaction. Between 2 commands, no rule would apply to
+        # the packets of dockerbot. nft applies neither of them when it
+        # refuses the new table.
+        _load(nft, f"delete table {TABLE}\n{_read_ruleset()}")
     except _RULESET_READ_ERRORS as read_error:
-        sys.exit(f"The rules cannot be read: {read_error!r}")
+        # The message of such an error can lack its cause, which the type
+        # of the error names.
+        _report_kept_rules(repr(read_error))
+        return False
+    except _LoadError as load_error:
+        # The message of nft has more than 1 line, and repr would join the
+        # lines into 1 line.
+        _report_kept_rules(str(load_error))
+        return False
+    return True
+
+
+def _serve_reloads(nft, reload_socket):
+    """Reloads the rules once for each connection to `reload_socket`.
+
+    Sends RELOADED on the connection when the new rules are loaded, and
+    KEPT when the loaded rules stay.
+    """
+    while True:
+        connection, _ = reload_socket.accept()
+        with connection:
+            answer = RELOADED if _reload(nft) else KEPT
+            # The requester can have ended, and the reload is complete also
+            # then.
+            with contextlib.suppress(OSError):
+                connection.sendall(answer)
+
+
+def _request_reload():
+    """Asks the running program for a reload, and exits unless the new rules are loaded."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.connect(RELOAD_SOCKET_PATH)
+        answer = connection.recv(len(RELOADED))
+    if answer == KEPT:
+        sys.exit(
+            "The rules keep their last state."
+            " The running program has reported the error in the journal."
+        )
+    if answer != RELOADED:
+        sys.exit("The running program closed the connection without an answer.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--check",
+        "--reload",
         action="store_true",
-        help="read the rules without loading them, and fail when they cannot be read",
+        help="ask the running program to read and load the rules again,"
+        " and fail when the loaded rules stay",
     )
-    if parser.parse_args().check:
-        _check()
+    if parser.parse_args().reload:
+        _request_reload()
         return
     # The functions above need no nftables, so a machine without the
     # binding can test them.
     import nftables
 
-    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
+    # The reload has its own socket, and the default action of SIGHUP would
+    # end the program.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     nft = nftables.Nftables()
     try:
         _load(nft, _read_ruleset())
     except _LoadError as load_error:
         sys.exit(str(load_error))
-    _notify_ready()
-    while True:
-        # FIXME: `systemctl reload` succeeds when the reload fails, because
-        # a signal requests the reload and the program cannot return the
-        # outcome. Only the journal shows the error.
-        signal.sigwait({signal.SIGHUP})
-        # The end of the program would remove the table and stop each DinD,
-        # so the program reports an error of the reload and keeps the
-        # loaded rules.
-        try:
-            # The deletion and the new table are 1 command, so that nft
-            # applies them in 1 transaction. Between 2 commands, no rule
-            # would apply to the packets of dockerbot. nft applies neither
-            # of them when it refuses the new table.
-            _load(nft, f"delete table {TABLE}\n{_read_ruleset()}")
-        except _RULESET_READ_ERRORS as read_error:
-            # The message of such an error can lack its cause, which the
-            # type of the error names.
-            _report_kept_rules(repr(read_error))
-        except _LoadError as load_error:
-            # The message of nft has more than 1 line, and repr would join
-            # the lines into 1 line.
-            _report_kept_rules(str(load_error))
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as reload_socket:
+        reload_socket.bind(RELOAD_SOCKET_PATH)
+        reload_socket.listen()
+        # A reload can follow the message at once, so the socket listens
+        # before the message.
+        _notify_ready()
+        _serve_reloads(nft, reload_socket)
 
 
 if __name__ == "__main__":
