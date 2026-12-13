@@ -88,6 +88,14 @@ the design assumes the following conditions of the host and of Chrome:
   another way than with the commands of normalbox, for example from a
   shortcut. Such a Chrome has neither the app gateway nor the link hook.
   normalbox does not support this use of the profile.
+- A container that has a public address, as
+  ["Public addresses"](egress.md#public-addresses) defines it. The
+  egress limits and the app gateway decide from the address alone
+  whether they refuse a connection, so they allow each connection to
+  such a container, for example to the box of another workspace. An
+  example of a daemon that gives such addresses is one whose setting
+  `fixed-cidr-v6` or `default-address-pools` holds a global IPv6 prefix.
+  normalbox does not support such a daemon.
 - A credential that the user puts in the box, such as the sign-in of
   Claude Code. A program in the box can read it and use it.
 - The availability of the host. normalbox sets no limit on the memory,

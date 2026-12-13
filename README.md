@@ -55,6 +55,7 @@ normalbox needs no hypervisor such as KVM.
   builder builds the image of a workspace.
   When the daemon has the setting `dns`, each of its servers must have a
   public address, as ["Names"](docs/egress.md#names) states.
+  The daemon must give each container an address that is not public.
 - A kernel that supports nftables with the hook `egress` of the family
   `netdev`. The egress limits need this hook.
 - Chrome or Chromium. In WSL, the tools use only Chrome of Windows.
