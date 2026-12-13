@@ -49,6 +49,9 @@ the design assumes the following conditions of the host and of Chrome:
   the capability `NET_ADMIN` and no other capability.
   ["How the rules get into a namespace"](egress.md#how-the-rules-get-into-a-namespace)
   describes these containers.
+- The credential proxy runs as the Unix user of the host, with no
+  capability and with the option `no-new-privileges` of Docker. It can
+  read the secrets of the upstreams of the workspace.
 - The container of the builder is not privileged, but it has a seccomp
   profile that allows more system calls than the default profile of
   Docker, and it has neither the AppArmor profile nor the masked paths

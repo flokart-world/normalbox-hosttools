@@ -192,6 +192,8 @@ def _build_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> d
         "command": proxy.COMMAND,
         # The secret files can be read only by the Unix user of the host (trust.py).
         "user": f"{os.getuid()}:{os.getgid()}",
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges"],
         "tmpfs": [
             f"{path}:uid={os.getuid()},gid={os.getgid()},mode=0700" for path in proxy.WRITABLE_DIRS
         ],

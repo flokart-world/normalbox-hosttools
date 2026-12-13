@@ -696,6 +696,14 @@ class BuildPlanTest(unittest.TestCase):
         options = f"uid={os.getuid()},gid={os.getgid()},mode=0700"
         self.assertEqual(proxy["tmpfs"], [f"/run:{options}", f"/var/cache/nginx:{options}"])
 
+    def test_proxy_runs_without_privileges(self):
+        config = GuestConfig(upstreams=("rxkv",))
+        proxy = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
+            "services"
+        ]["proxy"]
+        self.assertEqual(proxy["cap_drop"], ["ALL"])
+        self.assertEqual(proxy["security_opt"], ["no-new-privileges"])
+
     def test_rejects_an_upstream_that_is_not_granted(self):
         with self.assertRaisesRegex(CommandError, "does not grant workspace ws the upstreams"):
             self.build(GuestConfig(upstreams=("gitlab",)))
