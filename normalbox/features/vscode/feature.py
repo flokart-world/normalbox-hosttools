@@ -136,8 +136,8 @@ class VscodeContainerRecipe(ContainerRecipe):
         return ContainerContribution(
             env={self._extensions_handle: " ".join(extensions)},
             workspace_volume_targets_by_name={
-                "vscode-cli": f"{spec.container_home}/.vscode/cli",
-                "vscode-server": f"{spec.container_home}/.vscode-server",
+                "cli": f"{spec.container_home}/.vscode/cli",
+                "server": f"{spec.container_home}/.vscode-server",
             },
         )
 

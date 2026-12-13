@@ -7,6 +7,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ..app_endpoint import AppEndpoint
+from ..entry_names import ENTRY_NAME_RE, ENTRY_NAME_RULE
 from ..errors import CommandError
 from ..parsing import entry_context
 from ..realm import Realm
@@ -356,7 +357,8 @@ class UnscopedFeature(ABC):
 
     @property
     @abstractmethod
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Returns the name of the feature, which must be an entry name."""
 
     @property
     @abstractmethod
@@ -442,6 +444,10 @@ class UnscopedFeatureRegistry(Mapping[str, UnscopedFeature]):
         for factory in feature_factories:
             reservation = EnvReservation()
             feature = factory(reservation)
+            if not ENTRY_NAME_RE.fullmatch(feature.name):
+                raise ValueError(
+                    f"a feature has the name {feature.name!r}. A name must have {ENTRY_NAME_RULE}."
+                )
             for handle, env_name in reservation.names_by_handle.items():
                 owner = env_owners.setdefault(env_name, feature.name)
                 if owner != feature.name:

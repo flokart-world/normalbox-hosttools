@@ -283,7 +283,11 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_state_of_vscode_and_of_claude_code_is_kept_in_named_volumes(self):
         document = self.build(workspace_dependency_set=CLAUDE_DEPENDENCY_SET).document
-        names = ["normalbox-ws_claude", "normalbox-ws_vscode-cli", "normalbox-ws_vscode-server"]
+        names = [
+            "normalbox-ws_feature_claude_dotclaude",
+            "normalbox-ws_feature_vscode_cli",
+            "normalbox-ws_feature_vscode_server",
+        ]
         self.assertEqual(document["volumes"], {name: {"name": name} for name in names})
         volumes = document["services"]["box"]["volumes"]
         targets = {
@@ -292,9 +296,9 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(
             targets,
             {
-                "normalbox-ws_claude": "/home/vscode/.claude",
-                "normalbox-ws_vscode-cli": "/home/vscode/.vscode/cli",
-                "normalbox-ws_vscode-server": "/home/vscode/.vscode-server",
+                "normalbox-ws_feature_claude_dotclaude": "/home/vscode/.claude",
+                "normalbox-ws_feature_vscode_cli": "/home/vscode/.vscode/cli",
+                "normalbox-ws_feature_vscode_server": "/home/vscode/.vscode-server",
             },
         )
         environment = document["services"]["box"]["environment"]
@@ -313,7 +317,7 @@ class BuildPlanTest(unittest.TestCase):
         )
         self.assertEqual(
             set(plan.document["volumes"]),
-            {"normalbox-ws_vscode-cli", "normalbox-ws_vscode-server"},
+            {"normalbox-ws_feature_vscode_cli", "normalbox-ws_feature_vscode_server"},
         )
         box = plan.document["services"]["box"]
         targets = [mount["target"] for mount in box["volumes"]]
@@ -445,10 +449,15 @@ class BuildPlanTest(unittest.TestCase):
         box = plan.document["services"]["box"]
         self.assertEqual(box["environment"]["FAKE_VAR"], "/workspaces/ws /home/dev")
         self.assertEqual(
-            plan.document["volumes"]["normalbox-ws_fake"], {"name": "normalbox-ws_fake"}
+            plan.document["volumes"]["normalbox-ws_feature_fake_fake"],
+            {"name": "normalbox-ws_feature_fake_fake"},
         )
         self.assertIn(
-            {"type": "volume", "source": "normalbox-ws_fake", "target": "/home/dev/.fake"},
+            {
+                "type": "volume",
+                "source": "normalbox-ws_feature_fake_fake",
+                "target": "/home/dev/.fake",
+            },
             box["volumes"],
         )
         self.assertIn(
@@ -532,21 +541,6 @@ class BuildPlanTest(unittest.TestCase):
                 ),
                 unscoped_feature_registry=registry,
             )
-
-    def test_rejects_recipes_that_set_the_same_volume(self):
-        def factory(reservation):
-            return FakeUnscopedFeature(
-                reservation,
-                make_contribution=lambda *, spec, env_handle: ContainerContribution(
-                    workspace_volume_targets_by_name={"vscode-cli": "/x"}
-                ),
-            )
-
-        # The recipes contribute in the order of the names of their features.
-        with self.assertRaisesRegex(
-            CommandError, "feature vscode sets names that are already set: normalbox-ws_vscode-cli"
-        ):
-            self.draft_with_fake_feature(factory=factory)
 
     def test_shares_claude_md_of_the_config_dir_of_claude_read_only(self):
         claude_config_dir = self.base / "claude"

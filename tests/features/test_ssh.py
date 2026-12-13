@@ -222,7 +222,7 @@ class SshContainerRecipeTest(unittest.TestCase):
             {"SSH_AUTH_SOCK": "/run/normalbox/ssh-agent.sock"},
         )
         self.assertEqual(
-            dict(contribution.workspace_volume_targets_by_name), {"ssh": "/home/dev/.ssh"}
+            dict(contribution.workspace_volume_targets_by_name), {"dotssh": "/home/dev/.ssh"}
         )
         self.assertEqual(contribution.warnings, ())
 

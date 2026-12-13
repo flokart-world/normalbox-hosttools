@@ -214,6 +214,14 @@ class UnscopedFeatureRegistryTest(unittest.TestCase):
                 integrations=[],
             )
 
+    def test_rejects_a_feature_whose_name_is_not_an_entry_name(self):
+        class Underscored(BareUnscopedFeature):
+            name = "my_feature"
+            name_effects_by_realm = MappingProxyType(dict.fromkeys(Realm, NameEffect.ENABLES))
+
+        with self.assertRaisesRegex(ValueError, "a feature has the name 'my_feature'"):
+            UnscopedFeatureRegistry(feature_factories=[Underscored], integrations=[])
+
     def test_the_ledger_gives_the_feature_and_the_name_of_each_handle(self):
         class Reserving(BareUnscopedFeature):
             name = "reserving"

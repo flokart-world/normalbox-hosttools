@@ -287,18 +287,13 @@ def build_plan_draft(
             env_ledger=env_ledger,
         )
         feature_volume_targets_by_docker_name = {
-            ws.docker_volume_name(name): target
+            ws.docker_feature_volume_name(feature_name=feature.name, volume_name=name): target
             for name, target in contribution.workspace_volume_targets_by_name.items()
         }
         _check_names_not_already_set(
             feature_env.keys(),
             feature_name=feature.name,
             existing_names=RESERVED_ENV_NAMES,
-        )
-        _check_names_not_already_set(
-            feature_volume_targets_by_docker_name.keys(),
-            feature_name=feature.name,
-            existing_names=volume_targets_by_docker_name.keys(),
         )
         host_env.update(feature_env)
         volume_targets_by_docker_name.update(feature_volume_targets_by_docker_name)

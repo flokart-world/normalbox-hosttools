@@ -30,7 +30,7 @@ USER_SETTINGS_FILE_NAME = "settings.json"
 _CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"
 _INSTRUCTIONS_FILE_NAME = "CLAUDE.md"
 _PROJECTS_DIR_NAME = "projects"
-_VOLUME_NAME = "claude"
+_VOLUME_NAME = "dotclaude"
 
 DEFAULT_GLOBAL_SETTINGS: Mapping[str, object] = MappingProxyType(
     {

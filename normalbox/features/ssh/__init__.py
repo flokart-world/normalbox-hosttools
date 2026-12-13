@@ -36,7 +36,7 @@ _LAYER_SOURCE_DIR = Path(__file__).parent / "image"
 _AGENT_TARGET = "/run/normalbox/ssh-agent.sock"
 _FILTER_SOCKET_NAME = "agent.sock"
 _AUTH_SOCK_VAR = "SSH_AUTH_SOCK"
-_VOLUME_NAME = "ssh"
+_VOLUME_NAME = "dotssh"
 _AGENT_KEY = "agent"
 
 

@@ -57,6 +57,14 @@ class Workspace:
         """Returns the name that Docker has for the volume `volume_name` of the workspace."""
         return f"{self.project}_{volume_name}"
 
+    def docker_feature_volume_name(self, *, feature_name: str, volume_name: str) -> str:
+        """Returns the name that Docker has for the volume `volume_name` of a feature.
+
+        `feature_name` must be an entry name. An entry name has no "_", so the
+        volumes of 2 features have different names.
+        """
+        return self.docker_volume_name(f"feature_{feature_name}_{volume_name}")
+
     def app_endpoint(self, *, gateway_port: int) -> AppEndpoint:
         return AppEndpoint(app_host=f"{self.name}.localhost", gateway_port=gateway_port)
 
