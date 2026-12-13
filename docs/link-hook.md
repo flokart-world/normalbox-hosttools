@@ -214,6 +214,10 @@ closes the page and warns. The hook does not give the URL to `xdg-open`,
 and the hook stops each later request of the page. The page shows the site until
 Chrome closes the page.
 
+The hook also closes the page when the URL is the URL that Chrome
+reported at the creation of the page, because Chrome can report the URL
+of a new page before the page loads the URL.
+
 ## Callbacks of sign-ins
 
 A program in the container, such as Claude Code, can sign in with OAuth.

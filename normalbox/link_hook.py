@@ -128,6 +128,8 @@ class LinkHook:
         # that the page has not loaded. This holds for an event too. With
         # Chrome 159 on Linux, Target.targetCreated gave the URL of
         # Target.createTarget before Chrome paused the request of that URL.
+        # It also gave the URL of a link for the new page of a Ctrl+click,
+        # of a middle click and of a Shift+click.
         # RenderFrameDevToolsAgentHost::GetURL in
         # content/browser/devtools/render_frame_devtools_agent_host.cc of
         # Chromium 158.0.8127.107 gives the URL for both.
@@ -300,17 +302,21 @@ class LinkHook:
         #   detaches from it (DevToolsAgentHostImpl::AttachClient and
         #   DevToolsAgentHostImpl::DetachClient in
         #   devtools_agent_host_impl.cc).
-        if old_page_state is not None and new_page_state.attached != old_page_state.attached:
+        if old_page_state is None:
+            # Without the old state, the hook cannot tell which case sent
+            # the event.
+            self._page_states[page_id] = new_page_state
+        elif new_page_state.attached != old_page_state.attached:
             # The field `attached` changes only in the second case. No
             # navigation commits in that case, so the hook keeps the URL
             # that it knows.
             self._page_states[page_id] = old_page_state._replace(attached=new_page_state.attached)
-        elif old_page_state is None or new_page_state.url == old_page_state.url:
-            self._page_states[page_id] = new_page_state
         else:
-            self._on_page_navigated(page_id=page_id, new_page_state=new_page_state)
+            # The URL can be the URL that the hook knows, because the page
+            # had possibly not loaded that URL.
+            self._on_page_committed(page_id=page_id, new_page_state=new_page_state)
 
-    def _on_page_navigated(self, *, page_id: str, new_page_state: _PageState) -> None:
+    def _on_page_committed(self, *, page_id: str, new_page_state: _PageState) -> None:
         # A request that the hook stops does not lead here. With Chrome
         # 159 on Linux, Chrome sent no event after the hook stopped a
         # request of a page. This held for a navigation that a script of

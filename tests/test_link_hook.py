@@ -315,15 +315,41 @@ class LinkHookTest(unittest.TestCase):
             * 2,
         )
 
-    def test_opens_the_url_of_a_new_page_that_chrome_reports_again_before_the_request(self):
+    def test_closes_a_new_page_that_shows_the_url_of_its_creation_without_a_request(self):
         url = "https://example.com/"
         self.chrome.announce(NEW_PAGE, url=url)
         self.chrome.announce(NEW_PAGE, url=url, event="Target.targetInfoChanged")
+        self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, [])
+        self.assertEqual(
+            self.chrome.warnings,
+            [
+                "the page of 'https://example.com/' was closed, because the page showed the site"
+                " without a request that the link hook can stop"
+            ],
+        )
+
+    def test_opens_the_url_of_a_new_page_that_a_devtools_client_attaches_to_before_the_request(
+        self,
+    ):
+        url = "https://example.com/"
+        self.chrome.announce(NEW_PAGE, url=url)
+        self.chrome.announce(NEW_PAGE, url=url, event="Target.targetInfoChanged", attached=True)
         self.chrome.send_paused_request(url)
         self.chrome.expect("Fetch.failRequest", params=ABORT)
         self.chrome.expect("Target.closeTarget", params={"targetId": NEW_PAGE})
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [url])
+        self.assertEqual(self.chrome.warnings, [])
+
+    def test_keeps_a_page_of_the_app_that_loads_its_url_again(self):
+        self.chrome.announce(APP_PAGE, url=APP_URL, event="Target.targetInfoChanged")
+        # The next command of the hook is for this request, so the hook
+        # closed no page.
+        self.chrome.send_paused_request(APP_URL, frame=APP_PAGE)
+        self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
+        self.chrome.close_pipe()
         self.assertEqual(self.chrome.warnings, [])
 
     def test_keeps_a_page_when_a_devtools_client_attaches_during_a_paused_request(self):
