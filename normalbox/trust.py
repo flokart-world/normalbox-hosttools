@@ -15,12 +15,18 @@ from types import MappingProxyType
 
 import yaml
 
+from . import HOSTTOOLS_ROOT
 from .entry_names import check_entry_name
 from .errors import CommandError
 from .features.base import GlobalScopedFeatureRegistry, UnscopedFeatureRegistry
 from .files import read_regular_file
 from .flavor import DEFAULT_FLAVOR_NAME, Flavor, parse_flavor
-from .hosttools_dirs import hosttools_config_dir
+from .hosttools_dirs import (
+    hosttools_config_dir,
+    hosttools_data_dir,
+    hosttools_runtime_dir,
+    hosttools_state_dir,
+)
 from .origins import extract_https_origin
 from .parsing import check_keys, check_mapping, parse_member, parse_path
 from .terminal_text import quote_untrusted_path
@@ -291,13 +297,6 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
         name: _parse_workspace(value, name=name, grantable=grantable)
         for name, value in _named_entries(context="workspaces", value=document.get("workspaces"))
     }
-    # TODO: Reject `trust.yaml` when the directory of a workspace holds one
-    # of the following paths, because a program in the box can read and
-    # write each file of the workspace:
-    # - `trust.yaml` itself.
-    # - The secret of an upstream.
-    # - A path of the host that the configuration of a feature references.
-    # - The tools that are currently running.
     owners: dict[Path, str] = {}
     for grant in workspaces.values():
         if grant.path in owners:
@@ -321,8 +320,40 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
     )
 
 
+def _find_paths_that_the_tools_rely_on(trust: Trust) -> list[Path]:
+    # TODO: Add the following paths:
+    # - Each path of the host that the configuration of a feature references.
+    # - The directory of the Chrome profiles on WSL, which is a directory of
+    #   Windows.
+    paths = [hosttools_config_dir(), hosttools_state_dir(), hosttools_data_dir(), HOSTTOOLS_ROOT]
+    runtime_dir = hosttools_runtime_dir()
+    if runtime_dir is not None:
+        paths.append(runtime_dir)
+    paths.extend(
+        upstream.secret_path
+        for grant in trust.workspaces.values()
+        for upstream in grant.upstreams.values()
+    )
+    return paths
+
+
+def _check_that_no_workspace_holds(paths: Sequence[Path], *, trust: Trust) -> None:
+    real_paths = [path.resolve() for path in paths]
+    for grant in trust.workspaces.values():
+        directory = grant.path.resolve()
+        for real_path in real_paths:
+            if real_path.is_relative_to(directory):
+                raise CommandError(
+                    f"the directory of workspace {grant.name} must not hold"
+                    f" {quote_untrusted_path(real_path)}, because a program in the box can"
+                    " write each file of that directory"
+                )
+
+
 def load_trust(unscoped_feature_registry: UnscopedFeatureRegistry) -> Trust:
     data = _read_owned_file(
         trust_path(), forbidden_mode=_TRUST_FORBIDDEN_MODE, limit=MAX_TRUST_BYTES
     )
-    return parse_trust(data, unscoped_feature_registry=unscoped_feature_registry)
+    trust = parse_trust(data, unscoped_feature_registry=unscoped_feature_registry)
+    _check_that_no_workspace_holds(_find_paths_that_the_tools_rely_on(trust), trust=trust)
+    return trust

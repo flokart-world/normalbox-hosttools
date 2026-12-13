@@ -49,7 +49,7 @@ workspaces:
 | `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See ["Flavors"](#flavors). |
 | `upstreams` | Optional. Named services that the credential proxy relays to. See ["Upstreams"](#upstreams). |
 | `callback_sites` | Optional. Named lists of the origins of the pages that may send the browser to a callback in the container, such as a sign-in page. An origin must be `https://<host>` or `https://<host>:<port>` in lowercase, without the port 443. See ["Callbacks of sign-ins"](link-hook.md#callbacks-of-sign-ins). |
-| `workspaces` | The registered workspaces. `path` must be the real path of the directory. The directory of a workspace must not be inside the directory of another workspace. The directory must meet the conditions of ["Paths that the box can write"](#paths-that-the-box-can-write). `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
+| `workspaces` | The registered workspaces. `path` is the directory of the workspace. `upstreams` and `callback_sites` list the names of the entries above that the workspace may use. `flavor` is the name of the flavor of the workspace. A workspace without `flavor` uses the flavor `default`, and `flavors` must then define it. |
 
 The names of the entries of `flavors`, `upstreams`, `callback_sites` and
 `workspaces`, and the names of the agents of the feature `ssh`, must be
@@ -58,6 +58,19 @@ digits and `-`, with no `-` at the start or the end, so such a name cannot
 have `_`. The name of an upstream needs this form, because the box uses it
 as a host name. The tools check the other names in this list with the same
 rule. A path must be absolute, and `~` is expanded.
+
+The `path` of a workspace must meet the following conditions:
+
+- It is the real path of the directory.
+- The directory is not inside the directory of another workspace.
+- The directory holds none of the following, because a program in the
+  box can write each file of the directory:
+  - The secret of an upstream.
+  - The tools.
+  - A directory where the tools keep their files, such as the directory
+    of `trust.yaml`.
+- The directory meets the conditions of
+  ["Paths that the box can write"](#paths-that-the-box-can-write).
 
 A subcommand accepts `<dir>` only when the real path of `<dir>` is the
 `path` of a workspace. The workspace takes its name from this

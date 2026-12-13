@@ -671,6 +671,76 @@ class LoadTrustTest(TempDirTest):
         with self.assertRaisesRegex(CommandError, "cannot open"):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
+    def write_trust_with_workspace(
+        self, *, upstream_secret=None, name="config/normalbox/trust.yaml"
+    ):
+        workspace = {"path": str(self.base / "ws")}
+        document = {"flavors": _default_flavors_mapping(), "workspaces": {"ws": workspace}}
+        if upstream_secret is not None:
+            document["upstreams"] = {
+                "rxkv": {
+                    "type": "bearer",
+                    "url": "https://rxkv.example.com",
+                    "secret": str(upstream_secret),
+                }
+            }
+            workspace["upstreams"] = ["rxkv"]
+        self.write(yaml_document(document), name=name, mode=0o644)
+
+    def test_accepts_a_workspace_that_holds_no_path_that_the_tools_rely_on(self):
+        self.write_trust_with_workspace(upstream_secret=self.base / "secret")
+        self.assertEqual(load_trust(BUILTIN_UNSCOPED_REGISTRY).workspaces.keys(), {"ws"})
+
+    def test_rejects_a_workspace_that_holds_a_directory_of_the_tools(self):
+        self.write_trust_with_workspace()
+        for variable in ("XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
+            home = self.base / "ws" / variable
+            with (
+                self.subTest(variable),
+                mock.patch.dict(os.environ, {variable: str(home)}),
+                self.assertRaisesRegex(
+                    CommandError, f"workspace ws must not hold '{home}/normalbox'"
+                ),
+            ):
+                load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+    def test_rejects_a_workspace_that_holds_trust_yaml(self):
+        self.write_trust_with_workspace(name="ws/config/normalbox/trust.yaml")
+        home = self.base / "ws" / "config"
+        with (
+            mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(home)}),
+            self.assertRaisesRegex(CommandError, f"workspace ws must not hold '{home}/normalbox'"),
+        ):
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+    def test_rejects_a_workspace_that_holds_the_running_tools(self):
+        self.write_trust_with_workspace()
+        tools = self.base / "ws" / "src" / "hosttools"
+        with (
+            mock.patch("normalbox.trust.HOSTTOOLS_ROOT", tools),
+            self.assertRaisesRegex(CommandError, f"workspace ws must not hold '{tools}'"),
+        ):
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+    def test_rejects_a_workspace_that_holds_the_secret_of_an_upstream(self):
+        secret = self.base / "ws" / "secret"
+        self.write_trust_with_workspace(upstream_secret=secret)
+        with self.assertRaisesRegex(CommandError, f"workspace ws must not hold '{secret}'"):
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+    def test_rejects_a_workspace_that_holds_the_target_of_a_link(self):
+        self.write_trust_with_workspace()
+        (self.base / "ws").mkdir()
+        link = self.base / "state"
+        link.symlink_to(self.base / "ws")
+        with (
+            mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(link)}),
+            self.assertRaisesRegex(
+                CommandError, f"workspace ws must not hold '{self.base}/ws/normalbox'"
+            ),
+        ):
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
 
 if __name__ == "__main__":
     unittest.main()
