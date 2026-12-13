@@ -62,6 +62,10 @@ the design assumes the following conditions of the host and of Chrome:
   the image, such as Docker Engine, containerd, runc or BuildKit.
 - A vulnerability of the browser, because the browser is the last
   boundary.
+- A vulnerability of a program outside the box that reads what a program
+  in the box sends or writes. The other containers of the workspace and
+  the host run such programs, for example nginx of the credential proxy
+  and the Python interpreter that runs the tools.
 - Data that leaves the box. A program in the box can send data to any
   public address, to a granted upstream, and in a lookup of a name.
 - What the user handles in the app, such as an open file or a secret
@@ -237,24 +241,22 @@ the design assumes the following conditions of the host and of Chrome:
   profile of Docker Engine 29.10.1 lets only a program with the
   capability `SYS_ADMIN` create a namespace, and the box does not have
   that capability.
-- A program in the box can write the files of the workspace, because the
-  box mounts the directory of the workspace from the host. git on the
-  host runs the command of `core.fsmonitor` in `.git/config` of the
-  workspace, and the hooks in `.git/hooks` or in the directory of
-  `core.hooksPath`. So git that runs on the host in the directory of the
-  workspace can run, as the user, a command that a program in the box
-  wrote.
+- A command that a program in the box wrote can run on the host as the
+  user. This happens when a program on the host takes commands or
+  settings from a path of the host that a program in the box can write.
+  ["Paths that the box can write"](trust.md#paths-that-the-box-can-write)
+  describes these paths, and the directory of the workspace is such a
+  path.
 
-  The same applies to each other program on the host that takes
-  commands or settings from the files of the workspace, for example a
-  build tool that runs the scripts of the workspace, or an editor or an
-  AI agent that reads its settings from the directory of the workspace.
-  Each such program decides whether it asks the user first.
+  git is such a program. git on the host runs the command of
+  `core.fsmonitor` in `.git/config` of a repository in such a path, and
+  the hooks in `.git/hooks` of that repository or in the directory of
+  `core.hooksPath`.
 
-  A command that runs on the host as the user can become root on the
-  host, because the user can use the rootful daemon of Docker. Docker
-  states: "The docker group grants root-level privileges to the user"
-  (https://docs.docker.com/engine/install/linux-postinstall/).
+  Other examples are a build tool that runs the scripts of the
+  workspace, and an editor or an AI agent that reads its settings from
+  the directory of the workspace. Each such program decides whether it
+  asks the user first.
 - normalbox pins no release of the entries of the following list, and
   does not check a release before its use. A pull or a build takes the
   release that the publisher gives at that time. So a malicious release
