@@ -286,29 +286,6 @@ class LinkHook:
         # chrome://newtab/ and about:blank.
         return origin.scheme in _OPENED_SCHEMES and origin != self._app_origin
 
-    def _on_page_changed(self, *, page_id: str, url: str, attached: bool) -> None:
-        if page_id in self._closing_pages:
-            return
-        old_attached = self._attached_by_page_id.get(page_id)
-        # Chrome 158.0.8127.107 sends the event in the following cases
-        # (content/browser/devtools):
-        # - A navigation of the page commits
-        #   (RenderFrameDevToolsAgentHost::DidFinishNavigation in
-        #   render_frame_devtools_agent_host.cc).
-        # - The first DevTools client attaches to the page, or the last one
-        #   detaches from it (DevToolsAgentHostImpl::AttachClient and
-        #   DevToolsAgentHostImpl::DetachClient in
-        #   devtools_agent_host_impl.cc).
-        if attached == old_attached:
-            self._on_page_committed(page_id=page_id, url=url)
-        else:
-            # Either the hook does not know the page, so that `old_attached`
-            # is None, or a DevTools client attached or detached. The hook
-            # cannot tell which case sent the event for a page that it does
-            # not know, and no navigation commits when a client attaches or
-            # detaches.
-            self._attached_by_page_id[page_id] = attached
-
     def _on_page_committed(self, *, page_id: str, url: str) -> None:
         # A request that the hook stops does not lead here. With Chrome
         # 159 on Linux, Chrome sent no event after the hook stopped a
@@ -331,6 +308,29 @@ class LinkHook:
                 " page showed the site"
                 " without a request that the link hook can stop"
             )
+
+    def _on_page_changed(self, *, page_id: str, url: str, attached: bool) -> None:
+        if page_id in self._closing_pages:
+            return
+        old_attached = self._attached_by_page_id.get(page_id)
+        # Chrome 158.0.8127.107 sends the event in the following cases
+        # (content/browser/devtools):
+        # - A navigation of the page commits
+        #   (RenderFrameDevToolsAgentHost::DidFinishNavigation in
+        #   render_frame_devtools_agent_host.cc).
+        # - The first DevTools client attaches to the page, or the last one
+        #   detaches from it (DevToolsAgentHostImpl::AttachClient and
+        #   DevToolsAgentHostImpl::DetachClient in
+        #   devtools_agent_host_impl.cc).
+        if attached == old_attached:
+            self._on_page_committed(page_id=page_id, url=url)
+        else:
+            # Either the hook does not know the page, so that `old_attached`
+            # is None, or a DevTools client attached or detached. The hook
+            # cannot tell which case sent the event for a page that it does
+            # not know, and no navigation commits when a client attaches or
+            # detaches.
+            self._attached_by_page_id[page_id] = attached
 
     def _on_event(self, message: Message) -> None:
         method = message["method"]
