@@ -751,16 +751,16 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             before_open = relay_registry.start_relay_for
         browser.set_up_profile(launcher=launcher, app=app, token=token)
 
-        def start_window() -> browser.ChromeWithLinkHook:
-            return browser.start_chrome_with_link_hook(
+        context.enter_running(
+            window_opener=browser.AppWindowOpener(
                 launcher=launcher,
                 app=app,
                 all_hooks_work=all_hooks_work,
                 before_open=before_open,
                 warn=context.warn,
-            )
-
-        context.enter_running(start_window=start_window, forward_registry=forward_registry)
+            ),
+            forward_registry=forward_registry,
+        )
         completion.move_output_and_report_ready()
         ready = True
         say(f"{ws.name} is ready. Its app gateway is {endpoint.gateway_url}")

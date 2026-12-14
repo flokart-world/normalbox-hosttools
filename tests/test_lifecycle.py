@@ -688,15 +688,8 @@ class LifecycleTest(WorkspaceTestCase):
             start_containers=start_containers_mock,
         )
 
-    def start_window_and_return_its_arguments(self, mocks):
-        """Calls the function that the context got.
-
-        Returns the arguments that the function gave to start_chrome_with_link_hook.
-        """
-        start_window = mocks.context.enter_running.call_args.kwargs["start_window"]
-        with mock.patch.object(lifecycle.browser, "start_chrome_with_link_hook") as start_chrome:
-            self.assertIs(start_window(), start_chrome.return_value)
-        return start_chrome.call_args.kwargs
+    def window_opener_of_the_context(self, mocks):
+        return mocks.context.enter_running.call_args.kwargs["window_opener"]
 
     def test_the_supervisor_on_wsl_starts_the_keeper_of_the_interop_server_before_the_launcher(
         self,
@@ -756,17 +749,14 @@ class LifecycleTest(WorkspaceTestCase):
         )
         self.assertEqual(mocks.context_class.call_args.kwargs["gateway_port"], GATEWAY_PORT)
         mocks.context.enter_running.assert_called_once_with(
-            start_window=mock.ANY, forward_registry=forward_registry_class.return_value
-        )
-        self.assertEqual(
-            self.start_window_and_return_its_arguments(mocks),
-            {
-                "launcher": mocks.launcher,
-                "app": mocks.app,
-                "all_hooks_work": mock.ANY,
-                "before_open": lifecycle._ignore_link,
-                "warn": mocks.context.warn,
-            },
+            window_opener=lifecycle.browser.AppWindowOpener(
+                launcher=mocks.launcher,
+                app=mocks.app,
+                all_hooks_work=mock.ANY,
+                before_open=lifecycle._ignore_link,
+                warn=mocks.context.warn,
+            ),
+            forward_registry=forward_registry_class.return_value,
         )
         self.assertEqual(
             events,
@@ -861,7 +851,7 @@ class LifecycleTest(WorkspaceTestCase):
             warn=mocks.context.warn,
         )
         self.assertEqual(
-            self.start_window_and_return_its_arguments(mocks)["before_open"],
+            self.window_opener_of_the_context(mocks).before_open,
             registry.start_relay_for,
         )
         registry.close.assert_called_once_with()
@@ -924,7 +914,7 @@ class LifecycleTest(WorkspaceTestCase):
         mocks = self.run_with_plan(gateway_class=gateway_class)
         self.assertIs(
             gateway_class.call_args.kwargs["relay_condition"],
-            self.start_window_and_return_its_arguments(mocks)["all_hooks_work"],
+            self.window_opener_of_the_context(mocks).all_hooks_work,
         )
 
     def test_a_run_reports_a_gateway_that_cannot_listen(self):

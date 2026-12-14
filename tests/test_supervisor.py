@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from normalbox import supervisor, supervisor_control
+from normalbox import browser, supervisor, supervisor_control
 from normalbox.errors import CommandError
 from normalbox.forward import Forward, ForwardChange, ForwardRegistry
 from normalbox.workspace import Workspace
@@ -63,6 +63,9 @@ class SupervisorContextTest(unittest.TestCase):
         self.addCleanup(chrome.exited.set)
         return chrome
 
+    def open_window(self, *, hold):
+        hold(self.new_chrome())
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -75,7 +78,8 @@ class SupervisorContextTest(unittest.TestCase):
         # The stop waits for the server to check whether it must end.
         self.enterContext(mock.patch.object(supervisor, "_SHUTDOWN_POLL_INTERVAL_IN_SECONDS", 0.01))
         self.chromes = []
-        self.start_window = mock.Mock(side_effect=self.new_chrome)
+        self.window_opener = mock.Mock(spec=browser.AppWindowOpener)
+        self.window_opener.run.side_effect = self.open_window
         self.forward_registry = mock.Mock(spec=ForwardRegistry)
         self.forward_registry.snapshot.return_value = ()
         self.stopped = False
@@ -110,7 +114,7 @@ class SupervisorContextTest(unittest.TestCase):
 
     def enter_running(self):
         self.context.enter_running(
-            start_window=self.start_window, forward_registry=self.forward_registry
+            window_opener=self.window_opener, forward_registry=self.forward_registry
         )
 
     def answers_during_the_cleanup(self):
@@ -150,15 +154,28 @@ class SupervisorContextTest(unittest.TestCase):
         self.assertEqual(self.request("open"), {"error": "my-ws is starting. Try again later."})
         self.enter_running()
         self.assertEqual(self.request("open"), {"warnings": {"count": 0, "last": None}})
-        self.start_window.assert_called_once_with()
+        self.window_opener.run.assert_called_once_with(hold=mock.ANY)
         self.assertTrue(self.request("status")["chrome_running"])
+
+    def test_stop_closes_a_chrome_of_a_window_that_cannot_open(self):
+        self.enter_running()
+        chrome = _FakeChrome()
+
+        def give_a_chrome_and_fail(*, hold):
+            hold(chrome)
+            raise CommandError("cannot start chrome")
+
+        self.window_opener.run.side_effect = give_a_chrome_and_fail
+        self.assertEqual(self.request("open"), {"error": "cannot start chrome"})
+        self.stop_once()
+        self.assertEqual(chrome.closes, [10])
 
     def test_refuses_a_window_and_a_forward_during_a_stop_before_the_start_ends(self):
         self.assertEqual(
             self.answers_during_the_cleanup(),
             ["my-ws is stopping", "my-ws is stopping", "stopping"],
         )
-        self.start_window.assert_not_called()
+        self.window_opener.run.assert_not_called()
 
     def test_changes_the_forwards_only_while_running(self):
         self.assertEqual(self.request_forward(), {"error": "my-ws is starting. Try again later."})
@@ -187,7 +204,7 @@ class SupervisorContextTest(unittest.TestCase):
 
     def test_reports_a_window_that_cannot_start(self):
         self.enter_running()
-        self.start_window.side_effect = CommandError("cannot start chrome")
+        self.window_opener.run.side_effect = CommandError("cannot start chrome")
         self.assertEqual(self.request("open"), {"error": "cannot start chrome"})
         self.assertFalse(self.request("status")["chrome_running"])
 
@@ -400,12 +417,12 @@ class ChromeRegistryTest(unittest.TestCase):
     def test_refuses_to_open_after_close_all(self):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
         registry = supervisor._ChromeRegistry(ws=ws, warn=mock.Mock())
-        start_window = mock.Mock()
-        registry.accept_windows(start_window)
+        window_opener = mock.Mock(spec=browser.AppWindowOpener)
+        registry.accept_windows(window_opener)
         self.assertTrue(registry.close_all())
         with self.assertRaisesRegex(CommandError, "my-ws is stopping"):
             registry.open()
-        start_window.assert_not_called()
+        window_opener.run.assert_not_called()
 
     def test_closes_a_chrome_that_started_during_close_all(self):
         ws = Workspace(make_grant(name="my-ws", path=Path(tempfile.gettempdir()).resolve()))
@@ -413,12 +430,14 @@ class ChromeRegistryTest(unittest.TestCase):
         registry = supervisor._ChromeRegistry(ws=ws, warn=warnings.append)
         chrome = _FakeChrome()
 
-        def start_window():
+        def open_window(*, hold):
             # A stop arrives while Chrome starts.
             self.assertTrue(registry.close_all())
-            return chrome
+            hold(chrome)
 
-        registry.accept_windows(start_window)
+        window_opener = mock.Mock(spec=browser.AppWindowOpener)
+        window_opener.run.side_effect = open_window
+        registry.accept_windows(window_opener)
         with self.assertRaisesRegex(CommandError, "my-ws is stopping"):
             registry.open()
         self.assertEqual(chrome.closes, [10])

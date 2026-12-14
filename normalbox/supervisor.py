@@ -50,12 +50,17 @@ def _shorten_for_summary(warning: str) -> str:
 class _ChromeRegistry:
     """Holds each Chrome that the supervisor started until it exits, so that a stop can close it."""
 
+    # FIXME: A Chrome without a window runs until the stop, also when no
+    # window uses it. That is the case after its last window closes, and
+    # after a window that could not open. The registry must close such a
+    # Chrome, and a later window must then open in a new Chrome.
+
     def __init__(self, *, ws: Workspace, warn: Callable[[str], None]) -> None:
         self._ws = ws
         self._warn = warn
         self._chromes_lock = threading.Lock()
         self._chromes: set[browser.ChromeWithLinkHook] = set()
-        self._start_window: Callable[[], browser.ChromeWithLinkHook] | None = None
+        self._window_opener: browser.AppWindowOpener | None = None
         self._closed = False
 
     def any_running(self) -> bool:
@@ -91,20 +96,11 @@ class _ChromeRegistry:
         )
         return False
 
-    def accept_windows(self, start_window: Callable[[], browser.ChromeWithLinkHook]) -> None:
+    def accept_windows(self, window_opener: browser.AppWindowOpener) -> None:
         with self._chromes_lock:
-            self._start_window = start_window
+            self._window_opener = window_opener
 
-    def open(self) -> None:
-        with self._chromes_lock:
-            if self._closed:
-                raise CommandError(_build_stopping_text(self._ws))
-            start_window = self._start_window
-        if start_window is None:
-            raise CommandError(_build_starting_text(self._ws))
-        # The start can take a long time, and the lock would delay a status
-        # and a stop for that time.
-        chrome = start_window()
+    def _hold(self, chrome: browser.ChromeWithLinkHook) -> None:
         with self._chromes_lock:
             closed_during_start = self._closed
             if not closed_during_start:
@@ -116,6 +112,17 @@ class _ChromeRegistry:
             self._wait_for(chrome)
             raise CommandError(_build_stopping_text(self._ws))
         threading.Thread(target=self._wait_for, args=(chrome,), daemon=True).start()
+
+    def open(self) -> None:
+        with self._chromes_lock:
+            if self._closed:
+                raise CommandError(_build_stopping_text(self._ws))
+            window_opener = self._window_opener
+        if window_opener is None:
+            raise CommandError(_build_starting_text(self._ws))
+        # The start can take a long time, and the lock would delay a status
+        # and a stop for that time.
+        window_opener.run(hold=self._hold)
 
     def close_all(self) -> bool:
         """Closes each Chrome, and makes open fail from then on.
@@ -277,15 +284,15 @@ class SupervisorContext:
     def enter_running(
         self,
         *,
-        start_window: Callable[[], browser.ChromeWithLinkHook],
+        window_opener: browser.AppWindowOpener,
         forward_registry: ForwardRegistry,
     ) -> None:
         """Moves to the state RUNNING.
 
-        `start_window` must start a Chrome with a window of the app. The
-        profile of that Chrome must hold the token that the app accepts.
+        The context opens each window with `window_opener`. The profile of
+        `window_opener` must hold the token that the app accepts.
         """
-        self._chrome_registry.accept_windows(start_window)
+        self._chrome_registry.accept_windows(window_opener)
         with self._state_lock:
             self._started_at = datetime.now(UTC)
             self._state = WorkspaceState.RUNNING
