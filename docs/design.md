@@ -5,7 +5,7 @@ other documents do not show:
 
 - The threat model.
 - The risks that normalbox accepts.
-- The roles of the image and of the volumes.
+- The resources that stay even after the container is removed.
 - The alternatives that normalbox did not take, and the reasons.
 
 This document uses the terms that the README defines, such as the box.
@@ -323,25 +323,42 @@ the design assumes the following conditions of the host and of Chrome:
     In a check with WSL 3.0.5.0, the window closed at `wsl --shutdown`.
     ["Risk of a window of the app that stays open"](supervisor.md#risk-of-a-window-of-the-app-that-stays-open)
     describes the details.
+- A later container uses what a program in the box wrote to a resource
+  that stays after the container is removed. So an attacker who
+  controlled a program in the box can keep that control after the
+  container is created again. The following are 2 examples:
+  - An extension of VS Code in a volume runs in the later container.
+  - A Service Worker in the Chrome profile answers the requests of the
+    pages of the app in place of the app. So it can change a page, and
+    the changed page can use the app as the user does, for example to
+    run a program in the later container.
 
-## Images and volumes
+  normalbox does not check what these resources hold, and no command of
+  normalbox removes all of them.
+  ["Persisted resources"](#persisted-resources) lists these resources.
 
-- The image decides the releases of the tools, in the same way as it
-  decides the releases of the packages of apt. A build of the image
-  updates them. So no feature has a setting that selects the release of
-  its tool.
-- A volume keeps only what must stay when the container is created again,
-  such as `~/.claude`, `~/.ssh`, and the servers and the extensions that
-  VS Code downloads.
-- The home directory is not a volume, because of the following reasons:
-  - Docker copies the content of the image into a named volume only when
-    the volume is empty. So what the Dockerfile puts in the home
-    directory, such as rustup, would stay as it was when the volume was
-    created.
-  - A change that a program in the box makes in the home directory would
-    stay after the container is created again.
-- normalbox does not stop a tool in the box from updating itself,
-  because the user decides whether to stop such updates.
+## Persisted resources
+
+The following resources stay even after the container is removed:
+
+- The image of the workspace, and the volume of the builder, which
+  holds the layers and the cache mounts of the builds.
+- The volumes of the features. A volume keeps only what must stay when
+  the container is created again, such as `~/.claude`, `~/.ssh`, and the
+  servers and the extensions that VS Code downloads.
+- The Chrome profile of the workspace, which holds the data that the
+  pages of the app save, such as Service Workers, the HTTP cache and
+  IndexedDB.
+- The paths of the host that the box mounts and can write, such as the
+  directory of the workspace.
+  ["Paths that the box can write"](trust.md#paths-that-the-box-can-write)
+  states them.
+- The data of the DinD of the workspace, when the setup of the host
+  keeps them.
+
+A program in the box can write each of these resources. It writes the
+image and the volume of the builder through the Dockerfile.
+["Accepted risks"](#accepted-risks) states the risk that follows.
 
 ## Alternatives not taken
 
@@ -369,6 +386,14 @@ the design assumes the following conditions of the host and of Chrome:
   types of the values, because only the feature knows what the file that
   it writes accepts. For example, the feature `git` checks the values
   that it writes to `/etc/gitconfig`.
+- **A volume for the home directory.** The volume would have the
+  following effects:
+  - Docker copies the content of the image into a named volume only when
+    the volume is empty. So what the Dockerfile puts in the home
+    directory, such as rustup, would stay as it was when the volume was
+    created.
+  - A change that a program in the box makes in the home directory would
+    stay after the container is created again.
 
 ### Cleanup
 
@@ -435,6 +460,12 @@ the design assumes the following conditions of the host and of Chrome:
     a run saw, with the time of its push. A run could select only a
     digest that an earlier run had recorded, so the delay would depend on
     how often runs start.
+- **A setting of a feature that selects the release of its tool.** The
+  image decides the releases of the tools, in the same way as it decides
+  the releases of the packages of apt. A build of the image updates
+  them.
+- **Stopping a tool in the box from updating itself.** The user decides
+  whether to stop such updates.
 - **A mode that works offline.** Most of the work in a box needs the
   network.
 - **Giving the commit of VS Code to the container in `environment` of
