@@ -53,12 +53,14 @@ class _FakeChrome:
         self.opened: list[str] = []
         self.warnings: list[str] = []
         self.terminate_chrome = mock.Mock()
+        self.hook_works = mock.Mock()
         self._hook = link_hook.LinkHook(
             from_chrome=self._reader,
             to_chrome=self._writer,
             app_url=APP_URL,
             open_url=self.opened.append,
             terminate_chrome=self.terminate_chrome,
+            hook_works=self.hook_works,
             warn=self.warnings.append,
         )
         self.send_command = self._hook.send
@@ -154,6 +156,7 @@ class _WiredFakeChrome(_FakeChrome):
             app_url=APP_URL,
             before_open=self._before_open,
             terminate_chrome=self.terminate_chrome,
+            hook_works=self.hook_works,
             warn=self.warnings.append,
         )
 
@@ -504,6 +507,48 @@ class LinkHookTest(unittest.TestCase):
     def test_ends_without_a_warning_when_chrome_closes_the_pipe(self):
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.warnings, [])
+        self.chrome.hook_works.clear.assert_not_called()
+
+
+class HookWorksEventTest(unittest.TestCase):
+    def setUp(self):
+        self.chrome = _FakeChrome(self)
+        self.chrome.start()
+
+    def accept_and_wait(self, command):
+        self.chrome.send({"id": command["id"], **ACCEPTED})
+        # The hook handles the messages in order, so it has handled the
+        # reply above when it handles the reply of this command.
+        handled = threading.Event()
+        self.chrome.send_command("Browser.getVersion", then=lambda reply: handled.set())
+        self.chrome.reply(ACCEPTED, method="Browser.getVersion", params=None)
+        self.assertTrue(handled.wait(_TIMEOUT_IN_SEC))
+
+    def test_sets_the_event_once_after_chrome_accepts_both_commands(self):
+        discovery = self.chrome.expect("Target.setDiscoverTargets", params={"discover": True})
+        interception = self.chrome.expect("Fetch.enable", params=DOCUMENT_PATTERNS)
+        self.accept_and_wait(discovery)
+        self.chrome.hook_works.set.assert_not_called()
+        self.accept_and_wait(interception)
+        self.chrome.hook_works.set.assert_called_once_with()
+
+    def test_does_not_set_the_event_after_the_hook_stopped(self):
+        discovery = self.chrome.expect("Target.setDiscoverTargets", params={"discover": True})
+        interception = self.chrome.expect("Fetch.enable", params=DOCUMENT_PATTERNS)
+        self.chrome.send({"id": discovery["id"], **ACCEPTED})
+        self.chrome.write(b"{\0")
+        self.chrome.expect_closed()
+        # The stopped hook still reads this reply.
+        self.chrome.send({"id": interception["id"], **ACCEPTED})
+        self.chrome.close_pipe()
+        self.chrome.hook_works.clear.assert_called_once_with()
+        self.chrome.hook_works.set.assert_not_called()
+
+    def test_does_not_set_the_event_while_chrome_does_not_answer(self):
+        self.chrome.expect("Target.setDiscoverTargets", params={"discover": True})
+        self.chrome.expect("Fetch.enable", params=DOCUMENT_PATTERNS)
+        self.chrome.close_pipe()
+        self.chrome.hook_works.set.assert_not_called()
 
 
 class RejectedCommandTest(unittest.TestCase):
@@ -546,6 +591,7 @@ class LinkHookProblemTest(unittest.TestCase):
             app_url=APP_URL,
             open_url=mock.Mock(),
             terminate_chrome=self.terminate_chrome,
+            hook_works=mock.Mock(),
             warn=self.warnings.append,
         )
 
@@ -561,6 +607,7 @@ class LinkHookProblemTest(unittest.TestCase):
                     app_url=url,
                     open_url=mock.Mock(),
                     terminate_chrome=mock.Mock(),
+                    hook_works=mock.Mock(),
                     warn=mock.Mock(),
                 )
 
@@ -589,6 +636,8 @@ class LinkHookProblemTest(unittest.TestCase):
                     ],
                 )
                 chrome.terminate_chrome.assert_called_once_with()
+                chrome.hook_works.set.assert_not_called()
+                chrome.hook_works.clear.assert_called_once_with()
 
     def test_closes_chrome_when_the_hook_fails(self):
         cases = {
@@ -608,6 +657,8 @@ class LinkHookProblemTest(unittest.TestCase):
                     chrome.warnings[0], "^normalbox closes Chrome, because the link hook died: "
                 )
                 chrome.terminate_chrome.assert_called_once_with()
+                chrome.hook_works.set.assert_called_once_with()
+                chrome.hook_works.clear.assert_called_once_with()
 
     def test_refuses_a_command_after_it_closes_the_input_of_chrome(self):
         chrome = _FakeChrome(self)
@@ -725,7 +776,8 @@ class LinkHookProblemTest(unittest.TestCase):
 
 
 class StartLinkHookTest(unittest.TestCase):
-    def test_returns_the_send_of_the_hook(self):
+    def test_returns_the_send_of_the_hook_that_gets_the_event(self):
+        hook_works = mock.Mock()
         with (
             mock.patch.object(link_hook, "LinkHook") as link_hook_class,
             mock.patch.object(link_hook.threading, "Thread"),
@@ -736,9 +788,11 @@ class StartLinkHookTest(unittest.TestCase):
                 app_url=APP_URL,
                 before_open=mock.Mock(),
                 terminate_chrome=mock.Mock(),
+                hook_works=hook_works,
                 warn=mock.Mock(),
             )
         self.assertIs(send, link_hook_class.return_value.send)
+        self.assertIs(link_hook_class.call_args.kwargs["hook_works"], hook_works)
 
     def test_opens_a_page_of_another_origin_with_xdg_open_after_before_open(self):
         events = []

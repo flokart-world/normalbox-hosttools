@@ -16,6 +16,7 @@ from normalbox import browser, lifecycle, nginx_release, user_scopes, workspace_
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.compose import compose_file_path
 from normalbox.errors import CommandError
+from normalbox.event_conjunction import EventConjunction
 from normalbox.feature_record import (
     feature_record_path,
     read_feature_record,
@@ -687,6 +688,16 @@ class LifecycleTest(WorkspaceTestCase):
             start_containers=start_containers_mock,
         )
 
+    def start_window_and_return_its_arguments(self, mocks):
+        """Calls the function that the context got.
+
+        Returns the arguments that the function gave to start_chrome_with_link_hook.
+        """
+        start_window = mocks.context.enter_running.call_args.kwargs["start_window"]
+        with mock.patch.object(lifecycle.browser, "start_chrome_with_link_hook") as start_chrome:
+            self.assertIs(start_window(), start_chrome.return_value)
+        return start_chrome.call_args.kwargs
+
     def test_the_supervisor_on_wsl_starts_the_keeper_of_the_interop_server_before_the_launcher(
         self,
     ):
@@ -745,10 +756,17 @@ class LifecycleTest(WorkspaceTestCase):
         )
         self.assertEqual(mocks.context_class.call_args.kwargs["gateway_port"], GATEWAY_PORT)
         mocks.context.enter_running.assert_called_once_with(
-            launcher=mocks.launcher,
-            app=mocks.app,
-            before_open=lifecycle._ignore_link,
-            forward_registry=forward_registry_class.return_value,
+            start_window=mock.ANY, forward_registry=forward_registry_class.return_value
+        )
+        self.assertEqual(
+            self.start_window_and_return_its_arguments(mocks),
+            {
+                "launcher": mocks.launcher,
+                "app": mocks.app,
+                "all_hooks_work": mock.ANY,
+                "before_open": lifecycle._ignore_link,
+                "warn": mocks.context.warn,
+            },
         )
         self.assertEqual(
             events,
@@ -843,7 +861,7 @@ class LifecycleTest(WorkspaceTestCase):
             warn=mocks.context.warn,
         )
         self.assertEqual(
-            mocks.context.enter_running.call_args.kwargs["before_open"],
+            self.start_window_and_return_its_arguments(mocks)["before_open"],
             registry.start_relay_for,
         )
         registry.close.assert_called_once_with()
@@ -899,6 +917,14 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(
             (arguments["endpoint"], arguments["box_app_socket_address"]),
             (ENDPOINT, (str(_HOLDER_IP_ADDRESS), 8000)),
+        )
+
+    def test_the_gateway_waits_for_the_hooks_of_the_windows_of_the_run(self):
+        gateway_class = mock.Mock()
+        mocks = self.run_with_plan(gateway_class=gateway_class)
+        self.assertIs(
+            gateway_class.call_args.kwargs["relay_condition"],
+            self.start_window_and_return_its_arguments(mocks)["all_hooks_work"],
         )
 
     def test_a_run_reports_a_gateway_that_cannot_listen(self):
@@ -1022,8 +1048,20 @@ class LifecycleTest(WorkspaceTestCase):
             ) as inspect_ip_address,
             mock.patch.object(lifecycle, "AppGateway") as gateway_class,
         ):
-            gateway = lifecycle._start_gateway(ws=self.ws, endpoint=ENDPOINT, warn=mock.Mock())
+            all_hooks_work = EventConjunction()
+            gateway = lifecycle._start_gateway(
+                ws=self.ws, endpoint=ENDPOINT, all_hooks_work=all_hooks_work, warn=mock.Mock()
+            )
         self.assertIs(gateway, gateway_class.return_value)
+        arguments = gateway_class.call_args.kwargs
+        self.assertEqual(arguments["endpoint"], ENDPOINT)
+        self.assertIs(arguments["relay_condition"], all_hooks_work)
+        self.assertEqual(
+            arguments["relay_error_explanation"],
+            "A Chrome of the workspace runs without a working link hook. The possible causes are"
+            " the following: Chrome has not yet accepted the commands of the link hook, the"
+            " policy RemoteDebuggingAllowed of Chrome is false, or the link hook stopped.",
+        )
         self.assertEqual(
             run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "network-holder"]
         )

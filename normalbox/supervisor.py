@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 
 from . import browser
 from .errors import CommandError
-from .features.base import App
 from .forward import ForwardRegistry
 from .supervisor_control import (
     ControlCommand,
@@ -92,19 +91,7 @@ class _ChromeRegistry:
         )
         return False
 
-    def accept_windows(
-        self,
-        *,
-        launcher: browser.ChromeLauncher,
-        app: App,
-        before_open: Callable[[str], None],
-    ) -> None:
-
-        def start_window() -> browser.ChromeWithLinkHook:
-            return browser.start_chrome_with_link_hook(
-                launcher=launcher, app=app, before_open=before_open, warn=self._warn
-            )
-
+    def accept_windows(self, start_window: Callable[[], browser.ChromeWithLinkHook]) -> None:
         with self._chromes_lock:
             self._start_window = start_window
 
@@ -290,16 +277,15 @@ class SupervisorContext:
     def enter_running(
         self,
         *,
-        launcher: browser.ChromeLauncher,
-        app: App,
-        before_open: Callable[[str], None],
+        start_window: Callable[[], browser.ChromeWithLinkHook],
         forward_registry: ForwardRegistry,
     ) -> None:
         """Moves to the state RUNNING.
 
-        The profile of `launcher` must hold the token that `app` accepts.
+        `start_window` must start a Chrome with a window of the app. The
+        profile of that Chrome must hold the token that the app accepts.
         """
-        self._chrome_registry.accept_windows(launcher=launcher, app=app, before_open=before_open)
+        self._chrome_registry.accept_windows(start_window)
         with self._state_lock:
             self._started_at = datetime.now(UTC)
             self._state = WorkspaceState.RUNNING

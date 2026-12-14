@@ -12,9 +12,11 @@ from normalbox import app_gateway
 from normalbox.app_endpoint import AppEndpoint
 from normalbox.app_gateway import AppGateway
 from normalbox.errors import CommandError
+from normalbox.event_conjunction import EventConjunction
 from tests.connections import WAIT_IN_SECONDS, free_port, open_connection, receive_all
 
 _APP_HOST = "my-ws.localhost"
+_RELAY_ERROR_EXPLANATION = "The test gave this explanation."
 _POLL_INTERVAL_IN_SECONDS = 0.01
 _REQUEST_FOR_APP = f"GET http://{_APP_HOST}/ HTTP/1.1\r\n\r\n".encode()
 
@@ -187,9 +189,12 @@ class AppGatewayTest(unittest.TestCase):
         self.app = _FakeApp(self)
         self.warnings = []
         self.port = free_port()
+        self.relay_condition = EventConjunction()
         self.gateway = AppGateway(
             endpoint=AppEndpoint(app_host=_APP_HOST, gateway_port=self.port),
             box_app_socket_address=("127.0.0.1", self.app.port),
+            relay_condition=self.relay_condition,
+            relay_error_explanation=_RELAY_ERROR_EXPLANATION,
             warn=self.warnings.append,
         )
         self.addCleanup(self.gateway.close)
@@ -205,6 +210,49 @@ class AppGatewayTest(unittest.TestCase):
         connection = open_connection(test=self, port=self.port)
         connection.sendall(data)
         return connection
+
+    def test_relays_a_request_only_after_the_relay_condition_is_set(self):
+        event = self.relay_condition.add_event()
+        wait = self.relay_condition.wait
+        waiting = threading.Event()
+
+        def report_and_wait(*, timeout_in_seconds):
+            waiting.set()
+            return wait(timeout_in_seconds=timeout_in_seconds)
+
+        with mock.patch.object(self.relay_condition, "wait", side_effect=report_and_wait):
+            connection = self.send_raw(_REQUEST_FOR_APP)
+            self.assertTrue(waiting.wait(WAIT_IN_SECONDS))
+            self.assertEqual(self.app.requests, [])
+            event.set()
+            self.assertTrue(receive_all(connection).startswith(b"HTTP/1.1 200 "))
+        self.assertEqual(self.warnings, [])
+
+    def test_refuses_each_request_and_warns_once_while_the_relay_condition_is_not_met(self):
+        self.relay_condition.add_event()
+        requests = {
+            "to the app": _REQUEST_FOR_APP,
+            "to another site": b"CONNECT example.com:443 HTTP/1.1\r\n\r\n",
+        }
+        with mock.patch.object(
+            app_gateway, "_RELAY_CONDITION_TIMEOUT_IN_SECONDS", _POLL_INTERVAL_IN_SECONDS
+        ):
+            for label, request in requests.items():
+                with self.subTest(label):
+                    response = receive_all(self.send_raw(request))
+                    self.assertTrue(response.startswith(b"HTTP/1.1 503 "))
+                    self.assertIn(
+                        b"does not start to relay a connection now. "
+                        + _RELAY_ERROR_EXPLANATION.encode(),
+                        response,
+                    )
+        self.assertEqual(self.app.requests, [])
+        self.assertEqual(len(self.warnings), 1)
+        self.assertRegex(
+            self.warnings[0],
+            "^the app gateway refused a connection of the profile after a wait of .* seconds."
+            f" {_RELAY_ERROR_EXPLANATION} ",
+        )
 
     def test_connects_the_host_name_of_the_app_to_the_app(self):
         response, body = self.request(f"http://{_APP_HOST}/path?a=1&b=2", method="GET")
@@ -561,6 +609,8 @@ class AppGatewayTest(unittest.TestCase):
         gateway = AppGateway(
             endpoint=AppEndpoint(app_host=_APP_HOST, gateway_port=self.port),
             box_app_socket_address=server.getsockname(),
+            relay_condition=self.relay_condition,
+            relay_error_explanation=_RELAY_ERROR_EXPLANATION,
             warn=self.warnings.append,
         )
         self.addCleanup(gateway.close)
@@ -660,6 +710,8 @@ class AppGatewayTest(unittest.TestCase):
             AppGateway(
                 endpoint=AppEndpoint(app_host=_APP_HOST, gateway_port=self.port),
                 box_app_socket_address=("127.0.0.1", self.app.port),
+                relay_condition=self.relay_condition,
+                relay_error_explanation=_RELAY_ERROR_EXPLANATION,
                 warn=self.warnings.append,
             )
 

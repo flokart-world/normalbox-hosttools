@@ -117,6 +117,21 @@ and the Internet does not protect such a device from a page of the app.
 The gateway also does not limit the port of a public destination.
 ["Accepted risks"](design.md#accepted-risks) lists both risks.
 
+## The wait for the link hook
+
+The gateway starts to relay a connection only while the link hook works in
+each running Chrome that normalbox started for a window.
+["While the hook does not work"](link-hook.md#while-the-hook-does-not-work)
+lists the cases in which the hook does not work. In any other state, each
+new connection waits at the gateway. The gateway answers a connection with
+an error when the wait reaches its time limit, and normalbox warns once in a
+run. A window then shows the error of the gateway. A connection that arrives
+after the hook starts to work is relayed.
+
+The wait applies to each destination, and not only to the app. A window
+without a working hook can open a page of any site, and the gateway is then
+the only part of normalbox that can refuse the connection of that page.
+
 ## The switches of Chrome
 
 Each Chrome of the profile gets the following switches. That includes the

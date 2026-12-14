@@ -74,6 +74,31 @@ profile.
 The hook also relies on `xdg-open` of the host, which must meet
 [the requirements of `xdg-open`](xdg-open.md).
 
+## While the hook does not work
+
+The hook stops a window from showing a page of another site only in a
+Chrome in which the hook works. The hook does not work in a Chrome in
+the following cases:
+
+- Chrome has not accepted the command that reports the pages and the
+  command that pauses the requests of documents.
+- Chrome does not answer the commands. When the policy
+  `RemoteDebuggingAllowed` of Chrome is false, Chrome does not start
+  the DevTools pipe (`RemoteDebuggingServer::GetInstance()` in
+  `chrome/browser/devtools/remote_debugging_server.cc` of Chromium
+  158.0.8127.107), and it still opens the window
+  (`BrowserProcessImpl::CreateDevToolsProtocolHandler()` in
+  `chrome/browser/browser_process_impl.cc`). normalbox does not close
+  such a Chrome because of the missing hook.
+- The hook stopped, as
+  ["When the hook cannot continue"](#when-the-hook-cannot-continue)
+  describes, and Chrome has not exited.
+
+The app gateway does not start to relay a connection of the profile
+while the hook does not work in a running Chrome of a window, as
+["The wait for the link hook"](app-gateway.md#the-wait-for-the-link-hook)
+states.
+
 ## When the hook cannot continue
 
 Without the hook, the links of the app would open in the profile of the

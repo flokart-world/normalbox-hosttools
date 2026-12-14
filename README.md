@@ -60,6 +60,9 @@ normalbox needs no hypervisor such as KVM.
 - A kernel that supports nftables with the hook `egress` of the family
   `netdev`. The egress limits need this hook.
 - Chrome or Chromium. In WSL, the tools use only Chrome of Windows.
+  The policy `RemoteDebuggingAllowed` of Chrome must not be false, as
+  ["While the hook does not work"](docs/link-hook.md#while-the-hook-does-not-work)
+  states.
 - In WSL, `powershell.exe`, `wsl.exe` and `setpriv` of util-linux. The
   tools start the window of the app through `powershell.exe`. The tools
   start a new `wsl.exe`, so that the window of the app stays open after

@@ -48,6 +48,7 @@ from .compose import (
 )
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .errors import CommandError
+from .event_conjunction import EventConjunction
 from .feature_record import (
     feature_record_path,
     read_feature_record,
@@ -331,9 +332,15 @@ def _build_stopped_box_error(log_note: str) -> CommandError:
 
 
 def _start_gateway(
-    *, ws: Workspace, endpoint: AppEndpoint, warn: Callable[[str], None]
+    *,
+    ws: Workspace,
+    endpoint: AppEndpoint,
+    all_hooks_work: EventConjunction,
+    warn: Callable[[str], None],
 ) -> AppGateway:
     """Returns the running app gateway of a run of `ws`.
+
+    The gateway starts to relay a connection only while `all_hooks_work` is set.
 
     The containers of the run must have started. Raises CommandError when
     Docker gives no address of the network holder, or when the gateway cannot
@@ -343,7 +350,13 @@ def _start_gateway(
     # host reaches the app at the address of the network holder.
     holder_ip_address = _inspect_ip_address(_require_network_holder_id(ws))
     return AppGateway(
-        endpoint=endpoint, box_app_socket_address=(str(holder_ip_address), APP_PORT), warn=warn
+        endpoint=endpoint,
+        box_app_socket_address=(str(holder_ip_address), APP_PORT),
+        # A Chrome without a working link hook could show any site in the
+        # profile.
+        relay_condition=all_hooks_work,
+        relay_error_explanation=browser.MISSING_LINK_HOOK_EXPLANATION,
+        warn=warn,
     )
 
 
@@ -715,7 +728,10 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         else:
             launcher = browser.prepare_native_launcher(ws, endpoint=endpoint)
         _start_containers(ws=ws, plan=plan, egress_image_id=egress_image_id)
-        gateway = _start_gateway(ws=ws, endpoint=endpoint, warn=context.warn)
+        all_hooks_work = EventConjunction()
+        gateway = _start_gateway(
+            ws=ws, endpoint=endpoint, all_hooks_work=all_hooks_work, warn=context.warn
+        )
         _wait_ready(ws=ws, app=app, token=token, gateway=gateway)
         forward_registry = ForwardRegistry(
             project=ws.project,
@@ -734,12 +750,17 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             )
             before_open = relay_registry.start_relay_for
         browser.set_up_profile(launcher=launcher, app=app, token=token)
-        context.enter_running(
-            launcher=launcher,
-            app=app,
-            before_open=before_open,
-            forward_registry=forward_registry,
-        )
+
+        def start_window() -> browser.ChromeWithLinkHook:
+            return browser.start_chrome_with_link_hook(
+                launcher=launcher,
+                app=app,
+                all_hooks_work=all_hooks_work,
+                before_open=before_open,
+                warn=context.warn,
+            )
+
+        context.enter_running(start_window=start_window, forward_registry=forward_registry)
         completion.move_output_and_report_ready()
         ready = True
         say(f"{ws.name} is ready. Its app gateway is {endpoint.gateway_url}")

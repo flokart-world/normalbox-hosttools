@@ -7,10 +7,12 @@ a proxy.
 """
 
 import contextlib
+import functools
 import http.client
 import ipaddress
 import re
 import socket
+import socketserver
 import sys
 import threading
 from collections.abc import Callable
@@ -21,6 +23,7 @@ from urllib.parse import urlsplit
 
 from .app_endpoint import AppEndpoint
 from .errors import CommandError
+from .event_conjunction import EventConjunction
 from .public_addresses import is_public_address
 from .terminal_text import quote_untrusted_text
 
@@ -28,6 +31,7 @@ _DEFAULT_HTTP_PORT = 80
 # A connection that sends no request must release its thread.
 _REQUEST_HEAD_TIMEOUT_IN_SECONDS = 60
 _CONNECT_TIMEOUT_IN_SECONDS = 30
+_RELAY_CONDITION_TIMEOUT_IN_SECONDS = 30
 _CHUNK_SIZE_IN_BYTES = 65536
 _SHUTDOWN_POLL_INTERVAL_IN_SECONDS = 0.5
 # A page of the box chooses the destinations that the gateway refuses, so
@@ -192,6 +196,23 @@ class _RefusalReporter:
             self._warn("the app gateway warns of no other refused destination in this run")
 
 
+class _OneTimeWarning:
+    """A warning that is given at most once. Any thread can call `give`."""
+
+    def __init__(self, *, warn: Callable[[str], None], text: str) -> None:
+        self._warn = warn
+        self._text = text
+        self._lock = threading.Lock()
+        self._is_given = False
+
+    def give(self) -> None:
+        with self._lock:
+            if self._is_given:
+                return
+            self._is_given = True
+        self._warn(self._text)
+
+
 class _Connector:
     """Connects to the destinations that the gateway accepts."""
 
@@ -265,31 +286,28 @@ class _Connector:
         )
 
 
-class _GatewayServer(ThreadingHTTPServer):
-    def __init__(
-        self,
-        *,
-        socket_address: tuple[str, int],
-        connector: _Connector,
-        warn: Callable[[str], None],
-    ) -> None:
-        self.connector = connector
-        self._warn = warn
-        super().__init__(socket_address, _GatewayHandler)
-
-    def handle_error(self, request: object, client_address: object) -> None:
-        # A client or a destination that ends its connection early is not a
-        # problem of the workspace. Any other exception is a defect of the
-        # gateway.
-        unexpected_error = sys.exception()
-        if not isinstance(unexpected_error, OSError):
-            self._warn(f"the app gateway failed on a connection: {unexpected_error!r}")
-
-
 class _GatewayHandler(BaseHTTPRequestHandler):
-    server: _GatewayServer
     protocol_version = "HTTP/1.1"
     timeout = _REQUEST_HEAD_TIMEOUT_IN_SECONDS
+
+    def __init__(
+        self,
+        request: socket.socket,
+        client_address: tuple[str, int],
+        server: socketserver.BaseServer,
+        *,
+        connector: _Connector,
+        relay_condition: EventConjunction,
+        relay_error_explanation: str,
+        relay_error_warning: _OneTimeWarning,
+    ) -> None:
+        # The constructor of the base class handles the request, so the
+        # fields must exist before it runs.
+        self._connector = connector
+        self._relay_condition = relay_condition
+        self._relay_error_explanation = relay_error_explanation
+        self._relay_error_warning = relay_error_warning
+        super().__init__(request, client_address, server)
 
     def version_string(self) -> str:
         return "normalbox"
@@ -299,13 +317,33 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         # request would hide them.
         pass
 
-    def _run_or_send_error(self, handle_request: Callable[[], None]) -> None:
-        """Runs `handle_request`, and sends the _RequestError that it raises to the client."""
+    def _wait_for_relay_condition(self) -> None:
+        """Waits until the relay condition is set.
+
+        Raises _RequestError when the wait ends and the relay condition is
+        still not set.
+        """
+        if not self._relay_condition.wait(timeout_in_seconds=_RELAY_CONDITION_TIMEOUT_IN_SECONDS):
+            self._relay_error_warning.give()
+            raise _RequestError(
+                status=HTTPStatus.SERVICE_UNAVAILABLE,
+                explanation=(
+                    "The app gateway of normalbox does not start to relay a connection now."
+                    f" {self._relay_error_explanation}"
+                ),
+            )
+
+    def _run_after_relay_condition_or_send_error(self, handle_request: Callable[[], None]) -> None:
+        """Waits for the relay condition and runs `handle_request`.
+
+        Sends the _RequestError that either of them raises to the client.
+        """
         # The gateway relays 1 request on each connection. Otherwise it
         # would have to find the end of each response, and a next request of
         # the client could name another destination.
         self.close_connection = True
         try:
+            self._wait_for_relay_condition()
             handle_request()
         except _ClientEndedRequest:
             pass
@@ -314,9 +352,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 self.send_error(request_error.status, explain=request_error.explanation)
 
     def _tunnel(self) -> None:
-        with self.server.connector.open_connection(
-            _parse_authority(self.path)
-        ) as destination_socket:
+        with self._connector.open_connection(_parse_authority(self.path)) as destination_socket:
             self.send_response(HTTPStatus.OK, "Connection Established")
             self.end_headers()
             # A tunnel can stay idle for an unlimited time.
@@ -468,9 +504,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 explanation="The gateway accepts only HTTP/1.1.",
             )
         forwarded_request = self._read_forwarded_request()
-        with self.server.connector.open_connection(
-            forwarded_request.destination
-        ) as destination_socket:
+        with self._connector.open_connection(forwarded_request.destination) as destination_socket:
             # A response can stay idle for an unlimited time, such as a
             # stream of events.
             self.connection.settimeout(None)
@@ -508,10 +542,10 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                     self._send_response(response)
 
     def _tunnel_or_send_error(self) -> None:
-        self._run_or_send_error(self._tunnel)
+        self._run_after_relay_condition_or_send_error(self._tunnel)
 
     def _forward_or_send_error(self) -> None:
-        self._run_or_send_error(self._forward)
+        self._run_after_relay_condition_or_send_error(self._forward)
 
     do_CONNECT = _tunnel_or_send_error
     do_GET = _forward_or_send_error
@@ -523,6 +557,45 @@ class _GatewayHandler(BaseHTTPRequestHandler):
     do_OPTIONS = _forward_or_send_error
 
 
+class _GatewayServer(ThreadingHTTPServer):
+    def __init__(
+        self,
+        *,
+        socket_address: tuple[str, int],
+        connector: _Connector,
+        relay_condition: EventConjunction,
+        relay_error_explanation: str,
+        warn: Callable[[str], None],
+    ) -> None:
+        self._warn = warn
+        super().__init__(
+            socket_address,
+            functools.partial(
+                _GatewayHandler,
+                connector=connector,
+                relay_condition=relay_condition,
+                relay_error_explanation=relay_error_explanation,
+                relay_error_warning=_OneTimeWarning(
+                    warn=warn,
+                    text=(
+                        "the app gateway refused a connection of the profile after a wait of"
+                        f" {_RELAY_CONDITION_TIMEOUT_IN_SECONDS} seconds."
+                        f" {relay_error_explanation} The app gateway warns of this only once in"
+                        " this run"
+                    ),
+                ),
+            ),
+        )
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        # A client or a destination that ends its connection early is not a
+        # problem of the workspace. Any other exception is a defect of the
+        # gateway.
+        unexpected_error = sys.exception()
+        if not isinstance(unexpected_error, OSError):
+            self._warn(f"the app gateway failed on a connection: {unexpected_error!r}")
+
+
 class AppGateway:
     """The app gateway of 1 run of a workspace."""
 
@@ -531,14 +604,19 @@ class AppGateway:
         *,
         endpoint: AppEndpoint,
         box_app_socket_address: tuple[str, int],
+        relay_condition: EventConjunction,
+        relay_error_explanation: str,
         warn: Callable[[str], None],
     ) -> None:
         """Starts to answer on the address of the gateway of `endpoint`.
 
         The gateway connects a request for the app at `endpoint` to
-        `box_app_socket_address`, which is an address and a port of the box. `warn`
-        receives the defects of the gateway and the destinations that it
-        refuses, and must be callable from any thread.
+        `box_app_socket_address`, which is an address and a port of the box.
+        Each request first waits until `relay_condition` is set. The gateway
+        relays the request only when `relay_condition` is set at the end of
+        the wait. Otherwise it shows `relay_error_explanation` to the user.
+        `warn` receives the defects of the gateway and what it refuses, and
+        must be callable from any thread.
         """
         self.endpoint = endpoint
         self._connector = _Connector(
@@ -549,7 +627,11 @@ class AppGateway:
         )
         try:
             self._server = _GatewayServer(
-                socket_address=endpoint.gateway_socket_address, connector=self._connector, warn=warn
+                socket_address=endpoint.gateway_socket_address,
+                connector=self._connector,
+                relay_condition=relay_condition,
+                relay_error_explanation=relay_error_explanation,
+                warn=warn,
             )
         except OSError as listen_error:
             raise CommandError(f"cannot listen on {endpoint.gateway_url}: {listen_error}") from None

@@ -20,6 +20,7 @@ observed with Chrome 158 on Linux and with Chrome 158.0.8127.88 on
 Windows.
 """
 
+import contextlib
 import fcntl
 import json
 import os
@@ -39,6 +40,7 @@ from . import HOSTTOOLS_DIR_NAME, chrome_bridge, wsl_interop
 from .app_endpoint import AppEndpoint
 from .devtools_pipe import CommandSender, Message
 from .errors import CommandError
+from .event_conjunction import EventConjunction
 from .features.base import App
 from .file_descriptors import wrap_descriptor_pair
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
@@ -80,6 +82,11 @@ _EXIT_AFTER_HOOK_TIMEOUT_IN_SEC = 15
 _PIPE_SWITCH = "--remote-debugging-pipe"
 _CHROME_READ_FD = 3
 _CHROME_WRITE_FD = 4
+MISSING_LINK_HOOK_EXPLANATION = (
+    "A Chrome of the workspace runs without a working link hook. The possible causes are the"
+    " following: Chrome has not yet accepted the commands of the link hook, the policy"
+    " RemoteDebuggingAllowed of Chrome is false, or the link hook stopped."
+)
 
 
 def is_wsl() -> bool:
@@ -227,7 +234,8 @@ class _ChromeWithDevToolsPipe(ABC):
     def start(cls, command: list[str]) -> Self:
         """Starts `command` with a DevTools pipe that this method adds to it.
 
-        Raises CommandError when the command cannot start.
+        Raises CommandError when the command cannot start. No process of
+        `command` runs when the method raises an exception.
         """
 
     def describe_exit(self, status: int) -> str:
@@ -285,13 +293,18 @@ class _FdPipedChrome(_ChromeWithDevToolsPipe):
             # exits.
             for end in (to_chrome_read, from_chrome_write, *chrome_ends):
                 os.close(end)
-        raw_from_chrome, raw_to_chrome = wrap_descriptor_pair(from_chrome_read, to_chrome_write)
         try:
-            from_chrome = BufferedReader(raw_from_chrome)
-            to_chrome = BufferedWriter(raw_to_chrome)
+            raw_from_chrome, raw_to_chrome = wrap_descriptor_pair(from_chrome_read, to_chrome_write)
+            try:
+                from_chrome = BufferedReader(raw_from_chrome)
+                to_chrome = BufferedWriter(raw_to_chrome)
+            except BaseException:
+                raw_to_chrome.close()
+                raw_from_chrome.close()
+                raise
         except BaseException:
-            raw_to_chrome.close()
-            raw_from_chrome.close()
+            process.kill()
+            process.wait()
             raise
         return cls(
             executable=command[0], process=process, from_chrome=from_chrome, to_chrome=to_chrome
@@ -685,6 +698,7 @@ def start_chrome_with_link_hook(
     *,
     launcher: ChromeLauncher,
     app: App,
+    all_hooks_work: EventConjunction,
     before_open: Callable[[str], None],
     warn: Callable[[str], None],
 ) -> ChromeWithLinkHook:
@@ -693,6 +707,9 @@ def start_chrome_with_link_hook(
     set_up_profile must have run with `launcher` and `app`. `before_open`
     receives each URL that the link hook opens in the default browser, as
     start_link_hook describes.
+
+    The started Chrome has an event in `all_hooks_work` until its process
+    exits. The event is set while the hook of the Chrome works.
 
     When the hook asks to terminate Chrome, and the process that this
     function started still runs _EXIT_AFTER_HOOK_TIMEOUT_IN_SEC seconds
@@ -713,30 +730,44 @@ def start_chrome_with_link_hook(
     pipe remained after the second window opened.
     """
     window_url = app.window_url(launcher.endpoint)
-    piped_chrome = launcher.start_with_pipe(_build_app_switch(window_url))
+    with contextlib.ExitStack() as rollback:
+        # The event exists before the process, so that the Chrome cannot run
+        # without it.
+        hook_works = all_hooks_work.add_event()
+        rollback.callback(all_hooks_work.remove_event, hook_works)
+        piped_chrome = launcher.start_with_pipe(_build_app_switch(window_url))
 
-    def terminate_chrome() -> None:
-        threading.Thread(
-            target=_terminate_chrome_unless_it_exits,
-            args=(piped_chrome,),
-            kwargs={"warn": warn},
-            daemon=True,
-        ).start()
+        def kill_chrome_and_close_pipes() -> None:
+            with piped_chrome:
+                piped_chrome.process.kill()
+                piped_chrome.process.wait()
+                piped_chrome.from_chrome.close()
+                piped_chrome.to_chrome.close()
 
-    try:
+        rollback.callback(kill_chrome_and_close_pipes)
+
+        def terminate_chrome() -> None:
+            threading.Thread(
+                target=_terminate_chrome_unless_it_exits,
+                args=(piped_chrome,),
+                kwargs={"warn": warn},
+                daemon=True,
+            ).start()
+
         send_command = start_link_hook(
             from_chrome=piped_chrome.from_chrome,
             to_chrome=piped_chrome.to_chrome,
             app_url=window_url,
             before_open=before_open,
             terminate_chrome=terminate_chrome,
+            hook_works=hook_works,
             warn=warn,
         )
-    except BaseException:
-        with piped_chrome:
-            piped_chrome.process.kill()
+
+        def remove_event_after_exit() -> None:
             piped_chrome.process.wait()
-            piped_chrome.from_chrome.close()
-            piped_chrome.to_chrome.close()
-        raise
+            all_hooks_work.remove_event(hook_works)
+
+        threading.Thread(target=remove_event_after_exit, daemon=True).start()
+        rollback.pop_all()
     return ChromeWithLinkHook(piped_chrome=piped_chrome, send_command=send_command, warn=warn)
