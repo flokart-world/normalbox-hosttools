@@ -142,6 +142,7 @@ These ways are outside rule 1.
 | `<link rel=prefetch>`, `fetch()` and other requests that are not documents | The request reaches the site from the profile when the site has a public address. The app gateway refuses the other addresses. See ["The destinations that the gateway connects to"](app-gateway.md#the-destinations-that-the-gateway-connects-to). | The type `RequestPattern` in `third_party/blink/public/devtools_protocol/domains/Fetch.pdl`. Chrome pauses only the requests of the resource type that the hook names. |
 | Speculation rules (prefetch) | The hook does not pause the request. The hook closes a page that shows the response. See ["Responses that a page might show later"](#responses-that-a-page-might-show-later). | `CreatePrefetchURLLoaderFactory()` in `content/browser/preloading/prefetch/prefetch_url_loader_factory_utils.cc`, which gives the loader of the prefetch no DevTools, and the hook |
 | Speculation rules (prerender) | Chrome renders no page in advance, because normalbox starts Chrome with `--disable-features=Prerender2`. Chrome can make a prefetch for such a rule (the feature `Prerender2FallbackPrefetchSpecRules`), and the row above applies to that prefetch. | `PrerenderHostRegistry::CreateAndStartHost()` in `content/browser/preloading/prerender/prerender_host_registry.cc`, and `PrerendererImpl` in `content/browser/preloading/prerenderer_impl.cc` for the prefetch |
+| A signed exchange of another site that a URL of the app returns | The hook pauses the request of the URL of the app, and continues it. Chrome then makes no request for the response inside the signed exchange, so the navigation can commit to the URL of the other site. The hook closes a page that shows the response. See ["Responses that a page might show later"](#responses-that-a-page-might-show-later). When Chrome does not accept the signed exchange, Chrome loads the URL of the other site through the loader of the network, and the hook pauses that request. | `SignedExchangeRequestHandler::MaybeCreateLoader()` in `content/browser/web_package/signed_exchange_request_handler.cc`, and the hook |
 
 ## Ways that open a new page
 
@@ -237,14 +238,21 @@ some of its parts for a response first
 (`NavigationURLLoaderImpl::CreateInterceptors()` in
 `content/browser/loader/navigation_url_loader_impl.cc` adds these parts).
 One of them is `PrefetchURLLoaderInterceptor`, which gives the response
-that Chrome keeps from a prefetch of speculation rules. When a part gives
-the response, the hook receives no request, so the page can show another
-site.
+that Chrome keeps from a prefetch of speculation rules. Another one is
+`SignedExchangeRequestHandler`, which gives the response inside a signed
+exchange. Chrome accepts a signed exchange from a URL that is potentially
+trustworthy (`SignedExchangeLoader` in
+`content/browser/web_package/signed_exchange_loader.cc`), and the URL of
+the app is such a URL. When a part gives the response, the hook receives
+no request for the URL of the response, so the page can show another site.
 
 Therefore the hook also reads the URL that Chrome reports for each page
-(`Target.targetInfoChanged`). When a navigation of a page commits to an
-http or https URL of another site, Chrome reports the URL, and the hook
-closes the page and warns. The hook does not give the URL to `xdg-open`,
+(`Target.targetInfoChanged`). Chrome reports the URL when a navigation of
+the page has committed (`RenderFrameDevToolsAgentHost::DidFinishNavigation()`
+in `content/browser/devtools/render_frame_devtools_agent_host.cc`), and
+that code does not depend on the part that gave the response. When a
+navigation of a page commits to an http or https URL of another site,
+the hook closes the page and warns. The hook does not give the URL to `xdg-open`,
 and the hook stops each later request of the page. The page shows the site until
 Chrome closes the page.
 
