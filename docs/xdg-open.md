@@ -100,19 +100,44 @@ update-alternatives --display www-browser
 The following setting gives a URL to Windows with `rundll32.exe`, which
 starts no shell. Windows opens the URL in its default browser.
 
+The setting starts `rundll32.exe` with `env --chdir`. `env` changes its
+working directory to the directory of `rundll32.exe`, and then starts
+`rundll32.exe`. Without `env --chdir`, the working directory of
+`rundll32.exe` can be a directory that a program in the box can write,
+for the following 3 reasons:
+
+- WSL translates the working directory of the program that starts a
+  Windows program to a path of Windows, and creates the Windows process
+  with that path as its working directory. A directory of Linux becomes
+  the path `\\wsl.localhost\<distribution>\<directory>`. A directory in
+  a mount of a Windows drive becomes the path on that drive
+  (`CreateNtProcessMessage` in `src/linux/init/binfmt.cpp`,
+  `UtilWinPathTranslate` in `src/linux/init/util.cpp` and `CreateProcess`
+  in `src/windows/common/interop.cpp` of WSL 3.1.0).
+- `xdg-open` can run in a directory of the workspace.
+- A program in the box can write the files of the workspace.
+
+Windows looks for a DLL in the working directory of a program, when it
+does not find the DLL in the directory of the program or in the
+directories of Windows ("Dynamic-link library search order" in the
+documentation of Windows). With `env --chdir`, the working directory is
+the directory of `rundll32.exe`, which is on a drive of Windows.
+
 1. Run the following commands. They write the file
    `~/.local/share/applications/winurl.desktop`. `which` finds the path
    of `rundll32.exe` in `PATH`. WSL adds the directories of the `PATH` of
-   Windows to `PATH` by default.
+   Windows to `PATH` by default. `env` of GNU coreutils 8.28 and later
+   has the option `--chdir`.
 
    ```sh
+   rundll32=$(which rundll32.exe)
    mkdir -p ~/.local/share/applications
    cat > ~/.local/share/applications/winurl.desktop << EOF
    [Desktop Entry]
    Name=WinURL
    Comment=Open websites in Windows
    Icon=windows
-   Exec=$(which rundll32.exe) url.dll,FileProtocolHandler %U
+   Exec=env --chdir=$(dirname "$rundll32") $rundll32 url.dll,FileProtocolHandler %U
    Terminal=false
    Type=Application
    Categories=Utility;
@@ -122,6 +147,8 @@ starts no shell. Windows opens the URL in its default browser.
 
    When `which rundll32.exe` prints nothing, write the path of
    `rundll32.exe` in place of `$(which rundll32.exe)`.
+   `xdg-open` of xdg-utils 1.2.1 splits the value of `Exec` at each
+   space, so the path must contain no space.
 
 2. Make it the default browser:
 
