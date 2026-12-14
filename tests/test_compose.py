@@ -206,6 +206,10 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(box["working_dir"], "/workspaces/ws")
         self.assertIs(box["init"], True)
 
+    def test_box_is_no_sidecar_of_a_project_that_its_image_names(self):
+        box = self.build().document["services"]["box"]
+        self.assertEqual(box["labels"], {"world.flokart.normalbox.project": ""})
+
     def test_timezone_of_the_host_is_shared_when_it_exists(self):
         timezone = self.base / "timezone"
         mount = {

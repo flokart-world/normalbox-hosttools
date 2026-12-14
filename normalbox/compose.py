@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import callback_relay, proxy, seccomp, shared_images, tokens
+from . import callback_relay, proxy, seccomp, shared_images, sidecar_containers, tokens
 from .errors import CommandError
 from .features.base import App, BindMount, DependencySet, EnvEntry, EnvHandle, RecipeSpec, Worker
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
@@ -324,6 +324,7 @@ def build_plan_draft(
 
     box: dict = {
         "image": image_name(ws),
+        "labels": sidecar_containers.build_non_sidecar_labels(),
         "command": list(app.command()),
         "init": True,
         "user": config.user,

@@ -1,7 +1,10 @@
+import json
 import unittest
+import uuid
 from unittest import mock
 
 from normalbox import sidecar_containers
+from tests.docker_fixtures import DOCKER_TIMEOUT_IN_SECONDS, run_docker
 
 
 class BuildSidecarOptionsTest(unittest.TestCase):
@@ -52,6 +55,51 @@ class SidecarsTest(unittest.TestCase):
         with mock.patch.object(sidecar_containers, "run_checked") as run:
             sidecar_containers.remove_sidecars([], timeout_in_seconds=5)
         run.assert_not_called()
+
+
+class ImageLabelTest(unittest.TestCase):
+    """Creates containers of an image that has the label of a sidecar of a project."""
+
+    def setUp(self):
+        suffix = uuid.uuid4().hex
+        self.project = f"normalbox-test-{suffix}"
+        self.image = f"normalbox-test-labeled-{suffix}"
+        dockerfile = (
+            f'FROM scratch\nLABEL world.flokart.normalbox.project={self.project}\nCMD ["/none"]\n'
+        )
+        run_docker("build", "-q", "-t", self.image, "-", input_text=dockerfile)
+        self.addCleanup(run_docker, "rmi", "-f", self.image, check=False)
+
+    def find_sidecars(self):
+        return sidecar_containers.find_sidecars(
+            project=self.project, timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS
+        )
+
+    def test_a_container_without_the_labels_is_listed_as_a_sidecar(self):
+        container_id = run_docker("create", self.image).stdout.strip()
+        self.addCleanup(run_docker, "rm", "-f", container_id, check=False)
+        sidecar_ids = self.find_sidecars()
+        self.assertEqual(len(sidecar_ids), 1)
+        # `docker ps -q` prints the start of the ID of each container.
+        self.assertTrue(container_id.startswith(sidecar_ids[0]))
+
+    def test_a_service_of_compose_with_the_labels_is_not_listed(self):
+        compose_project = f"{self.project}-other"
+        document = {
+            "name": compose_project,
+            "services": {
+                "box": {
+                    "image": self.image,
+                    "labels": sidecar_containers.build_non_sidecar_labels(),
+                }
+            },
+        }
+        compose = ("compose", "-p", compose_project, "-f", "-")
+        self.addCleanup(run_docker, *compose, "down", input_text=json.dumps(document), check=False)
+        run_docker(*compose, "create", input_text=json.dumps(document))
+        created = run_docker("ps", "-a", "-q", "--filter", f"ancestor={self.image}").stdout.split()
+        self.assertEqual(len(created), 1)
+        self.assertEqual(self.find_sidecars(), [])
 
 
 if __name__ == "__main__":
