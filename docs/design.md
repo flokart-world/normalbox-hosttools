@@ -236,10 +236,15 @@ the design assumes the following conditions of the host and of Chrome:
   of the LAN, and a build step can send any packet to port 53 of the
   name servers of the host. ["Names"](egress.md#names) states the
   reasons.
-- An attacker can do on a Git hosting service, such as GitLab, whatever
-  the keys in the ssh-agent that the flavor chooses allow. So the agent
-  must hold only the keys of the services that the programs in the box
-  may use.
+- The box of a workspace with the feature `ssh` reaches an ssh-agent of
+  the host through [a filter](features/ssh.md#the-filter). An attacker
+  gets each signature that this agent gives to a client, because the
+  filter passes each request to sign and does not limit the data of the
+  request. For example, when the agent does not limit the use of a key,
+  the attacker can authenticate with the key to each SSH server that
+  accepts the key and has a public address, and can sign a commit with
+  the key. So the agent must hold only the keys that the programs in the
+  box may use to sign any data.
 - An attacker can do on an upstream whatever the secret of the upstream
   allows. The proxy adds the secret to each request that carries the
   token for the proxy, and the box has the token. So a secret must allow
