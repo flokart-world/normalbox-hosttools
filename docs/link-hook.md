@@ -44,11 +44,15 @@ Chrome:
    ["Responses that a page might show later"](#responses-that-a-page-might-show-later)
    describes this case.
 2. **A new page opens only right after an action of the user.** The hook
-   gives the http or https URL of a new page to `xdg-open`, and does not
-   check that the user chose the URL. The popup blocker of Chrome limits
-   these URLs to 1 URL for each click or key press of the user ("user
-   activation" in the HTML standard). A way that opens a new page without
-   an action breaks this limit.
+   closes a page that requests a document of another site, and gives an
+   http or https URL of the request to `xdg-open`. It does not check that
+   the user chose the URL. A page opens 1 URL, because the hook closes
+   the page. A page is either the window that `open` starts or a new
+   page, and the popup blocker of Chrome limits the new pages to 1 page
+   for each click or key press of the user ("user activation" in the HTML
+   standard). So the app opens 1 URL for each window that `open` starts,
+   and 1 URL for each action of the user. A way that opens a new page
+   without an action breaks this limit.
 
 Rule 1 holds for each navigation that uses the loader of the network,
 because Chrome gives that loader to DevTools
@@ -126,7 +130,7 @@ to `xdg-open`.
 | A form to `_blank` without an action | The popup blocker opens no page. | "The rules for choosing a navigable" in the HTML standard |
 | An opener that navigates its popup of `about:blank` many times without an action | 1 URL opens, because the hook closes the popup at its first request. | The hook |
 | A new page that a URL of the app redirects to another site | The redirected request is paused too, and 1 URL opens. | The event `requestPaused` in `third_party/blink/public/devtools_protocol/domains/Fetch.pdl`, and the hook |
-| An http or https URL in a tab that does not show the app. An example is a URL that the user types in the address bar of a new tab. Another example is a URL that the user types in the address bar of a browser window. The window of the app has the menu item "Open browser window", which opens such a window. | The hook closes the tab, and gives the URL to `xdg-open`. | The loader of the network, and the hook. The message `IDS_APP_MENU_NEW_WEB_PAGE` in `chrome/app/generated_resources.grd` holds the text "Open browser window" of the menu item. |
+| An http or https URL in a new tab or in a browser window. An example is a URL that the user types in the address bar of a new tab. Another example is a URL that the user types in the address bar of a browser window. The window of the app has the menu item "Open browser window", which opens such a window. | The hook closes the tab, and gives the URL to `xdg-open`. | The loader of the network, and the hook. The message `IDS_APP_MENU_NEW_WEB_PAGE` in `chrome/app/generated_resources.grd` holds the text "Open browser window" of the menu item. |
 | A new page whose event `Target.targetCreated` arrives after the paused request of the page | The hook asks Chrome with `Target.getTargetInfo` whether the frame of the request is a page. | The hook |
 | A link dropped on a page that cancels neither of the events `dragover` and `drop`, or cancels only one of them | Chrome opens the URL in a new page, and does not navigate the page. The hook closes the new page, and gives the URL to `xdg-open`. | `DragController::PerformDrop()` in `third_party/blink/renderer/core/page/drag_controller.cc`, and the hook |
 
@@ -152,24 +156,29 @@ data of the drop through the `DataTransfer` of the event, such as the URL
 of the link. But a program in the box can already put any URL in the code
 of the app. So the drop gives the page no new way to load a site.
 
-A URL of a new page can also start a relay of a callback, before
-`xdg-open` opens the URL.
+A URL that the hook gives to `xdg-open` can also start a relay of a
+callback, before `xdg-open` opens the URL.
 ["Callbacks of sign-ins"](#callbacks-of-sign-ins) describes when a relay
 starts and when it closes. Rule 2 limits these URLs too, so the app can
-start a relay only immediately after an action of the user. While a relay
-runs, the programs and the pages on the host can connect to the port of
-the relay, and reach the program in the container that listens on the
-port.
+start a relay once for each window that `open` starts, and once for each
+action of the user. While a relay runs, the programs and the pages on the
+host can connect to the port of the relay, and reach the program in the
+container that listens on the port.
 
 ## Ways that navigate a page of the app
 
 Some of these ways, such as setting `location.href`, need no action of the
-user. So the hook stops each of these ways and warns. It does not give
-the URL to `xdg-open`.
+user. The hook handles a page of the app as it handles a new page. It
+closes the page at the first request of the page for a document of
+another site, and gives the URL to `xdg-open`. So a page of the app opens
+1 URL by these ways, and rule 2 limits the pages. The window that `open`
+starts also closes in this way. normalbox does not open the window
+again. The user runs `open` to get a window of the app again
+([commands.md](commands.md#open)).
 
 | Way | Basis |
 |---|---|
-| `location.href` set by a script without an action | The hook |
+| `location.href` set by a script without an action, once or many times | The hook |
 | `window.open` to the name of a window that shows the app | "The rules for choosing a navigable" in the HTML standard, which choose the window that has the name, and the hook |
 | A URL of the app that redirects to another site | The event `requestPaused` in `third_party/blink/public/devtools_protocol/domains/Fetch.pdl`, and the hook |
 | A URL typed in the address bar of a tab that shows the app | The loader of the network, and the hook |

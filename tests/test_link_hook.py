@@ -192,18 +192,37 @@ class LinkHookTest(unittest.TestCase):
         with self.assertRaises(BrokenPipeError):
             self.chrome.send_command("Browser.close", then=mock.Mock())
 
-    def test_keeps_the_app_in_a_page_that_tries_to_leave_it(self):
+    def test_opens_the_url_of_a_page_of_the_app_that_tries_to_leave_the_app(self):
         self.chrome.send_paused_request("https://example.com/", frame=APP_PAGE)
         self.chrome.expect("Fetch.failRequest", params=ABORT)
-        # The next command of the hook is for the next request, so the hook
-        # did not close the page.
-        self.chrome.send_paused_request(APP_URL, frame=APP_PAGE)
+        self.chrome.expect("Target.closeTarget", params={"targetId": APP_PAGE})
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.opened, ["https://example.com/"])
+        self.assertEqual(self.chrome.warnings, [])
+
+    def test_loads_a_blob_url_of_the_app(self):
+        self.chrome.send_paused_request(f"blob:{APP_URL}7f1c", frame=APP_PAGE)
         self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
+        self.chrome.close_pipe()
+        self.assertEqual(self.chrome.warnings, [])
+
+    def test_closes_a_page_that_tries_to_load_a_blob_url_of_another_origin(self):
+        blob_urls = ("blob:http://localhost:47101/7f1c", "blob:null/7f1c")
+        for number, requested_url in enumerate(blob_urls):
+            with self.subTest(requested_url):
+                page = f"new-page-{number}"
+                self.chrome.announce(page, url="")
+                self.chrome.send_paused_request(requested_url, frame=page)
+                self.chrome.expect("Fetch.failRequest", params=ABORT)
+                self.chrome.expect("Target.closeTarget", params={"targetId": page})
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, [])
         self.assertEqual(
             self.chrome.warnings,
-            ["'https://example.com/' was not opened, because the page of the app tried to load it"],
+            [
+                f"{unopened_url!r} was not opened, because only http and https links are opened"
+                for unopened_url in blob_urls
+            ],
         )
 
     def test_loads_a_document_of_the_app_in_any_frame(self):
@@ -361,15 +380,13 @@ class LinkHookTest(unittest.TestCase):
         self.chrome.announce(
             APP_PAGE, url="https://example.com/", event=changed_event_name, attached=False
         )
-        # The next command of the hook is for this request, and the hook
-        # only warns as for a page of the app, so the hook closed no page.
+        # The next command of the hook is for this request, so the hook
+        # did not close the page for the events.
         self.chrome.send_paused_request("https://example.com/", frame=APP_PAGE)
         self.chrome.expect("Fetch.failRequest", params=ABORT)
+        self.chrome.expect("Target.closeTarget", params={"targetId": APP_PAGE})
         self.chrome.close_pipe()
-        self.assertEqual(
-            self.chrome.warnings,
-            ["'https://example.com/' was not opened, because the page of the app tried to load it"],
-        )
+        self.assertEqual(self.chrome.warnings, [])
 
     def test_closes_a_page_that_shows_another_site_after_a_devtools_client_attached(self):
         changed_event_name = "Target.targetInfoChanged"
@@ -388,7 +405,7 @@ class LinkHookTest(unittest.TestCase):
         )
 
     def test_keeps_a_page_whose_new_url_is_not_another_site(self):
-        for url in (APP_URL + "other", "chrome://settings/", "about:blank"):
+        for url in (APP_URL + "other", f"blob:{APP_URL}7f1c", "chrome://settings/", "about:blank"):
             with self.subTest(url):
                 self.chrome.announce(APP_PAGE, url=url, event="Target.targetInfoChanged")
         # The next command of the hook is for this request, so the hook
@@ -410,13 +427,9 @@ class LinkHookTest(unittest.TestCase):
         self.chrome.close_pipe()
         self.assertEqual(self.chrome.opened, urls)
 
-    def test_follows_the_url_and_the_end_of_a_page(self):
+    def test_follows_the_end_of_a_page(self):
         self.chrome.announce(NEW_PAGE, url="")
-        self.chrome.announce(NEW_PAGE, url=APP_URL, event="Target.targetInfoChanged")
-        self.chrome.send_paused_request("https://example.com/")
-        self.chrome.expect("Fetch.failRequest", params=ABORT)
-        # The page shows the app now, so the hook does not close it, and
-        # after the end of the page, its id is no longer a page.
+        # After the end of the page, its id is no longer a page.
         self.chrome.destroy(NEW_PAGE)
         self.chrome.send_paused_request("https://example.com/")
         self.chrome.identify_frame(NEW_PAGE, reply=NOT_A_TARGET)
@@ -433,25 +446,6 @@ class LinkHookTest(unittest.TestCase):
             self.chrome.warnings,
             ["'ms-settings:privacy' was not opened, because only http and https links are opened"],
         )
-
-    def test_keeps_the_app_in_a_page_that_tries_to_load_a_url_that_cannot_be_parsed(self):
-        for url in UNPARSED_URLS:
-            with self.subTest(url):
-                self.chrome.send_paused_request(url, frame=APP_PAGE)
-                self.chrome.expect("Fetch.failRequest", params=ABORT)
-                # The hook still answers the next request.
-                self.chrome.send_paused_request(APP_URL, frame=APP_PAGE)
-                self.chrome.expect("Fetch.continueRequest", params=CONTINUE)
-        self.chrome.close_pipe()
-        self.assertEqual(self.chrome.opened, [])
-        self.assertEqual(
-            self.chrome.warnings,
-            [
-                f"{url!r} was not opened, because the page of the app tried to load it"
-                for url in UNPARSED_URLS
-            ],
-        )
-        self.chrome.terminate_chrome.assert_not_called()
 
     def test_closes_a_new_page_of_a_url_that_cannot_be_parsed_and_does_not_open_the_url(self):
         for number, url in enumerate(UNPARSED_URLS):

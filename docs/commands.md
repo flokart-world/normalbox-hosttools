@@ -72,13 +72,12 @@ after Chrome has started, and does not wait for the window to close.
 Closing the last window does not stop the workspace.
 
 The window shows the app in app mode, and the pages of the profile stay
-on the app. When a new page, such as the new window of a link or a new
-tab, tries to load another site, the page closes, and an http or https
-URL is given to `xdg-open`. When a page of the app tries to load another
-site, the page keeps the app, and normalbox warns. Chrome itself gives a
-link of another scheme, such as mailto, to the handler of the scheme on
-the host. [link-hook.md](link-hook.md) lists the ways in which a page can
-reach another site. Before `xdg-open` opens a sign-in page that
+on the app. When a page tries to load another site, the page closes, and
+an http or https URL is given to `xdg-open`. This holds for the window of
+the app too, and not only for the new window of a link or a new tab.
+Chrome itself gives a link of another scheme, such as mailto, to the
+handler of the scheme on the host. [link-hook.md](link-hook.md) lists the
+ways in which a page can reach another site. Before `xdg-open` opens a sign-in page that
 `trust.yaml` grants, normalbox relays its callback to the container. See
 ["Callbacks of sign-ins"](link-hook.md#callbacks-of-sign-ins).
 
