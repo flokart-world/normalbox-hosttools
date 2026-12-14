@@ -50,7 +50,8 @@ normalbox needs no hypervisor such as KVM.
 - systemd with the user manager, and the session bus of the user
   (`dbus-user-session` on Debian and Ubuntu).
 - Docker Engine with the plugins Docker Compose and Docker Buildx. The
-  daemon and the kernel must meet
+  daemon must run on the host, in the PID namespace and on the file
+  system of normalbox. The daemon and the kernel must meet
   [the requirements of the builder](docs/builder.md#requirements). The
   builder builds the image of a workspace.
   When the daemon has the setting `dns`, each of its servers must have a
