@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 import uuid
 from unittest import mock
@@ -57,6 +58,10 @@ class SidecarsTest(unittest.TestCase):
         run.assert_not_called()
 
 
+@unittest.skipUnless(
+    os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
+    "set NORMALBOX_DOCKER_TESTS=1 to build an image and create containers with Docker",
+)
 class ImageLabelTest(unittest.TestCase):
     """Creates containers of an image that has the label of a sidecar of a project."""
 
