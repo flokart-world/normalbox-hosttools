@@ -12,7 +12,7 @@ from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
-from normalbox.features.base import RecipeSpec
+from normalbox.features.base import RecipeSpec, WorkspaceVolumeMount
 from normalbox.features.vscode import feature, harness, serve_web
 from normalbox.features.vscode.feature import (
     VscodeApp,
@@ -202,8 +202,11 @@ class VscodeContainerRecipeTest(unittest.TestCase):
 
     def test_the_recipe_gives_the_volumes_of_the_cli_and_the_server(self):
         self.assertEqual(
-            dict(self.contribute().workspace_volume_targets_by_name),
-            {"cli": "/home/dev/.vscode/cli", "server": "/home/dev/.vscode-server"},
+            self.contribute().mounts,
+            (
+                WorkspaceVolumeMount(name="cli", target="/home/dev/.vscode/cli"),
+                WorkspaceVolumeMount(name="server", target="/home/dev/.vscode-server"),
+            ),
         )
 
     def test_the_recipe_sets_the_extensions_of_the_integrations_and_of_the_configuration(self):

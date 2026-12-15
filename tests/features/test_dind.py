@@ -14,7 +14,7 @@ from unittest import mock
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features import dind
-from normalbox.features.base import CleanupSpec, RecipeSpec
+from normalbox.features.base import BindMount, CleanupSpec, RecipeSpec
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.parsing import MissingKey
 from tests.trust_fixtures import scope_builtin_feature_globally
@@ -188,8 +188,7 @@ class DindContainerRecipeTest(unittest.TestCase):
     def test_the_recipe_mounts_the_directory_of_the_dind_and_sets_docker_host(self):
         contribution = self.contribute()
         self.assertEqual(
-            [(mount.source, mount.target, mount.read_only) for mount in contribution.bind_mounts],
-            [(self.dind_dir, "/run/dind", False)],
+            contribution.mounts, (BindMount(source=self.dind_dir, target="/run/dind"),)
         )
         self.assertEqual(
             {

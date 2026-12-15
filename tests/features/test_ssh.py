@@ -12,7 +12,7 @@ from normalbox import HOSTTOOLS_ROOT
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features import ssh
-from normalbox.features.base import RecipeSpec
+from normalbox.features.base import BindMount, RecipeSpec, WorkspaceVolumeMount
 from normalbox.features.ssh import (
     SshGlobalConfiguration,
     SshImageLayer,
@@ -207,8 +207,11 @@ class SshContainerRecipeTest(unittest.TestCase):
             contribution = self.contribute()
         filter_socket = self.base / "features" / "ssh" / "agent.sock"
         self.assertEqual(
-            [(mount.source, mount.target, mount.read_only) for mount in contribution.bind_mounts],
-            [(filter_socket, "/run/normalbox/ssh-agent.sock", False)],
+            contribution.mounts,
+            (
+                WorkspaceVolumeMount(name="dotssh", target="/home/dev/.ssh"),
+                BindMount(source=filter_socket, target="/run/normalbox/ssh-agent.sock"),
+            ),
         )
         self.assertEqual(contribution.workers, (agent_filter.return_value,))
         agent_filter.assert_called_once_with(
@@ -220,9 +223,6 @@ class SshContainerRecipeTest(unittest.TestCase):
                 for handle, value in contribution.env.items()
             },
             {"SSH_AUTH_SOCK": "/run/normalbox/ssh-agent.sock"},
-        )
-        self.assertEqual(
-            dict(contribution.workspace_volume_targets_by_name), {"dotssh": "/home/dev/.ssh"}
         )
         self.assertEqual(contribution.warnings, ())
 

@@ -128,6 +128,21 @@ class BindMount:
     read_only: bool = False
 
 
+@dataclass(frozen=True, kw_only=True)
+class WorkspaceVolumeMount:
+    """A mount of the volume `name` of the feature to `target` in the container.
+
+    The host tools keep 1 volume of this name for each workspace, and the
+    volume stays after a run.
+    """
+
+    name: str
+    target: str
+
+
+Mount = BindMount | WorkspaceVolumeMount
+
+
 class Worker(AbstractContextManager[None]):
     """A part of a feature that runs in the supervisor during a run.
 
@@ -155,8 +170,7 @@ class ContainerContribution:
     """What a feature adds to the container in a run."""
 
     env: Mapping[EnvHandle, str] = field(default_factory=dict)
-    workspace_volume_targets_by_name: Mapping[str, str] = field(default_factory=dict)
-    bind_mounts: tuple[BindMount, ...] = ()
+    mounts: tuple[Mount, ...] = ()
     # The directories that must exist on the host before the container starts.
     host_directories: tuple[Path, ...] = ()
     workers: tuple[Worker, ...] = ()
@@ -164,11 +178,11 @@ class ContainerContribution:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "env", MappingProxyType(dict(self.env)))
-        object.__setattr__(
-            self,
-            "workspace_volume_targets_by_name",
-            MappingProxyType(dict(self.workspace_volume_targets_by_name)),
-        )
+        volume_names = [
+            mount.name for mount in self.mounts if isinstance(mount, WorkspaceVolumeMount)
+        ]
+        if len(set(volume_names)) != len(volume_names):
+            raise ValueError("a contribution mounts 2 volumes of the same name")
 
 
 class ContainerRecipe(ABC):

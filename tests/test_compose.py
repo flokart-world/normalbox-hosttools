@@ -30,6 +30,7 @@ from normalbox.features.base import (
     UnscopedFeature,
     UnscopedFeatureRegistry,
     Worker,
+    WorkspaceVolumeMount,
 )
 from normalbox.features.claude import ClaudeUnscopedFeature
 from normalbox.features.vscode.feature import VscodeUnscopedFeature
@@ -77,8 +78,10 @@ class FakeWorker(Worker):
 def _fake_contribution(*, spec, env_handle):
     return ContainerContribution(
         env={env_handle: f"{spec.container_root} {spec.container_home}"},
-        workspace_volume_targets_by_name={"fake": f"{spec.container_home}/.fake"},
-        bind_mounts=(BindMount(source=FAKE_HOST_DIRECTORY, target="/fake", read_only=True),),
+        mounts=(
+            WorkspaceVolumeMount(name="fake", target=f"{spec.container_home}/.fake"),
+            BindMount(source=FAKE_HOST_DIRECTORY, target="/fake", read_only=True),
+        ),
         host_directories=(FAKE_HOST_DIRECTORY,),
         workers=(FakeWorker(directory=spec.runtime_dir, warn=spec.warn),),
         warnings=("fake.conf is not shared",),

@@ -18,9 +18,11 @@ from ..base import (
     FlavorScopedFeature,
     GlobalScopedFeature,
     ImageLayer,
+    Mount,
     NameEffect,
     RecipeSpec,
     UnscopedFeature,
+    WorkspaceVolumeMount,
 )
 
 _NAME = "claude"
@@ -132,24 +134,23 @@ class ClaudeContainerRecipe(ContainerRecipe):
             # its content is lost when the container is removed.
             self._container_config_dir_handle: container_config_dir
         }
-        workspace_volume_targets_by_name = {_VOLUME_NAME: container_config_dir}
+        mounts: list[Mount] = [WorkspaceVolumeMount(name=_VOLUME_NAME, target=container_config_dir)]
         if host_config_dir is None:
             return ContainerContribution(
                 env=env,
-                workspace_volume_targets_by_name=workspace_volume_targets_by_name,
+                mounts=tuple(mounts),
                 warnings=(
                     f"feature {_NAME} has no config_dir in the global scope, so"
                     f" {_INSTRUCTIONS_FILE_NAME} and {_PROJECTS_DIR_NAME} of Claude Code are"
                     " not shared",
                 ),
             )
-        bind_mounts = []
         instructions = host_config_dir / _INSTRUCTIONS_FILE_NAME
         if instructions.is_file():
             # The file is mounted read-only, because a program in the box that
             # writes it could give instructions to the AI of every other
             # workspace.
-            bind_mounts.append(
+            mounts.append(
                 BindMount(
                     source=instructions,
                     target=f"{container_config_dir}/{_INSTRUCTIONS_FILE_NAME}",
@@ -163,7 +164,7 @@ class ClaudeContainerRecipe(ContainerRecipe):
         # in the volume of ~/.claude, and the host does not receive them.
         workspace_projects_dir_name = _workspace_projects_dir_name(spec.container_root)
         shared_projects_dir = host_config_dir / _PROJECTS_DIR_NAME / workspace_projects_dir_name
-        bind_mounts.append(
+        mounts.append(
             BindMount(
                 source=shared_projects_dir,
                 target=f"{container_config_dir}/{_PROJECTS_DIR_NAME}/{workspace_projects_dir_name}",
@@ -171,8 +172,7 @@ class ClaudeContainerRecipe(ContainerRecipe):
         )
         return ContainerContribution(
             env=env,
-            workspace_volume_targets_by_name=workspace_volume_targets_by_name,
-            bind_mounts=tuple(bind_mounts),
+            mounts=tuple(mounts),
             host_directories=(shared_projects_dir,),
         )
 

@@ -24,6 +24,7 @@ from ..base import (
     NameEffect,
     RecipeSpec,
     UnscopedFeature,
+    WorkspaceVolumeMount,
 )
 from . import LAYER_SOURCE_DIR, harness, serve_web
 from .extensions import parse_extension_ids
@@ -135,10 +136,10 @@ class VscodeContainerRecipe(ContainerRecipe):
         # new commit makes the box download a new server, and the old ones stay.
         return ContainerContribution(
             env={self._extensions_handle: " ".join(extensions)},
-            workspace_volume_targets_by_name={
-                "cli": f"{spec.container_home}/.vscode/cli",
-                "server": f"{spec.container_home}/.vscode-server",
-            },
+            mounts=(
+                WorkspaceVolumeMount(name="cli", target=f"{spec.container_home}/.vscode/cli"),
+                WorkspaceVolumeMount(name="server", target=f"{spec.container_home}/.vscode-server"),
+            ),
         )
 
 

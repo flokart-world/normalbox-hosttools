@@ -267,7 +267,7 @@ class DindContainerRecipe(ContainerRecipe):
         )
         return ContainerContribution(
             env={self._docker_host_handle: f"unix://{_TARGET}/{_SOCKET_NAME}"},
-            bind_mounts=(BindMount(source=dind_dir, target=_TARGET),),
+            mounts=(BindMount(source=dind_dir, target=_TARGET),),
             workers=(
                 DindRun(
                     command=require(self._configuration.command),

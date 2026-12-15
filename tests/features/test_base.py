@@ -1,13 +1,17 @@
 import unittest
+from pathlib import Path
 from types import MappingProxyType
 
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features.base import (
+    BindMount,
+    ContainerContribution,
     DependencySet,
     EnvEntry,
     NameEffect,
     UnscopedFeatureRegistry,
+    WorkspaceVolumeMount,
 )
 from normalbox.features.claude import ClaudeImageLayer, ClaudeUnscopedFeature
 from normalbox.features.vscode.feature import VscodeApp, VscodeUnscopedFeature
@@ -103,6 +107,28 @@ class DependencySetTest(unittest.TestCase):
                 self.features["plain"].global_scoped_feature,
             ),
         )
+
+
+class ContainerContributionTest(unittest.TestCase):
+    def test_rejects_2_volumes_of_the_same_name(self):
+        with self.assertRaisesRegex(
+            ValueError, "^a contribution mounts 2 volumes of the same name$"
+        ):
+            ContainerContribution(
+                mounts=(
+                    WorkspaceVolumeMount(name="state", target="/a"),
+                    WorkspaceVolumeMount(name="state", target="/b"),
+                )
+            )
+
+    def test_accepts_volumes_of_different_names_and_bind_mounts(self):
+        mounts = (
+            WorkspaceVolumeMount(name="state", target="/a"),
+            WorkspaceVolumeMount(name="cache", target="/b"),
+            BindMount(source=Path("/host/a"), target="/c"),
+            BindMount(source=Path("/host/a"), target="/d"),
+        )
+        self.assertEqual(ContainerContribution(mounts=mounts).mounts, mounts)
 
 
 class GlobalScopedFeatureRegistryTest(unittest.TestCase):

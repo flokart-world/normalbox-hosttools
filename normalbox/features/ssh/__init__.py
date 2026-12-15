@@ -28,6 +28,7 @@ from ..base import (
     NameEffect,
     RecipeSpec,
     UnscopedFeature,
+    WorkspaceVolumeMount,
 )
 from .agent_filter import AgentFilter
 
@@ -121,11 +122,13 @@ class SshContainerRecipe(ContainerRecipe):
         filter_socket = spec.runtime_dir / _FILTER_SOCKET_NAME
         return ContainerContribution(
             env={self._auth_sock_handle: _AGENT_TARGET},
-            # The volume lets the programs in the box write known_hosts and
-            # config. Each workspace has its own volume, so what they write
-            # does not reach another workspace.
-            workspace_volume_targets_by_name={_VOLUME_NAME: f"{spec.container_home}/.ssh"},
-            bind_mounts=(BindMount(source=filter_socket, target=_AGENT_TARGET),),
+            mounts=(
+                # The volume lets the programs in the box write known_hosts
+                # and config. Each workspace has its own volume, so what they
+                # write does not reach another workspace.
+                WorkspaceVolumeMount(name=_VOLUME_NAME, target=f"{spec.container_home}/.ssh"),
+                BindMount(source=filter_socket, target=_AGENT_TARGET),
+            ),
             workers=(AgentFilter(exposed=filter_socket, original=agent_socket, warn=spec.warn),),
         )
 

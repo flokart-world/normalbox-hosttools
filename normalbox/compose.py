@@ -14,10 +14,20 @@ import os
 from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import assert_never
 
 from . import callback_relay, proxy, seccomp, shared_images, sidecar_containers, tokens
 from .errors import CommandError
-from .features.base import App, BindMount, DependencySet, EnvEntry, EnvHandle, RecipeSpec, Worker
+from .features.base import (
+    App,
+    BindMount,
+    DependencySet,
+    EnvEntry,
+    EnvHandle,
+    RecipeSpec,
+    Worker,
+    WorkspaceVolumeMount,
+)
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .guest_config import GUEST_CONFIG_FILE_NAME, GeneratedSource, GuestConfig
 from .images import image_name
@@ -262,7 +272,7 @@ def build_plan_draft(
         _APP_PORT_VAR: str(APP_PORT),
     }
     volume_targets_by_docker_name: dict[str, str] = {}
-    feature_mounts = []
+    feature_bind_mounts: list[BindMount] = []
     host_directories = []
     feature_runtime_dirs = []
     workers = []
@@ -286,18 +296,23 @@ def build_plan_draft(
             feature_name=feature.name,
             env_ledger=env_ledger,
         )
-        feature_volume_targets_by_docker_name = {
-            ws.docker_feature_volume_name(feature_name=feature.name, volume_name=name): target
-            for name, target in contribution.workspace_volume_targets_by_name.items()
-        }
         _check_names_not_already_set(
             feature_env.keys(),
             feature_name=feature.name,
             existing_names=RESERVED_ENV_NAMES,
         )
         host_env.update(feature_env)
-        volume_targets_by_docker_name.update(feature_volume_targets_by_docker_name)
-        feature_mounts.extend(contribution.bind_mounts)
+        for feature_mount in contribution.mounts:
+            match feature_mount:
+                case BindMount():
+                    feature_bind_mounts.append(feature_mount)
+                case WorkspaceVolumeMount():
+                    docker_name = ws.docker_feature_volume_name(
+                        feature_name=feature.name, volume_name=feature_mount.name
+                    )
+                    volume_targets_by_docker_name[docker_name] = feature_mount.target
+                case _:
+                    assert_never(feature_mount)
         host_directories.extend(contribution.host_directories)
         feature_runtime_dirs.append(feature_runtime_dir)
         workers.extend(contribution.workers)
@@ -310,7 +325,7 @@ def build_plan_draft(
         bind_mounts.append(
             BindMount(source=Path(_TIMEZONE_FILE), target=_TIMEZONE_FILE, read_only=True)
         )
-    bind_mounts.extend(feature_mounts)
+    bind_mounts.extend(feature_bind_mounts)
     volumes = [
         *(
             _build_bind_mount(source=mount.source, target=mount.target, read_only=mount.read_only)
