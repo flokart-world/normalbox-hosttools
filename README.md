@@ -59,7 +59,9 @@ normalbox needs no hypervisor such as KVM.
   The daemon must give each container an address that is not public.
 - A kernel that supports nftables with the hook `egress` of the family
   `netdev`. The egress limits need this hook.
-- Chrome or Chromium. In WSL, the tools use only Chrome of Windows.
+- Chrome or Chromium, without a policy or an extension that overrides
+  the proxy that the tools start the browser with. In WSL, the tools use
+  only Chrome of Windows.
   The policy `RemoteDebuggingAllowed` of Chrome must not be false, as
   ["While the hook does not work"](docs/link-hook.md#while-the-hook-does-not-work)
   states.
