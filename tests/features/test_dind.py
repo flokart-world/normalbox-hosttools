@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import io
 import os
 import re
@@ -14,9 +15,10 @@ from unittest import mock
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.errors import CommandError
 from normalbox.features import dind
-from normalbox.features.base import BindMount, CleanupSpec, RecipeSpec
+from normalbox.features.base import CleanupSpec, RecipeSpec, WorkspaceVolumeMount
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.parsing import MissingKey
+from tests.docker_fixtures import run_docker
 from tests.trust_fixtures import scope_builtin_feature_globally
 from tests.workspace_dependency_set_fixtures import DIND_COMMAND, dind_config
 
@@ -35,7 +37,18 @@ _READY_WITHOUT_DIRECTORY_SCRIPT = "import sys\n" + _READY_STATEMENT + "sys.stdin
 # A command that also writes the file `stopped` when its input ends.
 _RUN_SCRIPT = _READY_SCRIPT + "sys.stdin.read()\n(directory / 'stopped').write_text('')\n"
 
+_READY_WITH_LINK_SCRIPT = (
+    "import pathlib, sys\n"
+    "root = pathlib.Path(sys.argv[1])\n"
+    "(root / 'elsewhere').mkdir(parents=True)\n"
+    "(root / sys.argv[3]).symlink_to(root / 'elsewhere')\n"
+    + _READY_STATEMENT
+    + "sys.stdin.read()\n"
+)
 
+_DOCKER_VOLUME_NAME = "normalbox-my-ws_feature_dind_run"
+_IMAGE = "python:3-alpine"
+_MARKER_NAME = "marker"
 _TIMEOUT_IN_SECONDS = 10
 _POLL_INTERVAL_IN_SECONDS = 0.01
 _SHORT_STOP_TIMEOUT_IN_SECONDS = 0.2
@@ -60,6 +73,23 @@ def _scope_globally(config):
 def _scope_to_flavor(global_config, *, config=None):
     return _scope_globally(global_config).scope_to_flavor(
         config={} if config is None else config, context="flavors.f.configurations.dind"
+    )
+
+
+def _contribute(global_config, *, workspace_name, warn):
+    return (
+        _scope_to_flavor(global_config)
+        .container_recipe()
+        .contribute(
+            RecipeSpec(
+                workspace_name=workspace_name,
+                container_root="/workspaces/my-ws",
+                container_home="/home/dev",
+                runtime_dir=Path("/run/normalbox/ws/features/dind"),
+                warn=warn,
+                integrations=(),
+            )
+        )
     )
 
 
@@ -114,6 +144,7 @@ class DindCleanupTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.arguments_path = Path(self.tmp.name) / "arguments"
+        self.remove_volume = self.enterContext(mock.patch.object(dind, "_remove_volume"))
 
     def clean_up(self, script, *, timeout_in_seconds=_TIMEOUT_IN_SECONDS):
         config = {"command": [sys.executable, "-c", script, str(self.arguments_path)]}
@@ -127,6 +158,27 @@ class DindCleanupTest(unittest.TestCase):
             "pathlib.Path(sys.argv[1]).write_text(' '.join([os.getcwd(), *sys.argv[2:]]))\n"
         )
         self.assertEqual(self.arguments_path.read_text(), "/ stop my-ws")
+
+    def test_the_part_removes_the_volume_that_a_killed_supervisor_left(self):
+        self.clean_up("", timeout_in_seconds=_SHORT_STOP_TIMEOUT_IN_SECONDS)
+        self.remove_volume.assert_called_once_with(
+            _DOCKER_VOLUME_NAME, timeout_in_seconds=_SHORT_STOP_TIMEOUT_IN_SECONDS
+        )
+
+    def test_the_part_stops_the_dind_when_the_volume_remains(self):
+        self.remove_volume.side_effect = CommandError("volume is in use")
+        with self.assertRaisesRegex(CommandError, "^volume is in use$"):
+            self.clean_up("import pathlib, sys\npathlib.Path(sys.argv[1]).write_text('')\n")
+        self.assertTrue(self.arguments_path.exists())
+
+    def test_the_part_reports_the_stop_and_the_volume_when_both_fail(self):
+        self.remove_volume.side_effect = CommandError("volume is in use")
+        with self.assertRaisesRegex(
+            CommandError,
+            r""" stop my-ws["'] failed with status 1: 'the container remains'\. Also:"""
+            r" volume is in use$",
+        ):
+            self.clean_up("import sys; sys.exit('the container remains')")
 
     def test_the_part_reports_a_command_that_fails(self):
         with self.assertRaisesRegex(
@@ -161,6 +213,16 @@ class DindContainerRecipeTest(unittest.TestCase):
         self.dind_dir = self.dind_root / "my-ws"
         self.warnings = []
         self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.opened_directories = []
+        self.remove_volume = self.enterContext(mock.patch.object(dind, "_remove_volume"))
+        self.create_volume = self.enterContext(
+            mock.patch.object(
+                dind, "_recreate_volume_of_open_directory", side_effect=self.record_creation
+            )
+        )
+
+    def record_creation(self, docker_volume_name, *, directory_fd):
+        self.opened_directories.append(Path(os.readlink(f"/proc/self/fd/{directory_fd}")))
 
     def config_value(self, script=_RUN_SCRIPT):
         return {
@@ -169,26 +231,21 @@ class DindContainerRecipeTest(unittest.TestCase):
         }
 
     def contribute(self, config=None):
-        feature = _scope_to_flavor(self.config_value() if config is None else config)
-        return feature.container_recipe().contribute(
-            RecipeSpec(
-                workspace_name="my-ws",
-                container_root="/workspaces/my-ws",
-                container_home="/home/dev",
-                runtime_dir=Path("/run/normalbox/ws/features/dind"),
-                warn=self.warnings.append,
-                integrations=(),
-            )
+        return _contribute(
+            self.config_value() if config is None else config,
+            workspace_name="my-ws",
+            warn=self.warnings.append,
         )
 
     def worker(self, script=_RUN_SCRIPT):
         (worker,) = self.contribute(self.config_value(script)).workers
         return worker
 
-    def test_the_recipe_mounts_the_directory_of_the_dind_and_sets_docker_host(self):
+    def test_the_recipe_mounts_the_volume_of_its_worker_and_sets_docker_host(self):
         contribution = self.contribute()
         self.assertEqual(
-            contribution.mounts, (BindMount(source=self.dind_dir, target="/run/dind"),)
+            contribution.mounts,
+            (WorkspaceVolumeMount(name="run", target="/run/dind", external=True),),
         )
         self.assertEqual(
             {
@@ -220,6 +277,95 @@ class DindContainerRecipeTest(unittest.TestCase):
             self.assertFalse((self.dind_dir / "stopped").exists())
         self.assertTrue((self.dind_dir / "stopped").exists())
         self.assertEqual(self.warnings, [])
+
+    def test_the_worker_keeps_the_volume_of_the_open_directory_until_it_stops(self):
+        with self.worker():
+            self.assertEqual(self.opened_directories, [self.dind_dir])
+            self.create_volume.assert_called_once_with(_DOCKER_VOLUME_NAME, directory_fd=mock.ANY)
+            directory_fd = self.create_volume.call_args.kwargs["directory_fd"]
+            os.fstat(directory_fd)
+            self.remove_volume.assert_not_called()
+        self.remove_volume.assert_called_once_with(_DOCKER_VOLUME_NAME, timeout_in_seconds=mock.ANY)
+        with self.assertRaises(OSError):
+            os.fstat(directory_fd)
+
+    def test_the_worker_does_not_follow_a_symbolic_link_in_place_of_the_directory(self):
+        with (
+            self.assertRaisesRegex(
+                CommandError,
+                r"^cannot open the directory '.*my-ws' after the start of the DinD of workspace"
+                r" my-ws: .+\. .* not as a symbolic"
+                r" link, ",
+            ),
+            self.worker(_READY_WITH_LINK_SCRIPT),
+        ):
+            pass
+        self.create_volume.assert_not_called()
+
+    def test_the_worker_refuses_a_directory_that_another_user_can_reach(self):
+        refusal = CommandError("another user of the host can reach it")
+        with (
+            mock.patch.object(dind, "check_open_writable_bind_source", side_effect=refusal),
+            self.assertRaisesRegex(CommandError, "^another user of the host can reach it$"),
+            self.worker(),
+        ):
+            pass
+        self.create_volume.assert_not_called()
+        self.assertTrue((self.dind_dir / "stopped").exists())
+
+    def test_the_worker_ends_the_command_when_the_creation_of_the_volume_fails(self):
+        self.create_volume.side_effect = CommandError("Docker does not run")
+        with self.assertRaisesRegex(CommandError, "^Docker does not run$"), self.worker():
+            pass
+        self.assertTrue((self.dind_dir / "stopped").exists())
+        self.assertEqual(self.warnings, [])
+
+    def test_the_stop_ends_the_command_when_the_volume_remains(self):
+        self.remove_volume.side_effect = CommandError("volume is in use")
+        with self.assertRaisesRegex(CommandError, "^volume is in use$"), self.worker():
+            pass
+        self.assertTrue((self.dind_dir / "stopped").exists())
+        self.assertEqual(self.warnings, [])
+
+    @contextlib.contextmanager
+    def patch_close_of_the_directory(self):
+        """Makes the close of the directory of the volume fail, and gives the error of the close."""
+        close_error = OSError(errno.EIO, "the close failed")
+        real_close = os.close
+
+        def close(fd):
+            # The other closes must work, because the worker also starts
+            # and ends a process.
+            is_directory = (
+                self.create_volume.called
+                and fd == self.create_volume.call_args.kwargs["directory_fd"]
+            )
+            real_close(fd)
+            if is_directory:
+                raise close_error
+
+        with mock.patch.object(dind.os, "close", side_effect=close):
+            yield close_error
+
+    def test_the_stop_ends_the_command_when_the_close_of_the_directory_fails(self):
+        with (
+            self.patch_close_of_the_directory() as close_error,
+            self.assertRaises(OSError) as raised,
+            self.worker(),
+        ):
+            pass
+        self.assertIs(raised.exception, close_error)
+        self.assertTrue((self.dind_dir / "stopped").exists())
+
+    def test_the_stop_warns_about_the_close_when_the_command_also_fails(self):
+        script = _RUN_SCRIPT + "sys.exit('the container remains')\n"
+        with (
+            self.patch_close_of_the_directory() as close_error,
+            self.assertRaisesRegex(CommandError, r"failed with status 1: 'the container remains'$"),
+            self.worker(script),
+        ):
+            pass
+        self.assertEqual(self.warnings, [str(close_error)])
 
     def run_until_a_warning(self, script):
         """Runs a worker until it warns, and returns the error of its stop."""
@@ -356,9 +502,11 @@ class DindContainerRecipeTest(unittest.TestCase):
         with (
             self.assertRaisesRegex(
                 CommandError,
-                r"my-ws' does not exist after the start of the DinD of workspace my-ws\."
-                r" The action `run` of the command must create the directory, and the setting"
-                r" `root` of feature dind must name the directory that holds it\.$",
+                r"^cannot open the directory '.*my-ws' after the start of the DinD of workspace"
+                r" my-ws: .+\."
+                r" The action `run` of the command must create it as a directory and not as"
+                r" a symbolic link, and the setting `root` of feature dind must name the"
+                r" directory that holds it\.$",
             ),
             self.worker(script),
         ):
@@ -456,6 +604,99 @@ class DindContainerRecipeTest(unittest.TestCase):
             pass
         # The premise of the test is that the program still runs.
         os.kill(int((self.dind_dir / "pid").read_text()), signal.SIGKILL)
+
+
+class VolumeCommandTest(unittest.TestCase):
+    def test_the_creation_follows_a_removal_and_names_the_descriptor_of_this_process(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(dind, "capture_checked") as capture_checked,
+        ):
+            directory_fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+            self.addCleanup(os.close, directory_fd)
+            dind._recreate_volume_of_open_directory("my-volume", directory_fd=directory_fd)
+        removal, creation = (call.args[0] for call in capture_checked.call_args_list)
+        self.assertEqual(removal[:3] + removal[-1:], ["docker", "volume", "rm", "my-volume"])
+        self.assertEqual(creation[:3] + creation[-1:], ["docker", "volume", "create", "my-volume"])
+        self.assertIn(f"--opt=device=/proc/{os.getpid()}/fd/{directory_fd}", creation)
+
+
+@unittest.skipUnless(
+    os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
+    "set NORMALBOX_DOCKER_TESTS=1 to mount a volume with Docker",
+)
+# The skip needs its own variable, so that the tests fail, and are not
+# skipped, when the daemon moves to another namespace.
+@unittest.skipIf(
+    os.environ.get("NORMALBOX_DOCKER_SHARED_NAMESPACE_TESTS") == "skip",
+    "NORMALBOX_DOCKER_SHARED_NAMESPACE_TESTS=skip states that the Docker daemon runs in another"
+    " PID namespace or mount namespace",
+)
+class DindVolumeWithDockerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dind_root = Path(self.tmp.name).resolve() / "dind"
+        # The name of the workspace gives the volume a name that no other
+        # run of the tests uses.
+        self.workspace_name = f"test-{os.getpid()}"
+        self.dind_dir = self.dind_root / self.workspace_name
+        self.volume_name = f"normalbox-{self.workspace_name}_feature_dind_run"
+        self.addCleanup(run_docker, "volume", "rm", "--force", self.volume_name, check=False)
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def worker(self):
+        config = {
+            "root": str(self.dind_root),
+            "command": [sys.executable, "-c", _RUN_SCRIPT, str(self.dind_root)],
+        }
+        (worker,) = _contribute(config, workspace_name=self.workspace_name, warn=self.fail).workers
+        return worker
+
+    def read_marker_in_container(self):
+        return run_docker(
+            "run",
+            "--rm",
+            "--mount",
+            f"type=volume,source={self.volume_name},target=/run/dind",
+            _IMAGE,
+            "cat",
+            f"/run/dind/{_MARKER_NAME}",
+        ).stdout
+
+    def volume_exists(self):
+        return run_docker("volume", "inspect", self.volume_name, check=False).returncode == 0
+
+    def test_a_container_mounts_the_open_directory_after_the_path_is_replaced(self):
+        other_dir = self.dind_root / "other"
+        with self.worker():
+            (self.dind_dir / _MARKER_NAME).write_text("the open directory")
+            other_dir.mkdir()
+            (other_dir / _MARKER_NAME).write_text("the replacement")
+            self.dind_dir.rename(self.dind_root / "moved")
+            self.dind_dir.symlink_to(other_dir)
+            self.assertEqual(self.read_marker_in_container(), "the open directory")
+            # The command of the worker writes into the directory at its stop.
+            self.dind_dir.unlink()
+            (self.dind_root / "moved").rename(self.dind_dir)
+        self.assertFalse(self.volume_exists())
+
+    def test_the_worker_replaces_a_volume_that_names_another_device(self):
+        stale_dir = self.dind_root / "stale"
+        stale_dir.mkdir(parents=True)
+        (stale_dir / _MARKER_NAME).write_text("the stale device")
+        run_docker(
+            "volume",
+            "create",
+            "--driver=local",
+            "--opt=type=none",
+            "--opt=o=bind",
+            f"--opt=device={stale_dir}",
+            self.volume_name,
+        )
+        with self.worker():
+            (self.dind_dir / _MARKER_NAME).write_text("the open directory")
+            self.assertEqual(self.read_marker_in_container(), "the open directory")
 
 
 if __name__ == "__main__":

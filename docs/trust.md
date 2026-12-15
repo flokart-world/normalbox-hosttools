@@ -121,6 +121,12 @@ following limits:
 
 - The tools check the paths only when the box starts. A later change of
   a mount or of a mode on the host is not detected.
+- The tools check a path before the container starts, and Docker
+  resolves the path again when the container starts. A user of the host
+  who can write a directory above the path can replace the path between
+  the check and the start, for example with a symbolic link, and the box
+  then mounts the replacement. The document of a feature states when a
+  mount of the feature does not have this limit.
 - The tools do not check the volumes of Docker, which are in the data
   root of the daemon.
 - The tools do not detect a second place where the same file system is

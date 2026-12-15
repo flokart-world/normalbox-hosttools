@@ -11,13 +11,14 @@ from types import MappingProxyType
 
 from ..commands import UNWRITABLE_CWD, capture_checked
 from ..configuration_scope import ConfigurationScope, check_no_configuration
+from ..docker_names import feature_volume_name
 from ..errors import CommandError
 from ..log import say
 from ..parsing import MappingReader, MissingKey, parse_command, parse_path, require
 from ..realm import Realm
 from ..terminal_text import quote_untrusted_path, quote_untrusted_text
+from ..writable_bind_sources import check_open_writable_bind_source
 from .base import (
-    BindMount,
     Cleanup,
     CleanupSpec,
     ContainerContribution,
@@ -30,6 +31,7 @@ from .base import (
     RecipeSpec,
     UnscopedFeature,
     Worker,
+    WorkspaceVolumeMount,
 )
 
 _NAME = "dind"
@@ -40,6 +42,8 @@ _READY_LINE = b"READY"
 _RUN_ACTION = "run"
 _STOP_ACTION = "stop"
 _STOP_TIMEOUT_IN_SECONDS = 120
+_VOLUME_NAME = "run"
+_VOLUME_COMMAND_TIMEOUT_IN_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,79 @@ def _parse_global_configuration(value: object, *, context: str) -> DindGlobalCon
 
 def _find_dind_dir(*, configuration: DindGlobalConfiguration, workspace_name: str) -> Path:
     return require(configuration.root) / workspace_name
+
+
+def _find_docker_volume_name(workspace_name: str) -> str:
+    return feature_volume_name(
+        workspace_name=workspace_name, feature_name=_NAME, volume_name=_VOLUME_NAME
+    )
+
+
+def _remove_volume(docker_volume_name: str, *, timeout_in_seconds: float) -> None:
+    # With `--force`, the daemon reports no error for a volume that does
+    # not exist. The reference of the command does not state this.
+    #
+    #   Moby docker-v29.4.2   daemon/volume/service/service.go
+    #                           VolumesService.Remove
+    #                             if IsNotExist(err) && cfg.PurgeOnError
+    capture_checked(
+        ["docker", "volume", "rm", "--force", "--", docker_volume_name],
+        cwd=UNWRITABLE_CWD,
+        timeout_in_seconds=timeout_in_seconds,
+    )
+
+
+def _recreate_volume_of_open_directory(docker_volume_name: str, *, directory_fd: int) -> None:
+    """Removes a volume of this name, and creates the volume that mounts the open directory.
+
+    The volume mounts the directory that `directory_fd` holds, and only
+    while this process holds the descriptor.
+    """
+    # The reference of `docker volume create` states: "If you specify a
+    # volume name already in use on the current driver, Docker assumes you
+    # want to reuse the existing volume and doesn't return an error." A
+    # volume that a killed supervisor left names a descriptor of a process
+    # that ended, and the kernel can give the same PID to another process.
+    _remove_volume(docker_volume_name, timeout_in_seconds=_VOLUME_COMMAND_TIMEOUT_IN_SECONDS)
+    # A bind mount of the container cannot have the file of /proc as its
+    # source. runc mounts the source from the mount namespace of the
+    # container, and the kernel refuses with EINVAL a source whose mount
+    # belongs to another mount namespace. The daemon mounts the device of a
+    # volume in its own mount namespace. symlink(7) states that a file of
+    # /proc/<pid>/fd is a direct reference to the open file, and that it is
+    # not resolved as a pathname. So the volume mounts the open directory
+    # also after another user replaced its path.
+    #
+    #   runc v1.5.3           libcontainer/rootfs_linux.go
+    #                           prepareRootfs, mountPropagate
+    #   Linux v6.18           fs/proc/fd.c
+    #                           proc_fd_link
+    #                         fs/namespace.c
+    #                           may_copy_tree, check_mnt
+    #   Moby docker-v29.4.2   daemon/volume/local/local.go
+    #                           localVolume.Mount, localVolume.Unmount
+    device = f"/proc/{os.getpid()}/fd/{directory_fd}"
+    capture_checked(
+        [
+            "docker",
+            "volume",
+            "create",
+            "--driver=local",
+            # "How mounting block devices works" of the page "Volumes" of the
+            # documents of Docker states that the driver `local` "invokes
+            # the Linux `mount` syscall and forwards the options you pass to
+            # it unaltered", in the form `mount -t <type> <device> <target>
+            # -o <o>`. "Bind mount operation" of mount(8) gives the type
+            # `none` with the option `bind` as the form of a bind mount.
+            "--opt=type=none",
+            "--opt=o=bind",
+            f"--opt=device={device}",
+            "--",
+            docker_volume_name,
+        ],
+        cwd=UNWRITABLE_CWD,
+        timeout_in_seconds=_VOLUME_COMMAND_TIMEOUT_IN_SECONDS,
+    )
 
 
 class _CommandProcess:
@@ -184,6 +261,12 @@ class DindRun(Worker):
     The worker holds the standard input of the action `run` of the command.
     The action stops the DinD when the input ends, so the DinD also stops
     when the process of the worker is killed.
+
+    The worker opens the directory of the DinD without following a symbolic
+    link, and creates the volume that mounts the open directory, so that the
+    box mounts the directory that the worker checked. The worker holds the
+    directory open until its stop, because the daemon mounts the volume each
+    time the container starts.
     """
 
     def __init__(
@@ -197,8 +280,9 @@ class DindRun(Worker):
         self._command = [*command, _RUN_ACTION, workspace_name]
         self._workspace_name = workspace_name
         self._dind_dir = dind_dir
+        self._docker_volume_name = _find_docker_volume_name(workspace_name)
         self._warn = warn
-        self._process: _CommandProcess | None = None
+        self._stop_stack = contextlib.ExitStack()
 
     def _warn_about_return(self, process: _CommandProcess, status: int) -> None:
         self._warn(
@@ -206,38 +290,70 @@ class DindRun(Worker):
             f" returned with status {status} while the workspace runs"
         )
 
-    def __enter__(self) -> None:
-        process = _CommandProcess(self._command)
+    def _open_dind_dir(self) -> int:
         try:
+            return os.open(self._dind_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as open_error:
+            raise CommandError(
+                f"cannot open the directory {quote_untrusted_path(self._dind_dir)} after the start"
+                f" of the DinD of workspace {self._workspace_name}: {open_error.strerror}."
+                f" The action `{_RUN_ACTION}` of the command must create it as a directory and"
+                " not as a symbolic link, and the setting `root` of feature dind must name the"
+                " directory that holds it."
+            ) from None
+
+    def _push_stop_step(self, step: Callable[[], None]) -> None:
+        """Makes the stop of the worker run `step`, before the steps that were pushed earlier."""
+
+        def stop(exc_type: object, earlier_error: BaseException | None, traceback: object) -> None:
+            try:
+                step()
+            except (CommandError, OSError):
+                # The stack raises the error of the last step that fails, and
+                # the error of each earlier step becomes a warning. The end
+                # of the command is the last step, so its error, which tells
+                # whether the DinD has stopped, is never only a warning.
+                if earlier_error is not None:
+                    self._warn(str(earlier_error))
+                raise
+
+        self._stop_stack.push(stop)
+
+    def __enter__(self) -> None:
+        try:
+            process = _CommandProcess(self._command)
+            self._push_stop_step(process.end)
             # The wait can take minutes, for example when the host downloads
             # an image, so the user must see what the start waits for.
             say("waiting for the DinD")
             process.wait_until_ready()
-            if not self._dind_dir.is_dir():
-                raise CommandError(
-                    f"{quote_untrusted_path(self._dind_dir)} does not exist after the start of"
-                    f" the DinD of workspace {self._workspace_name}. The action `{_RUN_ACTION}` of"
-                    " the command must create the directory, and"
-                    " the setting `root` of feature dind must name the directory that holds it."
+            directory_fd = self._open_dind_dir()
+            self._push_stop_step(partial(os.close, directory_fd))
+            check_open_writable_bind_source(directory_fd)
+            self._push_stop_step(
+                partial(
+                    _remove_volume,
+                    self._docker_volume_name,
+                    timeout_in_seconds=_VOLUME_COMMAND_TIMEOUT_IN_SECONDS,
                 )
+            )
+            _recreate_volume_of_open_directory(self._docker_volume_name, directory_fd=directory_fd)
             say("the DinD is ready")
             # The worker reads the result of the command only at the stop of
             # the workspace, so it warns at once when the command returns
             # before the stop.
             process.watch(partial(self._warn_about_return, process))
-            self._process = process
         except BaseException:
+            # The caller gets the error of the start, so the worker reports
+            # each stop that failed as a warning.
             try:
-                process.end()
-            except CommandError as end_error:
-                # The caller gets the error of the start, so the
-                # worker reports the end that failed as a warning.
-                self._warn(str(end_error))
+                self._stop_stack.close()
+            except (CommandError, OSError) as stop_error:
+                self._warn(str(stop_error))
             raise
 
     def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
-        assert self._process is not None
-        self._process.end()
+        self._stop_stack.close()
 
 
 class DindCleanup(Cleanup):
@@ -247,11 +363,29 @@ class DindCleanup(Cleanup):
         self._configuration = configuration
 
     def run(self, spec: CleanupSpec) -> None:
-        capture_checked(
-            [*require(self._configuration.command), _STOP_ACTION, spec.workspace_name],
-            cwd=UNWRITABLE_CWD,
-            timeout_in_seconds=spec.timeout_in_seconds,
-        )
+        volume_error = None
+        try:
+            # A supervisor that was killed leaves the volume of its worker.
+            _remove_volume(
+                _find_docker_volume_name(spec.workspace_name),
+                timeout_in_seconds=spec.timeout_in_seconds,
+            )
+        except CommandError as removal_error:
+            # The stop of the DinD must also run when the volume remains,
+            # for example because a container that uses it remains.
+            volume_error = removal_error
+        try:
+            capture_checked(
+                [*require(self._configuration.command), _STOP_ACTION, spec.workspace_name],
+                cwd=UNWRITABLE_CWD,
+                timeout_in_seconds=spec.timeout_in_seconds,
+            )
+        except CommandError as stop_error:
+            if volume_error is None:
+                raise
+            raise CommandError(f"{stop_error}. Also: {volume_error}") from None
+        if volume_error is not None:
+            raise volume_error
 
 
 class DindContainerRecipe(ContainerRecipe):
@@ -267,7 +401,7 @@ class DindContainerRecipe(ContainerRecipe):
         )
         return ContainerContribution(
             env={self._docker_host_handle: f"unix://{_TARGET}/{_SOCKET_NAME}"},
-            mounts=(BindMount(source=dind_dir, target=_TARGET),),
+            mounts=(WorkspaceVolumeMount(name=_VOLUME_NAME, target=_TARGET, external=True),),
             workers=(
                 DindRun(
                     command=require(self._configuration.command),

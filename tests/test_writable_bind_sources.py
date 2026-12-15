@@ -118,5 +118,55 @@ class CheckWritableBindSourceTest(unittest.TestCase):
             writable_bind_sources.check_writable_bind_source(source)
 
 
+class CheckOpenWritableBindSourceTest(unittest.TestCase):
+    def setUp(self):
+        # mkdtemp gives the directory to the user with the mode 0700.
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.source = self.base / "ws"
+        self.source.mkdir(mode=0o755)
+        self.directory_fd = os.open(self.source, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.directory_fd)
+
+    def check(self):
+        writable_bind_sources.check_open_writable_bind_source(self.directory_fd)
+
+    def test_accepts_an_open_directory_below_a_private_directory(self):
+        with _patch_mount_flags(_NO_FLAGS):
+            self.check()
+
+    def test_refuses_an_open_directory_that_another_user_can_reach(self):
+        with (
+            _patch_mount_flags(_NO_FLAGS),
+            _patch_statuses(lambda path: _status(mode=_OPEN_MODE)),
+            self.assertRaisesRegex(
+                CommandError, f"^another user of the host can reach '{re.escape(str(self.source))}'"
+            ),
+        ):
+            self.check()
+
+    def test_reads_the_file_system_of_the_open_directory_and_not_of_its_path(self):
+        replacement = self.base / "replacement"
+        replacement.mkdir()
+        self.source.rename(self.base / "moved")
+        self.source.symlink_to(replacement)
+        with (
+            _patch_mount_flags(_SAFE_FLAGS) as statvfs,
+            _patch_statuses(lambda path: _status(mode=_OPEN_MODE)),
+        ):
+            self.check()
+        statvfs.assert_called_once_with(self.directory_fd)
+
+    def test_names_the_place_of_the_open_directory_after_a_rename(self):
+        self.source.rename(self.base / "moved")
+        with (
+            _patch_mount_flags(_NO_FLAGS),
+            _patch_statuses(lambda path: _status(mode=_OPEN_MODE)),
+            self.assertRaisesRegex(CommandError, "moved', and "),
+        ):
+            self.check()
+
+
 if __name__ == "__main__":
     unittest.main()

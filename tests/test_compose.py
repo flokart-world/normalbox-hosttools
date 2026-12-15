@@ -348,10 +348,8 @@ class BuildPlanTest(unittest.TestCase):
                 claude_dependency_set(claude_config_dir),
                 [self.root, claude_config_dir / "projects/-workspaces-ws"],
             ),
-            "dind": (
-                dind_dependency_set(self.base / "dockerbot"),
-                [self.root, self.base / "dockerbot" / "ws"],
-            ),
+            # The worker of the feature checks the directory of the DinD.
+            "dind": (dind_dependency_set(self.base / "dockerbot"), [self.root]),
         }
         for label, (dependency_set, expected) in cases.items():
             with self.subTest(label):
@@ -606,14 +604,17 @@ class BuildPlanTest(unittest.TestCase):
                 )
             )
 
-    def test_a_run_with_dind_mounts_the_directory_of_its_dind(self):
-        box = self.build(
+    def test_a_run_with_dind_mounts_the_volume_of_its_dind(self):
+        document = self.build(
             workspace_dependency_set=dind_dependency_set(self.base / "dockerbot")
-        ).document["services"]["box"]
+        ).document
+        box = document["services"]["box"]
+        volume_name = "normalbox-ws_feature_dind_run"
         self.assertEqual(box["environment"]["DOCKER_HOST"], "unix:///run/dind/docker.sock")
         self.assertIn(
-            str(self.base / "dockerbot" / "ws"), {mount["source"] for mount in box["volumes"]}
+            {"type": "volume", "source": volume_name, "target": "/run/dind"}, box["volumes"]
         )
+        self.assertEqual(document["volumes"][volume_name], {"name": volume_name, "external": True})
 
     def test_proxy_relays_only_the_requested_upstreams(self):
         config = GuestConfig(

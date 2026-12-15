@@ -28,7 +28,7 @@ arguments to it. The first argument is an action, which is `run` or
 With the action `run`, the command must do the following:
 
 - Create the directory `<root>/<name>`, where `<name>` is the name of the
-  workspace.
+  workspace. `<root>/<name>` must be a directory and not a symbolic link.
 - Start a Docker daemon that listens on `<root>/<name>/docker.sock`. The
   user who runs the tools must be able to read and write the socket.
 - Print the line `READY` to its standard output after the daemon has
@@ -57,7 +57,17 @@ boot of the host is an example of another way. A DinD that starts in
 another way runs while the workspace does not run.
 
 [dind-host.md](../dind-host.md) shows 1 way to set up the host that
-meets these requirements.
+meets these requirements on the command.
+
+The feature also has requirements on the Docker daemon that runs the
+container of the workspace. This daemon is not the daemon of the DinD.
+The host tools give the directory of the DinD to the daemon as an open
+file of their process, so the daemon must meet the following conditions:
+
+- It runs in the PID namespace and in the mount namespace of the host
+  tools.
+- It can read the files of `/proc` that name the open files of the host
+  tools. A daemon that runs as `root` on the host can read them.
 
 ## What the container gets
 
@@ -65,6 +75,18 @@ meets these requirements.
   and write the socket in the directory, because it has the UID of the
   user who runs the tools.
 - `DOCKER_HOST`, which is set to `unix:///run/dind/docker.sock`.
+
+The container gets the directory that `<root>/<name>` names when the
+command prints the line `READY`. The host tools do not follow a symbolic
+link at `<name>`. The container keeps this directory even when a user of
+the host replaces `<root>/<name>` later, for example with a symbolic link
+to another directory. `dockerbot` of [dind-host.md](../dind-host.md) is a
+user who can replace it.
+
+The host tools create the volume `normalbox-<name>_feature_dind_run` of
+Docker for this mount before the container starts, and remove it after
+they removed the container. A cleanup removes the volume that a killed
+supervisor left.
 
 ## The egress limits
 
@@ -95,8 +117,8 @@ A workspace with `dind` does not start when a setting is missing.
   example when the host downloads an image. An interrupt of the start,
   such as Ctrl+C, ends the wait.
 - The workspace does not start when the command ends its output before
-  the line, prints another line, or does not create `<root>/<name>`. The
-  host tools then close the input of the command.
+  the line, prints another line, or does not create `<root>/<name>` as a
+  directory. The host tools then close the input of the command.
 - The host tools close the input of the command after `stop.sh` and the
   removal of the container. The stop of the workspace fails when the
   command returns with a status other than 0, or does not return in

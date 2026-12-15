@@ -132,12 +132,17 @@ class BindMount:
 class WorkspaceVolumeMount:
     """A mount of the volume `name` of the feature to `target` in the container.
 
-    The host tools keep 1 volume of this name for each workspace, and the
-    volume stays after a run.
+    Each workspace has its own volume of this name. Without `external`, the
+    start of the container creates the volume when the volume does not
+    exist, and the volume stays after a run. With `external`, the start of
+    the container does not create the volume, so the volume must exist
+    before the start. `feature_volume_name` of docker_names gives the name
+    that Docker has for the volume.
     """
 
     name: str
     target: str
+    external: bool = False
 
 
 Mount = BindMount | WorkspaceVolumeMount

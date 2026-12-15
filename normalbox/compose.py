@@ -271,7 +271,7 @@ def build_plan_draft(
         _WORKSPACE_VAR: ws.container_root,
         _APP_PORT_VAR: str(APP_PORT),
     }
-    volume_targets_by_docker_name: dict[str, str] = {}
+    volume_mounts_by_docker_name: dict[str, WorkspaceVolumeMount] = {}
     feature_bind_mounts: list[BindMount] = []
     host_directories = []
     feature_runtime_dirs = []
@@ -310,7 +310,7 @@ def build_plan_draft(
                     docker_name = ws.docker_feature_volume_name(
                         feature_name=feature.name, volume_name=feature_mount.name
                     )
-                    volume_targets_by_docker_name[docker_name] = feature_mount.target
+                    volume_mounts_by_docker_name[docker_name] = feature_mount
                 case _:
                     assert_never(feature_mount)
         host_directories.extend(contribution.host_directories)
@@ -326,14 +326,20 @@ def build_plan_draft(
             BindMount(source=Path(_TIMEZONE_FILE), target=_TIMEZONE_FILE, read_only=True)
         )
     bind_mounts.extend(feature_bind_mounts)
+    # FIXME: Reject 2 mounts that have the same target. Compose keeps only the
+    # later one of them and reports nothing, so a mount of a feature can
+    # replace a mount that precedes it in this list.
+    #
+    #   compose-go v2.10.2   override/uncity.go
+    #                          enforceUnicity, volumeIndexer
     volumes = [
         *(
             _build_bind_mount(source=mount.source, target=mount.target, read_only=mount.read_only)
             for mount in bind_mounts
         ),
         *(
-            _build_volume_mount(name=name, target=target)
-            for name, target in volume_targets_by_docker_name.items()
+            _build_volume_mount(name=name, target=volume_mount.target)
+            for name, volume_mount in volume_mounts_by_docker_name.items()
         ),
     ]
 
@@ -373,7 +379,10 @@ def build_plan_draft(
     document = {
         "name": ws.project,
         "services": services,
-        "volumes": {name: {"name": name} for name in volume_targets_by_docker_name},
+        "volumes": {
+            name: {"name": name, "external": True} if volume_mount.external else {"name": name}
+            for name, volume_mount in volume_mounts_by_docker_name.items()
+        },
     }
     return PlanDraft(
         ProjectPlan(

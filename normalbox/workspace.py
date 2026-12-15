@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import tokens
+from . import docker_names, tokens
 from .app_endpoint import AppEndpoint
 from .errors import CommandError
 from .files import (
@@ -51,19 +51,17 @@ class Workspace:
 
     @property
     def project(self) -> str:
-        return f"normalbox-{self.name}"
+        return docker_names.project_name(self.name)
 
     def docker_volume_name(self, volume_name: str) -> str:
         """Returns the name that Docker has for the volume `volume_name` of the workspace."""
-        return f"{self.project}_{volume_name}"
+        return docker_names.workspace_volume_name(workspace_name=self.name, volume_name=volume_name)
 
     def docker_feature_volume_name(self, *, feature_name: str, volume_name: str) -> str:
-        """Returns the name that Docker has for the volume `volume_name` of a feature.
-
-        `feature_name` must be an entry name. An entry name has no "_", so the
-        volumes of 2 features have different names.
-        """
-        return self.docker_volume_name(f"feature_{feature_name}_{volume_name}")
+        """Returns the name that Docker has for the volume `volume_name` of a feature."""
+        return docker_names.feature_volume_name(
+            workspace_name=self.name, feature_name=feature_name, volume_name=volume_name
+        )
 
     def app_endpoint(self, *, gateway_port: int) -> AppEndpoint:
         return AppEndpoint(app_host=f"{self.name}.localhost", gateway_port=gateway_port)

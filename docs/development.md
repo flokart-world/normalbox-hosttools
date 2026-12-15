@@ -13,6 +13,13 @@ The tests that build images or run containers need
 `NORMALBOX_DOCKER_TESTS=1` and a Docker daemon. Without the variable, they
 are skipped.
 
+The tests of the volume of the feature `dind` replace the path of the
+directory of a DinD, and read what a container of the daemon then
+mounts. The Docker daemon must run in the PID namespace and in the
+mount namespace of the tests. On another daemon, the tests fail. Set
+`NORMALBOX_DOCKER_SHARED_NAMESPACE_TESTS=skip` to skip them on such a
+daemon.
+
 The tests of the files of `dind_host/` run a privileged container with
 systemd, in which they install these files. The tests of
 `dockerbot-dind` run a program that replaces Docker.
