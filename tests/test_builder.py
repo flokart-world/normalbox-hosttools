@@ -78,6 +78,7 @@ _RUN = [
     "image-id",
 ]
 _SECCOMP_OPTION_INDEX = _RUN.index("seccomp=<profile>")
+_APPARMOR_OPTION_INDEX = _RUN.index("apparmor=unconfined")
 _REGISTER = [
     "docker",
     "buildx",
@@ -167,10 +168,11 @@ class BuilderCommandTest(unittest.TestCase):
         self.stderr = self.enterContext(redirect_stderr(io.StringIO()))
         self.restrict_egress = mock.Mock()
 
-    def build(self, *, discard_state=False):
+    def build(self, *, discard_state=False, apparmor_profile_name=None):
         builder.build_image(
             self.ws,
             builder_image="image-id",
+            apparmor_profile_name=apparmor_profile_name,
             bake_file=_BAKE_FILE,
             discard_state=discard_state,
             environment=_ENVIRONMENT,
@@ -188,6 +190,12 @@ class BuilderCommandTest(unittest.TestCase):
         self.assertEqual(inspect.kwargs["env"], _ENVIRONMENT)
         self.assertIsNone(pull.kwargs["timeout"])
         self.assertIsNotNone(inspect.kwargs["timeout"])
+
+    def test_the_builder_runs_under_the_named_apparmor_profile(self):
+        with mock.patch("subprocess.run", side_effect=_fake_run()) as run:
+            self.build(apparmor_profile_name="profile-of-the-builder")
+        run_command = _commands(run)[1]
+        self.assertEqual(run_command[_APPARMOR_OPTION_INDEX], "apparmor=profile-of-the-builder")
 
     def test_a_build_runs_on_a_builder_that_exists_only_during_the_build(self):
         with mock.patch("subprocess.run", side_effect=_fake_run()) as run:
@@ -552,6 +560,7 @@ class BuildOnBuilderTest(unittest.TestCase):
             builder.build_image(
                 self.ws,
                 builder_image=self.builder_image,
+                apparmor_profile_name=None,
                 bake_file=bake_file,
                 discard_state=discard_state,
                 environment=self.environment(),

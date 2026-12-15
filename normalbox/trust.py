@@ -104,6 +104,7 @@ class WorkspaceGrant:
 class Trust:
     global_scoped_feature_registry: GlobalScopedFeatureRegistry
     workspaces: Mapping[str, WorkspaceGrant] = field(default_factory=dict)
+    builder_apparmor_profile_name: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "workspaces", MappingProxyType(dict(self.workspaces)))
@@ -263,6 +264,18 @@ def _parse_workspace(value: object, *, name: str, grantable: _GrantableEntries) 
     )
 
 
+def _parse_builder_apparmor_profile_name(value: object) -> str | None:
+    if value is None:
+        return None
+    builder = check_keys(value, context="builder", required=set(), optional={"apparmor"})
+    profile = builder.get("apparmor")
+    if profile is None:
+        return None
+    if not isinstance(profile, str) or not profile:
+        raise CommandError("builder.apparmor must be the name of an AppArmor profile")
+    return profile
+
+
 def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegistry) -> Trust:
     try:
         text = data.decode("utf-8")
@@ -281,6 +294,7 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
         context=TRUST_FILE_NAME,
         required=set(),
         optional={
+            "builder",
             "configurations",
             "upstreams",
             "callback_sites",
@@ -340,6 +354,7 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
     return Trust(
         global_scoped_feature_registry=global_scoped_feature_registry,
         workspaces=workspaces,
+        builder_apparmor_profile_name=_parse_builder_apparmor_profile_name(document.get("builder")),
     )
 
 

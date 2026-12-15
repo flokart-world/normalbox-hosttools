@@ -58,7 +58,9 @@ def pull_builder_image(*, environment: Mapping[str, str]) -> str:
     ).strip()
 
 
-def _build_run_command(ws: Workspace, *, builder_image: str, seccomp_profile: Path) -> list[str]:
+def _build_run_command(
+    ws: Workspace, *, builder_image: str, seccomp_profile: Path, apparmor_profile_name: str | None
+) -> list[str]:
     return [
         "docker",
         "run",
@@ -68,10 +70,10 @@ def _build_run_command(ws: Workspace, *, builder_image: str, seccomp_profile: Pa
         "--security-opt",
         f"seccomp={seccomp_profile}",
         # "Containerized deployment" in docs/rootless.md of BuildKit v0.35.1
-        # requires these 2 options, for the mounts of the snapshots and for
-        # the /proc of each build step.
+        # requires `apparmor=unconfined` for the mounts of the snapshots and
+        # `systempaths=unconfined` for the /proc of each build step.
         "--security-opt",
-        "apparmor=unconfined",
+        f"apparmor={'unconfined' if apparmor_profile_name is None else apparmor_profile_name}",
         "--security-opt",
         "systempaths=unconfined",
         "--cap-drop",
@@ -90,13 +92,24 @@ def _build_run_command(ws: Workspace, *, builder_image: str, seccomp_profile: Pa
     ]
 
 
-def _start(ws: Workspace, *, builder_image: str, environment: Mapping[str, str]) -> None:
+def _start(
+    ws: Workspace,
+    *,
+    builder_image: str,
+    apparmor_profile_name: str | None,
+    environment: Mapping[str, str],
+) -> None:
     # The Docker client reads the profile during the command.
     with tempfile.TemporaryDirectory() as profile_dir:
         seccomp_profile = Path(profile_dir) / _SECCOMP_PROFILE_FILE_NAME
         seccomp_profile.write_text(json.dumps(seccomp.build_builder_profile()))
         capture_checked(
-            _build_run_command(ws, builder_image=builder_image, seccomp_profile=seccomp_profile),
+            _build_run_command(
+                ws,
+                builder_image=builder_image,
+                seccomp_profile=seccomp_profile,
+                apparmor_profile_name=apparmor_profile_name,
+            ),
             env=environment,
             timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
         )
@@ -275,6 +288,7 @@ def build_image(
     ws: Workspace,
     *,
     builder_image: str,
+    apparmor_profile_name: str | None,
     bake_file: BakeFile,
     discard_state: bool,
     environment: Mapping[str, str],
@@ -292,6 +306,10 @@ def build_image(
     and the cache mounts of the earlier builds. With `discard_state`, the
     build starts without that state.
 
+    The container runs under the AppArmor profile of the host that
+    `apparmor_profile_name` names. The profile must allow the mounts of
+    BuildKit. With None, the container runs under no AppArmor profile.
+
     The call gives `restrict_egress` the name of the container of the
     builder before the build. `restrict_egress` must limit the destinations
     of the network namespace of that container, or raise CommandError.
@@ -305,7 +323,12 @@ def build_image(
     if discard_state:
         _discard_state(ws, environment=environment)
     try:
-        _start(ws, builder_image=builder_image, environment=environment)
+        _start(
+            ws,
+            builder_image=builder_image,
+            apparmor_profile_name=apparmor_profile_name,
+            environment=environment,
+        )
         restrict_egress(_container_name(ws))
         _register(ws, environment=environment)
         _build_and_load(ws, bake_file=bake_file, environment=environment)

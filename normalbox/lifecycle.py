@@ -171,6 +171,7 @@ def _build_images(
     image_layers: Sequence[ImageLayer],
     rebuild: bool,
     egress_image_id: str,
+    builder_apparmor_profile_name: str | None,
 ) -> None:
     # The Docker client follows a symbolic link in the path of the build
     # context and of the Dockerfile (Docker Buildx v0.39.1), and a program in
@@ -199,6 +200,7 @@ def _build_images(
             builder.build_image(
                 ws,
                 builder_image=builder.pull_builder_image(environment=environment),
+                apparmor_profile_name=builder_apparmor_profile_name,
                 bake_file=bake_file,
                 discard_state=rebuild,
                 environment=environment,
@@ -708,6 +710,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             image_layers=spec.workspace_dependency_set.image_layers,
             rebuild=spec.rebuild,
             egress_image_id=egress_image_id,
+            builder_apparmor_profile_name=trust.builder_apparmor_profile_name,
         )
         lazy_sidecar_image = sidecar_image.LazySidecarImage(no_cache=spec.rebuild)
         # The image must be on the host before a callback arrives. The forwards

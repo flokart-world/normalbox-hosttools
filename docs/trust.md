@@ -6,6 +6,8 @@ this file. The tools read it only when the current user owns it and no
 other user can write it.
 
 ```yaml
+builder:                        # settings of the builder for the whole host
+  apparmor: normalbox-builder
 configurations:                 # settings of the features for the whole host
   claude:
     config_dir: /home/me/normalbox-claude
@@ -45,6 +47,7 @@ workspaces:
 
 | Key | Use |
 |---|---|
+| `builder` | Optional. `apparmor` is the name of the AppArmor profile of the host under which the container of the builder runs. Without it, the container runs under no AppArmor profile. See ["The AppArmor profile"](builder.md#the-apparmor-profile). |
 | `configurations` | Optional. The settings of the features in the global scope, which is the whole host, by the name of the feature. See ["Features"](#features) and ["Settings of the features"](#settings-of-the-features). |
 | `flavors` | Named flavors. A flavor is a set of an app, features and their settings. See ["Flavors"](#flavors). |
 | `upstreams` | Optional. Named services that the credential proxy relays to. See ["Upstreams"](#upstreams). |

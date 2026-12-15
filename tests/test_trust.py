@@ -113,6 +113,21 @@ class ParseTrustTest(unittest.TestCase):
         self.assertEqual(_global_configurations(trust), _EMPTY_GLOBAL_CONFIGURATIONS)
         self.assertEqual(trust.workspaces, {})
 
+    def test_the_builder_has_no_apparmor_profile_without_the_setting(self):
+        for document in ({}, {"builder": None}, {"builder": {}}):
+            with self.subTest(document=document):
+                trust = parse_trust(
+                    yaml_document(document), unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY
+                )
+                self.assertIsNone(trust.builder_apparmor_profile_name)
+
+    def test_reads_the_apparmor_profile_of_the_builder(self):
+        trust = parse_trust(
+            yaml_document({"builder": {"apparmor": "normalbox-builder"}}),
+            unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
+        )
+        self.assertEqual(trust.builder_apparmor_profile_name, "normalbox-builder")
+
     def test_a_configuration_of_a_feature_that_the_host_tools_do_not_have_is_ignored(self):
         trust = parse_trust(
             yaml_document({"configurations": {"gpu": {"count": 1}}}),
@@ -313,6 +328,22 @@ class ParseTrustTest(unittest.TestCase):
             "dind_root": (
                 yaml_document({"dind_root": "/run"}),
                 "trust.yaml has unknown keys: 'dind_root'",
+            ),
+            "builder not a mapping": (
+                yaml_document({"builder": ["normalbox-builder"]}),
+                "builder must be a mapping",
+            ),
+            "unknown key in builder": (
+                yaml_document({"builder": {"seccomp_profile": "a"}}),
+                "builder has unknown keys: 'seccomp_profile'",
+            ),
+            "apparmor profile that is not a string": (
+                yaml_document({"builder": {"apparmor": 1}}),
+                r"builder\.apparmor must be the name of an AppArmor profile",
+            ),
+            "empty apparmor profile": (
+                yaml_document({"builder": {"apparmor": ""}}),
+                r"builder\.apparmor must be the name of an AppArmor profile",
             ),
             "configurations not a mapping": (
                 yaml_document({"configurations": ["dind"]}),

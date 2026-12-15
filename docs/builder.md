@@ -13,6 +13,65 @@ of https://github.com/moby/buildkit:
 - `executor/oci/spec_linux.go` and `go.mod`, which were read and not
   run.
 
+## Requirements
+
+- A container of the daemon must have the IDs 100000 to 165535, because
+  the image maps the IDs of a build step to them.
+- The kernel must let BuildKit in the container create a user
+  namespace. On Ubuntu 24.04 or later, this needs one of the 2 ways of
+  ["The AppArmor profile"](#the-apparmor-profile). The rootless document
+  lists the settings that some other distributions need.
+
+### The AppArmor profile
+
+"Unprivileged user namespace restrictions" in the release notes of
+Ubuntu 24.04 (https://discourse.ubuntu.com/t/39890) states that the
+Ubuntu kernel restricts the use of a user namespace by each program
+that is unprivileged and unconfined. BuildKit in the builder is such a
+program, and the rootless document shows its error
+`fork/exec /proc/self/exe: permission denied` for this restriction.
+
+The release notes give the following 2 ways that apply to the builder:
+
+- An AppArmor profile with the flag `unconfined` and the permission
+  `userns,`. The release notes state that such a profile acts like the
+  unconfined mode, in which AppArmor does not restrict the program, and
+  that it adds the permission. Only the container of the builder gets
+  the permission.
+- `kernel.apparmor_restrict_unprivileged_userns=0`, which removes the
+  restriction on the whole host. The release notes state that this
+  setting does not mitigate the exploits of the kernel that use a user
+  namespace. The rootless document names only this way.
+
+For the profile, write the following text to
+`/etc/apparmor.d/normalbox-builder`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile normalbox-builder flags=(unconfined) {
+  userns,
+  include if exists <local/normalbox-builder>
+}
+```
+
+Load the profile with
+`sudo apparmor_parser -r -W /etc/apparmor.d/normalbox-builder`, as
+"Load and unload profiles" in "AppArmor security profiles for Docker"
+(https://docs.docker.com/engine/security/apparmor/) states. Then name
+the profile in [`trust.yaml`](trust.md):
+
+```yaml
+builder:
+  apparmor: normalbox-builder
+```
+
+The host must load the profile before `start`. A profile for the
+builder must also allow the mounts of BuildKit, which are the reason
+that the rootless document gives for `apparmor=unconfined`. The profile
+above restricts nothing, so it allows them.
+
 ## The container
 
 `start` does the following steps for a build:
@@ -50,6 +109,9 @@ The container has the following options:
   document has both options, and the document gives the following
   reasons:
   - `apparmor=unconfined` allows BuildKit to mount filesystems.
+    With the setting `builder.apparmor` of `trust.yaml`, the
+    container has the named profile in place of `unconfined`, as
+    ["The AppArmor profile"](#the-apparmor-profile) describes.
   - `systempaths=unconfined` allows each build step to have a `/proc`
     that only the build step uses. The document states that the option
     "potentially allows reading and writing dangerous kernel files from a
@@ -187,13 +249,3 @@ allow. The profile makes that system call fail with the error `EPERM`
 (`defaultErrnoRet` of the profile), so `start` fails at the build.
 ["A new release of BuildKit"](development.md#a-new-release-of-buildkit)
 states how a person who changes normalbox allows the system call.
-
-## Requirements
-
-- A container of the daemon must have the IDs 100000 to 165535, because
-  the image maps the IDs of a build step to them.
-- The kernel must let a Unix user without privileges create a user
-  namespace. The rootless document lists the settings that some
-  distributions need for this, such as
-  `kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu 24.04 or
-  later.

@@ -34,7 +34,7 @@ from tests.app_fixtures import ENDPOINT, GATEWAY_PORT, mock_app
 from tests.feature_fixtures import BareGlobalScopedFeature, BareUnscopedFeature, create_feature
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
-from tests.trust_fixtures import BUILTIN_TRUST
+from tests.trust_fixtures import BUILTIN_TRUST, make_trust
 from tests.workspace_case import WorkspaceTestCase
 from tests.workspace_dependency_set_fixtures import (
     CLAUDE_DEPENDENCY_SET,
@@ -47,6 +47,7 @@ from tests.yaml_fixtures import yaml_document
 _CALLBACK_ORIGINS = frozenset({"https://claude.ai"})
 _SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
 _EGRESS_IMAGE_ID = "sha256:" + "e" * 64
+_BUILDER_APPARMOR_PROFILE_NAME = "profile-of-the-builder"
 _BUILD_ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
 _HOLDER_IP_ADDRESS = ipaddress.ip_address("172.18.0.2")
 
@@ -185,6 +186,7 @@ class LifecycleTest(WorkspaceTestCase):
             image_layers=(),
             rebuild=rebuild,
             egress_image_id=_EGRESS_IMAGE_ID,
+            builder_apparmor_profile_name=None,
         )
 
     def start(self, *, if_lock_taken_by_other=None, leftover=None):
@@ -831,6 +833,15 @@ class LifecycleTest(WorkspaceTestCase):
     def test_rebuild_builds_the_egress_image_without_the_cache(self):
         commands = self.run_commands(rebuild=True)
         self.assertIn("--no-cache", commands[self.find_build(commands, tag="normalbox-egress")])
+
+    def test_the_builder_gets_the_apparmor_profile_of_the_trust(self):
+        self.run_with_plan(
+            trust=make_trust(builder_apparmor_profile_name=_BUILDER_APPARMOR_PROFILE_NAME)
+        )
+        self.assertEqual(
+            self.builder.build_image.call_args.kwargs["apparmor_profile_name"],
+            _BUILDER_APPARMOR_PROFILE_NAME,
+        )
 
     def test_the_containers_start_after_the_build_of_the_images_of_the_workspace(self):
         events = []
