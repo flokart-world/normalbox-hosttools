@@ -69,6 +69,16 @@ the design assumes the following conditions of the host and of Chrome:
   in the box sends or writes. The other containers of the workspace and
   the host run such programs, for example nginx of the credential proxy
   and the Python interpreter that runs the tools.
+- The environment variables of the image and of the container of the
+  box. A program in the box chooses them through the Dockerfile and
+  `config.yaml` of the workspace, and each program that uses the daemon
+  can read them. So they are not trusted, and a program outside the box
+  must ignore them. An example of a program that acts on them is a
+  reverse proxy that routes the requests of a host name to the container
+  whose variable `VIRTUAL_HOST` names it.
+- The labels that [the image of the box can have](workspace.md#dockerfile).
+  A program in the box chooses their values through the Dockerfile, so a
+  program outside the box must ignore these labels too.
 - Data that leaves the box. A program in the box can send data to any
   public address, to a granted upstream, and in a lookup of a name.
 - What the user handles in the app, such as an open file or a secret

@@ -22,6 +22,19 @@ of the container that `config.yaml` names. That Unix user must have the
 uid of the Unix user of the host. The build gets the uid and the gid of
 the Unix user of the host as the build args `HOST_UID` and `HOST_GID`.
 
+The image must have no label other than the labels that the OCI Image
+Specification defines, such as `org.opencontainers.image.version`
+(["Pre-Defined Annotation Keys"](https://github.com/opencontainers/image-spec/blob/v1.1.1/annotations.md#pre-defined-annotation-keys)
+of v1.1.1). `start` fails for an image with another label, and names the
+label. An image gets the labels of the image that its last stage builds
+on, and the stable syntax of a Dockerfile has no instruction that removes
+a label ("LABEL" in the Dockerfile reference of BuildKit v0.35.1). So
+build on an image without such a label. A container gets the labels of
+its image, and a program of the host can act on the labels of each
+container, for example a reverse proxy that reads its routes from them.
+A program in the box can write the Dockerfile, so the labels would let
+that program control such a program of the host.
+
 A program in the box can write the Dockerfile. So the build runs on a
 builder of the workspace, and it does not use the configuration of your
 Docker client. The builder is a rootless BuildKit in a container on the

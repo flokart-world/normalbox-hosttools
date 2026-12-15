@@ -130,6 +130,8 @@ class LifecycleTest(WorkspaceTestCase):
 
         # The real functions run Docker Buildx.
         self.builder = self.enterContext(mock.patch.object(lifecycle, "builder"))
+        # The real function asks Docker for the labels of the built image.
+        self.image_labels = self.enterContext(mock.patch.object(lifecycle, "image_labels"))
 
     def write_run_files(self):
         self.ws.issue_token()
@@ -1569,6 +1571,19 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(dockerfile, context_dir / "Dockerfile")
         self.assertEqual(text, "FROM scratch\n")
         self.assertFalse(context_dir.exists())
+
+    def test_the_labels_of_the_image_are_checked_after_the_build(self):
+        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
+        events = []
+        self.builder.build_image.side_effect = lambda ws, **kwargs: events.append("build")
+        self.image_labels.permit_only_oci_labels.side_effect = lambda ws, **kwargs: events.append(
+            "labels"
+        )
+        self.build_images(rebuild=False)
+        self.assertEqual(events, ["build", "labels"])
+        self.image_labels.permit_only_oci_labels.assert_called_once_with(
+            self.ws, timeout_in_seconds=lifecycle._SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        )
 
     def test_build_requires_a_dockerfile(self):
         with self.assertRaisesRegex(CommandError, r"\.normalbox/Dockerfile' does not exist"):

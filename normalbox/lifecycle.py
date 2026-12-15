@@ -19,6 +19,7 @@ from . import (
     egress,
     egress_image,
     exit_statuses,
+    image_labels,
     sidecar_containers,
     sidecar_image,
     user_scopes,
@@ -207,6 +208,7 @@ def _build_images(
                     timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
                 ),
             )
+    image_labels.permit_only_oci_labels(ws, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS)
 
 
 def _running_service_id(ws: Workspace, *, service: str) -> str | None:
