@@ -86,18 +86,37 @@ the following cases:
   `RemoteDebuggingAllowed` of Chrome is false, Chrome does not start
   the DevTools pipe (`RemoteDebuggingServer::GetInstance()` in
   `chrome/browser/devtools/remote_debugging_server.cc` of Chromium
-  158.0.8127.107), and it still opens the window
-  (`BrowserProcessImpl::CreateDevToolsProtocolHandler()` in
-  `chrome/browser/browser_process_impl.cc`). normalbox does not close
-  such a Chrome because of the missing hook.
+  158.0.8127.107).
 - The hook stopped, as
   ["When the hook cannot continue"](#when-the-hook-cannot-continue)
   describes, and Chrome has not exited.
+
+[`open`](commands.md#open) opens no window while the hook does not work.
+An `open` that fails closes each Chrome of the profile for which the hook
+has reported no page. A Chrome in which the hook has never worked is such
+a Chrome.
 
 The app gateway does not start to relay a connection of the profile
 while the hook does not work in a running Chrome of a window, as
 ["The wait for the link hook"](app-gateway.md#the-wait-for-the-link-hook)
 states.
+
+## The first document of a window
+
+normalbox opens each window in a Chrome in which the hook already
+works. So the hook pauses the requests of the first document of a window
+that [`open`](commands.md#open) starts, also when that document
+redirects to another site.
+
+There is 1 exception. When that Chrome exits before it receives the
+request for the window, a new Chrome opens the window at its own start,
+and Chrome can leave the requests of the first document of that window
+without a pause. The comments of `AppChromeOwner` in
+`normalbox/app_chrome_owner.py` name the places in the source of Chromium
+that show this. The hook still closes the window when it shows another
+site, as
+["Responses that a page might show later"](#responses-that-a-page-might-show-later)
+describes.
 
 ## When the hook cannot continue
 

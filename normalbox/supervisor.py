@@ -2,7 +2,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from . import browser
+from .app_chrome_owner import AppChromeGone, AppChromeOwner
 from .errors import CommandError
 from .forward import ForwardRegistry
 from .supervisor_control import (
@@ -25,7 +25,6 @@ from .supervisor_control import (
 from .terminal_text import quote_untrusted_path
 from .workspace import Workspace
 
-_CHROME_CLOSE_TIMEOUT_IN_SECONDS = 10
 _MAX_SUMMARIZED_WARNING_LENGTH = 1000
 _SHUTDOWN_POLL_INTERVAL_IN_SECONDS = 0.5
 
@@ -47,96 +46,6 @@ def _shorten_for_summary(warning: str) -> str:
     )
 
 
-class _ChromeRegistry:
-    """Holds each Chrome that the supervisor started until it exits, so that a stop can close it."""
-
-    # FIXME: A Chrome without a window runs until the stop, also when no
-    # window uses it. That is the case after its last window closes, and
-    # after a window that could not open. The registry must close such a
-    # Chrome, and a later window must then open in a new Chrome.
-
-    def __init__(self, *, ws: Workspace, warn: Callable[[str], None]) -> None:
-        self._ws = ws
-        self._warn = warn
-        self._chromes_lock = threading.Lock()
-        self._chromes: set[browser.ChromeWithLinkHook] = set()
-        self._window_opener: browser.AppWindowOpener | None = None
-        self._closed = False
-
-    def any_running(self) -> bool:
-        with self._chromes_lock:
-            return bool(self._chromes)
-
-    def _wait_for(self, chrome: browser.ChromeWithLinkHook) -> None:
-        try:
-            chrome.wait()
-        except CommandError as exit_error:
-            self._warn(str(exit_error))
-        finally:
-            with self._chromes_lock:
-                self._chromes.discard(chrome)
-
-    def _close(self, chrome: browser.ChromeWithLinkHook) -> bool:
-        """Closes `chrome`, and returns whether it exited in time.
-
-        A failure becomes a warning.
-        """
-        try:
-            if chrome.close(timeout_in_seconds=_CHROME_CLOSE_TIMEOUT_IN_SECONDS):
-                return True
-        except Exception as close_error:
-            self._warn(
-                f"cannot close Chrome of {self._ws.name}: {close_error!r}, so normalbox"
-                " ended its process"
-            )
-            return False
-        self._warn(
-            f"Chrome of {self._ws.name} did not exit in {_CHROME_CLOSE_TIMEOUT_IN_SECONDS}"
-            " seconds, so normalbox ended its process"
-        )
-        return False
-
-    def accept_windows(self, window_opener: browser.AppWindowOpener) -> None:
-        with self._chromes_lock:
-            self._window_opener = window_opener
-
-    def _hold(self, chrome: browser.ChromeWithLinkHook) -> None:
-        with self._chromes_lock:
-            closed_during_start = self._closed
-            if not closed_during_start:
-                self._chromes.add(chrome)
-        if closed_during_start:
-            # close_all has run without this Chrome. The wait releases what
-            # the start of the Chrome holds.
-            self._close(chrome)
-            self._wait_for(chrome)
-            raise CommandError(_build_stopping_text(self._ws))
-        threading.Thread(target=self._wait_for, args=(chrome,), daemon=True).start()
-
-    def open(self) -> None:
-        with self._chromes_lock:
-            if self._closed:
-                raise CommandError(_build_stopping_text(self._ws))
-            window_opener = self._window_opener
-        if window_opener is None:
-            raise CommandError(_build_starting_text(self._ws))
-        # The start can take a long time, and the lock would delay a status
-        # and a stop for that time.
-        window_opener.run(hold=self._hold)
-
-    def close_all(self) -> bool:
-        """Closes each Chrome, and makes open fail from then on.
-
-        Returns whether each Chrome exited in time. A failure with 1 Chrome
-        becomes a warning, and the others are still closed.
-        """
-        with self._chromes_lock:
-            self._closed = True
-            chromes = list(self._chromes)
-        results = [self._close(chrome) for chrome in chromes]
-        return all(results)
-
-
 class SupervisorContext:
     def _read_warning_summary(self) -> WarningSummary:
         with self._warning_lock:
@@ -147,13 +56,14 @@ class SupervisorContext:
         with self._state_lock:
             state = self._state
             started_at = self._started_at.isoformat() if self._started_at else None
+            app_chrome_owner = self._app_chrome_owner
             forward_registry = self._forward_registry
         return StatusReply(
             state=state,
             app_name=self._ws.grant.flavor.app_name,
             gateway_port=self._gateway_port,
             started_at=started_at,
-            chrome_running=self._chrome_registry.any_running(),
+            chrome_running=app_chrome_owner is not None and app_chrome_owner.any_running(),
             warnings=warnings,
             forwards=() if forward_registry is None else forward_registry.snapshot(),
         ).to_message()
@@ -216,8 +126,17 @@ class SupervisorContext:
             self.warn(f"cannot answer a request: {request_error!r}")
 
     def _open(self) -> ControlMessage:
+        with self._state_lock:
+            state = self._state
+            app_chrome_owner = self._app_chrome_owner
+        if state == WorkspaceState.STOPPING:
+            return build_error_reply(_build_stopping_text(self._ws))
+        if app_chrome_owner is None:
+            return build_error_reply(_build_starting_text(self._ws))
         try:
-            self._chrome_registry.open()
+            app_chrome_owner.open_window()
+        except AppChromeGone:
+            return build_error_reply(_build_stopping_text(self._ws))
         except CommandError as open_error:
             return build_error_reply(str(open_error))
         return OpenReply(warnings=self._read_warning_summary()).to_message()
@@ -259,7 +178,7 @@ class SupervisorContext:
         self._state = WorkspaceState.STARTING
         self._started_at: datetime | None = None
         self._forward_registry: ForwardRegistry | None = None
-        self._chrome_registry = _ChromeRegistry(ws=ws, warn=self.warn)
+        self._app_chrome_owner: AppChromeOwner | None = None
         self._stop_requested = False
         self._stopped = threading.Event()
         self._all_steps_succeeded = False
@@ -284,16 +203,16 @@ class SupervisorContext:
     def enter_running(
         self,
         *,
-        window_opener: browser.AppWindowOpener,
+        app_chrome_owner: AppChromeOwner,
         forward_registry: ForwardRegistry,
     ) -> None:
         """Moves to the state RUNNING.
 
-        The context opens each window with `window_opener`. The profile of
-        `window_opener` must hold the token that the app accepts.
+        The context opens each window with `app_chrome_owner`. The profile of
+        its Chrome processes must hold the token that the app accepts.
         """
-        self._chrome_registry.accept_windows(window_opener)
         with self._state_lock:
+            self._app_chrome_owner = app_chrome_owner
             self._started_at = datetime.now(UTC)
             self._state = WorkspaceState.RUNNING
             self._forward_registry = forward_registry
@@ -309,8 +228,9 @@ class SupervisorContext:
         """
         with self._state_lock:
             self._state = WorkspaceState.STOPPING
+            app_chrome_owner = self._app_chrome_owner
         try:
-            chromes_closed = self._chrome_registry.close_all()
+            chromes_closed = app_chrome_owner is None or app_chrome_owner.close_all()
             self._all_steps_succeeded = clean_up() and chromes_closed
         finally:
             self._stopped.set()

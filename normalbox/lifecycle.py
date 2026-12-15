@@ -25,6 +25,7 @@ from . import (
     workspace_lock,
     wsl_interop,
 )
+from .app_chrome_owner import AppChromeOwner
 from .app_endpoint import AppEndpoint
 from .app_gateway import AppGateway
 from .build_environment import prepare_build_environment
@@ -66,6 +67,7 @@ from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, 
 from .forward import ForwardRegistry
 from .guest_config import GuestConfig
 from .images import write_bake_file
+from .link_hook import start_url_opener
 from .log import say, warn
 from .nginx_release import select_nginx_image
 from .supervisor import SupervisorContext
@@ -752,12 +754,16 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         browser.set_up_profile(launcher=launcher, app=app, token=token)
 
         context.enter_running(
-            window_opener=browser.AppWindowOpener(
-                launcher=launcher,
-                app=app,
-                all_hooks_work=all_hooks_work,
-                before_open=before_open,
-                warn=context.warn,
+            app_chrome_owner=AppChromeOwner(
+                browser.ChromeWithLinkHookStarter(
+                    launcher=launcher,
+                    app=app,
+                    all_hooks_work=all_hooks_work,
+                    open_url_in_default_browser=start_url_opener(
+                        before_open=before_open, warn=context.warn
+                    ),
+                    warn=context.warn,
+                )
             ),
             forward_registry=forward_registry,
         )

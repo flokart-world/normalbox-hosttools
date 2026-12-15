@@ -103,6 +103,8 @@ class _RunMocks(NamedTuple):
     build_plan_draft: mock.Mock
     gateway_class: mock.Mock
     start_containers: mock.Mock
+    start_url_opener: mock.Mock
+    app_chrome_owner_class: mock.Mock
 
 
 class LifecycleTest(WorkspaceTestCase):
@@ -653,6 +655,9 @@ class LifecycleTest(WorkspaceTestCase):
                 lifecycle, "CallbackRelayRegistry", callback_registry_class or mock.Mock()
             ),
             mock.patch.object(lifecycle, "ForwardRegistry", forward_registry_class or mock.Mock()),
+            # The real function starts a thread that never ends.
+            mock.patch.object(lifecycle, "start_url_opener") as start_url_opener,
+            mock.patch.object(lifecycle, "AppChromeOwner") as app_chrome_owner_class,
             # The real gateway listens on a port of the host, and the real
             # function asks Docker for the address.
             mock.patch.object(lifecycle, "AppGateway", gateway_class) as gateway,
@@ -686,10 +691,13 @@ class LifecycleTest(WorkspaceTestCase):
             build_plan_draft=build_plan_draft,
             gateway_class=gateway,
             start_containers=start_containers_mock,
+            start_url_opener=start_url_opener,
+            app_chrome_owner_class=app_chrome_owner_class,
         )
 
-    def window_opener_of_the_context(self, mocks):
-        return mocks.context.enter_running.call_args.kwargs["window_opener"]
+    def chrome_starter_of_the_run(self, mocks):
+        (starter,) = mocks.app_chrome_owner_class.call_args.args
+        return starter
 
     def test_the_supervisor_on_wsl_starts_the_keeper_of_the_interop_server_before_the_launcher(
         self,
@@ -748,15 +756,21 @@ class LifecycleTest(WorkspaceTestCase):
             launcher=mocks.launcher, app=mocks.app, token=token
         )
         self.assertEqual(mocks.context_class.call_args.kwargs["gateway_port"], GATEWAY_PORT)
-        mocks.context.enter_running.assert_called_once_with(
-            window_opener=lifecycle.browser.AppWindowOpener(
+        mocks.app_chrome_owner_class.assert_called_once_with(
+            lifecycle.browser.ChromeWithLinkHookStarter(
                 launcher=mocks.launcher,
                 app=mocks.app,
                 all_hooks_work=mock.ANY,
-                before_open=lifecycle._ignore_link,
+                open_url_in_default_browser=mocks.start_url_opener.return_value,
                 warn=mocks.context.warn,
-            ),
+            )
+        )
+        mocks.context.enter_running.assert_called_once_with(
+            app_chrome_owner=mocks.app_chrome_owner_class.return_value,
             forward_registry=forward_registry_class.return_value,
+        )
+        mocks.start_url_opener.assert_called_once_with(
+            before_open=lifecycle._ignore_link, warn=mocks.context.warn
         )
         self.assertEqual(
             events,
@@ -850,9 +864,8 @@ class LifecycleTest(WorkspaceTestCase):
             open_box=mock.ANY,
             warn=mocks.context.warn,
         )
-        self.assertEqual(
-            self.window_opener_of_the_context(mocks).before_open,
-            registry.start_relay_for,
+        mocks.start_url_opener.assert_called_once_with(
+            before_open=registry.start_relay_for, warn=mocks.context.warn
         )
         registry.close.assert_called_once_with()
 
@@ -914,7 +927,7 @@ class LifecycleTest(WorkspaceTestCase):
         mocks = self.run_with_plan(gateway_class=gateway_class)
         self.assertIs(
             gateway_class.call_args.kwargs["relay_condition"],
-            self.window_opener_of_the_context(mocks).all_hooks_work,
+            self.chrome_starter_of_the_run(mocks).all_hooks_work,
         )
 
     def test_a_run_reports_a_gateway_that_cannot_listen(self):

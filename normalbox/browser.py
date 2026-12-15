@@ -1,8 +1,9 @@
 """Opens the app in a window of Chrome in app mode, with a profile per workspace.
 
 Each workspace gets its own profile. A Chrome that starts with a profile in
-use gives its request to the Chrome that runs, as AppWindowOpener
-describes, and that Chrome has the proxy of 1 workspace.
+use gives its request to the Chrome that runs, as
+ChromeWithLinkHookStarter describes, and that Chrome has the proxy of 1
+workspace.
 
 Other users of the host can read the arguments of a process. So Chrome
 must get the URL that gives the token to the app only from a page that
@@ -38,14 +39,14 @@ from typing import IO, Self
 
 from . import HOSTTOOLS_DIR_NAME, chrome_bridge, wsl_interop
 from .app_endpoint import AppEndpoint
-from .devtools_pipe import CommandSender, Message
+from .devtools_pipe import Message
 from .errors import CommandError
 from .event_conjunction import EventConjunction
 from .features.base import App
 from .file_descriptors import wrap_descriptor_pair
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .hosttools_dirs import hosttools_data_dir
-from .link_hook import start_link_hook
+from .link_hook import LinkHook
 from .terminal_text import quote_untrusted_path
 from .workspace import Workspace
 
@@ -75,8 +76,6 @@ _PROFILE_SETUP_TIMEOUT_IN_SEC = 60
 # longer, so that normalbox does not terminate a bridge that is terminating
 # Chrome.
 _EXIT_AFTER_HOOK_TIMEOUT_IN_SEC = 15
-
-_HOOK_WAIT_TIMEOUT_IN_SEC = 30
 
 _NO_WINDOW_SWITCH = "--no-startup-window"
 
@@ -605,7 +604,7 @@ def _build_app_switch(url: str) -> str:
 
 
 class ChromeWithLinkHook:
-    """A Chrome process with a link hook on its pipe, and the sending side of the pipe.
+    """A Chrome process with a link hook on its pipe.
 
     The process can be the Chrome that shows the windows of the profile, or
     a Chrome that gives its request to such a Chrome and exits.
@@ -615,12 +614,28 @@ class ChromeWithLinkHook:
         self,
         *,
         piped_chrome: _ChromeWithDevToolsPipe,
-        send_command: CommandSender,
+        hook: LinkHook,
         warn: Callable[[str], None],
     ) -> None:
         self._piped_chrome = piped_chrome
-        self._send_command = send_command
+        self._hook = hook
         self._warn = warn
+
+    def has_page(self) -> bool:
+        """Returns whether the hook of the Chrome knows a page of the Chrome.
+
+        A Chrome that gave its request to another Chrome has no page.
+        """
+        return self._hook.has_page()
+
+    def has_exited(self) -> bool:
+        """Returns whether the process has exited.
+
+        On WSL, the process is the bridge. The bridge waits until Chrome of
+        Windows exits, and then exits with the status of that Chrome
+        (`ChromeBridge.Run` in chrome_bridge/chrome-bridge.cs).
+        """
+        return self._piped_chrome.process.poll() is not None
 
     def _report_rejected_close(self, reply: Message) -> None:
         if "error" in reply:
@@ -648,7 +663,7 @@ class ChromeWithLinkHook:
         process = self._piped_chrome.process
         try:
             try:
-                self._send_command("Browser.close", then=self._report_rejected_close)
+                self._hook.send("Browser.close", then=self._report_rejected_close)
             except BrokenPipeError:
                 # FIXME: On WSL, the method returns True without a warning
                 # after a broken pipe, also when Chrome of Windows has not
@@ -670,12 +685,12 @@ class ChromeWithLinkHook:
 def set_up_profile(*, launcher: ChromeLauncher, app: App, token: str) -> None:
     """Gives `token` to `app` in the profile of `launcher`, through headless Chrome.
 
-    `token` must be the token that `app` at the endpoint of `launcher` accepts. The function
-    returns when headless Chrome exits with 0, and
-    AppWindowOpener.run then opens the app without the token.
-    Headless Chrome 158 on Linux also
-    exited with 0 when the page was missing and when the app did not
-    respond, so the return does not prove that the profile stored the token.
+    `token` must be the token that `app` at the endpoint of `launcher`
+    accepts. The function returns when headless Chrome exits with 0, and a
+    window of the profile then opens the app without the token. Headless
+    Chrome 158 on Linux also exited with 0 when the page was missing and when
+    the app did not respond, so the return does not prove that the profile
+    stored the token.
     In such a case, the only sign is the error of the app in the window.
 
     The launch page stays, and the caller must remove the page with
@@ -699,11 +714,15 @@ def set_up_profile(*, launcher: ChromeLauncher, app: App, token: str) -> None:
 
 
 @dataclass(frozen=True, kw_only=True)
-class AppWindowOpener:
-    """Opens the windows of `app` in Chromes that `launcher` starts, and hooks their links.
+class ChromeWithLinkHookStarter:
+    """Starts Chrome processes of `launcher` for the windows of `app`, and hooks their links.
 
-    `before_open` receives each URL that the link hook opens in the default
-    browser, as start_link_hook describes.
+    Each start method takes `on_state_change`. It runs each time the state
+    of the started Chrome changes. The state changes when the hook of the
+    Chrome starts to work or stops working, when the number of the pages of
+    the Chrome changes, and when the Chrome exits. `on_state_change` must
+    meet what LinkHook requires of a callable, because the hook of the
+    Chrome calls it.
 
     Each started Chrome has an event in `all_hooks_work` until its process
     exits. The event is set while the hook of the Chrome works.
@@ -730,14 +749,16 @@ class AppWindowOpener:
     launcher: ChromeLauncher
     app: App
     all_hooks_work: EventConjunction
-    before_open: Callable[[str], None]
+    open_url_in_default_browser: Callable[[str], None]
     warn: Callable[[str], None]
 
     @property
     def _app_url(self) -> str:
         return self.app.window_url(self.launcher.endpoint)
 
-    def _start_chrome(self, window_switch: str) -> ChromeWithLinkHook:
+    def _start(
+        self, window_switch: str, *, on_state_change: Callable[[], None]
+    ) -> ChromeWithLinkHook:
         with contextlib.ExitStack() as rollback:
             # The event exists before the process, so that the Chrome cannot run
             # without it.
@@ -762,100 +783,47 @@ class AppWindowOpener:
                     daemon=True,
                 ).start()
 
-            send_command = start_link_hook(
+            def report_hook_state() -> None:
+                if hook.works():
+                    hook_works.set()
+                else:
+                    hook_works.clear()
+                on_state_change()
+
+            hook = LinkHook(
                 from_chrome=piped_chrome.from_chrome,
                 to_chrome=piped_chrome.to_chrome,
                 app_url=self._app_url,
-                before_open=self.before_open,
+                open_url_in_default_browser=self.open_url_in_default_browser,
                 terminate_chrome=terminate_chrome,
-                hook_works=hook_works,
+                on_state_change=report_hook_state,
                 warn=self.warn,
             )
+            # The thread is a daemon, so that normalbox can exit while the
+            # thread waits. The thread can wait for a pipe that another
+            # process keeps open.
+            threading.Thread(target=hook.run, daemon=True).start()
 
             def remove_event_after_exit() -> None:
                 piped_chrome.process.wait()
                 self.all_hooks_work.remove_event(hook_works)
+                on_state_change()
 
             threading.Thread(target=remove_event_after_exit, daemon=True).start()
             rollback.pop_all()
         return ChromeWithLinkHook(
-            piped_chrome=piped_chrome, send_command=send_command, warn=self.warn
+            piped_chrome=piped_chrome,
+            hook=hook,
+            warn=self.warn,
         )
 
-    def run(self, *, hold: Callable[[ChromeWithLinkHook], None]) -> None:
-        """Opens a window of the app, and gives each Chrome that it starts to `hold`.
+    def start_without_window(self, *, on_state_change: Callable[[], None]) -> ChromeWithLinkHook:
+        """Starts a Chrome that opens no window at its start."""
+        return self._start(_NO_WINDOW_SWITCH, on_state_change=on_state_change)
 
-        `hold` receives each Chrome that the method starts, before the method
-        continues. When `hold` raises, the method starts no further Chrome.
-        The method closes no Chrome that `hold` has received, because it
-        cannot know whether a later window opens in that Chrome.
-
-        The window opens in a Chrome whose hook already works, with 1
-        exception. When the Chrome of the profile that runs at the end of the
-        wait exits before the second Chrome starts, the second Chrome opens
-        the window itself, and Chrome can then leave the requests of the
-        first document of that window without a pause. The hook still closes
-        the window when it shows another site.
+    def start_with_app_window(self, *, on_state_change: Callable[[], None]) -> ChromeWithLinkHook:
+        """Starts a Chrome with the request for a window of the app.
 
         set_up_profile must have run with the launcher and the app.
-
-        Raises CommandError when `all_hooks_work` is not set at the time
-        limit of the wait that follows the first start. The method then
-        starts no second Chrome, and `hold` has received the first one.
         """
-        # The hook must pause the requests of the first document of the
-        # window, because that document can redirect to another site. A
-        # Chrome cannot pause them for a window that it opens at its own
-        # start. So the window must open in a Chrome that already runs with a
-        # working hook, and this start provides such a Chrome when no Chrome
-        # of the profile runs.
-        #
-        # The design relies on the following behaviors of Chrome. The source
-        # of Chromium 158.0.8127.107 shows each one at the places below it.
-        #
-        # 1. Chrome decides whether DevTools pauses the requests of a
-        #    navigation when it creates the loader of the navigation. A
-        #    redirect uses the same loader.
-        #
-        #        NavigationURLLoaderImpl::NavigationURLLoaderImpl
-        #            content/browser/loader/navigation_url_loader_impl.cc
-        #        FetchHandler::MaybeCreateProxyForInterception
-        #            content/browser/devtools/protocol/fetch_handler.cc
-        #
-        # 2. A Chrome opens the windows of its start before its main loop
-        #    runs, and it handles each command of the pipe as a task of that
-        #    loop.
-        #
-        #        ChromeBrowserMainParts::PreMainMessageLoopRunImpl
-        #            chrome/browser/chrome_browser_main.cc
-        #        PipeReaderBase::HandleMessage
-        #            content/browser/devtools/devtools_pipe_handler.cc
-        #
-        # 3. A Chrome that starts with `--no-startup-window` and a DevTools
-        #    pipe runs until DevTools closes it or its pipe ends, also while
-        #    it has no window.
-        #
-        #        ChromeDevToolsManagerDelegate::ChromeDevToolsManagerDelegate
-        #            chrome/browser/devtools/chrome_devtools_manager_delegate.cc
-        #
-        # 4. A running Chrome opens no window for a request that has
-        #    `--no-startup-window`.
-        #
-        #        StartupBrowserCreator::ProcessCmdLineImpl
-        #            chrome/browser/ui/startup/startup_browser_creator.cc
-        #
-        # Because of 1 and 2, the navigation of a window that a Chrome opens
-        # at its start can begin before Chrome accepts `Fetch.enable`, and
-        # Chrome then cannot pause any request of that navigation. Because of
-        # 3, this Chrome keeps running without a window, and the second Chrome
-        # gives the window to it. Because of 4, this start changes nothing
-        # when a Chrome of the profile runs.
-        hold(self._start_chrome(_NO_WINDOW_SWITCH))
-        # The Chrome that opens the window must have a working hook before
-        # the request of the window exists.
-        if not self.all_hooks_work.wait(timeout_in_seconds=_HOOK_WAIT_TIMEOUT_IN_SEC):
-            raise CommandError(
-                f"normalbox opened no window of {self.launcher.ws.name} after a wait of"
-                f" {_HOOK_WAIT_TIMEOUT_IN_SEC} seconds. {MISSING_LINK_HOOK_EXPLANATION}"
-            )
-        hold(self._start_chrome(_build_app_switch(self._app_url)))
+        return self._start(_build_app_switch(self._app_url), on_state_change=on_state_change)

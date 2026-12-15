@@ -25,7 +25,6 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from .devtools_pipe import CommandSender, Connection, Message, ReplyHandler
-from .event_conjunction import MemberEvent
 from .terminal_text import quote_untrusted_text
 
 _OPENED_SCHEMES = frozenset({"http", "https"})
@@ -76,24 +75,32 @@ class LinkHook:
 
     A page is a tab or a window of Chrome. The hook pauses each request of a
     document, and a page does not load a document of another origin. The
-    hook closes a page that tries to load one, and gives the URL to
-    `open_url`.
+    hook closes a page that tries to load one, and gives its URL to
+    `open_url_in_default_browser` when the URL is an http or https URL.
 
     Chrome can show a document without a request that the hook can pause,
     such as a response that Chrome loaded in advance. So the hook also
     closes a page when Chrome reports that the page shows another site.
 
     The hook closes Chrome when it cannot continue, because the links of
-    the app would open in the profile of the workspace without the hook. It
-    closes the end of the pipe that Chrome reads, and then calls
-    `terminate_chrome`. `terminate_chrome` must terminate Chrome when Chrome does not exit by
-    itself, and must return without a wait, because the hook reads the pipe
-    until Chrome closes it.
+    the app would open in the profile of the workspace without the hook.
+    The hook still reads the pipe until Chrome closes it.
 
-    The hook sets `hook_works` when Chrome has accepted the commands that
-    report the pages and pause the requests of documents. It clears
-    `hook_works` when it cannot continue, before it closes Chrome, and it
-    does not set `hook_works` again.
+    The hook starts to work at most once, when Chrome has accepted the
+    commands that report the pages and pause the requests of documents. When
+    it cannot continue, it stops working, closes the end of the pipe that
+    Chrome reads, and calls `terminate_chrome`. `terminate_chrome` must make
+    sure that Chrome exits. Chrome usually exits by itself at that time.
+
+    The hook calls `on_state_change` each time the result of works changes,
+    and each time the number of the pages changes. The new state is in
+    place at the call.
+
+    The hook calls each callable in its own thread, which reads the pipe of
+    Chrome, and it reads nothing during the call. So a callable must not
+    wait for Chrome, and must return in a short time.
+
+    Any thread can call works and has_page.
 
     `send` sends another command on the pipe of the hook, and any thread can
     call it. The hook calls the `then` of the command in its own thread.
@@ -108,9 +115,9 @@ class LinkHook:
         from_chrome: BufferedReader,
         to_chrome: BufferedWriter,
         app_url: str,
-        open_url: Callable[[str], None],
+        open_url_in_default_browser: Callable[[str], None],
         terminate_chrome: Callable[[], None],
-        hook_works: MemberEvent,
+        on_state_change: Callable[[], None],
         warn: Callable[[str], None],
     ) -> None:
         app_origin = _parse_origin(app_url)
@@ -119,13 +126,14 @@ class LinkHook:
         self._connection = Connection(from_chrome=from_chrome, to_chrome=to_chrome)
         self.send: CommandSender = self._connection.send
         self._app_origin = app_origin
-        self._open_url = open_url
+        self._open_url_in_default_browser = open_url_in_default_browser
         self._terminate_chrome = terminate_chrome
-        self._hook_works = hook_works
+        self._on_state_change = on_state_change
         self._warn = warn
         self._reports_pages = False
         self._pauses_documents = False
         self._stopped = False
+        self._works = False
         # The keys are the ids of the pages that Chrome has reported. The
         # target id of a page is also the frame id of its main frame.
         self._attached_by_page_id: dict[str, bool] = {}
@@ -140,10 +148,15 @@ class LinkHook:
 
         return report
 
-    def _set_hook_works_after_both_commands(self) -> None:
+    def works(self) -> bool:
+        """Returns whether the hook keeps the pages of Chrome on the app."""
+        return self._works
+
+    def _start_to_work_after_both_commands(self) -> None:
         # A stopped hook still reads the replies of Chrome.
         if self._reports_pages and self._pauses_documents and not self._stopped:
-            self._hook_works.set()
+            self._works = True
+            self._on_state_change()
 
     def _on_discovery_set(self, reply: Message) -> None:
         # Without the discovery, the hook cannot close a page that shows
@@ -154,7 +167,7 @@ class LinkHook:
                 f"Chrome rejected the discovery of pages: {reply['error'].get('message')}"
             )
         self._reports_pages = True
-        self._set_hook_works_after_both_commands()
+        self._start_to_work_after_both_commands()
 
     def _on_interception_started(self, reply: Message) -> None:
         # Without the interception, the hook can stop no request, so the
@@ -164,7 +177,7 @@ class LinkHook:
                 f"Chrome rejected the interception of documents: {reply['error'].get('message')}"
             )
         self._pauses_documents = True
-        self._set_hook_works_after_both_commands()
+        self._start_to_work_after_both_commands()
 
     def _is_on_app(self, url: str) -> bool:
         # The origin of a blob URL is the origin of the http or https URL
@@ -225,7 +238,7 @@ class LinkHook:
             # when normalbox starts a window and right after an action of
             # the user, so the app can open 1 URL of its choice for each
             # window that normalbox starts and for each action of the user.
-            self._open_url(url)
+            self._open_url_in_default_browser(url)
         else:
             self._warn(
                 f"{quote_untrusted_text(url)} was not opened, because only http and https"
@@ -266,7 +279,7 @@ class LinkHook:
             # The URL of an earlier request of the page was opened, or the
             # page showed another site. The page loads this URL without an
             # action of the user, so the hook stops the request and does not
-            # give the URL to open_url.
+            # give the URL to open_url_in_default_browser.
             self._abort(request)
         elif self._is_on_app(request.url):
             # The URL can be a blob URL of the app. Chromium 158.0.8127.107
@@ -352,9 +365,14 @@ class LinkHook:
             # detaches.
             self._attached_by_page_id[page_id] = attached
 
-    def _on_event(self, message: Message) -> None:
-        method = message["method"]
-        params = message["params"]
+    def has_page(self) -> bool:
+        """Returns whether Chrome has a page that the hook knows."""
+        # Another thread can call the method without a lock, because the
+        # method reads the dict in 1 operation, and only the thread of the
+        # hook changes the dict.
+        return bool(self._attached_by_page_id)
+
+    def _on_target_event(self, *, method: str, params: Message) -> None:
         if method in ("Target.targetCreated", "Target.targetInfoChanged"):
             target_info = params["targetInfo"]
             if target_info["type"] != "page":
@@ -377,12 +395,27 @@ class LinkHook:
         elif method == "Target.targetDestroyed":
             self._attached_by_page_id.pop(params["targetId"], None)
             self._closing_pages.discard(params["targetId"])
-        elif method == "Fetch.requestPaused":
+
+    def _on_event(self, message: Message) -> None:
+        method = message["method"]
+        params = message["params"]
+        if method == "Fetch.requestPaused":
             self._on_request_paused(params)
+        else:
+            old_page_count = len(self._attached_by_page_id)
+            self._on_target_event(method=method, params=params)
+            if len(self._attached_by_page_id) != old_page_count:
+                self._on_state_change()
 
     def _on_death(self, cause: Exception) -> None:
         self._stopped = True
-        self._hook_works.clear()
+        if self._works:
+            self._works = False
+            # The hook must close Chrome also when the report fails.
+            try:
+                self._on_state_change()
+            except Exception as report_error:
+                self._warn(f"cannot report that the link hook stopped: {report_error!r}")
         self._warn(f"normalbox closes Chrome, because the link hook died: {cause!r}")
         self._connection.finish_sending()
         # The hook must still read the pipe after this failure.
@@ -464,23 +497,14 @@ def open_in_default_browser(url: str, *, warn: Callable[[str], None]) -> None:
     ).start()
 
 
-def start_link_hook(
-    *,
-    from_chrome: BufferedReader,
-    to_chrome: BufferedWriter,
-    app_url: str,
-    before_open: Callable[[str], None],
-    terminate_chrome: Callable[[], None],
-    hook_works: MemberEvent,
-    warn: Callable[[str], None],
-) -> CommandSender:
-    """Starts a thread that runs a LinkHook with xdg-open, and returns LinkHook.send of the hook.
+def start_url_opener(
+    *, before_open: Callable[[str], None], warn: Callable[[str], None]
+) -> Callable[[str], None]:
+    """Starts a thread that opens URLs with xdg-open, and returns the callable that takes a URL.
 
-    `before_open` receives each URL before xdg-open starts for the URL. It
-    runs in a second thread that this function starts, in the order in
-    which the hook opens the URLs. The hook does not wait for it.
-
-    `terminate_chrome` must meet what LinkHook requires of it.
+    The returned callable returns without a wait. The thread opens the URLs
+    in the order in which the callable took them. `before_open` receives
+    each URL in that thread, before xdg-open starts for the URL.
     """
     urls: queue.SimpleQueue[str] = queue.SimpleQueue()
 
@@ -494,18 +518,5 @@ def start_link_hook(
                 continue
             open_in_default_browser(url, warn=warn)
 
-    hook = LinkHook(
-        from_chrome=from_chrome,
-        to_chrome=to_chrome,
-        app_url=app_url,
-        open_url=urls.put,
-        terminate_chrome=terminate_chrome,
-        hook_works=hook_works,
-        warn=warn,
-    )
-    # The threads are daemons, so that normalbox can exit while a thread
-    # waits. The thread of the hook can wait for a pipe that another process
-    # keeps open.
     threading.Thread(target=open_urls, daemon=True).start()
-    threading.Thread(target=hook.run, daemon=True).start()
-    return hook.send
+    return urls.put

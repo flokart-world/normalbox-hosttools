@@ -67,9 +67,18 @@ failed left, as `stop` does.
 
 ## open
 
-`open <dir>` opens a window of the app of a running workspace. It returns
-after Chrome has started, and does not wait for the window to close.
-Closing the last window does not stop the workspace.
+`open <dir>` opens a window of the app of a running workspace. It does
+not wait for the window to close. It returns after the first window of
+the workspace has appeared. When the workspace already shows a window,
+it returns after Chrome has taken the request for the new window.
+
+`open` first waits for the link hook of Chrome, as
+["The first document of a window"](link-hook.md#the-first-document-of-a-window)
+describes, and then for the window or for the request. It fails when 1
+of the 2 waits reaches its time limit of 30 seconds.
+
+Closing the last window does not stop the workspace. Chrome exits after
+its last window closes, and the next `open` starts it again.
 
 The window shows the app in app mode, and the pages of the profile stay
 on the app. When a page tries to load another site, the page closes, and

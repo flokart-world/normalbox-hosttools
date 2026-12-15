@@ -22,7 +22,6 @@ from tests.event_conjunction_fixtures import is_set_now
 from tests.grant_fixtures import make_grant
 
 _TIMEOUT_IN_SEC = 5
-_HOOK_WAIT_TIMEOUT_IN_SEC = 30
 
 TOKEN = "0123456789abcdef"
 APP = FakeApp()
@@ -202,8 +201,9 @@ class BrowserTest(unittest.TestCase):
         self.check_profile_root = mock.Mock()
         self.page = self.base / "run" / "normalbox" / "my-ws" / "launch.html"
         self.warnings = []
-        self.before_open = mock.Mock()
+        self.open_url_in_default_browser = mock.Mock()
         self.all_hooks_work = EventConjunction()
+        self.on_state_change = mock.Mock()
 
     def fake_popen(
         self,
@@ -244,24 +244,21 @@ class BrowserTest(unittest.TestCase):
     def assert_page_kept_for_the_cleanup(self):
         self.assertTrue(self.page.exists())
 
-    def window_opener_of(self, launcher):
-        return browser.AppWindowOpener(
+    def start_chromes_of_a_window(self, launcher):
+        """Starts the Chrome without a window and the Chrome with it, and returns both."""
+        starter = browser.ChromeWithLinkHookStarter(
             launcher=launcher,
             app=APP,
             all_hooks_work=self.all_hooks_work,
-            before_open=self.before_open,
+            open_url_in_default_browser=self.open_url_in_default_browser,
             warn=self.warnings.append,
         )
-
-    def open_window(self, launcher):
-        """Opens a window, and returns the Chrome without a window and the Chrome with it."""
-        held = []
-        self.window_opener_of(launcher).run(hold=held.append)
-        windowless_chrome, windowed_chrome = held
+        windowless_chrome = starter.start_without_window(on_state_change=self.on_state_change)
+        windowed_chrome = starter.start_with_app_window(on_state_change=self.on_state_change)
         return windowless_chrome, windowed_chrome
 
-    def close_pipes_after_the_test(self, start_link_hook):
-        for call in start_link_hook.call_args_list:
+    def close_pipes_after_the_test(self, link_hook_class):
+        for call in link_hook_class.call_args_list:
             self.addCleanup(call.kwargs["from_chrome"].close)
             self.addCleanup(call.kwargs["to_chrome"].close)
 
@@ -296,7 +293,7 @@ class BrowserTest(unittest.TestCase):
             # On WSL, each Chrome keeps a temporary file for the errors of its
             # bridge, and ChromeWithLinkHook.wait closes the file. So the
             # helper waits for the Chrome without a window too.
-            for chrome in self.open_window(launcher):
+            for chrome in self.start_chromes_of_a_window(launcher):
                 chrome.wait()
         return popen
 
@@ -484,34 +481,75 @@ class BrowserTest(unittest.TestCase):
         launcher = mock.Mock()
         launcher.start_with_pipe.return_value = piped_chrome
         with (
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
+            mock.patch.object(browser, "LinkHook") as link_hook_class,
             mock.patch.object(browser, "ChromeWithLinkHook") as chrome_class,
         ):
-            self.open_window(launcher)
+            self.start_chromes_of_a_window(launcher)
         chrome_with_its_hook = mock.call(
             piped_chrome=piped_chrome,
-            send_command=start_link_hook.return_value,
+            hook=link_hook_class.return_value,
             warn=self.warnings.append,
         )
         self.assertEqual(chrome_class.call_args_list, [chrome_with_its_hook, chrome_with_its_hook])
+
+    def start_chromes_of_a_window_that_run(self):
+        """Starts the 2 Chrome processes of a window, and returns them.
+
+        Each one exits when `chromes_may_exit` is set. `hooks` holds the hook
+        of each Chrome, and `hook_arguments` holds the arguments of each hook.
+        """
+        self.chromes_may_exit = threading.Event()
+        self.addCleanup(self.chromes_may_exit.set)
+        process = mock.Mock()
+        process.wait.side_effect = lambda: self.chromes_may_exit.wait(_TIMEOUT_IN_SEC)
+        launcher = mock.Mock()
+        launcher.start_with_pipe.return_value = mock.MagicMock(process=process)
+        self.hooks = []
+        self.hook_arguments = []
+
+        def make_fake_hook(**hook_arguments):
+            self.hook_arguments.append(hook_arguments)
+            self.hooks.append(mock.Mock(spec=["send", "works", "has_page", "run"]))
+            return self.hooks[-1]
+
+        with mock.patch.object(browser, "LinkHook", side_effect=make_fake_hook):
+            return self.start_chromes_of_a_window(launcher)
+
+    def test_each_chrome_of_a_window_has_the_page_of_its_link_hook(self):
+        chromes = self.start_chromes_of_a_window_that_run()
+        self.hooks[0].has_page.return_value = False
+        self.hooks[1].has_page.return_value = True
+        self.assertEqual([chrome.has_page() for chrome in chromes], [False, True])
+
+    def test_a_change_of_the_page_of_each_link_hook_is_reported(self):
+        self.start_chromes_of_a_window_that_run()
+        for arguments in self.hook_arguments:
+            self.on_state_change.reset_mock()
+            arguments["on_state_change"]()
+            self.on_state_change.assert_called_once_with()
+
+    def test_the_exit_of_each_chrome_of_a_window_is_reported(self):
+        each_exit_reported = threading.Barrier(3)
+        self.on_state_change.side_effect = lambda: each_exit_reported.wait(_TIMEOUT_IN_SEC)
+        self.start_chromes_of_a_window_that_run()
+        self.on_state_change.assert_not_called()
+        self.chromes_may_exit.set()
+        each_exit_reported.wait(_TIMEOUT_IN_SEC)
+        self.assertEqual(self.on_state_change.call_count, 2)
 
     def terminate_chrome_after_a_hook_failure(self, process):
         piped_chrome = mock.MagicMock(process=process, executable="/opt/chrome")
         launcher = mock.Mock()
         launcher.start_with_pipe.return_value = piped_chrome
         with (
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
+            mock.patch.object(browser, "LinkHook") as link_hook_class,
             # The thread that waits for the exit of the process would call
             # the wait of the mock.
             mock.patch.object(browser.threading, "Thread"),
-            # Without that thread, the event of the Chrome without a window
-            # stays in `all_hooks_work`, and the wait for the events would
-            # end only at its time limit.
-            mock.patch.object(self.all_hooks_work, "wait", return_value=True),
         ):
-            self.open_window(launcher)
+            self.start_chromes_of_a_window(launcher)
         threads_before = set(threading.enumerate())
-        start_link_hook.call_args.kwargs["terminate_chrome"]()
+        link_hook_class.call_args.kwargs["terminate_chrome"]()
         for thread in set(threading.enumerate()) - threads_before:
             thread.join(_TIMEOUT_IN_SEC)
             self.assertFalse(thread.is_alive())
@@ -548,17 +586,13 @@ class BrowserTest(unittest.TestCase):
         launcher = mock.Mock()
         launcher.start_with_pipe.return_value = piped_chrome
         with (
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
+            mock.patch.object(browser, "LinkHook") as link_hook_class,
             # The thread that waits for the exit of the process would call
             # the wait of the mock.
             mock.patch.object(browser.threading, "Thread"),
-            # Without that thread, the event of the Chrome without a window
-            # stays in `all_hooks_work`, and the wait for the events would
-            # end only at its time limit.
-            mock.patch.object(self.all_hooks_work, "wait", return_value=True),
         ):
-            self.open_window(launcher)
-        start_link_hook.call_args.kwargs["terminate_chrome"]()
+            self.start_chromes_of_a_window(launcher)
+        link_hook_class.call_args.kwargs["terminate_chrome"]()
         self.assertFalse(wait_ended.is_set())
         exit_allowed.set()
         self.assertTrue(wait_ended.wait(_TIMEOUT_IN_SEC))
@@ -568,31 +602,31 @@ class BrowserTest(unittest.TestCase):
         launcher = mock.Mock()
         launcher.start_with_pipe.return_value = piped_chrome
         with (
-            mock.patch.object(browser, "start_link_hook", side_effect=RuntimeError("no thread")),
+            mock.patch.object(browser, "LinkHook", side_effect=RuntimeError("no thread")),
             self.assertRaisesRegex(RuntimeError, "no thread"),
         ):
-            self.open_window(launcher)
+            self.start_chromes_of_a_window(launcher)
         piped_chrome.process.kill.assert_called_once_with()
         piped_chrome.from_chrome.close.assert_called_once_with()
         piped_chrome.to_chrome.close.assert_called_once_with()
         piped_chrome.__exit__.assert_called_once()
 
     def test_the_hook_gets_the_pipe_of_linux_chrome(self):
-        with mock.patch.object(browser, "start_link_hook") as start_link_hook:
+        with mock.patch.object(browser, "LinkHook") as link_hook_class:
             self.run_chrome_with_link_hook(wsl=False)
-        self.close_pipes_after_the_test(start_link_hook)
-        reader = start_link_hook.call_args.kwargs["from_chrome"]
-        writer = start_link_hook.call_args.kwargs["to_chrome"]
+        self.close_pipes_after_the_test(link_hook_class)
+        reader = link_hook_class.call_args.kwargs["from_chrome"]
+        writer = link_hook_class.call_args.kwargs["to_chrome"]
         self.assertEqual((reader.mode, writer.mode), ("rb", "wb"))
         self.assertEqual(
-            start_link_hook.call_args.kwargs,
+            link_hook_class.call_args.kwargs,
             {
                 "from_chrome": reader,
                 "to_chrome": writer,
                 "app_url": APP_URL,
-                "before_open": self.before_open,
+                "open_url_in_default_browser": self.open_url_in_default_browser,
                 "terminate_chrome": mock.ANY,
-                "hook_works": mock.ANY,
+                "on_state_change": mock.ANY,
                 "warn": self.warnings.append,
             },
         )
@@ -613,16 +647,19 @@ class BrowserTest(unittest.TestCase):
         with (
             mock.patch.object(browser, "is_wsl", return_value=False),
             mock.patch.object(browser.subprocess, "Popen", popen),
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
+            mock.patch.object(browser, "LinkHook") as link_hook_class,
         ):
-            _, chrome = self.open_window(self.prepare_launcher(wsl=False))
-        self.close_pipes_after_the_test(start_link_hook)
-        hook_arguments = start_link_hook.call_args.kwargs
+            _, chrome = self.start_chromes_of_a_window(self.prepare_launcher(wsl=False))
+        self.close_pipes_after_the_test(link_hook_class)
+        hook = link_hook_class.return_value
+        report_hook_state = link_hook_class.call_args.kwargs["on_state_change"]
         self.assertEqual(all_hooks_worked_at_start, [False, False])
         self.assertFalse(is_set_now(self.all_hooks_work))
-        hook_arguments["hook_works"].set()
+        hook.works.return_value = True
+        report_hook_state()
         self.assertTrue(is_set_now(self.all_hooks_work))
-        hook_arguments["hook_works"].clear()
+        hook.works.return_value = False
+        report_hook_state()
         self.assertFalse(is_set_now(self.all_hooks_work))
         chrome.wait()
         self.assertTrue(self.wait_until_all_hooks_work())
@@ -632,10 +669,10 @@ class BrowserTest(unittest.TestCase):
         with (
             mock.patch.object(browser, "is_wsl", return_value=False),
             mock.patch.object(browser.subprocess, "Popen", popen),
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
+            mock.patch.object(browser, "LinkHook") as link_hook_class,
         ):
-            _, chrome = self.open_window(self.prepare_launcher(wsl=False))
-        self.close_pipes_after_the_test(start_link_hook)
+            _, chrome = self.start_chromes_of_a_window(self.prepare_launcher(wsl=False))
+        self.close_pipes_after_the_test(link_hook_class)
         self.assertFalse(is_set_now(self.all_hooks_work))
         with self.assertRaises(CommandError):
             chrome.wait()
@@ -658,41 +695,42 @@ class BrowserTest(unittest.TestCase):
                 self.subTest(label),
                 mock.patch.object(browser, "is_wsl", return_value=False),
                 mock.patch.object(browser.subprocess, "Popen", self.fake_popen(**popen_arguments)),
-                mock.patch.object(browser, "start_link_hook", side_effect=hook_error),
+                mock.patch.object(browser, "LinkHook", side_effect=hook_error),
             ):
                 with self.assertRaises(raised_error):
-                    self.open_window(self.prepare_launcher(wsl=False))
+                    self.start_chromes_of_a_window(self.prepare_launcher(wsl=False))
                 self.assertTrue(is_set_now(self.all_hooks_work))
 
     def test_a_chrome_is_ended_without_the_thread_that_removes_its_event(self):
         with (
             mock.patch.object(browser, "is_wsl", return_value=False),
             mock.patch.object(browser.subprocess, "Popen", self.fake_popen()),
-            mock.patch.object(browser, "start_link_hook"),
+            mock.patch.object(browser, "LinkHook"),
             mock.patch.object(browser.threading, "Thread") as thread_class,
             self.assertRaisesRegex(RuntimeError, "no thread"),
         ):
-            thread_class.return_value.start.side_effect = RuntimeError("no thread")
-            self.open_window(self.prepare_launcher(wsl=False))
+            # The thread of the hook starts, and the next thread does not.
+            thread_class.return_value.start.side_effect = [None, RuntimeError("no thread")]
+            self.start_chromes_of_a_window(self.prepare_launcher(wsl=False))
         self.assertEqual(self.events, ["start windowless", "kill windowless", "wait windowless"])
         self.assertTrue(is_set_now(self.all_hooks_work))
 
     def test_the_hook_gets_the_pipe_of_the_bridge(self):
         with (
             mock.patch.dict(os.environ, {"NORMALBOX_PROFILE_ROOT": "C:\\p"}),
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
+            mock.patch.object(browser, "LinkHook") as link_hook_class,
         ):
             self.run_wsl(_FakeWindows(base=self.base))
         bridge = self.processes["window"]
         self.assertEqual(
-            start_link_hook.call_args.kwargs,
+            link_hook_class.call_args.kwargs,
             {
                 "from_chrome": bridge.stdout,
                 "to_chrome": bridge.stdin,
                 "app_url": APP_URL,
-                "before_open": self.before_open,
+                "open_url_in_default_browser": self.open_url_in_default_browser,
                 "terminate_chrome": mock.ANY,
-                "hook_works": mock.ANY,
+                "on_state_change": mock.ANY,
                 "warn": self.warnings.append,
             },
         )
@@ -703,7 +741,7 @@ class BrowserTest(unittest.TestCase):
             mock.patch.object(browser, "is_wsl", return_value=False),
             mock.patch.object(browser.subprocess, "Popen", popen),
         ):
-            for chrome in self.open_window(self.prepare_launcher(wsl=False)):
+            for chrome in self.start_chromes_of_a_window(self.prepare_launcher(wsl=False)):
                 chrome.wait()
         self.assertEqual(
             [command[-2:] for command in self.commands(popen)],
@@ -721,69 +759,14 @@ class BrowserTest(unittest.TestCase):
         with (
             mock.patch.object(browser, "is_wsl", return_value=False),
             mock.patch.object(browser.subprocess, "Popen", self.fake_popen()),
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
+            mock.patch.object(browser, "LinkHook") as link_hook_class,
         ):
-            self.open_window(self.prepare_launcher(wsl=False))
-        self.close_pipes_after_the_test(start_link_hook)
+            self.start_chromes_of_a_window(self.prepare_launcher(wsl=False))
+        self.close_pipes_after_the_test(link_hook_class)
         self.assertEqual(
-            [call.kwargs["app_url"] for call in start_link_hook.call_args_list],
+            [call.kwargs["app_url"] for call in link_hook_class.call_args_list],
             [APP_URL, APP_URL],
         )
-
-    def test_the_chrome_with_the_window_starts_after_the_wait_for_all_hooks(self):
-        hook_works = self.all_hooks_work.add_event()
-        popen = self.fake_popen()
-        wait = self.all_hooks_work.wait
-        events_before_the_wait = []
-
-        def record_and_let_the_hook_work(*, timeout_in_seconds):
-            events_before_the_wait.extend(self.events)
-            hook_works.set()
-            return wait(timeout_in_seconds=timeout_in_seconds)
-
-        with (
-            mock.patch.object(browser, "is_wsl", return_value=False),
-            mock.patch.object(browser.subprocess, "Popen", popen),
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
-            mock.patch.object(self.all_hooks_work, "wait", record_and_let_the_hook_work),
-        ):
-            self.open_window(self.prepare_launcher(wsl=False))
-        self.close_pipes_after_the_test(start_link_hook)
-        self.assertEqual(events_before_the_wait, ["start windowless"])
-        self.assertEqual(self.events, ["start windowless", "start window"])
-
-    def test_no_window_starts_when_a_hook_does_not_work_in_time(self):
-        held = []
-        with (
-            mock.patch.object(browser, "is_wsl", return_value=False),
-            mock.patch.object(browser.subprocess, "Popen", self.fake_popen()),
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
-            mock.patch.object(self.all_hooks_work, "wait", return_value=False) as wait,
-            self.assertRaisesRegex(
-                CommandError,
-                "normalbox opened no window of my-ws after a wait of"
-                f" {_HOOK_WAIT_TIMEOUT_IN_SEC} seconds."
-                " A Chrome of the workspace runs without a working link hook.",
-            ),
-        ):
-            self.window_opener_of(self.prepare_launcher(wsl=False)).run(hold=held.append)
-        self.close_pipes_after_the_test(start_link_hook)
-        wait.assert_called_once_with(timeout_in_seconds=_HOOK_WAIT_TIMEOUT_IN_SEC)
-        self.assertEqual(self.events, ["start windowless"])
-        self.assertEqual(held, [mock.ANY])
-
-    def test_no_window_starts_when_the_chrome_without_a_window_is_refused(self):
-        with (
-            mock.patch.object(browser, "is_wsl", return_value=False),
-            mock.patch.object(browser.subprocess, "Popen", self.fake_popen()),
-            mock.patch.object(browser, "start_link_hook") as start_link_hook,
-            self.assertRaisesRegex(CommandError, "my-ws is stopping"),
-        ):
-            self.window_opener_of(self.prepare_launcher(wsl=False)).run(
-                hold=mock.Mock(side_effect=CommandError("my-ws is stopping"))
-            )
-        self.close_pipes_after_the_test(start_link_hook)
-        self.assertEqual(self.events, ["start windowless"])
 
     def test_the_window_opens_after_headless_chrome_exits(self):
         self.run_chrome_with_link_hook(wsl=False)
@@ -1050,13 +1033,21 @@ class ChromeWithLinkHookTest(unittest.TestCase):
         if not exits_in_time:
             self.process.wait.side_effect = subprocess.TimeoutExpired("chrome", 10)
         self.piped_chrome = mock.MagicMock(process=self.process)
-        self.send_command = mock.Mock()
+        self.hook = mock.Mock(spec=["send", "has_page", "run"])
+        self.send_command = self.hook.send
         self.warnings = []
         return browser.ChromeWithLinkHook(
             piped_chrome=self.piped_chrome,
-            send_command=self.send_command,
+            hook=self.hook,
             warn=self.warnings.append,
         )
+
+    def test_has_exited_after_the_process_has_a_status(self):
+        chrome = self.make_chrome_with_link_hook()
+        self.process.poll.return_value = None
+        self.assertFalse(chrome.has_exited())
+        self.process.poll.return_value = 0
+        self.assertTrue(chrome.has_exited())
 
     def test_close_asks_running_chrome_to_close_and_waits(self):
         chrome = self.make_chrome_with_link_hook()
