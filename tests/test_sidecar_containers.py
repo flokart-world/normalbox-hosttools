@@ -14,6 +14,7 @@ class BuildSidecarOptionsTest(unittest.TestCase):
         for option in (
             ["--label", "world.flokart.normalbox.project=normalbox-ws"],
             ["--network", "container:c0ffee"],
+            ["--runtime", "runc"],
             ["--cap-drop", "ALL"],
             ["--security-opt", "no-new-privileges"],
             ["--read-only"],

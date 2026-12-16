@@ -45,6 +45,23 @@ the design assumes the following conditions of the host and of Chrome:
   (`--privileged`).
 - A program in the box can be root in the box, with the capabilities
   that Docker keeps by default, without `NET_RAW`.
+- Each container that normalbox starts runs with the runtime `runc`,
+  also when the daemon has another default runtime. A runtime can act on
+  the environment variables of a container, and a program in the box
+  chooses the variables of the image of the box. An example is the
+  runtime of NVIDIA Container Toolkit. It gives a container the GPUs
+  that the variable `NVIDIA_VISIBLE_DEVICES` names, and the variable can
+  come from the Dockerfile ("Specialized Configurations with Docker" of
+  NVIDIA). The daemon reserves the name `runc` for the runtime that it
+  includes (`setupRuntimes` in `daemon/runtime_unix.go` of Docker Engine
+  29.10.1), so the setting of the daemon cannot give the name to another
+  runtime.
+  This reason applies to the box. The other containers have the same
+  runtime, so that no container of normalbox depends on the default
+  runtime of the daemon.
+  normalbox currently provides no way to configure the runtime. So a
+  host cannot run the containers of normalbox with another runtime, such
+  as gVisor.
 - Each container that loads the egress limits runs `nft` as root with
   the capability `NET_ADMIN` and no other capability.
   ["How the rules get into a namespace"](egress.md#how-the-rules-get-into-a-namespace)

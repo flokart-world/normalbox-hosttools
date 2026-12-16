@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import assert_never
 
 from . import callback_relay, proxy, seccomp, shared_images, sidecar_containers, tokens
+from .container_runtime import CONTAINER_RUNTIME
 from .errors import CommandError
 from .features.base import (
     App,
@@ -202,6 +203,7 @@ def _build_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> d
         "command": proxy.COMMAND,
         # The secret files can be read only by the Unix user of the host (trust.py).
         "user": f"{os.getuid()}:{os.getgid()}",
+        "runtime": CONTAINER_RUNTIME,
         "cap_drop": ["ALL"],
         "security_opt": ["no-new-privileges"],
         "tmpfs": [
@@ -225,6 +227,7 @@ def _build_network_holder_service() -> dict:
         "command": list(shared_images.IDLE_COMMAND),
         "init": True,
         "user": shared_images.NOBODY_USER,
+        "runtime": CONTAINER_RUNTIME,
         "cap_drop": ["ALL"],
         "security_opt": ["no-new-privileges"],
         "read_only": True,
@@ -350,6 +353,7 @@ def build_plan_draft(
         "init": True,
         "user": config.user,
         "working_dir": ws.container_root,
+        "runtime": CONTAINER_RUNTIME,
         "security_opt": [f"seccomp={seccomp_profile_path(ws)}"],
         "volumes": volumes,
         "tmpfs": [_BOX_TMPFS],

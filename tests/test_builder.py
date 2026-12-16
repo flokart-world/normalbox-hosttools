@@ -61,6 +61,8 @@ _RUN = [
     "--detach",
     "--name",
     "normalbox-ws-builder",
+    "--runtime",
+    "runc",
     "--security-opt",
     "seccomp=<profile>",
     "--security-opt",

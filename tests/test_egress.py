@@ -29,6 +29,8 @@ _RUN_IN_NAMESPACE = [
     "--rm",
     "--network",
     "container:holder-id",
+    "--runtime",
+    "runc",
     "--cap-drop",
     "ALL",
     "--security-opt",

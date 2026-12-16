@@ -252,6 +252,7 @@ class BuildPlanTest(unittest.TestCase):
                 "command": ["sleep", "inf"],
                 "init": True,
                 "user": "65534:65534",
+                "runtime": "runc",
                 "cap_drop": ["ALL"],
                 "security_opt": ["no-new-privileges"],
                 "read_only": True,
@@ -268,6 +269,15 @@ class BuildPlanTest(unittest.TestCase):
     def test_box_cannot_open_a_packet_socket(self):
         box = self.build().document["services"]["box"]
         self.assertEqual(box["cap_drop"], ["NET_RAW"])
+
+    def test_each_service_runs_with_runc(self):
+        config = GuestConfig(upstreams=("rxkv",))
+        plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
+        services = plan.document["services"]
+        self.assertEqual(services.keys(), {"box", "network-holder", "proxy"})
+        for name, service in services.items():
+            with self.subTest(name):
+                self.assertEqual(service["runtime"], "runc")
 
     def test_box_runs_with_the_seccomp_profile(self):
         plan = self.build()

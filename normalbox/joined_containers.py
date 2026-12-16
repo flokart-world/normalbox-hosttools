@@ -1,5 +1,7 @@
 """Options of the containers that normalbox runs in the network namespace of another container."""
 
+from .container_runtime import CONTAINER_RUNTIME
+
 
 def build_joined_container_options(container: str) -> list[str]:
     """Returns the options of docker run for a container that joins the network of `container`.
@@ -10,6 +12,8 @@ def build_joined_container_options(container: str) -> list[str]:
     return [
         "--network",
         f"container:{container}",
+        "--runtime",
+        CONTAINER_RUNTIME,
         "--cap-drop",
         "ALL",
         "--security-opt",

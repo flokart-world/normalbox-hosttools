@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import seccomp
 from .commands import UNWRITABLE_CWD, capture_checked, run_checked
+from .container_runtime import CONTAINER_RUNTIME
 from .errors import CommandError
 from .images import IMAGE_TARGET, BakeFile, tagged_image_name
 from .log import warn
@@ -67,6 +68,8 @@ def _build_run_command(
         "--detach",
         "--name",
         _container_name(ws),
+        "--runtime",
+        CONTAINER_RUNTIME,
         "--security-opt",
         f"seccomp={seccomp_profile}",
         # "Containerized deployment" in docs/rootless.md of BuildKit v0.35.1
