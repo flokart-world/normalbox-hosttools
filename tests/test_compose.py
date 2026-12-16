@@ -369,10 +369,10 @@ class BuildPlanTest(unittest.TestCase):
                 plan = self.build(**options)
                 self.assertEqual(list(plan.writable_bind_sources), expected)
 
-    def test_no_proxy_runs_without_upstreams(self):
+    def test_no_credential_proxy_runs_without_upstreams(self):
         plan = self.build()
         self.assertNotIn("proxy", plan.document["services"])
-        self.assertIsNone(plan.proxy_config)
+        self.assertIsNone(plan.credential_proxy_config)
         self.assertEqual(self.select_nginx_image.call_count, 0)
 
     def test_callback_sites_select_no_image_of_nginx(self):
@@ -626,17 +626,17 @@ class BuildPlanTest(unittest.TestCase):
         )
         self.assertEqual(document["volumes"][volume_name], {"name": volume_name, "external": True})
 
-    def test_proxy_relays_only_the_requested_upstreams(self):
+    def test_credential_proxy_relays_only_the_requested_upstreams(self):
         config = GuestConfig(
             env={"NGINX_TOKEN": GeneratedSource.PROXY_TOKEN, "A": "1"}, upstreams=("rxkv",)
         )
         plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
         services = plan.document["services"]
-        proxy = services["proxy"]
-        self.assertEqual(proxy["networks"]["default"]["aliases"], ["rxkv"])
+        credential_proxy = services["proxy"]
+        self.assertEqual(credential_proxy["networks"]["default"]["aliases"], ["rxkv"])
         self.assertEqual(services["box"]["depends_on"], ["network-holder", "proxy"])
         self.assertEqual(
-            proxy["volumes"],
+            credential_proxy["volumes"],
             [
                 {
                     "type": "bind",
@@ -646,7 +646,7 @@ class BuildPlanTest(unittest.TestCase):
                 },
                 {
                     "type": "bind",
-                    "source": str(HOSTTOOLS_ROOT / "normalbox" / "proxy" / "bearer.js"),
+                    "source": str(HOSTTOOLS_ROOT / "normalbox" / "credential_proxy" / "bearer.js"),
                     "target": "/etc/nginx/njs/bearer.js",
                     "read_only": True,
                 },
@@ -658,12 +658,12 @@ class BuildPlanTest(unittest.TestCase):
                 },
             ],
         )
-        self.assertIn("server_name rxkv;", plan.proxy_config)
-        self.assertNotIn("gitlab", plan.proxy_config)
+        self.assertIn("server_name rxkv;", plan.credential_proxy_config)
+        self.assertNotIn("gitlab", plan.credential_proxy_config)
         env = plan.document["services"]["box"]["environment"]
-        self.assertIn(f'"Bearer {env["NGINX_TOKEN"]}"', plan.proxy_config)
-        # The secret stays in its file, and the proxy reads it there.
-        self.assertNotIn("rxkv-value", plan.proxy_config)
+        self.assertIn(f'"Bearer {env["NGINX_TOKEN"]}"', plan.credential_proxy_config)
+        # The secret stays in its file, and the credential proxy reads it there.
+        self.assertNotIn("rxkv-value", plan.credential_proxy_config)
         self.assertNotIn("rxkv-value", json.dumps(plan.document))
 
     def test_draft_uses_no_network(self):
@@ -686,7 +686,7 @@ class BuildPlanTest(unittest.TestCase):
         for plan, image in zip(plans, images, strict=True):
             self.assertEqual(plan.document["services"]["proxy"]["image"], image)
 
-    def test_proxy_uses_the_selected_image(self):
+    def test_credential_proxy_uses_the_selected_image(self):
         config = GuestConfig(upstreams=("rxkv",))
         services = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
             "services"
@@ -701,23 +701,25 @@ class BuildPlanTest(unittest.TestCase):
         environment = self.build().document["services"]["box"]["environment"]
         self.assertNotIn("NORMALBOX_VSCODE_COMMIT", environment)
 
-    def test_proxy_runs_as_the_host_user(self):
+    def test_credential_proxy_runs_as_the_host_user(self):
         config = GuestConfig(upstreams=("rxkv",))
-        proxy = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
+        credential_proxy = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
             "services"
         ]["proxy"]
         ids = f"{os.getuid()}:{os.getgid()}"
-        self.assertEqual(proxy["user"], ids)
+        self.assertEqual(credential_proxy["user"], ids)
         options = f"uid={os.getuid()},gid={os.getgid()},mode=0700"
-        self.assertEqual(proxy["tmpfs"], [f"/run:{options}", f"/var/cache/nginx:{options}"])
+        self.assertEqual(
+            credential_proxy["tmpfs"], [f"/run:{options}", f"/var/cache/nginx:{options}"]
+        )
 
-    def test_proxy_runs_without_privileges(self):
+    def test_credential_proxy_runs_without_privileges(self):
         config = GuestConfig(upstreams=("rxkv",))
-        proxy = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
+        credential_proxy = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
             "services"
         ]["proxy"]
-        self.assertEqual(proxy["cap_drop"], ["ALL"])
-        self.assertEqual(proxy["security_opt"], ["no-new-privileges"])
+        self.assertEqual(credential_proxy["cap_drop"], ["ALL"])
+        self.assertEqual(credential_proxy["security_opt"], ["no-new-privileges"])
 
     def test_rejects_an_upstream_that_is_not_granted(self):
         with self.assertRaisesRegex(CommandError, "does not grant workspace ws the upstreams"):
@@ -746,11 +748,11 @@ class WritePlanTest(unittest.TestCase):
         self.ws = Workspace(make_grant(name="ws", path=self.base))
         self.run_dir = self.base / "run" / "normalbox" / "ws"
 
-    def plan(self, *, proxy_config, document=None, host_directories=()):
+    def plan(self, *, credential_proxy_config, document=None, host_directories=()):
         return ProjectPlan(
             document=document or {"name": "x"},
             seccomp_profile={"defaultAction": "SCMP_ACT_ERRNO"},
-            proxy_config=proxy_config,
+            credential_proxy_config=credential_proxy_config,
             host_directories=host_directories,
             writable_bind_sources=(),
             feature_runtime_dirs=(),
@@ -760,7 +762,9 @@ class WritePlanTest(unittest.TestCase):
 
     def test_creates_the_host_directories(self):
         directory = self.base / "home" / "projects"
-        write_plan(self.plan(proxy_config=None, host_directories=(directory,)), ws=self.ws)
+        write_plan(
+            self.plan(credential_proxy_config=None, host_directories=(directory,)), ws=self.ws
+        )
         self.assertTrue(directory.is_dir())
 
     def test_values_are_not_interpolated(self):
@@ -768,7 +772,9 @@ class WritePlanTest(unittest.TestCase):
             "services": {"box": {"environment": {"LEAK": "${GITLAB_TOKEN}", "PRICE": "5$"}}},
             "list": ["$A", 1],
         }
-        compose_file = write_plan(self.plan(proxy_config=None, document=document), ws=self.ws)
+        compose_file = write_plan(
+            self.plan(credential_proxy_config=None, document=document), ws=self.ws
+        )
         self.assertEqual(
             json.loads(compose_file.read_text()),
             {
@@ -778,7 +784,7 @@ class WritePlanTest(unittest.TestCase):
         )
 
     def test_writes_each_file_only_for_the_owner(self):
-        compose_file = write_plan(self.plan(proxy_config="conf"), ws=self.ws)
+        compose_file = write_plan(self.plan(credential_proxy_config="conf"), ws=self.ws)
         self.assertEqual(compose_file, self.run_dir / "compose.json")
         self.assertEqual(json.loads(compose_file.read_text()), {"name": "x"})
         self.assertEqual((self.run_dir / "proxy.conf").read_text(), "conf")
@@ -791,13 +797,13 @@ class WritePlanTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(os.stat(self.run_dir / name).st_mode & 0o777, 0o600)
 
-    def test_a_run_without_proxy_removes_the_old_proxy_config(self):
-        write_plan(self.plan(proxy_config="conf"), ws=self.ws)
-        write_plan(self.plan(proxy_config=None), ws=self.ws)
+    def test_a_run_without_credential_proxy_removes_its_old_config(self):
+        write_plan(self.plan(credential_proxy_config="conf"), ws=self.ws)
+        write_plan(self.plan(credential_proxy_config=None), ws=self.ws)
         self.assertFalse((self.run_dir / "proxy.conf").exists())
 
     def test_remove_deletes_the_files(self):
-        write_plan(self.plan(proxy_config="conf"), ws=self.ws)
+        write_plan(self.plan(credential_proxy_config="conf"), ws=self.ws)
         remove_plan_files(self.ws)
         self.assertEqual(list(self.run_dir.iterdir()), [])
         remove_plan_files(self.ws)

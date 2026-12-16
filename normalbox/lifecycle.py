@@ -40,8 +40,8 @@ from .commands import (
 from .compose import (
     APP_PORT,
     BOX_SERVICE,
+    CREDENTIAL_PROXY_SERVICE,
     NETWORK_HOLDER_SERVICE,
-    PROXY_SERVICE,
     ProjectPlan,
     build_plan_draft,
     feature_runtime_root,
@@ -284,14 +284,19 @@ def _start_containers(*, ws: Workspace, plan: ProjectPlan, egress_image_id: str)
         check_writable_bind_source(source)
     up_arguments = ["-f", str(compose_file), "up", "-d", "--remove-orphans"]
     # The limits must be in the network namespace before the box starts, and
-    # they name the address of the proxy.
-    has_proxy = plan.proxy_config is not None
-    services_before_box = [NETWORK_HOLDER_SERVICE, *([PROXY_SERVICE] if has_proxy else [])]
+    # they name the address of the credential proxy.
+    has_credential_proxy = plan.credential_proxy_config is not None
+    services_before_box = [
+        NETWORK_HOLDER_SERVICE,
+        *([CREDENTIAL_PROXY_SERVICE] if has_credential_proxy else []),
+    ]
     run_compose(project=ws.project, args=[*up_arguments, *services_before_box])
     allowed_addresses = []
-    if has_proxy:
-        proxy_id = _require_service_id(ws, service=PROXY_SERVICE, description="the proxy")
-        allowed_addresses.append(_inspect_ip_address(proxy_id))
+    if has_credential_proxy:
+        credential_proxy_id = _require_service_id(
+            ws, service=CREDENTIAL_PROXY_SERVICE, description="the credential proxy"
+        )
+        allowed_addresses.append(_inspect_ip_address(credential_proxy_id))
     egress.restrict_box_egress(
         container=_require_network_holder_id(ws),
         image=egress_image_id,
@@ -844,8 +849,8 @@ def _start_locked(spec: StartSpec) -> int:
     # left would keep the configuration of that run, because
     # `docker compose up` recreates the containers of a service only when the
     # configuration or the image of the service changed
-    # (https://docs.docker.com/reference/cli/docker/compose/up/). The proxy
-    # gets its token from a file, so its configuration does not change.
+    # (https://docs.docker.com/reference/cli/docker/compose/up/). The credential
+    # proxy gets its token from a file, so its configuration does not change.
     leftover = find_leftover(ws)
     if leftover is not None:
         cleanup_status = _clean_up_found_leftover_locked(leftover, ws=ws, trust=spec.trust)

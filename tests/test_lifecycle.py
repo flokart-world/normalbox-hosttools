@@ -1117,7 +1117,9 @@ class LifecycleTest(WorkspaceTestCase):
             ):
                 lifecycle._inspect_ip_address("holder-id")
 
-    def start_containers(self, *, proxy_config, run, restrict_box_egress, writable_bind_sources=()):
+    def start_containers(
+        self, *, credential_proxy_config, run, restrict_box_egress, writable_bind_sources=()
+    ):
         with (
             mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
             mock.patch("subprocess.run", run),
@@ -1126,7 +1128,8 @@ class LifecycleTest(WorkspaceTestCase):
             lifecycle._start_containers(
                 ws=self.ws,
                 plan=mock.Mock(
-                    proxy_config=proxy_config, writable_bind_sources=writable_bind_sources
+                    credential_proxy_config=credential_proxy_config,
+                    writable_bind_sources=writable_bind_sources,
                 ),
                 egress_image_id=_EGRESS_IMAGE_ID,
             )
@@ -1142,7 +1145,7 @@ class LifecycleTest(WorkspaceTestCase):
             self.assertRaises(CommandError) as raised,
         ):
             self.start_containers(
-                proxy_config=None,
+                credential_proxy_config=None,
                 run=run,
                 restrict_box_egress=mock.Mock(),
                 writable_bind_sources=sources,
@@ -1157,7 +1160,9 @@ class LifecycleTest(WorkspaceTestCase):
         restrict_box_egress = mock.Mock(
             side_effect=lambda **kwargs: command_counts_at_the_limits.append(run.call_count)
         )
-        self.start_containers(proxy_config=None, run=run, restrict_box_egress=restrict_box_egress)
+        self.start_containers(
+            credential_proxy_config=None, run=run, restrict_box_egress=restrict_box_egress
+        )
         up_arguments = ["-f", "/run/compose.json", "up", "-d", "--remove-orphans"]
         self.assertEqual(
             [call.args[0][4:] for call in run.call_args_list],
@@ -1175,12 +1180,12 @@ class LifecycleTest(WorkspaceTestCase):
             timeout_in_seconds=30,
         )
 
-    def test_the_egress_limits_allow_the_address_of_the_proxy(self):
+    def test_the_egress_limits_allow_the_address_of_the_credential_proxy(self):
         networks = {"normalbox-my-ws_default": {"IPAddress": "172.18.0.3"}}
         run = mock.Mock(
             side_effect=[
                 completed(),
-                completed(stdout="proxy-id\n"),
+                completed(stdout="credential-proxy-id\n"),
                 completed(stdout=json.dumps(networks)),
                 completed(stdout="holder-id\n"),
                 completed(),
@@ -1188,7 +1193,7 @@ class LifecycleTest(WorkspaceTestCase):
         )
         restrict_box_egress = mock.Mock()
         self.start_containers(
-            proxy_config="server {}", run=run, restrict_box_egress=restrict_box_egress
+            credential_proxy_config="server {}", run=run, restrict_box_egress=restrict_box_egress
         )
         self.assertEqual(
             run.call_args_list[0].args[0][4:],
@@ -1204,7 +1209,7 @@ class LifecycleTest(WorkspaceTestCase):
         restrict_box_egress = mock.Mock(side_effect=CommandError("nft failed"))
         with self.assertRaisesRegex(CommandError, "^nft failed$"):
             self.start_containers(
-                proxy_config=None, run=run, restrict_box_egress=restrict_box_egress
+                credential_proxy_config=None, run=run, restrict_box_egress=restrict_box_egress
             )
         self.assertEqual(run.call_count, 2)
 
@@ -1213,17 +1218,19 @@ class LifecycleTest(WorkspaceTestCase):
         restrict_box_egress = mock.Mock()
         with self.assertRaisesRegex(CommandError, "^the network holder does not run$"):
             self.start_containers(
-                proxy_config=None, run=run, restrict_box_egress=restrict_box_egress
+                credential_proxy_config=None, run=run, restrict_box_egress=restrict_box_egress
             )
         restrict_box_egress.assert_not_called()
         self.assertEqual(run.call_count, 2)
 
-    def test_the_box_does_not_start_when_the_proxy_does_not_run(self):
+    def test_the_box_does_not_start_when_the_credential_proxy_does_not_run(self):
         run = mock.Mock(side_effect=[completed(), completed()])
         restrict_box_egress = mock.Mock()
-        with self.assertRaisesRegex(CommandError, "^the proxy does not run$"):
+        with self.assertRaisesRegex(CommandError, "^the credential proxy does not run$"):
             self.start_containers(
-                proxy_config="server {}", run=run, restrict_box_egress=restrict_box_egress
+                credential_proxy_config="server {}",
+                run=run,
+                restrict_box_egress=restrict_box_egress,
             )
         restrict_box_egress.assert_not_called()
         self.assertEqual(run.call_count, 2)

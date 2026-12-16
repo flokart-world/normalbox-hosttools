@@ -98,7 +98,7 @@ _PARSERS = {
 
 def _check_proxy_token(config: GuestConfig) -> None:
     uses_token = any(item is GeneratedSource.PROXY_TOKEN for item in config.env.values())
-    # Without an upstream, no proxy runs, so there is no token to give.
+    # Without an upstream, no credential proxy runs, so there is no token to give.
     if uses_token and not config.upstreams:
         raise CommandError(
             f"env takes 'from: {GeneratedSource.PROXY_TOKEN.value}', but upstreams is empty"

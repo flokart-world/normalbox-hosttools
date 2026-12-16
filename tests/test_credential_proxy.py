@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from normalbox.credential_proxy import SCRIPT_SOURCE, build_config
 from normalbox.errors import CommandError
-from normalbox.proxy import SCRIPT_SOURCE, build_config
 from normalbox.trust import Upstream, UpstreamType
 from tests import TESTS_ROOT
 
@@ -62,7 +62,7 @@ class ProxyConfigTest(unittest.TestCase):
         )
         self.assertEqual(
             server,
-            (TESTS_ROOT / "proxy" / "gitlab-server-block.conf").read_text(),
+            (TESTS_ROOT / "credential_proxy" / "gitlab-server-block.conf").read_text(),
         )
 
     def test_requires_the_proxy_token(self):
@@ -134,7 +134,7 @@ def accepted_at_start(upstream):
     return True
 
 
-_SCRIPT_RUNNER = TESTS_ROOT / "proxy" / "bearer-runner.mjs"
+_SCRIPT_RUNNER = TESTS_ROOT / "credential_proxy" / "bearer-runner.mjs"
 
 
 class BearerScriptTest(unittest.TestCase):
@@ -142,7 +142,7 @@ class BearerScriptTest(unittest.TestCase):
         # The tests fail without node, because bearer.js guards the secret at
         # each request and nothing else runs it.
         if shutil.which("node") is None:
-            self.fail("node is required to test normalbox/proxy/bearer.js")
+            self.fail("node is required to test normalbox/credential_proxy/bearer.js")
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.secret_file = Path(self.tmp.name) / "gitlab"

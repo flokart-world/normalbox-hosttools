@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import assert_never
 
-from . import callback_relay, proxy, seccomp, shared_images, sidecar_containers, tokens
+from . import callback_relay, credential_proxy, seccomp, shared_images, sidecar_containers, tokens
 from .container_runtime import CONTAINER_RUNTIME
 from .errors import CommandError
 from .features.base import (
@@ -37,7 +37,7 @@ from .workspace import Workspace
 
 APP_PORT = 8000
 COMPOSE_FILE_NAME = "compose.json"
-PROXY_CONFIG_FILE_NAME = "proxy.conf"
+CREDENTIAL_PROXY_CONFIG_FILE_NAME = "proxy.conf"
 SECCOMP_PROFILE_FILE_NAME = "seccomp.json"
 FEATURE_RUNTIME_ROOT_NAME = "features"
 
@@ -48,7 +48,7 @@ NETWORK_HOLDER_SERVICE = "network-holder"
 # with noexec when the options did not include exec, but tests in the box write
 # stub programs into a temporary directory and run them.
 _BOX_TMPFS = "/tmp:size=2g,mode=1777,exec"
-PROXY_SERVICE = "proxy"
+CREDENTIAL_PROXY_SERVICE = "proxy"
 _TOKEN_TARGET = "/run/normalbox/token"
 _TIMEZONE_FILE = "/etc/timezone"
 
@@ -81,7 +81,7 @@ class ProjectPlan:
 
     document: dict
     seccomp_profile: dict
-    proxy_config: str | None
+    credential_proxy_config: str | None
     host_directories: tuple[Path, ...]
     writable_bind_sources: tuple[Path, ...]
     feature_runtime_dirs: tuple[Path, ...]
@@ -91,9 +91,9 @@ class ProjectPlan:
 
 @dataclass(frozen=True)
 class PlanDraft:
-    """A plan that does not yet name the images of the proxy and of the network holder.
+    """A plan that does not yet name the images of the credential proxy and of the network holder.
 
-    Selecting the image of the proxy needs the network, and the image of the
+    Selecting the image of the credential proxy needs the network, and the image of the
     network holder needs a build. So a later step names these images, and a
     mistake in the configuration is reported without that step.
     """
@@ -107,8 +107,8 @@ class PlanDraft:
         document = copy.deepcopy(self._plan.document)
         services = document["services"]
         services[NETWORK_HOLDER_SERVICE]["image"] = network_holder_image_id
-        if PROXY_SERVICE in services:
-            services[PROXY_SERVICE]["image"] = select_nginx_image()
+        if CREDENTIAL_PROXY_SERVICE in services:
+            services[CREDENTIAL_PROXY_SERVICE]["image"] = select_nginx_image()
         return replace(self._plan, document=document)
 
 
@@ -116,8 +116,8 @@ def compose_file_path(ws: Workspace) -> Path:
     return ws.runtime_dir / COMPOSE_FILE_NAME
 
 
-def proxy_config_path(ws: Workspace) -> Path:
-    return ws.runtime_dir / PROXY_CONFIG_FILE_NAME
+def credential_proxy_config_path(ws: Workspace) -> Path:
+    return ws.runtime_dir / CREDENTIAL_PROXY_CONFIG_FILE_NAME
 
 
 def seccomp_profile_path(ws: Workspace) -> Path:
@@ -185,36 +185,43 @@ def _build_workspace_env(*, config: GuestConfig, proxy_token: str | None) -> dic
     return env
 
 
-def _build_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
+def _build_credential_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
     # An upstream becomes a host name in the network of the project.
     names = [upstream.name for upstream in upstreams]
-    clashing = sorted({BOX_SERVICE, NETWORK_HOLDER_SERVICE, PROXY_SERVICE} & set(names))
+    clashing = sorted({BOX_SERVICE, NETWORK_HOLDER_SERVICE, CREDENTIAL_PROXY_SERVICE} & set(names))
     if clashing:
         raise CommandError(
             f"upstreams must not have the name of a service of normalbox: {', '.join(clashing)}"
         )
     secret_mounts = [
         _build_bind_mount(
-            source=upstream.secret_path, target=proxy.secret_target(upstream), read_only=True
+            source=upstream.secret_path,
+            target=credential_proxy.secret_target(upstream),
+            read_only=True,
         )
         for upstream in upstreams
     ]
     return {
-        "command": proxy.COMMAND,
+        "command": credential_proxy.COMMAND,
         # The secret files can be read only by the Unix user of the host (trust.py).
         "user": f"{os.getuid()}:{os.getgid()}",
         "runtime": CONTAINER_RUNTIME,
         "cap_drop": ["ALL"],
         "security_opt": ["no-new-privileges"],
         "tmpfs": [
-            f"{path}:uid={os.getuid()},gid={os.getgid()},mode=0700" for path in proxy.WRITABLE_DIRS
+            f"{path}:uid={os.getuid()},gid={os.getgid()},mode=0700"
+            for path in credential_proxy.WRITABLE_DIRS
         ],
         "volumes": [
             _build_bind_mount(
-                source=proxy_config_path(ws), target=proxy.CONFIG_TARGET, read_only=True
+                source=credential_proxy_config_path(ws),
+                target=credential_proxy.CONFIG_TARGET,
+                read_only=True,
             ),
             _build_bind_mount(
-                source=proxy.SCRIPT_SOURCE, target=proxy.SCRIPT_TARGET, read_only=True
+                source=credential_proxy.SCRIPT_SOURCE,
+                target=credential_proxy.SCRIPT_TARGET,
+                read_only=True,
             ),
             *secret_mounts,
         ],
@@ -369,12 +376,16 @@ def build_plan_draft(
 
     upstreams = ws.grant.select_upstreams(config.upstreams)
     proxy_token = None
-    proxy_config = None
+    credential_proxy_config = None
     if upstreams:
-        services[PROXY_SERVICE] = _build_proxy_service(ws=ws, upstreams=upstreams)
+        services[CREDENTIAL_PROXY_SERVICE] = _build_credential_proxy_service(
+            ws=ws, upstreams=upstreams
+        )
         proxy_token = tokens.generate_token()
-        proxy_config = proxy.build_config(upstreams=upstreams, proxy_token=proxy_token)
-        box["depends_on"].append(PROXY_SERVICE)
+        credential_proxy_config = credential_proxy.build_config(
+            upstreams=upstreams, proxy_token=proxy_token
+        )
+        box["depends_on"].append(CREDENTIAL_PROXY_SERVICE)
 
     box["environment"] = {
         **_build_workspace_env(config=config, proxy_token=proxy_token),
@@ -392,7 +403,7 @@ def build_plan_draft(
         ProjectPlan(
             document=document,
             seccomp_profile=seccomp.build_box_profile(),
-            proxy_config=proxy_config,
+            credential_proxy_config=credential_proxy_config,
             host_directories=tuple(host_directories),
             writable_bind_sources=tuple(
                 mount.source for mount in bind_mounts if not mount.read_only
@@ -417,8 +428,8 @@ def write_plan(plan: ProjectPlan, *, ws: Workspace) -> Path:
     """Writes the files of `plan` in the runtime directory of `ws`.
 
     Also creates the host directories of `plan`. Returns the path of the
-    Compose file. The Compose file and the configuration of the proxy hold
-    the proxy token, so only the owner can read the files.
+    Compose file. The Compose file and the configuration of the credential
+    proxy hold the proxy token, so only the owner can read the files.
     """
     # The source of a bind mount must exist. normalbox creates it, so that
     # the Unix user of the host and not the daemon owns it.
@@ -428,10 +439,14 @@ def write_plan(plan: ProjectPlan, *, ws: Workspace) -> Path:
     write_atomically(
         json.dumps(plan.seccomp_profile), path=seccomp_profile_path(ws), mode=PRIVATE_FILE_MODE
     )
-    if plan.proxy_config is None:
-        proxy_config_path(ws).unlink(missing_ok=True)
+    if plan.credential_proxy_config is None:
+        credential_proxy_config_path(ws).unlink(missing_ok=True)
     else:
-        write_atomically(plan.proxy_config, path=proxy_config_path(ws), mode=PRIVATE_FILE_MODE)
+        write_atomically(
+            plan.credential_proxy_config,
+            path=credential_proxy_config_path(ws),
+            mode=PRIVATE_FILE_MODE,
+        )
     compose_file = compose_file_path(ws)
     write_atomically(
         _escape_interpolation(json.dumps(plan.document, indent=2)),
@@ -442,5 +457,5 @@ def write_plan(plan: ProjectPlan, *, ws: Workspace) -> Path:
 
 
 def remove_plan_files(ws: Workspace) -> None:
-    for path in (compose_file_path(ws), proxy_config_path(ws), seccomp_profile_path(ws)):
+    for path in (compose_file_path(ws), credential_proxy_config_path(ws), seccomp_profile_path(ws)):
         path.unlink(missing_ok=True)

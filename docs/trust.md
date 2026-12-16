@@ -136,11 +136,11 @@ following limits:
 
 A program in the box sends a request for an upstream to `http://<name>/`,
 where `<name>` is the name of the upstream, with
-`Authorization: Bearer <token>`. `<token>` is the token for the proxy.
-`config.yaml` can set this token as the value of a variable of the box.
-The proxy checks the token, adds the secret to the request in the form
-that `type` selects, and relays the request to `url`. So the box gets the
-token for the proxy, and not the secret.
+`Authorization: Bearer <token>`. `<token>` is the token for the
+credential proxy. `config.yaml` can set this token as the value of a
+variable of the box. The proxy checks the token, adds the secret to the
+request in the form that `type` selects, and relays the request to
+`url`. So the box gets the token for the proxy, and not the secret.
 
 An upstream has the following keys:
 
