@@ -59,8 +59,9 @@ On WSL, the setup has the following risks. The steps that are marked
   rootless daemon starts, which includes the DinD containers and the
   containers on them.
 - A program that escapes to `dockerbot` can run Windows programs and
-  read the Windows drives. The ACL of `/run/WSL` and the mount options
-  of the Windows drives deny these to `dockerbot`.
+  read the Windows drives. The mode of `/run/WSL` and the mount options
+  of the Windows drives deny these to `dockerbot` and to its subordinate
+  UIDs.
 
 The filter of `dockerd-seccomp` does not cover a program that escapes to
 `dockerbot`. Such a program can start a process outside the rootless
@@ -191,28 +192,7 @@ remove the drop-in that selects the filter.
    EOF
    ```
 
-   On WSL, also deny `dockerbot` the access to `/run/WSL` at each boot:
-
-   ```bash
-   echo 'a+ /run/WSL - - - - user:dockerbot:---' | sudo tee -a /etc/tmpfiles.d/dockerbot.conf
-   ```
-
-   WSL runs a Windows program through the sockets in `/run/WSL`.
-   `ls -l /run/WSL` shows the mode of the sockets. With the mode
-   `srwxrwxrwx`, every user can use them. The ACL entry of `dockerbot`
-   takes precedence over the entry `other`, so only `dockerbot` cannot
-   enter the directory.
-
-   The setup does not deny `dockerbot` the access to `/init`, which runs
-   the Windows programs for the binfmt entry `WSLInterop`.
-   `cat /proc/sys/fs/binfmt_misc/WSLInterop` shows the flags of the
-   entry. With the flag `F`, the kernel opens the program of the entry
-   when the entry is installed, and runs the opened program later
-   (`Documentation/admin-guide/binfmt-misc.rst` of Linux). So a
-   permission on the path `/init` does not apply to it.
-
-   On every host, the following command applies
-   `/etc/tmpfiles.d/dockerbot.conf`:
+   Apply the file:
 
    ```bash
    sudo systemd-tmpfiles --create /etc/tmpfiles.d/dockerbot.conf
@@ -444,7 +424,80 @@ remove the drop-in that selects the filter.
     as_dockerbot docker ps -q --filter name=dind-<name>
     ```
 
-12. On WSL, make the Windows drives readable only by the user who runs
+12. On WSL, let only the members of the group `winusers` run Windows
+    programs. WSL runs a Windows program through the sockets in
+    `/run/WSL`. `ls -ld /run/WSL` shows the mode of the directory, and
+    `ls -l /run/WSL` shows the mode of the sockets. With the modes
+    `drwxrwxrwx` and `srwxrwxrwx`, every user can use the sockets.
+
+    Create the group as a system group:
+
+    ```bash
+    sudo groupadd --system winusers
+    ```
+
+    The following command prints the GID of the group:
+
+    ```bash
+    getent group winusers
+    ```
+
+    The GID must be outside the range of `dockerbot` in `/etc/subgid`,
+    because a process that has a subordinate UID of `dockerbot` can run
+    with any GID of that range.
+
+    Add the user who runs the tools to the group. Run this command as
+    that user:
+
+    ```bash
+    sudo usermod -aG winusers "$(id -un)"
+    ```
+
+    Do not add `dockerbot` to the group.
+
+    Set the group and the mode of `/run/WSL` at each boot:
+
+    ```bash
+    echo 'z /run/WSL 0750 root winusers -' | sudo tee /etc/tmpfiles.d/wsl-interop.conf >/dev/null
+    ```
+
+    The reasons for the parts of the setting are as follows:
+
+    - The mode gives the other users no permission on the directory. So
+      a user who is not a member cannot connect to a socket in the
+      directory, regardless of the mode of the socket.
+    - The setting allows a group, and does not deny `dockerbot` with an
+      ACL entry. Such an entry applies only to a process that has the
+      UID of `dockerbot`. A program that escapes to `dockerbot` can
+      start a process that has a subordinate UID of `dockerbot`, and the
+      entry `other` applies to that process.
+    - The mode gives the members no write permission on the directory,
+      so a member cannot replace the socket of another session. The
+      members can use the sockets without the write permission on the
+      directory, because the members do not create the sockets. WSL
+      3.0.5 creates each socket in a process that runs as root. Only a
+      child of that process switches to the UID of the user
+      (`src/linux/init/init.cpp` and `src/linux/init/config.cpp` of
+      WSL).
+
+    The authors of normalbox know no documentation in which Microsoft
+    states how WSL creates `/run/WSL` and the sockets. So the
+    restriction depends on the implementation of WSL. An update of WSL
+    can make the restriction ineffective, and this step does not
+    guarantee the restriction after such an update.
+
+    The setup does not deny `dockerbot` the access to `/init`, which runs
+    the Windows programs for the binfmt entry `WSLInterop`.
+    `cat /proc/sys/fs/binfmt_misc/WSLInterop` shows the flags of the
+    entry. With the flag `F`, the kernel opens the program of the entry
+    when the entry is installed, and runs the opened program later
+    (`Documentation/admin-guide/binfmt-misc.rst` of Linux). So a
+    permission on the path `/init` does not apply to it.
+
+    The membership and the setting apply after the restart of WSL in the
+    next step.
+
+13. On WSL, make the Windows drives readable only by the user who runs
     the tools. Without the option `metadata`, a file of a Windows drive
     has the same permission bits for the owner, the group and the other
     users, which WSL derives from the permissions of the Windows user.
@@ -479,10 +532,31 @@ remove the drop-in that selects the filter.
     sudo -iu dockerbot /mnt/c/Windows/System32/cmd.exe /c whoami
     ```
 
-    The following command must print `user:dockerbot:---`:
+    The following command must print `drwxr-x--- root winusers`:
 
     ```bash
-    getfacl -p /run/WSL | grep dockerbot
+    stat -c '%A %U %G' /run/WSL
+    ```
+
+    The following command must print the name of the Windows user,
+    because the user who runs the tools is a member of `winusers`:
+
+    ```bash
+    /mnt/c/Windows/System32/cmd.exe /c whoami
+    ```
+
+    The following command must fail with `Permission denied`:
+
+    ```bash
+    sudo -u dockerbot ls /run/WSL
+    ```
+
+    The following command runs `ls` with the first subordinate UID and
+    the first subordinate GID of `dockerbot`. It must fail with
+    `Permission denied`:
+
+    ```bash
+    sudo setpriv --reuid="$(awk -F: '$1 == "dockerbot" { print $2; exit }' /etc/subuid)" --regid="$(awk -F: '$1 == "dockerbot" { print $2; exit }' /etc/subgid)" --clear-groups ls /run/WSL
     ```
 
 ## The egress limits of `dockerbot`
