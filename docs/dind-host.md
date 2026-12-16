@@ -44,7 +44,10 @@ the commands in the root directory of this repository, because they
 install files of the directory `dind_host/`.
 
 On WSL, the setup has the following risks. The steps that are marked
-"On WSL" restrict them.
+"On WSL" restrict them. The list holds only the risks that the authors
+of normalbox know.
+["What normalbox does not protect"](design.md#what-normalbox-does-not-protect)
+states this limit.
 
 - A container on a DinD can connect to Windows over vsock, for the
   following reasons:

@@ -110,6 +110,41 @@ the design assumes the following conditions of the host and of Chrome:
   Claude Code. A program in the box can read it and use it.
 - The availability of the host. normalbox sets no limit on the memory,
   the processes or the disk space that the containers of a run use.
+- On WSL, a path from Linux to Windows that the authors of normalbox do
+  not know. WSL provides paths from Linux to Windows. An example is the
+  sockets in `/run/WSL`, which a program on Linux uses to run a Windows
+  program. Microsoft states that WSL "is not a security sandbox for
+  running untrusted code", and that a distribution "is not a security
+  boundary from the Windows host"
+  (`doc/docs/technical-documentation/security.md` of WSL at the tag
+  3.0.5). normalbox separates the box from the host with the mechanisms
+  of the Linux kernel, such as the namespaces and seccomp. As far as the
+  authors know, a program in the box can use no path to Windows, for the
+  following reasons:
+  - WSL runs a Windows program through a connection to a Unix socket.
+    The path of the socket is in `/run/WSL`, or the environment variable
+    `WSL_INTEROP` holds it (`UtilConnectToInteropServer` in
+    `src/linux/init/util.cpp` of WSL at the tag 3.0.5). normalbox does
+    not mount `/run/WSL` in the box.
+  - normalbox mounts a Windows drive in the box only when the workspace
+    is on that drive. A program in the box cannot mount a file system,
+    because the seccomp profile of the box allows the system calls that
+    mount a file system only to a container that has the capability
+    `SYS_ADMIN` (`normalbox/seccomp/docker-default.json`). Docker does
+    not give that capability to a container by default
+    (`daemon/pkg/oci/caps/defaults.go` of Docker Engine 29.10.1).
+  - The box is not a privileged container, so Docker allows it only the
+    devices of a fixed list (`daemon/pkg/oci/defaults.go` of Docker
+    Engine 29.10.1). `/dev/dxg`, through which a program uses the GPU of
+    Windows, is not in the list.
+  - The seccomp profile of the box allows the system call `socket` only
+    for the families that the profile lists, and vsock is not one of
+    them (`normalbox/seccomp/docker-default.json`). The profile has only
+    the native ABI of the architecture, for the reason that
+    ["The seccomp profile"](builder.md#the-seccomp-profile) states.
+
+  The authors know no document in which Microsoft lists these paths,
+  and an update of WSL can add a path.
 
 ## Accepted risks
 
