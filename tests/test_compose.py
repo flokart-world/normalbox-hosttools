@@ -18,6 +18,7 @@ from normalbox.compose import (
     remove_plan_files,
     write_plan,
 )
+from normalbox.entry_names import ENTRY_NAME_RE
 from normalbox.errors import CommandError
 from normalbox.features.base import (
     BindMount,
@@ -203,14 +204,14 @@ class BuildPlanTest(unittest.TestCase):
         return self.finish(self.draft(config=config, **draft_options))
 
     def test_box_runs_the_image_of_the_workspace_as_the_user(self):
-        box = self.build(GuestConfig(user="dev")).document["services"]["box"]
+        box = self.build(GuestConfig(user="dev")).document["services"]["reserved_box"]
         self.assertEqual(box["image"], "normalbox-workspace-ws")
         self.assertEqual(box["user"], "dev")
         self.assertEqual(box["working_dir"], "/workspaces/ws")
         self.assertIs(box["init"], True)
 
     def test_box_is_no_sidecar_of_a_project_that_its_image_names(self):
-        box = self.build().document["services"]["box"]
+        box = self.build().document["services"]["reserved_box"]
         self.assertEqual(box["labels"], {"world.flokart.normalbox.project": ""})
 
     def test_timezone_of_the_host_is_shared_when_it_exists(self):
@@ -222,29 +223,32 @@ class BuildPlanTest(unittest.TestCase):
             "read_only": True,
         }
         with mock.patch("normalbox.compose._TIMEZONE_FILE", str(timezone)):
-            self.assertNotIn(mount, self.build().document["services"]["box"]["volumes"])
+            self.assertNotIn(mount, self.build().document["services"]["reserved_box"]["volumes"])
             timezone.write_text("Asia/Tokyo\n")
-            self.assertIn(mount, self.build().document["services"]["box"]["volumes"])
+            self.assertIn(mount, self.build().document["services"]["reserved_box"]["volumes"])
 
     def test_no_service_publishes_a_port(self):
         # Only the app gateway reaches the app, at the address of the box.
         config = GuestConfig(upstreams=("rxkv",))
         plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
-        self.assertEqual(plan.document["services"].keys(), {"box", "network-holder", "proxy"})
+        self.assertEqual(
+            plan.document["services"].keys(),
+            {"reserved_box", "reserved_network-holder", "reserved_credential-proxy"},
+        )
         for service in plan.document["services"].values():
             self.assertNotIn("ports", service)
 
     def test_box_has_a_new_tmp_at_each_start(self):
-        box = self.build().document["services"]["box"]
+        box = self.build().document["services"]["reserved_box"]
         self.assertEqual(box["tmpfs"], ["/tmp:size=2g,mode=1777,exec"])
 
     def test_box_runs_in_the_network_namespace_of_the_network_holder(self):
-        box = self.build().document["services"]["box"]
-        self.assertEqual(box["network_mode"], "service:network-holder")
-        self.assertEqual(box["depends_on"], ["network-holder"])
+        box = self.build().document["services"]["reserved_box"]
+        self.assertEqual(box["network_mode"], "service:reserved_network-holder")
+        self.assertEqual(box["depends_on"], ["reserved_network-holder"])
 
     def test_the_network_holder_only_sleeps_without_privileges(self):
-        holder = self.build().document["services"]["network-holder"]
+        holder = self.build().document["services"]["reserved_network-holder"]
         self.assertEqual(
             holder,
             {
@@ -261,33 +265,36 @@ class BuildPlanTest(unittest.TestCase):
         )
 
     def test_box_has_no_extra_privileges(self):
-        box = self.build().document["services"]["box"]
+        box = self.build().document["services"]["reserved_box"]
         for key in ("privileged", "cap_add", "devices", "sysctls", "pid", "ipc"):
             with self.subTest(key):
                 self.assertNotIn(key, box)
 
     def test_box_cannot_open_a_packet_socket(self):
-        box = self.build().document["services"]["box"]
+        box = self.build().document["services"]["reserved_box"]
         self.assertEqual(box["cap_drop"], ["NET_RAW"])
 
     def test_each_service_runs_with_runc(self):
         config = GuestConfig(upstreams=("rxkv",))
         plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
         services = plan.document["services"]
-        self.assertEqual(services.keys(), {"box", "network-holder", "proxy"})
+        self.assertEqual(
+            services.keys(),
+            {"reserved_box", "reserved_network-holder", "reserved_credential-proxy"},
+        )
         for name, service in services.items():
             with self.subTest(name):
                 self.assertEqual(service["runtime"], "runc")
 
     def test_box_runs_with_the_seccomp_profile(self):
         plan = self.build()
-        box = plan.document["services"]["box"]
+        box = plan.document["services"]["reserved_box"]
         profile_path = self.base / "run" / "normalbox" / "ws" / "seccomp.json"
         self.assertEqual(box["security_opt"], [f"seccomp={profile_path}"])
         self.assertEqual(plan.seccomp_profile, build_box_profile())
 
     def test_box_mounts_the_token_read_only(self):
-        box = self.build().document["services"]["box"]
+        box = self.build().document["services"]["reserved_box"]
         self.assertIn(
             {
                 "type": "bind",
@@ -306,7 +313,7 @@ class BuildPlanTest(unittest.TestCase):
             "normalbox-ws_feature_vscode_server",
         ]
         self.assertEqual(document["volumes"], {name: {"name": name} for name in names})
-        volumes = document["services"]["box"]["volumes"]
+        volumes = document["services"]["reserved_box"]["volumes"]
         targets = {
             mount["source"]: mount["target"] for mount in volumes if mount["type"] == "volume"
         }
@@ -318,7 +325,7 @@ class BuildPlanTest(unittest.TestCase):
                 "normalbox-ws_feature_vscode_server": "/home/vscode/.vscode-server",
             },
         )
-        environment = document["services"]["box"]["environment"]
+        environment = document["services"]["reserved_box"]["environment"]
         self.assertEqual(environment["CLAUDE_CONFIG_DIR"], "/home/vscode/.claude")
 
     def test_a_run_without_claude_has_no_volume_and_no_mount_of_claude_code(self):
@@ -336,14 +343,14 @@ class BuildPlanTest(unittest.TestCase):
             set(plan.document["volumes"]),
             {"normalbox-ws_feature_vscode_cli", "normalbox-ws_feature_vscode_server"},
         )
-        box = plan.document["services"]["box"]
+        box = plan.document["services"]["reserved_box"]
         targets = [mount["target"] for mount in box["volumes"]]
         self.assertFalse(any(target.startswith("/home/vscode/.claude") for target in targets))
         self.assertNotIn("CLAUDE_CONFIG_DIR", box["environment"])
         self.assertEqual(plan.host_directories, ())
 
     def test_box_mounts_the_workspace(self):
-        box = self.build().document["services"]["box"]
+        box = self.build().document["services"]["reserved_box"]
         self.assertIn(
             {"type": "bind", "source": str(self.root), "target": "/workspaces/ws"}, box["volumes"]
         )
@@ -371,7 +378,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_no_credential_proxy_runs_without_upstreams(self):
         plan = self.build()
-        self.assertNotIn("proxy", plan.document["services"])
+        self.assertNotIn("reserved_credential-proxy", plan.document["services"])
         self.assertIsNone(plan.credential_proxy_config)
         self.assertEqual(self.select_nginx_image.call_count, 0)
 
@@ -389,7 +396,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_config_env_reaches_the_box(self):
         plan = self.build(GuestConfig(env={"A": "1"}))
-        env = plan.document["services"]["box"]["environment"]
+        env = plan.document["services"]["reserved_box"]["environment"]
         self.assertEqual(env["A"], "1")
         self.assertEqual(env["NORMALBOX_WORKSPACE"], "/workspaces/ws")
 
@@ -403,7 +410,7 @@ class BuildPlanTest(unittest.TestCase):
             integrations=(ClaudeVscodeIntegration(),),
         )
         box = self.build(workspace_dependency_set=workspace_dependency_set).document["services"][
-            "box"
+            "reserved_box"
         ]
         self.assertEqual(
             box["environment"]["NORMALBOX_VSCODE_EXTENSIONS"],
@@ -411,11 +418,11 @@ class BuildPlanTest(unittest.TestCase):
         )
 
     def test_box_installs_no_extension_without_one_in_the_features_or_the_flavor(self):
-        box = self.build().document["services"]["box"]
+        box = self.build().document["services"]["reserved_box"]
         self.assertEqual(box["environment"]["NORMALBOX_VSCODE_EXTENSIONS"], "")
 
     def test_box_listens_on_the_port_that_the_gateway_connects_to(self):
-        box = self.build().document["services"]["box"]
+        box = self.build().document["services"]["reserved_box"]
         self.assertEqual(box["environment"]["NORMALBOX_APP_PORT"], "8000")
 
     def test_rejects_env_that_sets_a_name_of_the_host_tools_or_of_a_feature(self):
@@ -444,7 +451,7 @@ class BuildPlanTest(unittest.TestCase):
             )
         # The layer of vscode sets the other names in the image.
         self.assertEqual(
-            set(plan.document["services"]["box"]["environment"])
+            set(plan.document["services"]["reserved_box"]["environment"])
             | {"NORMALBOX_VSCODE_COMMIT", "NORMALBOX_VSCODE_HARNESS_ID"},
             RESERVED_ENV_NAMES | BUILTIN_ENV_NAMES,
         )
@@ -461,7 +468,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_container_gets_the_contributions_of_the_recipes_of_the_features(self):
         plan = self.finish(self.draft_with_fake_feature())
-        box = plan.document["services"]["box"]
+        box = plan.document["services"]["reserved_box"]
         self.assertEqual(box["environment"]["FAKE_VAR"], "/workspaces/ws /home/dev")
         self.assertEqual(
             plan.document["volumes"]["normalbox-ws_feature_fake_fake"],
@@ -562,7 +569,9 @@ class BuildPlanTest(unittest.TestCase):
         (claude_config_dir / "projects" / "-workspaces-other").mkdir(parents=True)
         (claude_config_dir / "CLAUDE.md").write_text("x")
         plan = self.build(workspace_dependency_set=claude_dependency_set(claude_config_dir))
-        mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
+        mounts = {
+            mount["target"]: mount for mount in plan.document["services"]["reserved_box"]["volumes"]
+        }
         self.assertTrue(mounts["/home/vscode/.claude/CLAUDE.md"]["read_only"])
 
     def test_shares_no_file_of_ssh_or_git_beside_the_config_dir_of_claude(self):
@@ -572,7 +581,9 @@ class BuildPlanTest(unittest.TestCase):
             (home / ".ssh" / name).write_text("x")
         (home / ".gitconfig").write_text("x")
         plan = self.build(workspace_dependency_set=claude_dependency_set(home / ".claude"))
-        sources = [mount["source"] for mount in plan.document["services"]["box"]["volumes"]]
+        sources = [
+            mount["source"] for mount in plan.document["services"]["reserved_box"]["volumes"]
+        ]
         self.assertFalse(any(source.startswith(str(home / ".ssh")) for source in sources))
         self.assertNotIn(str(home / ".gitconfig"), sources)
         self.assertEqual(plan.warnings, ())
@@ -580,7 +591,9 @@ class BuildPlanTest(unittest.TestCase):
     def test_shares_only_the_projects_dir_of_the_workspace(self):
         claude_config_dir = self.base / "claude"
         plan = self.build(workspace_dependency_set=claude_dependency_set(claude_config_dir))
-        mounts = {mount["target"]: mount for mount in plan.document["services"]["box"]["volumes"]}
+        mounts = {
+            mount["target"]: mount for mount in plan.document["services"]["reserved_box"]["volumes"]
+        }
         project_dir = mounts["/home/vscode/.claude/projects/-workspaces-ws"]
         self.assertNotIn("read_only", project_dir)
         sources = {mount["source"] for mount in mounts.values()}
@@ -600,7 +613,7 @@ class BuildPlanTest(unittest.TestCase):
             trust=BUILTIN_TRUST,
             warn=WARN,
         )
-        box = self.finish(draft).document["services"]["box"]
+        box = self.finish(draft).document["services"]["reserved_box"]
         self.assertNotIn("DOCKER_HOST", box["environment"])
         self.assertNotIn("/run/dind", {mount["target"] for mount in box["volumes"]})
 
@@ -618,7 +631,7 @@ class BuildPlanTest(unittest.TestCase):
         document = self.build(
             workspace_dependency_set=dind_dependency_set(self.base / "dockerbot")
         ).document
-        box = document["services"]["box"]
+        box = document["services"]["reserved_box"]
         volume_name = "normalbox-ws_feature_dind_run"
         self.assertEqual(box["environment"]["DOCKER_HOST"], "unix:///run/dind/docker.sock")
         self.assertIn(
@@ -632,9 +645,12 @@ class BuildPlanTest(unittest.TestCase):
         )
         plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
         services = plan.document["services"]
-        credential_proxy = services["proxy"]
+        credential_proxy = services["reserved_credential-proxy"]
         self.assertEqual(credential_proxy["networks"]["default"]["aliases"], ["rxkv"])
-        self.assertEqual(services["box"]["depends_on"], ["network-holder", "proxy"])
+        self.assertEqual(
+            services["reserved_box"]["depends_on"],
+            ["reserved_network-holder", "reserved_credential-proxy"],
+        )
         self.assertEqual(
             credential_proxy["volumes"],
             [
@@ -660,7 +676,7 @@ class BuildPlanTest(unittest.TestCase):
         )
         self.assertIn("server_name rxkv;", plan.credential_proxy_config)
         self.assertNotIn("gitlab", plan.credential_proxy_config)
-        env = plan.document["services"]["box"]["environment"]
+        env = plan.document["services"]["reserved_box"]["environment"]
         self.assertIn(f'"Bearer {env["NGINX_TOKEN"]}"', plan.credential_proxy_config)
         # The secret stays in its file, and the credential proxy reads it there.
         self.assertNotIn("rxkv-value", plan.credential_proxy_config)
@@ -684,28 +700,30 @@ class BuildPlanTest(unittest.TestCase):
             for image in images
         ]
         for plan, image in zip(plans, images, strict=True):
-            self.assertEqual(plan.document["services"]["proxy"]["image"], image)
+            self.assertEqual(plan.document["services"]["reserved_credential-proxy"]["image"], image)
 
     def test_credential_proxy_uses_the_selected_image(self):
         config = GuestConfig(upstreams=("rxkv",))
         services = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
             "services"
         ]
-        self.assertEqual(services["proxy"]["image"], "nginx:alpine@sha256:" + "d" * 64)
+        self.assertEqual(
+            services["reserved_credential-proxy"]["image"], "nginx:alpine@sha256:" + "d" * 64
+        )
 
     def test_box_runs_the_command_of_the_app(self):
-        box = self.build().document["services"]["box"]
+        box = self.build().document["services"]["reserved_box"]
         self.assertEqual(box["command"], ["/usr/local/bin/fake-app", "--fake"])
 
     def test_box_takes_the_commit_of_vscode_from_its_image(self):
-        environment = self.build().document["services"]["box"]["environment"]
+        environment = self.build().document["services"]["reserved_box"]["environment"]
         self.assertNotIn("NORMALBOX_VSCODE_COMMIT", environment)
 
     def test_credential_proxy_runs_as_the_host_user(self):
         config = GuestConfig(upstreams=("rxkv",))
         credential_proxy = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
             "services"
-        ]["proxy"]
+        ]["reserved_credential-proxy"]
         ids = f"{os.getuid()}:{os.getgid()}"
         self.assertEqual(credential_proxy["user"], ids)
         options = f"uid={os.getuid()},gid={os.getgid()},mode=0700"
@@ -717,7 +735,7 @@ class BuildPlanTest(unittest.TestCase):
         config = GuestConfig(upstreams=("rxkv",))
         credential_proxy = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
             "services"
-        ]["proxy"]
+        ]["reserved_credential-proxy"]
         self.assertEqual(credential_proxy["cap_drop"], ["ALL"])
         self.assertEqual(credential_proxy["security_opt"], ["no-new-privileges"])
 
@@ -725,16 +743,14 @@ class BuildPlanTest(unittest.TestCase):
         with self.assertRaisesRegex(CommandError, "does not grant workspace ws the upstreams"):
             self.build(GuestConfig(upstreams=("gitlab",)))
 
-    def test_rejects_an_upstream_with_the_name_of_a_service(self):
-        for name in ("box", "network-holder", "proxy"):
-            ws = self.workspace(upstreams={name: self.upstream(name)})
-            with (
-                self.subTest(name),
-                self.assertRaisesRegex(
-                    CommandError, f"must not have the name of a service of normalbox: {name}$"
-                ),
-            ):
-                self.build(GuestConfig(upstreams=(name,)), ws=ws)
+    def test_no_upstream_can_have_the_name_of_a_service(self):
+        config = GuestConfig(upstreams=("rxkv",))
+        services = self.build(config, ws=self.workspace(upstreams=self.upstreams)).document[
+            "services"
+        ]
+        for name in services:
+            with self.subTest(name):
+                self.assertIsNone(ENTRY_NAME_RE.fullmatch(name))
 
 
 class WritePlanTest(unittest.TestCase):
@@ -769,7 +785,9 @@ class WritePlanTest(unittest.TestCase):
 
     def test_values_are_not_interpolated(self):
         document = {
-            "services": {"box": {"environment": {"LEAK": "${GITLAB_TOKEN}", "PRICE": "5$"}}},
+            "services": {
+                "reserved_box": {"environment": {"LEAK": "${GITLAB_TOKEN}", "PRICE": "5$"}}
+            },
             "list": ["$A", 1],
         }
         compose_file = write_plan(
@@ -778,7 +796,9 @@ class WritePlanTest(unittest.TestCase):
         self.assertEqual(
             json.loads(compose_file.read_text()),
             {
-                "services": {"box": {"environment": {"LEAK": "$${GITLAB_TOKEN}", "PRICE": "5$$"}}},
+                "services": {
+                    "reserved_box": {"environment": {"LEAK": "$${GITLAB_TOKEN}", "PRICE": "5$$"}}
+                },
                 "list": ["$$A", 1],
             },
         )

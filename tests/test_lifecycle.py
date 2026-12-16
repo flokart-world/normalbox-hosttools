@@ -626,7 +626,7 @@ class LifecycleTest(WorkspaceTestCase):
                 Path(command[command.index("--iidfile") + 1]).write_text(_SIDECAR_IMAGE_ID)
             if "normalbox-egress" in command:
                 Path(command[command.index("--iidfile") + 1]).write_text(_EGRESS_IMAGE_ID)
-            if command[4:] == ["ps", "-q", "--status", "running", "network-holder"]:
+            if command[4:] == ["ps", "-q", "--status", "running", "reserved_network-holder"]:
                 return completed(stdout="holder-id\n")
             return completed()
 
@@ -792,8 +792,8 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(
             [call.args[0][4:] for call in compose_calls],
             [
-                ["ps", "-q", "--status", "running", "network-holder"],
-                ["ps", "-q", "--status", "running", "box"],
+                ["ps", "-q", "--status", "running", "reserved_network-holder"],
+                ["ps", "-q", "--status", "running", "reserved_box"],
                 ["down", "--remove-orphans"],
             ],
         )
@@ -1079,7 +1079,8 @@ class LifecycleTest(WorkspaceTestCase):
             " policy RemoteDebuggingAllowed of Chrome is false, or the link hook stopped.",
         )
         self.assertEqual(
-            run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "network-holder"]
+            run.call_args.args[0][4:],
+            ["ps", "-q", "--status", "running", "reserved_network-holder"],
         )
         inspect_ip_address.assert_called_once_with("holder-id")
 
@@ -1167,8 +1168,8 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(
             [call.args[0][4:] for call in run.call_args_list],
             [
-                [*up_arguments, "network-holder"],
-                ["ps", "-q", "--status", "running", "network-holder"],
+                [*up_arguments, "reserved_network-holder"],
+                ["ps", "-q", "--status", "running", "reserved_network-holder"],
                 up_arguments,
             ],
         )
@@ -1197,7 +1198,15 @@ class LifecycleTest(WorkspaceTestCase):
         )
         self.assertEqual(
             run.call_args_list[0].args[0][4:],
-            ["-f", "/run/compose.json", "up", "-d", "--remove-orphans", "network-holder", "proxy"],
+            [
+                "-f",
+                "/run/compose.json",
+                "up",
+                "-d",
+                "--remove-orphans",
+                "reserved_network-holder",
+                "reserved_credential-proxy",
+            ],
         )
         self.assertEqual(
             restrict_box_egress.call_args.kwargs["allowed_addresses"],
@@ -1291,7 +1300,9 @@ class LifecycleTest(WorkspaceTestCase):
         find_box = forward_registry_class.call_args.kwargs["find_box_id"]
         with mock.patch("subprocess.run", return_value=completed(stdout="box-id\n")) as run:
             self.assertEqual(find_box(), "box-id")
-        self.assertEqual(run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "box"])
+        self.assertEqual(
+            run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "reserved_box"]
+        )
         with (
             mock.patch("subprocess.run", return_value=completed(stdout="\n")),
             self.assertRaisesRegex(CommandError, "the box does not run"),
@@ -1320,7 +1331,9 @@ class LifecycleTest(WorkspaceTestCase):
             mock.patch.object(lifecycle.BoxProcess, "open") as open_process,
         ):
             self.assertIs(open_box(), open_process.return_value)
-        self.assertEqual(run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "box"])
+        self.assertEqual(
+            run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "reserved_box"]
+        )
         open_process.assert_called_once_with("box-id", timeout_in_seconds=mock.ANY)
 
     def test_the_relays_do_not_open_a_box_that_does_not_run(self):
@@ -1706,7 +1719,7 @@ class LifecycleTest(WorkspaceTestCase):
                 token="t",
                 gateway=self.make_gateway_that_reaches_the_app(),
             )
-        self.assertEqual(run.call_args.args[0][4:], ["logs", "--no-color", "box"])
+        self.assertEqual(run.call_args.args[0][4:], ["logs", "--no-color", "reserved_box"])
         self.assertEqual(run.call_args.kwargs["errors"], "replace")
         self.assertTrue(run.call_args.kwargs["start_new_session"])
         self.assertEqual(log.read_text(), "box failed\n")

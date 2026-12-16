@@ -41,14 +41,19 @@ CREDENTIAL_PROXY_CONFIG_FILE_NAME = "proxy.conf"
 SECCOMP_PROFILE_FILE_NAME = "seccomp.json"
 FEATURE_RUNTIME_ROOT_NAME = "features"
 
-BOX_SERVICE = "box"
-NETWORK_HOLDER_SERVICE = "network-holder"
+# The name of an upstream becomes a host name in the network of the project,
+# and so does the name of a service. The name of an upstream cannot contain
+# `_` (entry_names.py), so an upstream cannot take a name that starts with
+# this prefix.
+_SERVICE_PREFIX = "reserved_"
+BOX_SERVICE = f"{_SERVICE_PREFIX}box"
+NETWORK_HOLDER_SERVICE = f"{_SERVICE_PREFIX}network-holder"
+CREDENTIAL_PROXY_SERVICE = f"{_SERVICE_PREFIX}credential-proxy"
 # A new /tmp at each start of the box removes the files of the previous run,
 # such as the sockets of programs that stopped. Docker 29.10.1 mounted a tmpfs
 # with noexec when the options did not include exec, but tests in the box write
 # stub programs into a temporary directory and run them.
 _BOX_TMPFS = "/tmp:size=2g,mode=1777,exec"
-CREDENTIAL_PROXY_SERVICE = "proxy"
 _TOKEN_TARGET = "/run/normalbox/token"
 _TIMEZONE_FILE = "/etc/timezone"
 
@@ -186,13 +191,6 @@ def _build_workspace_env(*, config: GuestConfig, proxy_token: str | None) -> dic
 
 
 def _build_credential_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
-    # An upstream becomes a host name in the network of the project.
-    names = [upstream.name for upstream in upstreams]
-    clashing = sorted({BOX_SERVICE, NETWORK_HOLDER_SERVICE, CREDENTIAL_PROXY_SERVICE} & set(names))
-    if clashing:
-        raise CommandError(
-            f"upstreams must not have the name of a service of normalbox: {', '.join(clashing)}"
-        )
     secret_mounts = [
         _build_bind_mount(
             source=upstream.secret_path,
@@ -225,7 +223,7 @@ def _build_credential_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream,
             ),
             *secret_mounts,
         ],
-        "networks": {"default": {"aliases": names}},
+        "networks": {"default": {"aliases": [upstream.name for upstream in upstreams]}},
     }
 
 

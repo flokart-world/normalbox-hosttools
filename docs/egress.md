@@ -126,9 +126,9 @@ this capability. The container ends after the load.
 For the box, the steps are as follows:
 
 1. `start` starts the network holder and the credential proxy. The
-   network holder is the container of the service `network-holder` of the
-   project of Docker Compose. It only sleeps, it has no capabilities, and
-   it owns the network namespace.
+   network holder is the container of the service
+   `reserved_network-holder` of the project of Docker Compose. It only
+   sleeps, it has no capabilities, and it owns the network namespace.
 2. `start` loads the rules into the namespace of the network holder.
 3. `start` starts the box in the namespace of the network holder.
 
