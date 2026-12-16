@@ -1,6 +1,4 @@
 import contextlib
-import ipaddress
-import json
 import os
 import shutil
 import signal
@@ -14,13 +12,13 @@ from functools import partial
 from pathlib import Path
 
 from . import (
-    box_egress,
     browser,
     builder,
     builder_egress,
     egress_image,
     exit_statuses,
     image_labels,
+    project_containers,
     sidecar_containers,
     sidecar_image,
     user_scopes,
@@ -32,22 +30,12 @@ from .app_endpoint import AppEndpoint
 from .app_gateway import AppGateway
 from .build_environment import prepare_build_environment
 from .callback_relay import BoxProcess, CallbackRelayRegistry
-from .commands import (
-    capture_checked,
-    capture_compose,
-    compose_project_has_containers_or_networks,
-    run_compose,
-)
+from .commands import SHORT_COMMAND_TIMEOUT_IN_SECONDS
 from .compose import (
     APP_PORT,
-    BOX_SERVICE,
-    CREDENTIAL_PROXY_SERVICE,
-    NETWORK_HOLDER_SERVICE,
-    ProjectPlan,
     build_plan_draft,
     feature_runtime_root,
     remove_plan_files,
-    write_plan,
 )
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
 from .errors import CommandError
@@ -72,17 +60,14 @@ from .images import write_bake_file
 from .link_hook import start_url_opener
 from .log import say, warn
 from .nginx_release import select_nginx_image
-from .public_addresses import IpAddress
 from .supervisor import SupervisorContext
 from .terminal_text import quote_untrusted_path
 from .trust import Trust
 from .workspace import NORMALBOX_DIR_NAME, Workspace
-from .writable_bind_sources import check_writable_bind_source
 
 _READY_TIMEOUT_IN_SECONDS = 600
 _READY_POLL_INTERVAL_IN_SECONDS = 2
 _STOP_SCRIPT_TIMEOUT_IN_SECONDS = 120
-_SHORT_COMMAND_TIMEOUT_IN_SECONDS = 30
 # Ctrl+C cannot interrupt the commands, so a command that hangs in the
 # cleanup is ended by this deadline.
 _CLEANUP_COMMAND_TIMEOUT_IN_SECONDS = 300
@@ -209,113 +194,22 @@ def _build_images(
                 restrict_egress=lambda container_name: builder_egress.restrict(
                     container=container_name,
                     image=egress_image_id,
-                    timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
+                    timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
                 ),
             )
-    image_labels.permit_only_oci_labels(ws, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS)
-
-
-def _running_service_id(ws: Workspace, *, service: str) -> str | None:
-    output = capture_compose(
-        project=ws.project,
-        args=["ps", "-q", "--status", "running", service],
-        timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
-    )
-    return output.strip() or None
-
-
-def _box_running(ws: Workspace) -> bool:
-    return _running_service_id(ws, service=BOX_SERVICE) is not None
-
-
-def _require_service_id(ws: Workspace, *, service: str, description: str) -> str:
-    """Returns the ID of the running container of `service`.
-
-    Raises CommandError that names the container as `description` when no
-    such container runs.
-    """
-    container_id = _running_service_id(ws, service=service)
-    if container_id is None:
-        raise CommandError(f"{description} does not run")
-    return container_id
-
-
-def _require_box_id(ws: Workspace) -> str:
-    return _require_service_id(ws, service=BOX_SERVICE, description="the box")
-
-
-def _require_network_holder_id(ws: Workspace) -> str:
-    return _require_service_id(ws, service=NETWORK_HOLDER_SERVICE, description="the network holder")
+    image_labels.permit_only_oci_labels(ws, timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS)
 
 
 def _open_box_process(ws: Workspace) -> BoxProcess:
     return BoxProcess.open(
-        _require_box_id(ws), timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        project_containers.require_box_id(ws), timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS
     )
-
-
-def _inspect_ip_address(container_id: str) -> IpAddress:
-    """Returns the address of the container `container_id` in the network of the project."""
-    networks_json = capture_checked(
-        [
-            "docker",
-            "inspect",
-            "--format",
-            "{{json .NetworkSettings.Networks}}",
-            "--",
-            container_id,
-        ],
-        timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
-    )
-    try:
-        networks = json.loads(networks_json)
-        # The project has 1 network.
-        (network,) = networks.values()
-        return ipaddress.ip_address(network["IPAddress"])
-    except (ValueError, KeyError):
-        raise CommandError(
-            f"Docker did not give 1 address of the container {container_id}:"
-            f" {networks_json.strip()}"
-        ) from None
-
-
-def _start_containers(*, ws: Workspace, plan: ProjectPlan, egress_image_id: str) -> None:
-    """Starts the containers of `plan`, with the egress limits in the namespace of the box."""
-    compose_file = write_plan(plan, ws=ws)
-    for source in plan.writable_bind_sources:
-        check_writable_bind_source(source)
-    up_arguments = ["-f", str(compose_file), "up", "-d", "--remove-orphans"]
-    # The limits must be in the network namespace before the box starts, and
-    # they name the address of the credential proxy.
-    has_credential_proxy = plan.credential_proxy_config is not None
-    services_before_box = [
-        NETWORK_HOLDER_SERVICE,
-        *([CREDENTIAL_PROXY_SERVICE] if has_credential_proxy else []),
-    ]
-    run_compose(project=ws.project, args=[*up_arguments, *services_before_box])
-    allowed_addresses = []
-    if has_credential_proxy:
-        credential_proxy_id = _require_service_id(
-            ws, service=CREDENTIAL_PROXY_SERVICE, description="the credential proxy"
-        )
-        allowed_addresses.append(_inspect_ip_address(credential_proxy_id))
-    box_egress.restrict(
-        container=_require_network_holder_id(ws),
-        image=egress_image_id,
-        allowed_addresses=allowed_addresses,
-        timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
-    )
-    run_compose(project=ws.project, args=up_arguments)
 
 
 # TODO: Write the output of the box to box.log while the box runs, because
 # the cleanup removes the container and the output with it.
 def _save_box_log(ws: Workspace) -> Path:
-    log = capture_compose(
-        project=ws.project,
-        args=["logs", "--no-color", BOX_SERVICE],
-        timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
-    )
+    log = project_containers.read_box_log(ws)
     path = ws.state_dir / _BOX_LOG_FILE_NAME
     try:
         make_private_directory(ws.state_dir)
@@ -361,7 +255,7 @@ def _start_gateway(
     """
     # The box listens in the network namespace of the network holder, so the
     # host reaches the app at the address of the network holder.
-    holder_ip_address = _inspect_ip_address(_require_network_holder_id(ws))
+    holder_ip_address = project_containers.inspect_network_holder_ip_address(ws)
     return AppGateway(
         endpoint=endpoint,
         box_app_socket_address=(str(holder_ip_address), APP_PORT),
@@ -379,7 +273,7 @@ def _wait_ready(*, ws: Workspace, app: App, token: str, gateway: AppGateway) -> 
     while time.monotonic() < deadline:
         if app.responds(endpoint=gateway.endpoint, token=token):
             return
-        if not _box_running(ws):
+        if not project_containers.is_box_running(ws):
             raise _build_stopped_box_error(_save_box_log_for_report(ws))
         time.sleep(_READY_POLL_INTERVAL_IN_SECONDS)
     # A host on which the gateway does not reach the address of the box gives
@@ -400,27 +294,17 @@ _STOP_SCRIPT_COMMAND = (
 def _run_stop_script(ws: Workspace) -> None:
     # The script runs in the box, so it cannot run when the box has stopped.
     # The cleanup parts of the features after it run in any case.
-    if not _box_running(ws):
+    if not project_containers.is_box_running(ws):
         return
     stop_script = f"{ws.container_root}/{NORMALBOX_DIR_NAME}/{_STOP_SCRIPT_NAME}"
-    args = [
-        "exec",
-        "-T",
-        BOX_SERVICE,
-        "bash",
-        "-c",
-        _STOP_SCRIPT_COMMAND,
-        "bash",
-        stop_script,
-        ws.container_root,
-    ]
+    command = ["bash", "-c", _STOP_SCRIPT_COMMAND, "bash", stop_script, ws.container_root]
     # The services that the workspace starts, such as the services on the DinD, are
     # defined by files that a program in the box can write. Those files are
     # used only inside the container, because the Compose client reads build
     # contexts on the machine that runs it.
     try:
-        capture_compose(
-            project=ws.project, args=args, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS
+        project_containers.run_in_box(
+            ws, command, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS
         )
     except CommandError as script_error:
         # The log of the box has the output of the script, and the cleanup
@@ -465,31 +349,11 @@ def _run_cleanup_step(step: Callable[[], None], *, description: str) -> bool:
 
 def _remove_sidecars(ws: Workspace) -> None:
     sidecar_ids = sidecar_containers.find_sidecars(
-        project=ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        project=ws.project, timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS
     )
     sidecar_containers.remove_sidecars(
         sidecar_ids, timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS
     )
-
-
-def _remove_containers(ws: Workspace) -> None:
-    # Compose warns when `down` finds nothing to remove (Docker Compose
-    # v5.8.1). A cleanup after a failed start can find nothing, and the
-    # warning there misleads the user who looks for the cause of the failure.
-    try:
-        has_containers_or_networks = compose_project_has_containers_or_networks(
-            project=ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
-        )
-    except CommandError:
-        # The check exists only to prevent the warning, so `down` runs also
-        # when the check fails. `down` then reports the failure of Docker.
-        has_containers_or_networks = True
-    if has_containers_or_networks:
-        run_compose(
-            project=ws.project,
-            args=["down", "--remove-orphans"],
-            timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
-        )
 
 
 def _remove_feature_runtime_root(ws: Workspace) -> None:
@@ -519,7 +383,14 @@ def _cleanup(ws: Workspace) -> bool:
     # A run that is killed during the build leaves the container of the
     # builder.
     steps.append(("remove the builder", lambda: _remove_builder(ws)))
-    steps.append(("remove the containers", lambda: _remove_containers(ws)))
+    steps.append(
+        (
+            "remove the containers",
+            lambda: project_containers.remove(
+                ws, timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS
+            ),
+        )
+    )
     # The step comes after the removal of the containers, because the box
     # can use a file of a worker until then.
     steps.append(
@@ -603,16 +474,12 @@ def find_leftover(ws: Workspace) -> str | None:
     may remain.
     """
     try:
-        containers = capture_compose(
-            project=ws.project,
-            args=["ps", "-a", "-q"],
-            timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
-        )
+        has_containers = project_containers.has_containers(ws)
     except CommandError as list_error:
         return f"the containers cannot be listed: {list_error}"
     try:
         sidecars = sidecar_containers.find_sidecars(
-            project=ws.project, timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS
+            project=ws.project, timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS
         )
     except CommandError as list_error:
         return f"the sidecars cannot be listed: {list_error}"
@@ -620,7 +487,7 @@ def find_leftover(ws: Workspace) -> str | None:
     # the record of the features last. A cleanup that stopped therefore
     # leaves containers. A run that was killed before the containers started
     # leaves the token. A cleanup with a step that failed leaves the record.
-    if containers.strip():
+    if has_containers:
         return "a run left containers"
     if sidecars:
         return "a run left sidecars"
@@ -652,7 +519,11 @@ def _watch_box(*, ws: Workspace, report_warning: Callable[[str], None]) -> None:
     while True:
         time.sleep(_BOX_CHECK_INTERVAL_IN_SECONDS)
         try:
-            problem = None if _box_running(ws) else f"the box of {ws.name} has stopped"
+            problem = (
+                None
+                if project_containers.is_box_running(ws)
+                else f"the box of {ws.name} has stopped"
+            )
         except CommandError as check_error:
             problem = f"cannot check the box of {ws.name}: {check_error}"
         # The status shows the count of the warnings, which a repeated
@@ -741,7 +612,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             )
         else:
             launcher = browser.prepare_native_launcher(ws, endpoint=endpoint)
-        _start_containers(ws=ws, plan=plan, egress_image_id=egress_image_id)
+        project_containers.start(ws, plan=plan, egress_image_id=egress_image_id)
         all_hooks_work = EventConjunction()
         gateway = _start_gateway(
             ws=ws, endpoint=endpoint, all_hooks_work=all_hooks_work, warn=context.warn
@@ -749,7 +620,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         _wait_ready(ws=ws, app=app, token=token, gateway=gateway)
         forward_registry = ForwardRegistry(
             project=ws.project,
-            find_box_id=lambda: _require_box_id(ws),
+            find_box_id=lambda: project_containers.require_box_id(ws),
             provide_image=lazy_sidecar_image.get_id,
             warn=context.warn,
         )

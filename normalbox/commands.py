@@ -11,6 +11,7 @@ from .terminal_text import quote_untrusted_path, quote_untrusted_text
 # example, looks for a Compose file in its working directory and in the
 # parents.
 UNWRITABLE_CWD = "/"
+SHORT_COMMAND_TIMEOUT_IN_SECONDS = 30
 # Compose puts this label also on each network of a project, so the label
 # finds the networks that no container uses (Docker Compose v5.8.1).
 _COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
