@@ -62,6 +62,12 @@ On WSL, the setup has the following risks. The steps that are marked
   read the Windows drives. The mode of `/run/WSL` and the mount options
   of the Windows drives deny these to `dockerbot` and to its subordinate
   UIDs.
+- A privileged container on a DinD can open `/dev/dxg`, through which a
+  program uses the GPU of Windows. The kernel 6.18.58.1 of WSL gives
+  the device the mode `0666` (`drivers/hv/dxgkrnl/dxgmodule.c` at the
+  tag `linux-msft-wsl-6.18.58.1` of microsoft/WSL2-Linux-Kernel). The
+  step that limits the devices of `dockerbot` denies the device. That
+  step is for every host.
 
 The filter of `dockerd-seccomp` does not cover a program that escapes to
 `dockerbot`. Such a program can start a process outside the rootless
@@ -157,7 +163,50 @@ remove the drop-in that selects the filter.
    bash -c 'echo > /dev/tcp/127.0.0.1/9'
    ```
 
-4. Make the user manager of `dockerbot` run without a login, so that
+4. Limit the devices that the processes of `dockerbot` can open. A
+   privileged container on a DinD has the device files of the host. A
+   program in it can open a device when the mode of the device file
+   gives the permission to the other users, and when the device requires
+   no capability on the host. An example is `/dev/kmsg` on a host whose
+   `kernel.dmesg_restrict` is 0. A program reads the log of the kernel
+   of the host from that device. With the value 1, the device requires
+   `CAP_SYSLOG` ("dmesg_restrict" in
+   `Documentation/admin-guide/sysctl/kernel.rst` of Linux).
+
+   Install the drop-in of the user manager of `dockerbot`:
+
+   ```bash
+   sudo install -D -m 0644 dind_host/user-manager-devices.conf /etc/systemd/system/user@$(id -u dockerbot).service.d/devices.conf
+   ```
+
+   Make systemd read the installed file:
+
+   ```bash
+   sudo systemctl daemon-reload
+   ```
+
+   The next step starts the user manager with the drop-in.
+
+   - The drop-in allows `/dev/net/tun`, which slirp4netns needs, and the
+     devices that `DevicePolicy=closed` of systemd allows
+     (`systemd.resource-control(5)`). It denies every other device.
+   - The rootless daemon, each DinD and each container on a DinD run in
+     the control group of the user manager. So the limit covers them.
+     The limit also covers a process in them that has a subordinate UID
+     of `dockerbot`.
+   - The limit does not cover a process of `dockerbot` outside that
+     control group, such as a command of `sudo -u dockerbot`.
+   - The programs in the containers cannot use a file system of FUSE,
+     which needs `/dev/fuse`. On WSL, they cannot use the GPU, which
+     needs `/dev/dxg`.
+   - This setup does not support a rootless daemon whose storage driver
+     is `fuse-overlayfs`, because that driver needs `/dev/fuse`. The
+     step that installs the rootless daemon checks the driver. With the
+     storage driver `overlayfs`, the rootless daemon runs under the
+     limit.
+   - root owns the drop-in, so `dockerbot` cannot change it.
+
+5. Make the user manager of `dockerbot` run without a login, so that
    normalbox can start a DinD while `dockerbot` has no session:
 
    ```bash
@@ -168,7 +217,7 @@ remove the drop-in that selects the filter.
    sudo systemctl start user@$(id -u dockerbot)
    ```
 
-5. Define a function that runs a command as `dockerbot` in its user
+6. Define a function that runs a command as `dockerbot` in its user
    session. Run this step as the user who runs the tools, and run it
    again in each new shell:
 
@@ -181,7 +230,7 @@ remove the drop-in that selects the filter.
    }
    ```
 
-6. Create `/run/dockerbot` at each boot. The default ACL gives the user
+7. Create `/run/dockerbot` at each boot. The default ACL gives the user
    who runs the tools access to the directory of each workspace and to
    the socket in it:
 
@@ -206,7 +255,7 @@ remove the drop-in that selects the filter.
    starts. The socket of the DinD is then in that copy, where the user who
    runs the tools cannot reach it.
 
-7. On WSL, install the program `dockerd-seccomp`, which starts `dockerd`
+8. On WSL, install the program `dockerd-seccomp`, which starts `dockerd`
    under the seccomp filter:
 
    ```bash
@@ -226,7 +275,7 @@ remove the drop-in that selects the filter.
    - The programs in the containers cannot use io_uring, and 32-bit
      programs (the i386 and x32 ABIs) do not run there.
 
-8. Install the rootless daemon of `dockerbot`. Create the directory of
+9. Install the rootless daemon of `dockerbot`. Create the directory of
    the drop-ins of the daemon:
 
    ```bash
@@ -263,6 +312,14 @@ remove the drop-in that selects the filter.
    slirp4netns. Without `net.conf`, `dockerd-rootless.sh` of Docker
    29.10.1 chooses slirp4netns before pasta, which the package `passt`
    installs. Other versions can choose in another order.
+
+   The following command prints the storage driver of the daemon. It
+   must not print `fuse-overlayfs`, which the limit of the devices does
+   not support:
+
+   ```bash
+   as_dockerbot docker info --format '{{.Driver}}'
+   ```
 
    On WSL, check the filter. The following command must print
    `Seccomp: 2` and `NoNewPrivs: 0`:
@@ -310,13 +367,13 @@ remove the drop-in that selects the filter.
    OUTER
    ```
 
-9. Pull the image of the DinD:
+10. Pull the image of the DinD:
 
-   ```bash
-   as_dockerbot docker pull docker:dind
-   ```
+    ```bash
+    as_dockerbot docker pull docker:dind
+    ```
 
-10. Let the user who runs the tools run the DinD of a workspace.
+11. Let the user who runs the tools run the DinD of a workspace.
     Install the program `dockerbot-dind`:
 
     ```bash
@@ -375,7 +432,7 @@ remove the drop-in that selects the filter.
       and a name that has the form of the name of a workspace of
       normalbox.
 
-11. Add the setting `command` to `trust.yaml`, as the example at the top of
+12. Add the setting `command` to `trust.yaml`, as the example at the top of
     this file shows. With `-n`, `sudo` fails when it needs a password,
     and does not ask for it.
 
@@ -414,6 +471,15 @@ remove the drop-in that selects the filter.
     DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm busybox sh -c "wget -q -T 5 -O /dev/null http://example.com && echo public; wget -q -T 5 -O /dev/null http://$(hostname -I | cut -d' ' -f1):8999 && echo private"
     ```
 
+    Check the limit of the devices from a privileged container on the
+    DinD. The following command opens `/dev/fuse`, which is not in the
+    list of the drop-in `devices.conf`. It must fail with
+    `Operation not permitted`:
+
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --privileged busybox sh -c ': < /dev/fuse'
+    ```
+
     Press Ctrl+D in the terminal of `dockerbot-dind`. The end of the
     input stops the DinD, and the program returns.
 
@@ -424,7 +490,7 @@ remove the drop-in that selects the filter.
     as_dockerbot docker ps -q --filter name=dind-<name>
     ```
 
-12. On WSL, let only the members of the group `winusers` run Windows
+13. On WSL, let only the members of the group `winusers` run Windows
     programs. WSL runs a Windows program through the sockets in
     `/run/WSL`. `ls -ld /run/WSL` shows the mode of the directory, and
     `ls -l /run/WSL` shows the mode of the sockets. With the modes
@@ -497,7 +563,7 @@ remove the drop-in that selects the filter.
     The membership and the setting apply after the restart of WSL in the
     next step.
 
-13. On WSL, make the Windows drives readable only by the user who runs
+14. On WSL, make the Windows drives readable only by the user who runs
     the tools. Without the option `metadata`, a file of a Windows drive
     has the same permission bits for the owner, the group and the other
     users, which WSL derives from the permissions of the Windows user.
