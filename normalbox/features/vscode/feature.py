@@ -95,8 +95,8 @@ class VscodeApp(App):
     def token_url(self, *, endpoint: AppEndpoint, token: str) -> str:
         return serve_web.token_url(endpoint=endpoint, token=token)
 
-    def responds(self, *, endpoint: AppEndpoint, token: str) -> bool:
-        return serve_web.responds(endpoint=endpoint, token=token)
+    def find_response_failure(self, *, endpoint: AppEndpoint, token: str) -> str | None:
+        return serve_web.find_response_failure(endpoint=endpoint, token=token)
 
 
 class VscodeIntegration(Integration):

@@ -26,13 +26,13 @@ class FakeApp(App):
     def token_url(self, *, endpoint, token):
         return f"{endpoint.app_url}token/{token}"
 
-    def responds(self, *, endpoint, token):
+    def find_response_failure(self, *, endpoint, token):
         raise AssertionError("the test checks no response")
 
 
-def mock_app(*, responds=False):
+def mock_app(*, response_failure):
     app = mock.Mock(spec=App)
-    app.responds.return_value = responds
+    app.find_response_failure.return_value = response_failure
     return app
 
 

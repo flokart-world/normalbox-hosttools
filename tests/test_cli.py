@@ -373,7 +373,7 @@ class CliTest(WorkspaceTestCase):
         )
         stdout = io.StringIO()
         self.ws.issue_token()
-        app = mock_app(responds=False)
+        app = mock_app(response_failure="the status is 202")
         with (
             mock.patch.object(cli, "send_request_to_supervisor", return_value=reply),
             redirect_stdout(stdout),
@@ -381,14 +381,14 @@ class CliTest(WorkspaceTestCase):
             self.assertEqual(
                 cli._status(ws=self.ws, global_scoped_feature_registry=registry_with_app(app)), 0
             )
-        app.responds.assert_called_once_with(
+        app.find_response_failure.assert_called_once_with(
             endpoint=ENDPOINT, token=self.ws.token_path.read_text()
         )
         self.assertEqual(
             stdout.getvalue().splitlines()[:8],
             [
                 "my-ws: running",
-                "  app: does not respond",
+                "  app: cannot show the window, because the status is 202",
                 "  app gateway: http://127.0.0.1:47100",
                 "  running since: 2026-12-01T00:00:00+00:00",
                 "  Chrome: running",
@@ -528,17 +528,17 @@ class CliTest(WorkspaceTestCase):
     def test_status_checks_the_app_only_while_running(self):
         self.ws.issue_token()
         cases = {
-            "responds": ("running", True, "responds"),
-            "starting": ("starting", True, "not checked"),
+            "responds": ("running", "responds"),
+            "starting": ("starting", "not checked"),
         }
-        for label, (state, responds, shown) in cases.items():
+        for label, (state, shown) in cases.items():
             with self.subTest(label):
                 self.assertEqual(
                     cli._describe_app(
                         ws=self.ws,
                         status=StatusReply.from_message(_status_message(state)),
                         global_scoped_feature_registry=registry_with_app(
-                            mock_app(responds=responds)
+                            mock_app(response_failure=None)
                         ),
                     ),
                     shown,
@@ -548,7 +548,7 @@ class CliTest(WorkspaceTestCase):
         # The flavor of the grant has the app vscode, which the run did not
         # start.
         self.ws.issue_token()
-        app = mock_app(responds=True)
+        app = mock_app(response_failure=None)
         status = StatusReply.from_message(_status_message("running"))
         self.assertEqual(
             cli._describe_app(
@@ -558,7 +558,7 @@ class CliTest(WorkspaceTestCase):
             ),
             "responds",
         )
-        app.responds.assert_called_once()
+        app.find_response_failure.assert_called_once()
 
     def test_status_does_not_check_an_app_that_the_host_tools_do_not_have(self):
         # A supervisor of another version of the host tools can report it.
@@ -568,14 +568,14 @@ class CliTest(WorkspaceTestCase):
             cli._describe_app(
                 ws=self.ws,
                 status=status,
-                global_scoped_feature_registry=registry_with_app(mock_app()),
+                global_scoped_feature_registry=registry_with_app(mock_app(response_failure=None)),
             ),
             "not checked, because the host tools have no app of feature absent",
         )
 
     def test_status_reports_a_running_workspace_without_a_token(self):
         status = StatusReply.from_message(_status_message("running"))
-        app = mock_app()
+        app = mock_app(response_failure=None)
         self.assertEqual(
             cli._describe_app(
                 ws=self.ws,
@@ -584,7 +584,7 @@ class CliTest(WorkspaceTestCase):
             ),
             "no token",
         )
-        app.responds.assert_not_called()
+        app.find_response_failure.assert_not_called()
 
     def test_status_of_a_stopped_workspace_is_3(self):
         cases = {
@@ -814,7 +814,7 @@ class CliTest(WorkspaceTestCase):
             cli._describe_app(
                 ws=self.ws,
                 status=status,
-                global_scoped_feature_registry=registry_with_app(mock_app()),
+                global_scoped_feature_registry=registry_with_app(mock_app(response_failure=None)),
             ),
             "^cannot read the token: ",
         )

@@ -269,8 +269,11 @@ class App(ABC):
         """
 
     @abstractmethod
-    def responds(self, *, endpoint: AppEndpoint, token: str) -> bool:
-        """Returns whether the app at `endpoint` accepts `token` and can show the window."""
+    def find_response_failure(self, *, endpoint: AppEndpoint, token: str) -> str | None:
+        """Returns why the app at `endpoint` cannot show the window to a client that has `token`.
+
+        Returns None when the app accepts `token` and can show the window.
+        """
 
 
 @dataclass(frozen=True, kw_only=True)

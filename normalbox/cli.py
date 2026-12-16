@@ -235,7 +235,8 @@ def _describe_app(
     except OSError as read_error:
         return f"cannot read the token: {read_error}"
     endpoint = ws.app_endpoint(gateway_port=status.gateway_port)
-    return "responds" if app.responds(endpoint=endpoint, token=token) else "does not respond"
+    failure = app.find_response_failure(endpoint=endpoint, token=token)
+    return "responds" if failure is None else f"cannot show the window, because {failure}"
 
 
 def _describe_stopped(ws: Workspace) -> str:

@@ -270,17 +270,20 @@ def _start_gateway(
 def _wait_ready(*, ws: Workspace, app: App, token: str, gateway: AppGateway) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_IN_SECONDS
     say("waiting for the app")
-    while time.monotonic() < deadline:
-        if app.responds(endpoint=gateway.endpoint, token=token):
+    while True:
+        failure = app.find_response_failure(endpoint=gateway.endpoint, token=token)
+        if failure is None:
             return
         if not project_containers.is_box_running(ws):
             raise _build_stopped_box_error(_save_box_log_for_report(ws))
+        if time.monotonic() >= deadline:
+            break
         time.sleep(_READY_POLL_INTERVAL_IN_SECONDS)
     # A host on which the gateway does not reach the address of the box gives
     # the same result as a slow app, so the error tells the difference.
     connect_error = gateway.find_app_connect_error()
     gateway_note = "" if connect_error is None else f". The app gateway {connect_error}"
-    raise CommandError(f"the app did not start in time{gateway_note}")
+    raise CommandError(f"the app did not start in time. At the last check, {failure}{gateway_note}")
 
 
 # The redirection puts the output of stop.sh in the log of the container,

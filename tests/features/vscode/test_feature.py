@@ -181,9 +181,13 @@ class VscodeAppTest(unittest.TestCase):
         )
 
     def test_the_check_of_the_response_gives_the_endpoint_and_the_token_to_serve_web(self):
-        with mock.patch.object(serve_web, "responds", return_value=True) as responds:
-            self.assertTrue(VscodeApp().responds(endpoint=ENDPOINT, token="t"))
-        responds.assert_called_once_with(endpoint=ENDPOINT, token="t")
+        with mock.patch.object(
+            serve_web, "find_response_failure", return_value="the failure"
+        ) as find_response_failure:
+            self.assertEqual(
+                VscodeApp().find_response_failure(endpoint=ENDPOINT, token="t"), "the failure"
+            )
+        find_response_failure.assert_called_once_with(endpoint=ENDPOINT, token="t")
 
 
 class VscodeContainerRecipeTest(unittest.TestCase):

@@ -58,6 +58,7 @@ _EGRESS_IMAGE_ID = "sha256:" + "e" * 64
 _BUILDER_APPARMOR_PROFILE_NAME = "profile-of-the-builder"
 _BUILD_ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
 _HOLDER_IP_ADDRESS = ipaddress.ip_address("172.18.0.2")
+_RESPONSE_FAILURE = "the status is 202"
 
 
 def _context_class(*, events=None, stop_result=None):
@@ -101,7 +102,7 @@ def _feature_with_cleanup(*, feature_name, calls, error=None):
 
 class _RunMocks(NamedTuple):
     app: mock.Mock
-    responds: mock.Mock
+    find_response_failure: mock.Mock
     context_class: mock.Mock
     context: mock.Mock
     launcher: mock.Mock
@@ -166,7 +167,7 @@ class LifecycleTest(WorkspaceTestCase):
                 lifecycle.StartSpec,
                 "app",
                 new_callable=mock.PropertyMock,
-                return_value=app or mock_app(responds=True),
+                return_value=app or mock_app(response_failure=None),
             )
         )
         return lifecycle.StartSpec(
@@ -630,7 +631,7 @@ class LifecycleTest(WorkspaceTestCase):
 
         browser_steps = mock.Mock()
         launcher_function_name = "prepare_wsl_launcher" if wsl else "prepare_native_launcher"
-        app = app or mock_app(responds=True)
+        app = app or mock_app(response_failure=None)
         with (
             mock.patch.object(
                 lifecycle, "build_plan_draft", return_value=draft
@@ -681,7 +682,7 @@ class LifecycleTest(WorkspaceTestCase):
             )
         return _RunMocks(
             app=app,
-            responds=app.responds,
+            find_response_failure=app.find_response_failure,
             context_class=context_class,
             context=context,
             launcher=prepare_launcher.return_value,
@@ -751,8 +752,8 @@ class LifecycleTest(WorkspaceTestCase):
         run = mocks.run
         # The cleanup removes the token file, so the token comes from the
         # check that the app responds.
-        token = mocks.responds.call_args.kwargs["token"]
-        mocks.responds.assert_called_once_with(endpoint=ENDPOINT, token=token)
+        token = mocks.find_response_failure.call_args.kwargs["token"]
+        mocks.find_response_failure.assert_called_once_with(endpoint=ENDPOINT, token=token)
         mocks.set_up_profile.assert_called_once_with(
             launcher=mocks.launcher, app=mocks.app, token=token
         )
@@ -921,10 +922,10 @@ class LifecycleTest(WorkspaceTestCase):
         gateway_class.side_effect = lambda **kwargs: (
             events.append("gateway") or gateway_class.return_value
         )
-        app = mock_app(responds=True)
-        app.responds.side_effect = lambda **kwargs: events.append("responds") or True
+        app = mock_app(response_failure=None)
+        app.find_response_failure.side_effect = lambda **kwargs: events.append("check of the app")
         self.run_with_plan(gateway_class=gateway_class, events=events, app=app)
-        self.assertEqual(events[:3], ["containers", "gateway", "responds"])
+        self.assertEqual(events[:3], ["containers", "gateway", "check of the app"])
         arguments = gateway_class.call_args.kwargs
         self.assertEqual(
             (arguments["endpoint"], arguments["box_app_socket_address"]),
@@ -1548,7 +1549,7 @@ class LifecycleTest(WorkspaceTestCase):
         ):
             lifecycle._wait_ready(
                 ws=self.ws,
-                app=mock_app(responds=False),
+                app=mock_app(response_failure=_RESPONSE_FAILURE),
                 token="t",
                 gateway=self.make_gateway_that_reaches_the_app(),
             )
@@ -1568,7 +1569,7 @@ class LifecycleTest(WorkspaceTestCase):
         ):
             lifecycle._wait_ready(
                 ws=self.ws,
-                app=mock_app(responds=False),
+                app=mock_app(response_failure=_RESPONSE_FAILURE),
                 token="t",
                 gateway=self.make_gateway_that_reaches_the_app(),
             )
@@ -1581,7 +1582,7 @@ class LifecycleTest(WorkspaceTestCase):
         ):
             lifecycle._wait_ready(
                 ws=self.ws,
-                app=mock_app(responds=False),
+                app=mock_app(response_failure=_RESPONSE_FAILURE),
                 token="t",
                 gateway=self.make_gateway_that_reaches_the_app(),
             )
@@ -1594,12 +1595,14 @@ class LifecycleTest(WorkspaceTestCase):
         ):
             lifecycle._wait_ready(
                 ws=self.ws,
-                app=mock_app(responds=False),
+                app=mock_app(response_failure=_RESPONSE_FAILURE),
                 token="t",
                 gateway=self.make_gateway_that_reaches_the_app(),
             )
 
     def wait_ready_until_the_deadline(self, gateway):
+        app = mock_app(response_failure=None)
+        app.find_response_failure.side_effect = ["the status is 503", _RESPONSE_FAILURE]
         with (
             mock.patch("subprocess.run", return_value=completed(stdout="id\n")),
             mock.patch.object(lifecycle.time, "monotonic", side_effect=[0, 0, 601]),
@@ -1607,13 +1610,16 @@ class LifecycleTest(WorkspaceTestCase):
         ):
             lifecycle._wait_ready(
                 ws=self.ws,
-                app=mock_app(responds=False),
+                app=app,
                 token="t",
                 gateway=gateway,
             )
 
     def test_wait_ready_gives_up_at_the_deadline(self):
-        with self.assertRaisesRegex(CommandError, "^the app did not start in time$"):
+        with self.assertRaisesRegex(
+            CommandError,
+            f"^the app did not start in time. At the last check, {_RESPONSE_FAILURE}$",
+        ):
             self.wait_ready_until_the_deadline(self.make_gateway_that_reaches_the_app())
 
     def test_wait_ready_tells_at_the_deadline_that_the_gateway_does_not_reach_the_app(self):
@@ -1623,8 +1629,8 @@ class LifecycleTest(WorkspaceTestCase):
         )
         with self.assertRaisesRegex(
             CommandError,
-            "^the app did not start in time. The app gateway cannot connect to the app at"
-            " 172.18.0.2:8000: timed out$",
+            f"^the app did not start in time. At the last check, {_RESPONSE_FAILURE}."
+            " The app gateway cannot connect to the app at 172.18.0.2:8000: timed out$",
         ):
             self.wait_ready_until_the_deadline(gateway)
 
