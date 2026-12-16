@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 from . import destination_rules
 from .network_namespace import LOOPBACK_DEVICE, NetworkNamespace
-from .nftables import format_table
+from .nftables import format_filter_chain, format_table
 from .public_addresses import IpAddress
 
 
@@ -30,16 +30,17 @@ def build_ruleset(
         # programs of the namespace. The DNS server of Docker also listens
         # there, on 127.0.0.11.
         f'oifname "{LOOPBACK_DEVICE}" accept',
-        # The app gateway connects to the app, and the answers go to a
-        # private address.
-        "ct state established accept",
+        # The app gateway connects to the app from a private address.
+        destination_rules.ACCEPT_ESTABLISHED_RULE,
         *destination_rules.build_rules(
             allowed_addresses=allowed_addresses,
             name_servers=name_servers,
-            verdict="reject with icmpx admin-prohibited",
+            verdict=destination_rules.REJECT_VERDICT,
         ),
     ]
-    return format_table(family="inet", hook="output", rules=rules)
+    return format_table(
+        family="inet", chains=[format_filter_chain(name="egress", hook="output", rules=rules)]
+    )
 
 
 def restrict(

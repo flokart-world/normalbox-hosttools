@@ -6,9 +6,13 @@ from .nftables import format_set
 from .public_addresses import NON_PUBLIC_NETWORKS, IpAddress
 
 _DNS_PORT = 53
+REJECT_VERDICT = "reject with icmpx admin-prohibited"
+# A chain of the hook output needs this rule before the verdict, because the
+# answers to a host at an address that is not public go to that address.
+ACCEPT_ESTABLISHED_RULE = "ct state established accept"
 
 
-def _build_accept_rules(addresses: Sequence[IpAddress], *, port: int | None = None) -> list[str]:
+def build_accept_rules(addresses: Sequence[IpAddress], *, port: int | None = None) -> list[str]:
     """Returns the rules that accept a packet to each of `addresses`.
 
     With `port`, the rules accept only a TCP or UDP packet to that port.
@@ -33,8 +37,8 @@ def build_rules(
     non_public_ipv4 = [network for network in NON_PUBLIC_NETWORKS if network.version == 4]
     non_public_ipv6 = [network for network in NON_PUBLIC_NETWORKS if network.version == 6]
     return [
-        *_build_accept_rules(allowed_addresses),
-        *_build_accept_rules(name_servers, port=_DNS_PORT),
+        *build_accept_rules(allowed_addresses),
+        *build_accept_rules(name_servers, port=_DNS_PORT),
         # A host finds its neighbors and its routers on an IPv6 link with
         # these messages, whose destinations are link-local and multicast
         # addresses (RFC 4861).

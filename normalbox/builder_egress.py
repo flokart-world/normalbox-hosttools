@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 from . import destination_rules
 from .network_namespace import NetworkNamespace
-from .nftables import format_table
+from .nftables import format_filter_chain, format_table
 from .public_addresses import IpAddress
 
 
@@ -22,13 +22,12 @@ def build_ruleset(*, devices: Sequence[str], name_servers: Sequence[IpAddress]) 
     packet to port 53 of each of `name_servers`, and the neighbor discovery
     messages of IPv6.
     """
+    rules = destination_rules.build_rules(
+        allowed_addresses=(), name_servers=name_servers, verdict="drop"
+    )
     return format_table(
         family="netdev",
-        hook="egress",
-        devices=devices,
-        rules=destination_rules.build_rules(
-            allowed_addresses=(), name_servers=name_servers, verdict="drop"
-        ),
+        chains=[format_filter_chain(name="egress", hook="egress", devices=devices, rules=rules)],
     )
 
 
