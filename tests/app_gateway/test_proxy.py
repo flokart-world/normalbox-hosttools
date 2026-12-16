@@ -220,6 +220,10 @@ class ProxyTest(unittest.TestCase):
             self.assertTrue(answer.startswith("HTTP/1.1 503 "), answer)
         self.assertEqual(self.requests_of(self.peer_container), [])
 
+    def test_refuses_a_url_of_a_scheme_other_than_http(self):
+        (answer,) = self.ask(_build_get_request("ftp://example.com/"))
+        self.assertTrue(answer.startswith(_FORBIDDEN), answer)
+
     def test_names_its_own_error_in_a_field_of_the_response(self):
         (answer,) = self.ask(_build_get_request(f"http://{self.peer_address}/"))
         error_fields = [

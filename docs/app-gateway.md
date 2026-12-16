@@ -103,6 +103,9 @@ proxy (RFC 9112, section 3.2):
   through a proxy should ask the proxy for a TCP connection to the
   server, and shows `CONNECT` as the example.
 
+The proxy answers 403 to a request with a URL of another scheme, such as
+`ftp`.
+
 A client that uses the gateway as a web server sends only the path as
 the target (origin-form), and the proxy answers 400. So a page in the
 default browser cannot reach the app through the port of the gateway.
