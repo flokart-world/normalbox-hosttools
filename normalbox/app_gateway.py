@@ -15,7 +15,9 @@ import socket
 import socketserver
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from email import errors as email_errors
+from email.message import Message
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
@@ -37,8 +39,7 @@ _SHUTDOWN_POLL_INTERVAL_IN_SECONDS = 0.5
 # A page of the box chooses the destinations that the gateway refuses, so
 # the gateway limits the number of its warnings of such destinations.
 _MAX_REFUSAL_WARNINGS = 20
-# The statuses of a response that has no body (RFC 9110, section 6.4.1). A
-# status from 100 to 199 has none either.
+# The statuses of a final response that has no body (RFC 9110, section 6.4.1).
 _STATUSES_WITHOUT_BODY = frozenset({HTTPStatus.NO_CONTENT, HTTPStatus.NOT_MODIFIED})
 # The header fields that apply to 1 connection and not to the whole path of a
 # message (RFC 9110, section 7.6.1), and the fields that a client sends to its
@@ -68,10 +69,37 @@ _HOP_BY_HOP_FIELDS = frozenset(
 # accepts them. A browser sends some of them without encoding, such as "|"
 # and "{" in a query (WHATWG, "URL", "query percent-encode set").
 _REFUSED_TARGET_CHARACTER_PATTERN = re.compile(r"[\x00-\x20\x7f#]")
+# The control characters other than the tab. The grammar of a field value
+# (RFC 9110, section 5.5) and the grammar of a reason phrase (RFC 9112,
+# section 4) exclude them.
+_CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+# The defects that the parser of CPython 3.13.5 records for a line of a
+# header that it does not read as a field. The parser records other defects
+# for a valid header, such as a header with a Content-Type of multipart.
+#
+# FIXME: Read the lines of a header in the gateway, and refuse each line that
+# is not a field. The gateway reads a header with http.client and http.server,
+# which are not made for a proxy. Their parser records no defect for some of
+# these lines, such as an empty line that a carriage return ends. The gateway
+# then passes the header on without the fields after that line.
+_UNREAD_LINE_DEFECTS = (
+    email_errors.FirstHeaderLineIsContinuationDefect,
+    email_errors.InvalidHeaderDefect,
+    email_errors.MisplacedEnvelopeHeaderDefect,
+    email_errors.MissingHeaderBodySeparatorDefect,
+)
 
 
 class _ClientEndedRequest(Exception):
     """Raised when the client ended its request before the end of the body."""
+
+
+class _InvalidContentLength(Exception):
+    """Raised for Content-Length fields that do not state 1 number."""
+
+
+class _UnreadableContentLength(Exception):
+    """Raised for a Content-Length of more digits than the gateway reads."""
 
 
 class _RequestError(Exception):
@@ -105,6 +133,89 @@ class _ForwardedRequest(NamedTuple):
     target: str
     fields: list[tuple[str, str]]
     content_length: int | None
+
+
+class _ForwardedResponse(NamedTuple):
+    status: int
+    reason: str
+    fields: list[tuple[str, str]]
+    is_chunked: bool
+
+
+def _describe_header_defect(header: Message) -> str | None:
+    """Returns a noun phrase that names the defect of `header`, or None when it has none.
+
+    `header` is what the parser of CPython made from the header of a message.
+    """
+    # The parser of CPython 3.13.5 drops a line that it does not read as a
+    # field, and it reads no line after some of these lines. The gateway
+    # would then pass a header on without the fields of those lines.
+    if header.get_unixfrom() is not None or any(
+        isinstance(defect, _UNREAD_LINE_DEFECTS) for defect in header.defects
+    ):
+        return "a line that is not a header field"
+    # The parser keeps a line break of a folded field, and such a value would
+    # add a line to the head that the gateway writes. A recipient must also
+    # refuse or replace NUL in a value (RFC 9110, section 5.5).
+    if any(_CONTROL_CHARACTER_PATTERN.search(value) for value in header.values()):
+        return "a header field with a control character"
+    return None
+
+
+def _parse_content_length(header: Message) -> int | None:
+    """Returns the length that Content-Length of `header` states, or None when it states none.
+
+    Raises _InvalidContentLength when the fields of that name state more
+    than 1 value, or a value that is not a sequence of ASCII digits. Raises
+    _UnreadableContentLength when the value has more digits than `int` reads.
+    """
+    # The parser of CPython 3.13.5 keeps the spaces and the tabs at the end
+    # of a value, and they are not a part of the value (RFC 9110, section
+    # 5.5).
+    values = {value.strip(" \t") for value in header.get_all("Content-Length", [])}
+    if not values:
+        return None
+    digits = values.pop()
+    if values or not (digits.isascii() and digits.isdigit()):
+        raise _InvalidContentLength()
+    try:
+        return int(digits)
+    except ValueError:
+        # int refuses a text of more digits than the limit of
+        # sys.get_int_max_str_digits.
+        raise _UnreadableContentLength() from None
+
+
+def _build_via_field(received_version: str) -> tuple[str, str]:
+    """Returns the Via field of the gateway (RFC 9110, section 7.6.3).
+
+    `received_version` is the HTTP version of the message that the gateway
+    received, such as "1.1".
+    """
+    return ("Via", f"{received_version} normalbox")
+
+
+def _select_end_to_end_fields(
+    header: Message, *, written_fields: Sequence[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Returns the fields of `header` without those that the gateway replaces.
+
+    The gateway replaces the fields that apply to 1 connection, and the
+    fields of the names of `written_fields`, which it writes itself.
+    """
+    named_by_connection = {
+        name.strip().lower()
+        for value in header.get_all("Connection", [])
+        for name in value.split(",")
+    }
+    # A field that the gateway writes is in the message also when Connection
+    # names the received field of the same name.
+    removed_field_names = (
+        _HOP_BY_HOP_FIELDS | named_by_connection | {name.lower() for name, _ in written_fields}
+    )
+    return [
+        (name, value) for name, value in header.items() if name.lower() not in removed_field_names
+    ]
 
 
 def _check_target_characters(target: str) -> None:
@@ -380,19 +491,13 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 status=HTTPStatus.NOT_IMPLEMENTED,
                 explanation="The gateway accepts no request with Transfer-Encoding.",
             )
-        lengths = set(self.headers.get_all("Content-Length", []))
-        if not lengths:
-            return None
-        length_text = lengths.pop()
-        if lengths or not (length_text.isascii() and length_text.isdigit()):
+        try:
+            return _parse_content_length(self.headers)
+        except _InvalidContentLength:
             raise _RequestError(
                 status=HTTPStatus.BAD_REQUEST, explanation="Content-Length is not valid."
-            )
-        try:
-            return int(length_text)
-        except ValueError:
-            # int refuses a text of more digits than the limit of
-            # sys.get_int_max_str_digits.
+            ) from None
+        except _UnreadableContentLength:
             raise _RequestError(
                 status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                 explanation="Content-Length has more digits than the gateway reads.",
@@ -401,37 +506,26 @@ class _GatewayHandler(BaseHTTPRequestHandler):
     def _read_forwarded_request(self) -> _ForwardedRequest:
         """Returns the request that the gateway sends for the request of the client."""
         url = _parse_http_url(self.path)
-        # The parser of the header keeps a line break of a folded field,
-        # and such a value would add a line to the request of the gateway.
-        if any("\r" in value or "\n" in value for value in self.headers.values()):
+        header_defect = _describe_header_defect(self.headers)
+        if header_defect is not None:
             raise _RequestError(
-                status=HTTPStatus.BAD_REQUEST, explanation="A header field holds a line break."
+                status=HTTPStatus.BAD_REQUEST,
+                explanation=f"The request holds {header_defect}.",
             )
-        # A proxy must write Host from the target (RFC 9112, section 3.2.2).
-        written_fields = {"Host": url.authority_without_userinfo}
         content_length = self._read_content_length()
-        if content_length is not None:
-            written_fields["Content-Length"] = str(content_length)
-        named_by_connection = {
-            name.strip().lower()
-            for value in self.headers.get_all("Connection", [])
-            for name in value.split(",")
-        }
-        # The destination gets the fields that the gateway writes also when
-        # Connection names the received fields of the same names.
-        removed_field_names = (
-            _HOP_BY_HOP_FIELDS | named_by_connection | {name.lower() for name in written_fields}
-        )
+        written_fields = [
+            # A proxy must write Host from the target (RFC 9112, section
+            # 3.2.2).
+            ("Host", url.authority_without_userinfo),
+            *([] if content_length is None else [("Content-Length", str(content_length))]),
+        ]
         return _ForwardedRequest(
             destination=url.destination,
             target=url.origin_form,
             fields=[
-                *written_fields.items(),
-                *(
-                    (name, value)
-                    for name, value in self.headers.items()
-                    if name.lower() not in removed_field_names
-                ),
+                *written_fields,
+                *_select_end_to_end_fields(self.headers, written_fields=written_fields),
+                _build_via_field(self.request_version.removeprefix("HTTP/")),
                 ("Connection", "close"),
             ],
             content_length=content_length,
@@ -457,42 +551,105 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             destination_socket.sendall(chunk)
             remaining -= len(chunk)
 
-    def _send_response(self, response: http.client.HTTPResponse) -> None:
-        is_delimited_by_content_length = (
-            response.getheader("Content-Length") is not None
-            and response.getheader("Transfer-Encoding") is None
-        )
-        # Transfer-Encoding overrides Content-Length, and a proxy must remove
-        # such a Content-Length (RFC 9112, section 6.3).
-        removed_field_names = (
-            _HOP_BY_HOP_FIELDS
-            if is_delimited_by_content_length
-            else _HOP_BY_HOP_FIELDS | {"content-length"}
-        )
-        fields = [
-            f"{name}: {value}"
-            for name, value in response.getheaders()
-            if name.lower() not in removed_field_names
-        ]
+    def _read_forwarded_response(
+        self, *, destination_response: http.client.HTTPResponse, host: str
+    ) -> _ForwardedResponse:
+        """Returns the response that the gateway sends for `destination_response` of `host`.
+
+        Raises _RequestError when the gateway does not relay `destination_response`.
+        """
+
+        def bad_gateway_error(sent: str) -> _RequestError:
+            return _RequestError(status=HTTPStatus.BAD_GATEWAY, explanation=f"{host} sent {sent}.")
+
+        # http.client of CPython 3.13.5 gives an interim response other than
+        # 100 as the response of the request, and gives no way to read the
+        # next one.
+        if destination_response.status < HTTPStatus.OK:
+            raise bad_gateway_error("an interim response, which the gateway does not relay")
+        # Only a proxy sends this status, and the gateway is the only proxy
+        # of its client.
+        if destination_response.status == HTTPStatus.PROXY_AUTHENTICATION_REQUIRED:
+            raise bad_gateway_error("a response with the status 407, which only a proxy sends")
+        # HTTPResponse.begin of CPython 3.13.5 ends the status line only at a
+        # line feed.
+        if _CONTROL_CHARACTER_PATTERN.search(destination_response.reason):
+            raise bad_gateway_error("a response with a control character in its reason phrase")
+        header_defect = _describe_header_defect(destination_response.headers)
+        if header_defect is not None:
+            raise bad_gateway_error(f"a response with {header_defect}")
+        transfer_encoding = destination_response.getheader("Transfer-Encoding")
+        # HTTPResponse.begin of CPython 3.13.5 decodes a body only when the
+        # value of Transfer-Encoding is "chunked". The gateway removes
+        # Transfer-Encoding, so the client of the gateway could not decode a
+        # body with any other coding.
+        if transfer_encoding is not None and transfer_encoding.lower() != "chunked":
+            raise bad_gateway_error(
+                "a response with a transfer coding that the gateway does not decode"
+            )
+        if transfer_encoding is None:
+            # A proxy must answer 502 to a response with a Content-Length
+            # that is not valid (RFC 9112, section 6.3).
+            try:
+                content_length = _parse_content_length(destination_response.headers)
+            except (_InvalidContentLength, _UnreadableContentLength):
+                raise bad_gateway_error(
+                    "a response with a Content-Length that is not valid"
+                ) from None
+        else:
+            content_length = None
         has_body = (
-            self.command != "HEAD"
-            and response.status >= HTTPStatus.OK
-            and response.status not in _STATUSES_WITHOUT_BODY
+            self.command != "HEAD" and destination_response.status not in _STATUSES_WITHOUT_BODY
         )
         # http.client decodes a chunked body. The gateway sends a body
         # without Content-Length in chunks again. Without the last chunk,
         # the client could not tell a body that the destination ended early
         # from a complete body.
-        chunked = has_body and not is_delimited_by_content_length
-        if chunked:
-            fields.append("Transfer-Encoding: chunked")
+        is_chunked = has_body and content_length is None
+        written_fields = [
+            *([] if content_length is None else [("Content-Length", str(content_length))]),
+            *([("Transfer-Encoding", "chunked")] if is_chunked else []),
+        ]
+        end_to_end_fields = _select_end_to_end_fields(
+            destination_response.headers, written_fields=written_fields
+        )
+        # Transfer-Encoding overrides Content-Length, and a proxy must remove
+        # such a Content-Length (RFC 9112, section 6.3).
+        passed_fields = [
+            (name, value)
+            for name, value in end_to_end_fields
+            if transfer_encoding is None or name.lower() != "content-length"
+        ]
+        return _ForwardedResponse(
+            status=destination_response.status,
+            reason=destination_response.reason,
+            fields=[
+                *passed_fields,
+                *written_fields,
+                # http.client of CPython 3.13.5 gives the version as 10 or 11.
+                _build_via_field(f"1.{destination_response.version % 10}"),
+                ("Connection", "close"),
+            ],
+            is_chunked=is_chunked,
+        )
+
+    def _send_response(
+        self,
+        *,
+        destination_response: http.client.HTTPResponse,
+        forwarded_response: _ForwardedResponse,
+    ) -> None:
         head = "\r\n".join(
-            [f"HTTP/1.1 {response.status} {response.reason}", *fields, "Connection: close"]
+            [
+                f"HTTP/1.1 {forwarded_response.status} {forwarded_response.reason}",
+                *(f"{name}: {value}" for name, value in forwarded_response.fields),
+            ]
         )
         self.wfile.write(f"{head}\r\n\r\n".encode("iso-8859-1"))
-        while chunk := response.read1(_CHUNK_SIZE_IN_BYTES):
-            self.wfile.write(b"%x\r\n%b\r\n" % (len(chunk), chunk) if chunked else chunk)
-        if chunked:
+        is_chunked = forwarded_response.is_chunked
+        while chunk := destination_response.read1(_CHUNK_SIZE_IN_BYTES):
+            self.wfile.write(b"%x\r\n%b\r\n" % (len(chunk), chunk) if is_chunked else chunk)
+        if is_chunked:
             self.wfile.write(b"0\r\n\r\n")
 
     def _forward(self) -> None:
@@ -509,37 +666,33 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             # stream of events.
             self.connection.settimeout(None)
             destination_socket.settimeout(None)
-            response = http.client.HTTPResponse(destination_socket, method=self.command)
-            with response:
+            destination_response = http.client.HTTPResponse(destination_socket, method=self.command)
+            with destination_response:
                 try:
                     self._send_request(
                         destination_socket=destination_socket,
                         forwarded_request=forwarded_request,
                     )
-                    response.begin()
+                    destination_response.begin()
                 except (OSError, http.client.HTTPException) as destination_error:
                     raise _RequestError(
                         status=HTTPStatus.BAD_GATEWAY,
                         explanation=f"{forwarded_request.destination.host} gave no response:"
                         f" {destination_error!r}",
                     ) from None
-                # HTTPResponse.begin of CPython 3.13.5 decodes a body only when
-                # the value of Transfer-Encoding is "chunked". The gateway
-                # removes Transfer-Encoding, so the client of the gateway
-                # could not decode a body with any other coding.
-                transfer_encoding = response.getheader("Transfer-Encoding")
-                if transfer_encoding is not None and transfer_encoding.lower() != "chunked":
-                    raise _RequestError(
-                        status=HTTPStatus.BAD_GATEWAY,
-                        explanation=f"{forwarded_request.destination.host} sent a response with a"
-                        " transfer coding that the gateway does not decode.",
-                    )
+                forwarded_response = self._read_forwarded_response(
+                    destination_response=destination_response,
+                    host=forwarded_request.destination.host,
+                )
                 # The client already has a part of the response. It finds
                 # the failure, because the connection ends before the client
                 # has the number of bytes of Content-Length, or before the
                 # last chunk.
                 with contextlib.suppress(OSError, http.client.HTTPException):
-                    self._send_response(response)
+                    self._send_response(
+                        destination_response=destination_response,
+                        forwarded_response=forwarded_response,
+                    )
 
     def _tunnel_or_send_error(self) -> None:
         self._run_after_relay_condition_or_send_error(self._tunnel)

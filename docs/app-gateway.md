@@ -68,17 +68,12 @@ proxy (RFC 9112, section 3.2):
 - A request with an `http` URL as its target (absolute-form). The
   gateway sends the request to the destination, and relays the response.
   It relays 1 request on each connection, and then ends the connection.
-  The gateway does not pass the field `Proxy-Authenticate` of a response
-  on. A response with the status 407 carries a challenge of a proxy in
-  this field (RFC 9110, section 15.5.8). The gateway asks for no
-  authentication, so only a destination sends the field, and a page of
-  the box chooses the destination. The description of the policy
-  `AuthServerAllowlist` of Chrome states that Chrome uses the
-  credentials of the user of the host for a challenge from a proxy, and
-  for a challenge from a server only when Chrome permits integrated
-  authentication with the server.
-  ["Accepted risks"](design.md#accepted-risks) names the source, and
-  describes the challenges from a server.
+  It adds the field `Via` with the name `normalbox` to the request and
+  to the response, as RFC 9110 (section 7.6.3) requires of a proxy. So a
+  destination of such a request learns that the request passed
+  normalbox.
+  ["The responses that the gateway refuses"](#the-responses-that-the-gateway-refuses)
+  lists the responses that it does not relay.
 - `CONNECT` with a host and a port. The gateway connects to the
   destination, and relays the bytes of both directions. Chrome uses
   `CONNECT` for an `https` URL ("Proxy support in Chrome" of Chromium
@@ -91,6 +86,41 @@ proxy (RFC 9112, section 3.2):
 A client that uses the gateway as a web server sends only the path as
 the target (origin-form), and the gateway answers 400. So a page in the
 default browser cannot reach the app through the port of the gateway.
+
+## The responses that the gateway refuses
+
+For a request with an `http` URL, the gateway reads the head of the
+response, and writes a new head for the client.
+
+The gateway answers 502 in place of a response with the status 407. Such
+a response carries a challenge of a proxy (RFC 9110, section 15.5.8).
+The gateway asks for no authentication, so only a destination sends this
+status, and a page of the box chooses the destination. The description
+of the policy `AuthServerAllowlist` of Chrome states that Chrome uses
+the credentials of the user of the host for a challenge from a proxy,
+and for a challenge from a server only when Chrome permits integrated
+authentication with the server.
+["Accepted risks"](design.md#accepted-risks) names the source, and
+describes the challenges from a server.
+Chrome handles a response as a challenge of a proxy only when the status
+is 407 (`HttpNetworkTransaction::HandleAuthChallenge` in
+`net/http/http_network_transaction.cc` of Chromium 158.0.8127.107).
+
+The gateway also answers 502 in place of each of the following
+responses. The comments in `normalbox/app_gateway.py` state the reason
+for each:
+
+- A response with a control character other than a tab in the reason
+  phrase or in a header field.
+- A response with a line in the header that the parser of CPython
+  reports as a line that is not a field.
+- A response with a transfer coding other than `chunked`, or a response
+  without `Transfer-Encoding` whose `Content-Length` does not state 1
+  number.
+- An interim response with a status other than 100, such as 103.
+
+The gateway does not read the bytes of a tunnel, so it refuses no
+response in a tunnel.
 
 ## The destinations that the gateway connects to
 

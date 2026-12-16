@@ -141,6 +141,7 @@ class _AppHandler(http.server.BaseHTTPRequestHandler):
                 "line": self.requestline,
                 "headers": {name.lower(): value for name, value in self.headers.items()},
                 "field_names": [name.lower() for name in self.headers],
+                "via": self.headers.get_all("Via"),
                 "body": body,
             }
         )
@@ -331,6 +332,16 @@ class AppGatewayTest(unittest.TestCase):
         self.assertEqual(request["field_names"].count("content-length"), 1)
         self.assertEqual(request["body"], b"abc")
 
+    def test_reads_a_length_with_spaces_and_tabs_at_its_end(self):
+        head = (
+            f"POST http://{_APP_HOST}/save HTTP/1.1\r\nHost: {_APP_HOST}\r\n"
+            "Content-Length: 3 \t\r\n\r\n"
+        )
+        receive_all(self.send_raw(head.encode() + b"abc"))
+        (request,) = self.app.requests
+        self.assertEqual(request["headers"]["content-length"], "3")
+        self.assertEqual(request["body"], b"abc")
+
     def test_tells_no_length_for_a_request_that_states_none(self):
         self.request(f"http://{_APP_HOST}/", method="GET")
         self.assertNotIn("content-length", self.app.requests[0]["field_names"])
@@ -364,6 +375,51 @@ class AppGatewayTest(unittest.TestCase):
         self.assertEqual(response.headers.get_all("Set-Cookie"), ["a=1", "b=2"])
         self.assertEqual(response.getheader("Connection"), "close")
         self.assertIsNone(response.getheader("Keep-Alive"))
+
+    def test_adds_itself_to_the_via_fields_of_a_request_and_of_a_response(self):
+        cases = {b"HTTP/1.1": "1.1 normalbox", b"HTTP/1.0": "1.0 normalbox"}
+        for version, via_of_response in cases.items():
+            with self.subTest(version):
+                self.app.requests.clear()
+                self.app.close_after_response = True
+                self.app.response = (
+                    version + b" 200 OK\r\nVia: 1.1 first\r\nContent-Length: 0\r\n\r\n"
+                )
+                response, _ = self.request(
+                    f"http://{_APP_HOST}/", method="GET", headers={"Via": "1.0 before"}
+                )
+                self.assertEqual(response.headers.get_all("Via"), ["1.1 first", via_of_response])
+                (request,) = self.app.requests
+                self.assertEqual(request["via"], ["1.0 before", "1.1 normalbox"])
+
+    def test_passes_a_tab_in_a_field_of_the_response_on(self):
+        self.app.response = b"HTTP/1.1 200 OK\r\nX-Tab: a\tb\r\nContent-Length: 0\r\n\r\n"
+        response, _ = self.request(f"http://{_APP_HOST}/", method="GET")
+        self.assertEqual(response.getheader("X-Tab"), "a\tb")
+
+    def test_does_not_pass_the_fields_of_the_connection_of_a_response_on(self):
+        self.app.response = (
+            b"HTTP/1.1 200 OK\r\nConnection: X-Hop, Content-Length\r\nX-Hop: 1\r\n"
+            b"Proxy-Authenticate: Negotiate\r\nContent-Length: 2\r\n\r\nok"
+        )
+        response, body = self.request(f"http://{_APP_HOST}/", method="GET")
+        self.assertEqual((response.status, body), (200, b"ok"))
+        self.assertEqual(response.getheader("Content-Length"), "2")
+        for name in ("X-Hop", "Proxy-Authenticate"):
+            self.assertIsNone(response.getheader(name))
+
+    def test_tells_the_length_of_the_body_of_a_response_once_and_in_digits_alone(self):
+        self.app.response = b"HTTP/1.1 200 OK\r\nContent-Length: 2 \r\nContent-Length: 2\r\n\r\nok"
+        response, body = self.request(f"http://{_APP_HOST}/", method="GET")
+        self.assertEqual(response.headers.get_all("Content-Length"), ["2"])
+        self.assertEqual(body, b"ok")
+
+    def test_reads_past_a_response_with_the_status_100(self):
+        self.app.response = (
+            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        )
+        response, body = self.request(f"http://{_APP_HOST}/", method="GET")
+        self.assertEqual((response.status, body), (200, b"ok"))
 
     def test_sends_a_body_without_a_length_in_chunks(self):
         cases = {
@@ -557,14 +613,134 @@ class AppGatewayTest(unittest.TestCase):
                 self.assertEqual(response.status, 502)
                 self.assertIn(b"my-ws.localhost sent a response with a transfer coding", body)
 
-    def test_does_not_pass_a_challenge_of_a_proxy_from_a_destination_on(self):
+    def assert_refuses_response(self, *, app_response, explanation):
+        self.app.response = app_response
+        answer = receive_all(self.send_raw(_REQUEST_FOR_APP))
+        self.assertTrue(answer.startswith(b"HTTP/1.1 502 "), answer)
+        self.assertIn(explanation, answer)
+        self.assertNotIn(b"Proxy-Authenticate", answer)
+        self.assertNotIn(b"from-app", answer)
+
+    def test_refuses_a_response_with_the_status_of_a_challenge_of_a_proxy(self):
+        self.assert_refuses_response(
+            app_response=b"HTTP/1.1 407 Proxy Authentication Required\r\n"
+            b"Proxy-Authenticate: Negotiate\r\nContent-Length: 8\r\n\r\nfrom-app",
+            explanation=b"my-ws.localhost sent a response with the status 407",
+        )
+
+    def test_refuses_a_response_with_a_control_character_in_its_reason_phrase(self):
+        # http.client of CPython 3.13.5 reads a carriage return without a
+        # line feed as a part of the status line. The source of Chromium
+        # 158.0.8127.107 ends the status line at that character
+        # (`FindStatusLineEnd` in `net/http/http_util.cc`).
+        for character in (b"\r", b"\x00", b"\x7f"):
+            with self.subTest(character):
+                self.assert_refuses_response(
+                    app_response=b"HTTP/1.1 200 from-app" + character + b"Proxy-Authenticate: Basic"
+                    b' realm="r"\r\nContent-Length: 0\r\n\r\n',
+                    explanation=b"a control character in its reason phrase",
+                )
+
+    def test_refuses_a_response_with_a_control_character_in_a_field(self):
+        cases = {
+            "folded with a line break": b"a\r\n Proxy-Authenticate: Basic",
+            "folded with a carriage return": b"a\r\tb",
+            "folded with a line feed": b"a\n b",
+            "NUL": b"a\x00b",
+            "DEL": b"a\x7fb",
+        }
+        for label, value in cases.items():
+            with self.subTest(label):
+                self.assert_refuses_response(
+                    app_response=b"HTTP/1.1 200 OK\r\nX-From-App: " + value + b"\r\n"
+                    b"Content-Length: 0\r\n\r\n",
+                    explanation=b"sent a response with a header field with a control character",
+                )
+
+    def test_refuses_a_response_with_a_line_that_is_not_a_field(self):
+        cases = {
+            "no colon": b"X-A: from-app\r\nBad Line\r\nContent-Length: 0\r\n",
+            "a space in the name": b"Proxy-Authenticate : Basic\r\nContent-Length: 0\r\n",
+            "no name": b": from-app\r\nContent-Length: 0\r\n",
+            "folded first line": b" X-A: from-app\r\nContent-Length: 0\r\n",
+            "From at the start": b"From app\r\nContent-Length: 0\r\n",
+            "From in the middle": b"X-A: a\r\nFrom app\r\nContent-Length: 0\r\n",
+        }
+        for label, lines in cases.items():
+            with self.subTest(label):
+                self.assert_refuses_response(
+                    app_response=b"HTTP/1.1 200 OK\r\n" + lines + b"\r\n",
+                    explanation=b"sent a response with a line that is not a header field",
+                )
+
+    def test_passes_no_field_after_an_empty_line_that_a_carriage_return_ends(self):
+        # FIXME: The gateway must refuse this response. The comment on
+        # _UNREAD_LINE_DEFECTS in app_gateway.py states why it does not.
         self.app.response = (
-            b"HTTP/1.1 407 Proxy Authentication Required\r\n"
-            b"Proxy-Authenticate: Negotiate\r\nContent-Length: 0\r\n\r\n"
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-A: a\r\rProxy-Authenticate: Basic\r\n"
+            b"X-B: b\r\n\r\n"
         )
         response, _ = self.request(f"http://{_APP_HOST}/", method="GET")
-        self.assertEqual(response.status, 407)
-        self.assertIsNone(response.getheader("Proxy-Authenticate"))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader("X-A"), "a")
+        for name in ("Proxy-Authenticate", "X-B"):
+            self.assertIsNone(response.getheader(name))
+
+    def test_relays_a_message_with_a_content_type_of_multipart_or_message(self):
+        # The parser of CPython 3.13.5 records a defect for some of these types.
+        content_types = (
+            "multipart/form-data; boundary=x",
+            "multipart/byteranges; boundary=x",
+            "multipart/x-mixed-replace",
+            "message/rfc822",
+            "message/delivery-status",
+        )
+        for content_type in content_types:
+            with self.subTest(content_type):
+                self.app.requests.clear()
+                self.app.response = (
+                    f"HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\n"
+                    "Content-Length: 2\r\nX-Last: 1\r\n\r\nok"
+                ).encode()
+                response, body = self.request(
+                    f"http://{_APP_HOST}/",
+                    method="POST",
+                    body=b"abc",
+                    headers={"Content-Type": content_type, "X-Last": "1"},
+                )
+                self.assertEqual((response.status, body), (200, b"ok"))
+                self.assertEqual(response.getheader("Content-Type"), content_type)
+                self.assertEqual(response.getheader("X-Last"), "1")
+                (request,) = self.app.requests
+                self.assertEqual(request["headers"]["content-type"], content_type)
+                self.assertEqual(request["headers"]["x-last"], "1")
+                self.assertEqual(request["body"], b"abc")
+
+    def test_refuses_an_interim_response_other_than_100(self):
+        for status_line in (b"101 Switching Protocols", b"103 Early Hints"):
+            with self.subTest(status_line):
+                self.assert_refuses_response(
+                    app_response=b"HTTP/1.1 " + status_line + b"\r\nLink: </from-app>\r\n\r\n"
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+                    explanation=b"my-ws.localhost sent an interim response",
+                )
+
+    def test_refuses_a_response_whose_body_has_no_valid_length(self):
+        fields = (
+            "Content-Length: x",
+            "Content-Length: -1",
+            "Content-Length: +1",
+            "Content-Length: 1_0",
+            "Content-Length: 1, 1",
+            "Content-Length: 1\r\nContent-Length: 2",
+            f"Content-Length: {'1' * 5000}",
+        )
+        for field in fields:
+            with self.subTest(field):
+                self.assert_refuses_response(
+                    app_response=f"HTTP/1.1 200 OK\r\n{field}\r\n\r\n".encode(),
+                    explanation=b"sent a response with a Content-Length that is not valid",
+                )
 
     def test_refuses_a_request_whose_body_has_no_valid_length(self):
         cases = {
@@ -581,11 +757,25 @@ class AppGatewayTest(unittest.TestCase):
                 self.assertTrue(receive_all(connection).startswith(f"HTTP/1.1 {status} ".encode()))
         self.assertEqual(self.app.requests, [])
 
-    def test_refuses_a_request_with_a_folded_header_field(self):
-        head = f"GET http://{_APP_HOST}/ HTTP/1.1\r\nX-Folded: a\r\n b\r\n\r\n"
+    def test_refuses_a_request_with_a_control_character_in_a_field(self):
+        for label, value in {"folded": "a\r\n b", "NUL": "a\x00b"}.items():
+            with self.subTest(label):
+                head = f"GET http://{_APP_HOST}/ HTTP/1.1\r\nX-A: {value}\r\n\r\n"
+                answer = receive_all(self.send_raw(head.encode()))
+                self.assertTrue(answer.startswith(b"HTTP/1.1 400 "))
+                self.assertIn(b"The request holds a header field with a control character", answer)
+        self.assertEqual(self.app.requests, [])
+
+    def test_refuses_a_request_with_a_line_that_is_not_a_field(self):
+        # The parser of CPython 3.13.5 reads no line after such a line, so the
+        # gateway would send the request without its body.
+        head = (
+            f"POST http://{_APP_HOST}/ HTTP/1.1\r\nHost: {_APP_HOST}\r\nBad Line\r\n"
+            "Content-Length: 3\r\n\r\nabc"
+        )
         answer = receive_all(self.send_raw(head.encode()))
         self.assertTrue(answer.startswith(b"HTTP/1.1 400 "))
-        self.assertIn(b"A header field holds a line break.", answer)
+        self.assertIn(b"The request holds a line that is not a header field", answer)
         self.assertEqual(self.app.requests, [])
 
     def test_refuses_a_method_that_it_does_not_relay(self):
