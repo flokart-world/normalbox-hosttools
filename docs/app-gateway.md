@@ -107,8 +107,8 @@ is 407 (`HttpNetworkTransaction::HandleAuthChallenge` in
 `net/http/http_network_transaction.cc` of Chromium 158.0.8127.107).
 
 The gateway also answers 502 in place of each of the following
-responses. The comments in `normalbox/app_gateway.py` state the reason
-for each:
+responses. The comments in `normalbox/app_gateway/__init__.py` state
+the reason for each:
 
 - A response with a control character other than a tab in the reason
   phrase or in a header field.

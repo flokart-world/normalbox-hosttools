@@ -23,11 +23,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from .app_endpoint import AppEndpoint
-from .errors import CommandError
-from .event_conjunction import EventConjunction
-from .public_addresses import is_public_address
-from .terminal_text import quote_untrusted_text
+from ..app_endpoint import AppEndpoint
+from ..errors import CommandError
+from ..event_conjunction import EventConjunction
+from ..public_addresses import is_public_address
+from ..terminal_text import quote_untrusted_text
 
 _DEFAULT_HTTP_PORT = 80
 # A connection that sends no request must release its thread.
