@@ -15,7 +15,7 @@ such as VS Code (`code serve-web`). The app therefore reaches the host
 only through the browser, which treats the page as untrusted. normalbox
 starts that browser with its app gateway as the proxy.
 ["The destinations that the gateway connects to"](docs/app-gateway.md#the-destinations-that-the-gateway-connects-to)
-states which destinations the gateway refuses.
+states which destinations the gateway reaches.
 
 normalbox is named after the normal suit of the Universal Century, the
 timeline in which the TV anime *Mobile Suit Gundam* (Nippon Sunrise, 1979)
@@ -141,7 +141,7 @@ The following documents describe the design and the parts of normalbox:
 - [docs/egress.md](docs/egress.md): the limits of the addresses that
   the box and the builds connect to.
 - [docs/app-gateway.md](docs/app-gateway.md): the proxy that connects
-  the window to the app, and the destinations that it refuses.
+  the window to the app, and the destinations that it reaches.
 - [docs/terminal-output.md](docs/terminal-output.md): what normalbox
   removes from the output of Docker that it shows, and how a message of
   normalbox shows a text that a program in the box chose.

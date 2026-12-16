@@ -35,8 +35,9 @@ the design assumes the following conditions of the host and of Chrome:
 - The Docker Engine of the host is rootful.
 - Chrome sends each connection of the profile of the workspace to the
   proxy that normalbox starts it with, which is the app gateway.
-- The supervisor can connect to the address of the box in a bridge
-  network of Docker. The app gateway needs this connection.
+- The supervisor can connect to the address of a container in a bridge
+  network of Docker. The relay of the app gateway needs this connection
+  to the proxy of the gateway.
 - The terminal that shows the output of normalbox reads UTF-8.
 
 ### The privileges of the containers
@@ -69,6 +70,9 @@ the design assumes the following conditions of the host and of Chrome:
 - The credential proxy runs as the Unix user of the host, with no
   capability and with the option `no-new-privileges` of Docker. It can
   read the secrets of the upstreams of the workspace.
+- The proxy of the app gateway runs as the user `nobody`, with no
+  capability, with the option `no-new-privileges` of Docker and with a
+  file system that is read-only. It mounts no path of the host.
 - The container of the builder is not privileged, but it has a seccomp
   profile that allows more system calls than the default profile of
   Docker, and it has neither the AppArmor profile nor the masked paths
@@ -238,11 +242,11 @@ the design assumes the following conditions of the host and of Chrome:
   callback site to, and only while a program in the box listens on the
   port.
 - Any program in the network namespace of the supervisor can connect to
-  the address of the box in the network of Docker, as the app gateway
-  does. On a Linux host, that includes a page in any browser of the
-  host. This is so for each port that a program in the box listens on at
-  that address, such as the port of the app. So an attacker can make the
-  default browser load a page from the box at
+  the address of the box in the network of Docker, as the proxy of the
+  app gateway does. On a Linux host, that includes a page in any browser
+  of the host. This is so for each port that a program in the box
+  listens on at that address, such as the port of the app. So an
+  attacker can make the default browser load a page from the box at
   `http://<address>:<port>/`. The host name of that page is the address,
   so the cookies and the site of `localhost` do not apply to it.
   normalbox does not limit the requests that such a page sends, for
@@ -350,6 +354,8 @@ the design assumes the following conditions of the host and of Chrome:
   - The image `alpine:3` of Docker Hub and its packages run in the
     container that loads the egress limits, as root with the capability
     `NET_ADMIN`, and in the sidecars.
+  - The image `alpine:3` of Docker Hub and its package `squid` run as
+    the proxy of the app gateway.
   - The tools that the features install in the image of the workspace,
     such as VS Code and Claude Code, run in the box.
 
@@ -611,15 +617,17 @@ image and the volume of the builder through the Dockerfile.
   that ["Accepted risks"](#accepted-risks) states for a challenge from a
   server also decide whether Chrome answers a challenge in the
   handshake, and the removal would not stop an attacker.
-- **An existing proxy program in place of the app gateway.** Examples
-  are Squid and tinyproxy. normalbox does not add a proxy program to the
-  requirements on the host. The gateway also needs only a small part of
-  what such a program does. A page of the box can send requests to the
-  proxy, so each other part of the program adds code that can have a
-  vulnerability in the reach of an attacker. The code of the gateway is
-  in that reach too, so the gateway accepts only 2 forms of a request
-  and relays 1 request on each connection. No existing program was
-  tried.
+- **A proxy that normalbox implements in the supervisor on `http.client`
+  of CPython, in place of Squid.** The proxy must forward only a head
+  that Chrome reads in the same way as the proxy.
+  ["The responses that the gateway refuses"](app-gateway.md#the-responses-that-the-gateway-refuses)
+  states why. `http.client` is made for a client, and it does not read
+  a head in the same way as Chrome. For example, it ends the status line
+  only at a line feed (`HTTPResponse._read_status` in
+  `Lib/http/client.py` of CPython 3.13.5), and Chrome ends it also at a
+  carriage return (`FindStatusLineEnd` in `net/http/http_util.cc` of
+  Chromium 158.0.8127.107). So normalbox would have to write and
+  maintain a check for each such difference.
 - **Changes to the files of the Chrome profile.** An example is
   `Preferences`. Chrome manages these files, and their form can change between
   releases.

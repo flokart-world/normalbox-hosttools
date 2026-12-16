@@ -8,6 +8,8 @@ network namespaces:
 - The network namespace of the container of the builder, which builds
   the image of the workspace. See
   ["Dockerfile"](workspace.md#dockerfile).
+- The network namespace of the proxy of the app gateway. See
+  [app-gateway.md](app-gateway.md).
 
 ## Why the limits exist
 
@@ -18,6 +20,11 @@ these programs can connect to each address that the host connects to.
 Examples are a device on the LAN, a service of the host that listens on
 an address other than loopback, and the metadata service of a cloud
 provider.
+
+The proxy of the app gateway connects to the destinations that a page of
+the app chooses, and a program in the box can change the pages of the
+app. Without the limits, such a page can reach the same addresses
+through the proxy.
 
 ## Public addresses
 
@@ -59,10 +66,6 @@ of IANA. The networks hold a few addresses that the registries mark as
 globally reachable, such as `192.0.0.9`. The table lists whole blocks, so
 that it stays short.
 
-The app gateway uses the same definition for the destinations of the
-profile. See
-["The destinations that the gateway connects to"](app-gateway.md#the-destinations-that-the-gateway-connects-to).
-
 ## The rules of the box
 
 The rules apply to each packet that the IP stack of the namespace sends.
@@ -72,8 +75,9 @@ following exceptions:
 - A packet on the loopback interface of the namespace. The DNS server of
   Docker listens there for the box, on `127.0.0.11`. The sidecars also
   connect to the programs in the box there.
-- A packet of a connection that another host opened. The app gateway
-  connects to the app, and the answers go to a private address.
+- A packet of a connection that another host opened. The proxy of the
+  app gateway connects to the app, and the answers go to a private
+  address.
 - A packet to the address of the credential proxy.
 - A packet to port 53 of a name server in `/etc/resolv.conf` of the
   container. In a network of a project of Docker Compose, that server
@@ -110,11 +114,40 @@ a rule of the families `ip`, `ip6`, `inet` and `bridge`
 (`nf_ct_netns_get()` in `net/netfilter/nf_conntrack_proto.c` of Linux
 6.18), and these rules are of the family `netdev`. They fit the builder,
 because no host connects to the builder over the network. They do not
-fit the box, because the app gateway connects to the box.
+fit the box, because the proxy of the app gateway connects to the box.
 
 The rules cover the devices that the namespace has when `start` loads
 them. A program adds a device to the namespace only with `NET_ADMIN`
 there.
+
+## The rules of the proxy of the app gateway
+
+The rules apply to each packet that the IP stack of the namespace of the
+proxy sends. They reject a packet whose destination is not a public
+address, with the following exceptions:
+
+- A TCP packet to the port of the app at the address of the box.
+- A packet on the loopback interface to a name server in
+  `/etc/resolv.conf` of the container. The DNS server of Docker listens
+  there, on `127.0.0.11`. The rules also accept an ICMP packet on the
+  loopback interface, so that Squid learns of a rejected packet without
+  a wait. They reject each other packet on the loopback interface,
+  because Squid also listens there. The configuration of Squid refuses a
+  request for a loopback address, so a request for the address of the
+  DNS server depends on that check of Squid.
+- A packet of a connection that another host opened. The relay of the
+  supervisor connects to the proxy, and the answers go to a private
+  address.
+- A packet to port 53 of a name server in `/etc/resolv.conf` of the
+  container, and the messages of IPv6 that the rules of the box also
+  accept.
+
+Another rule in the namespace sends each TCP packet for port 80 of the
+address of the box to the port of the app at that address. So the URL of
+the app needs no port.
+
+The proxy cannot change the rules, because its container has no
+capability.
 
 ## How the rules get into a namespace
 
@@ -125,15 +158,23 @@ this capability. The container ends after the load.
 
 For the box, the steps are as follows:
 
-1. `start` starts the network holder and the credential proxy. The
-   network holder is the container of the service
-   `reserved_network-holder` of the project of Docker Compose. It only
-   sleeps, it has no capabilities, and it owns the network namespace.
-2. `start` loads the rules into the namespace of the network holder.
-3. `start` starts the box in the namespace of the network holder.
+1. `start` starts the network holder, the proxy of the app gateway and
+   the credential proxy. The network holder is the container of the
+   service `reserved_network-holder` of the project of Docker Compose.
+   It only sleeps, it has no capabilities, and it owns the network
+   namespace.
+2. `start` loads the rules of the proxy of the app gateway into the
+   namespace of that proxy.
+3. `start` loads the rules of the box into the namespace of the network
+   holder.
+4. `start` starts the box in the namespace of the network holder.
 
 So no program of the box runs in the namespace before the rules. When
 the rules cannot be loaded, the box does not start.
+
+The proxy of the app gateway runs before its rules are in its namespace.
+It receives its first request from the relay of the supervisor, and the
+relay starts after step 4.
 
 For the builder, `start` starts the container of the builder, loads the
 rules, and then runs the build. When the rules cannot be loaded, the
@@ -217,8 +258,9 @@ port 53 of these servers.
   [features/dind.md](features/dind.md) describes the feature.
 - The connections of the credential proxy to its upstreams. An upstream
   can have a private address.
-- The connections that the app gateway opens for the profile. The
-  gateway checks their destinations itself.
+- A connection of the profile to a public address through the app
+  gateway. The rules of the proxy of the app gateway allow it, as the
+  rules of the box allow a connection of the box to a public address.
 - A service at a private address that the box needs, such as a Git
   server of the LAN. normalbox has no setting that allows such an
   address.
