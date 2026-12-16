@@ -1124,7 +1124,7 @@ class LifecycleTest(WorkspaceTestCase):
         with (
             mock.patch.object(lifecycle, "write_plan", return_value=Path("/run/compose.json")),
             mock.patch("subprocess.run", run),
-            mock.patch.object(lifecycle.egress, "restrict_box_egress", restrict_box_egress),
+            mock.patch.object(lifecycle.box_egress, "restrict", restrict_box_egress),
         ):
             lifecycle._start_containers(
                 ws=self.ws,
@@ -1248,7 +1248,7 @@ class LifecycleTest(WorkspaceTestCase):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
         self.build_images(rebuild=False)
         restrict_builder_egress = self.builder.build_image.call_args.kwargs["restrict_egress"]
-        with mock.patch.object(lifecycle.egress, "restrict_builder_egress") as restrict_egress:
+        with mock.patch.object(lifecycle.builder_egress, "restrict") as restrict_egress:
             restrict_builder_egress("builder-container")
         restrict_egress.assert_called_once_with(
             container="builder-container",

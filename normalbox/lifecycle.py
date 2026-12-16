@@ -14,9 +14,10 @@ from functools import partial
 from pathlib import Path
 
 from . import (
+    box_egress,
     browser,
     builder,
-    egress,
+    builder_egress,
     egress_image,
     exit_statuses,
     image_labels,
@@ -71,6 +72,7 @@ from .images import write_bake_file
 from .link_hook import start_url_opener
 from .log import say, warn
 from .nginx_release import select_nginx_image
+from .public_addresses import IpAddress
 from .supervisor import SupervisorContext
 from .terminal_text import quote_untrusted_path
 from .trust import Trust
@@ -204,7 +206,7 @@ def _build_images(
                 bake_file=bake_file,
                 discard_state=rebuild,
                 environment=environment,
-                restrict_egress=lambda container_name: egress.restrict_builder_egress(
+                restrict_egress=lambda container_name: builder_egress.restrict(
                     container=container_name,
                     image=egress_image_id,
                     timeout_in_seconds=_SHORT_COMMAND_TIMEOUT_IN_SECONDS,
@@ -252,7 +254,7 @@ def _open_box_process(ws: Workspace) -> BoxProcess:
     )
 
 
-def _inspect_ip_address(container_id: str) -> egress.IpAddress:
+def _inspect_ip_address(container_id: str) -> IpAddress:
     """Returns the address of the container `container_id` in the network of the project."""
     networks_json = capture_checked(
         [
@@ -297,7 +299,7 @@ def _start_containers(*, ws: Workspace, plan: ProjectPlan, egress_image_id: str)
             ws, service=CREDENTIAL_PROXY_SERVICE, description="the credential proxy"
         )
         allowed_addresses.append(_inspect_ip_address(credential_proxy_id))
-    egress.restrict_box_egress(
+    box_egress.restrict(
         container=_require_network_holder_id(ws),
         image=egress_image_id,
         allowed_addresses=allowed_addresses,

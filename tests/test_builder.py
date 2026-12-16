@@ -16,7 +16,7 @@ from unittest import mock
 from normalbox import (
     build_environment,
     builder,
-    egress,
+    builder_egress,
     egress_image,
     images,
     seccomp,
@@ -543,7 +543,7 @@ class BuildOnBuilderTest(unittest.TestCase):
         return build_environment.prepare_build_environment(config_dir=config_dir)
 
     def restrict_builder_egress(self, container_name):
-        egress.restrict_builder_egress(
+        builder_egress.restrict(
             container=container_name,
             image=self.egress_image_id,
             timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,

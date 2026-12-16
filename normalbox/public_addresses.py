@@ -6,6 +6,8 @@ without a grant. normalbox limits the connections to each other address.
 
 import ipaddress
 
+IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
 # Every address outside these networks is a public address. The sources are
 # the registries of IANA:
 # https://www.iana.org/assignments/iana-ipv4-special-registry/
@@ -41,6 +43,6 @@ NON_PUBLIC_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] =
 )
 
 
-def is_public_address(ip_address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+def is_public_address(ip_address: IpAddress) -> bool:
     """Returns whether a connection to `ip_address` needs no grant."""
     return not any(ip_address in network for network in NON_PUBLIC_NETWORKS)
