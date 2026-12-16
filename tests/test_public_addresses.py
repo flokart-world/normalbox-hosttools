@@ -1,7 +1,7 @@
 import ipaddress
 import unittest
 
-from normalbox.public_addresses import is_public_address
+from normalbox.public_addresses import NON_PUBLIC_NETWORKS
 
 # The first and the last address of each block between the networks that are
 # not public.
@@ -88,16 +88,21 @@ _NON_PUBLIC_ADDRESSES = (
 )
 
 
-class IsPublicAddressTest(unittest.TestCase):
-    def test_accepts_the_addresses_around_the_networks_that_are_not_public(self):
+def _is_public(text):
+    address = ipaddress.ip_address(text)
+    return not any(address in network for network in NON_PUBLIC_NETWORKS)
+
+
+class NonPublicNetworksTest(unittest.TestCase):
+    def test_exclude_the_addresses_around_the_networks_that_are_not_public(self):
         for text in _PUBLIC_ADDRESSES:
             with self.subTest(text):
-                self.assertIs(is_public_address(ipaddress.ip_address(text)), True)
+                self.assertIs(_is_public(text), True)
 
-    def test_refuses_the_addresses_of_the_networks_that_are_not_public(self):
+    def test_hold_the_addresses_of_the_networks_that_are_not_public(self):
         for text in _NON_PUBLIC_ADDRESSES:
             with self.subTest(text):
-                self.assertIs(is_public_address(ipaddress.ip_address(text)), False)
+                self.assertIs(_is_public(text), False)
 
 
 if __name__ == "__main__":

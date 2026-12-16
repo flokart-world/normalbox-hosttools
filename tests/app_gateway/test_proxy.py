@@ -220,6 +220,14 @@ class ProxyTest(unittest.TestCase):
             self.assertTrue(answer.startswith("HTTP/1.1 503 "), answer)
         self.assertEqual(self.requests_of(self.peer_container), [])
 
+    def test_names_its_own_error_in_a_field_of_the_response(self):
+        (answer,) = self.ask(_build_get_request(f"http://{self.peer_address}/"))
+        error_fields = [
+            field for field in _read_fields(answer) if field.startswith("x-squid-error: ")
+        ]
+        self.assertEqual(len(error_fields), 1, answer)
+        self.assertTrue(error_fields[0].startswith("x-squid-error: err_connect_fail "), answer)
+
     def test_refuses_a_request_for_itself_and_a_request_of_a_client_that_uses_no_proxy(self):
         loopback, manager, origin_form = self.ask(
             _build_get_request(f"http://127.0.0.1:{proxy.PORT}/"),

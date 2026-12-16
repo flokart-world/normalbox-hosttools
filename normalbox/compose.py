@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import assert_never
 
 from . import callback_relay, credential_proxy, seccomp, shared_images, sidecar_containers, tokens
+from .app_gateway import proxy as app_gateway_proxy
 from .container_runtime import CONTAINER_RUNTIME
 from .errors import CommandError
 from .features.base import (
@@ -49,6 +50,7 @@ _SERVICE_PREFIX = "reserved_"
 BOX_SERVICE = f"{_SERVICE_PREFIX}box"
 NETWORK_HOLDER_SERVICE = f"{_SERVICE_PREFIX}network-holder"
 CREDENTIAL_PROXY_SERVICE = f"{_SERVICE_PREFIX}credential-proxy"
+APP_GATEWAY_PROXY_SERVICE = f"{_SERVICE_PREFIX}app-gateway-proxy"
 # A new /tmp at each start of the box removes the files of the previous run,
 # such as the sockets of programs that stopped. Docker 29.10.1 mounted a tmpfs
 # with noexec when the options did not include exec, but tests in the box write
@@ -96,22 +98,32 @@ class ProjectPlan:
 
 @dataclass(frozen=True)
 class PlanDraft:
-    """A plan that does not yet name the images of the credential proxy and of the network holder.
+    """A plan that does not yet name the images of the services other than the box.
 
-    Selecting the image of the credential proxy needs the network, and the image of the
-    network holder needs a build. So a later step names these images, and a
-    mistake in the configuration is reported without that step.
+    Selecting the image of the credential proxy needs the network, and the
+    images of the network holder and of the proxy of the app gateway need a
+    build. So a later step names these images, and a mistake in the
+    configuration is reported without that step.
     """
 
     # The plan is private, because its document cannot start the containers.
     _plan: ProjectPlan
 
+    # TODO: Let the draft hold, for each service, how the service gets its
+    # image, and let this function take no image. The parameters name each
+    # kind of service that gets its image late. So a new such service
+    # changes the definition of the service, this function and its caller.
     def finish(
-        self, *, select_nginx_image: Callable[[], str], network_holder_image_id: str
+        self,
+        *,
+        select_nginx_image: Callable[[], str],
+        network_holder_image_id: str,
+        app_gateway_proxy_image_id: str,
     ) -> ProjectPlan:
         document = copy.deepcopy(self._plan.document)
         services = document["services"]
         services[NETWORK_HOLDER_SERVICE]["image"] = network_holder_image_id
+        services[APP_GATEWAY_PROXY_SERVICE]["image"] = app_gateway_proxy_image_id
         if CREDENTIAL_PROXY_SERVICE in services:
             services[CREDENTIAL_PROXY_SERVICE]["image"] = select_nginx_image()
         return replace(self._plan, document=document)
@@ -227,7 +239,7 @@ def _build_credential_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream,
     }
 
 
-def _build_network_holder_service() -> dict:
+def _build_network_holder_service(*, app_host: str) -> dict:
     return {
         "command": list(shared_images.IDLE_COMMAND),
         "init": True,
@@ -248,6 +260,10 @@ def _build_network_holder_service() -> dict:
                 f"{callback_relay.CALLBACK_PORT_FIRST} {callback_relay.CALLBACK_PORT_LAST}"
             )
         },
+        # The proxy of the app gateway resolves the host name of the app
+        # with the DNS server of Docker, and the box listens in the network
+        # namespace of the network holder.
+        "networks": {"default": {"aliases": [app_host]}},
     }
 
 
@@ -370,7 +386,11 @@ def build_plan_draft(
         "network_mode": f"service:{NETWORK_HOLDER_SERVICE}",
         "depends_on": [NETWORK_HOLDER_SERVICE],
     }
-    services = {BOX_SERVICE: box, NETWORK_HOLDER_SERVICE: _build_network_holder_service()}
+    services = {
+        BOX_SERVICE: box,
+        NETWORK_HOLDER_SERVICE: _build_network_holder_service(app_host=ws.app_host),
+        APP_GATEWAY_PROXY_SERVICE: app_gateway_proxy.build_compose_service(),
+    }
 
     upstreams = ws.grant.select_upstreams(config.upstreams)
     proxy_token = None

@@ -8,10 +8,14 @@ from unittest import mock
 
 from normalbox import project_containers
 from normalbox.errors import CommandError
+from normalbox.nftables import DestinationPortTranslation
 from tests.process_results import completed
 from tests.workspace_case import WorkspaceTestCase
 
 _EGRESS_IMAGE_ID = "sha256:" + "e" * 64
+_NETWORK_HOLDER = "reserved_network-holder"
+_APP_GATEWAY_PROXY = "reserved_app-gateway-proxy"
+_CREDENTIAL_PROXY = "reserved_credential-proxy"
 _COMPOSE_PREFIX_LENGTH = 4
 
 
@@ -34,14 +38,54 @@ def _fake_subprocess_run(*, running_services=(), networks_by_container=MappingPr
     return mock.Mock(side_effect=run)
 
 
+def _fake_subprocess_run_for_start(*, running_services, credential_proxy_networks=None):
+    """Returns a fake of subprocess.run in which the network holder has an address."""
+    networks_by_container = {
+        f"{_NETWORK_HOLDER}-id": {"normalbox-my-ws_default": {"IPAddress": "172.18.0.2"}}
+    }
+    if credential_proxy_networks is not None:
+        networks_by_container[f"{_CREDENTIAL_PROXY}-id"] = credential_proxy_networks
+    return _fake_subprocess_run(
+        running_services=running_services, networks_by_container=networks_by_container
+    )
+
+
+def _build_run_that_records_each_up(*, events, run):
+    """Returns a function that calls `run` after it records a `compose up`.
+
+    The function adds the arguments of each `compose up` to `events`.
+    """
+
+    def run_and_record(command, **kwargs):
+        arguments = command[_COMPOSE_PREFIX_LENGTH:]
+        if "up" in arguments:
+            events.append(arguments)
+        return run(command, **kwargs)
+
+    return run_and_record
+
+
 class StartTest(WorkspaceTestCase):
-    def start(self, *, credential_proxy_config, run, restrict_box_egress, writable_bind_sources=()):
+    def start(
+        self,
+        *,
+        credential_proxy_config,
+        run,
+        restrict_box_egress,
+        load_app_gateway_proxy_rules=None,
+        writable_bind_sources=(),
+    ):
         with (
             mock.patch.object(
                 project_containers, "write_plan", return_value=Path("/run/compose.json")
             ),
             mock.patch("subprocess.run", run),
             mock.patch.object(project_containers.box_egress, "restrict", restrict_box_egress),
+            mock.patch.object(
+                project_containers.app_gateway_proxy_rules,
+                "load",
+                load_app_gateway_proxy_rules or mock.Mock(),
+            ),
         ):
             project_containers.start(
                 self.ws,
@@ -72,35 +116,63 @@ class StartTest(WorkspaceTestCase):
         self.assertEqual([call.args[0] for call in check.call_args_list], list(sources))
         run.assert_not_called()
 
-    def test_the_box_starts_after_the_egress_limits_are_in_its_network_namespace(self):
-        run = _fake_subprocess_run(running_services={"reserved_network-holder"})
-        command_counts_at_the_limits = []
+    def test_the_box_starts_after_the_rules_are_in_both_network_namespaces(self):
+        run = _fake_subprocess_run_for_start(running_services={_NETWORK_HOLDER, _APP_GATEWAY_PROXY})
+        events = []
+        run.side_effect = _build_run_that_records_each_up(events=events, run=run.side_effect)
         restrict_box_egress = mock.Mock(
-            side_effect=lambda **kwargs: command_counts_at_the_limits.append(run.call_count)
+            side_effect=lambda **kwargs: events.append("egress limits of the box")
         )
-        self.start(credential_proxy_config=None, run=run, restrict_box_egress=restrict_box_egress)
+        load_app_gateway_proxy_rules = mock.Mock(
+            side_effect=lambda **kwargs: events.append("rules of the proxy of the app gateway")
+        )
+        self.start(
+            credential_proxy_config=None,
+            run=run,
+            restrict_box_egress=restrict_box_egress,
+            load_app_gateway_proxy_rules=load_app_gateway_proxy_rules,
+        )
         up_arguments = ["-f", "/run/compose.json", "up", "-d", "--remove-orphans"]
         self.assertEqual(
-            _compose_arguments(run),
+            events,
             [
-                [*up_arguments, "reserved_network-holder"],
-                ["ps", "-q", "--status", "running", "reserved_network-holder"],
+                [*up_arguments, _NETWORK_HOLDER, _APP_GATEWAY_PROXY],
+                "rules of the proxy of the app gateway",
+                "egress limits of the box",
                 up_arguments,
             ],
         )
-        self.assertEqual(command_counts_at_the_limits, [2])
         restrict_box_egress.assert_called_once_with(
-            container="reserved_network-holder-id",
+            container=f"{_NETWORK_HOLDER}-id",
             image=_EGRESS_IMAGE_ID,
             allowed_addresses=[],
             timeout_in_seconds=30,
         )
 
+    def test_the_rules_of_the_proxy_of_the_app_gateway_send_the_port_of_the_app_url_to_the_box(
+        self,
+    ):
+        run = _fake_subprocess_run_for_start(running_services={_NETWORK_HOLDER, _APP_GATEWAY_PROXY})
+        load_app_gateway_proxy_rules = mock.Mock()
+        self.start(
+            credential_proxy_config=None,
+            run=run,
+            restrict_box_egress=mock.Mock(),
+            load_app_gateway_proxy_rules=load_app_gateway_proxy_rules,
+        )
+        load_app_gateway_proxy_rules.assert_called_once_with(
+            container=f"{_APP_GATEWAY_PROXY}-id",
+            image=_EGRESS_IMAGE_ID,
+            app_port_translation=DestinationPortTranslation(
+                address=ipaddress.IPv4Address("172.18.0.2"), requested_port=80, target_port=8000
+            ),
+            timeout_in_seconds=30,
+        )
+
     def test_the_egress_limits_allow_the_address_of_the_credential_proxy(self):
-        networks = {"normalbox-my-ws_default": {"IPAddress": "172.18.0.3"}}
-        run = _fake_subprocess_run(
-            running_services={"reserved_network-holder", "reserved_credential-proxy"},
-            networks_by_container={"reserved_credential-proxy-id": networks},
+        run = _fake_subprocess_run_for_start(
+            running_services={_NETWORK_HOLDER, _APP_GATEWAY_PROXY, _CREDENTIAL_PROXY},
+            credential_proxy_networks={"normalbox-my-ws_default": {"IPAddress": "172.18.0.3"}},
         )
         restrict_box_egress = mock.Mock()
         self.start(
@@ -114,8 +186,9 @@ class StartTest(WorkspaceTestCase):
                 "up",
                 "-d",
                 "--remove-orphans",
-                "reserved_network-holder",
-                "reserved_credential-proxy",
+                _NETWORK_HOLDER,
+                _APP_GATEWAY_PROXY,
+                _CREDENTIAL_PROXY,
             ],
         )
         self.assertEqual(
@@ -123,36 +196,54 @@ class StartTest(WorkspaceTestCase):
             [ipaddress.ip_address("172.18.0.3")],
         )
 
+    def assert_only_the_services_before_the_box_started(self, run):
+        up_arguments = [arguments for arguments in _compose_arguments(run) if "up" in arguments]
+        self.assertEqual(len(up_arguments), 1)
+        self.assertIn(_NETWORK_HOLDER, up_arguments[0])
+
     def test_the_box_does_not_start_when_the_egress_limits_cannot_be_loaded(self):
-        run = _fake_subprocess_run(running_services={"reserved_network-holder"})
+        run = _fake_subprocess_run_for_start(running_services={_NETWORK_HOLDER, _APP_GATEWAY_PROXY})
         restrict_box_egress = mock.Mock(side_effect=CommandError("nft failed"))
         with self.assertRaisesRegex(CommandError, "^nft failed$"):
             self.start(
                 credential_proxy_config=None, run=run, restrict_box_egress=restrict_box_egress
             )
-        self.assertEqual(run.call_count, 2)
+        self.assert_only_the_services_before_the_box_started(run)
 
-    def test_the_box_does_not_start_when_the_network_holder_does_not_run(self):
-        run = _fake_subprocess_run()
+    def test_the_box_does_not_start_when_the_rules_of_the_proxy_of_the_app_gateway_cannot_be_loaded(
+        self,
+    ):
+        run = _fake_subprocess_run_for_start(running_services={_NETWORK_HOLDER, _APP_GATEWAY_PROXY})
         restrict_box_egress = mock.Mock()
-        with self.assertRaisesRegex(CommandError, "^the network holder does not run$"):
+        with self.assertRaisesRegex(CommandError, "^nft failed$"):
             self.start(
-                credential_proxy_config=None, run=run, restrict_box_egress=restrict_box_egress
-            )
-        restrict_box_egress.assert_not_called()
-        self.assertEqual(run.call_count, 2)
-
-    def test_the_box_does_not_start_when_the_credential_proxy_does_not_run(self):
-        run = _fake_subprocess_run(running_services={"reserved_network-holder"})
-        restrict_box_egress = mock.Mock()
-        with self.assertRaisesRegex(CommandError, "^the credential proxy does not run$"):
-            self.start(
-                credential_proxy_config="server {}",
+                credential_proxy_config=None,
                 run=run,
                 restrict_box_egress=restrict_box_egress,
+                load_app_gateway_proxy_rules=mock.Mock(side_effect=CommandError("nft failed")),
             )
-        restrict_box_egress.assert_not_called()
-        self.assertEqual(run.call_count, 2)
+        self.assert_only_the_services_before_the_box_started(run)
+
+    def test_the_box_does_not_start_when_a_service_before_it_does_not_run(self):
+        cases = {
+            "the network holder": {_APP_GATEWAY_PROXY, _CREDENTIAL_PROXY},
+            "the proxy of the app gateway": {_NETWORK_HOLDER, _CREDENTIAL_PROXY},
+            "the credential proxy": {_NETWORK_HOLDER, _APP_GATEWAY_PROXY},
+        }
+        for description, running_services in cases.items():
+            run = _fake_subprocess_run_for_start(running_services=running_services)
+            restrict_box_egress = mock.Mock()
+            with (
+                self.subTest(description),
+                self.assertRaisesRegex(CommandError, f"^{description} does not run$"),
+            ):
+                self.start(
+                    credential_proxy_config="server {}",
+                    run=run,
+                    restrict_box_egress=restrict_box_egress,
+                )
+            restrict_box_egress.assert_not_called()
+            self.assert_only_the_services_before_the_box_started(run)
 
 
 class BoxTest(WorkspaceTestCase):
@@ -204,22 +295,22 @@ class BoxTest(WorkspaceTestCase):
             project_containers.run_in_box(self.ws, ["bash", "stop.sh"], timeout_in_seconds=120)
 
 
-class NetworkHolderAddressTest(WorkspaceTestCase):
-    def test_returns_the_address_of_the_running_network_holder(self):
-        networks = {"normalbox-my-ws_default": {"IPAddress": "172.18.0.2", "Gateway": "172.18.0.1"}}
+class AppGatewayProxyAddressTest(WorkspaceTestCase):
+    def test_returns_the_address_of_the_running_proxy_of_the_app_gateway(self):
+        networks = {"normalbox-my-ws_default": {"IPAddress": "172.18.0.4", "Gateway": "172.18.0.1"}}
         run = _fake_subprocess_run(
-            running_services={"reserved_network-holder"},
-            networks_by_container={"reserved_network-holder-id": networks},
+            running_services={_APP_GATEWAY_PROXY},
+            networks_by_container={f"{_APP_GATEWAY_PROXY}-id": networks},
         )
         with mock.patch("subprocess.run", run):
             self.assertEqual(
-                project_containers.inspect_network_holder_ip_address(self.ws),
-                ipaddress.ip_address("172.18.0.2"),
+                project_containers.inspect_app_gateway_proxy_ip_address(self.ws),
+                ipaddress.IPv4Address("172.18.0.4"),
             )
         ps_call, inspect_call = run.call_args_list
         self.assertEqual(
             ps_call.args[0][_COMPOSE_PREFIX_LENGTH:],
-            ["ps", "-q", "--status", "running", "reserved_network-holder"],
+            ["ps", "-q", "--status", "running", _APP_GATEWAY_PROXY],
         )
         self.assertEqual(
             inspect_call.args[0],
@@ -229,16 +320,16 @@ class NetworkHolderAddressTest(WorkspaceTestCase):
                 "--format",
                 "{{json .NetworkSettings.Networks}}",
                 "--",
-                "reserved_network-holder-id",
+                f"{_APP_GATEWAY_PROXY}-id",
             ],
         )
 
-    def test_reports_a_network_holder_that_does_not_run(self):
+    def test_reports_a_proxy_of_the_app_gateway_that_does_not_run(self):
         with (
             mock.patch("subprocess.run", _fake_subprocess_run()),
-            self.assertRaisesRegex(CommandError, "^the network holder does not run$"),
+            self.assertRaisesRegex(CommandError, "^the proxy of the app gateway does not run$"),
         ):
-            project_containers.inspect_network_holder_ip_address(self.ws)
+            project_containers.inspect_app_gateway_proxy_ip_address(self.ws)
 
     def test_reports_a_container_without_1_address(self):
         cases = {
@@ -246,21 +337,22 @@ class NetworkHolderAddressTest(WorkspaceTestCase):
             "2 networks": {"a": {"IPAddress": "172.18.0.2"}, "b": {"IPAddress": "172.19.0.2"}},
             "no address": {"a": {"IPAddress": ""}},
             "no address field": {"a": {}},
+            "an IPv6 address": {"a": {"IPAddress": "fd00::2"}},
         }
         for label, networks in cases.items():
             run = _fake_subprocess_run(
-                running_services={"reserved_network-holder"},
-                networks_by_container={"reserved_network-holder-id": networks},
+                running_services={_APP_GATEWAY_PROXY},
+                networks_by_container={f"{_APP_GATEWAY_PROXY}-id": networks},
             )
             with (
                 self.subTest(label),
                 mock.patch("subprocess.run", run),
                 self.assertRaisesRegex(
                     CommandError,
-                    "^Docker did not give 1 address of the container reserved_network-holder-id: ",
+                    f"^Docker did not give 1 address of the container {_APP_GATEWAY_PROXY}-id: ",
                 ),
             ):
-                project_containers.inspect_network_holder_ip_address(self.ws)
+                project_containers.inspect_app_gateway_proxy_ip_address(self.ws)
 
 
 class HasContainersTest(WorkspaceTestCase):

@@ -41,8 +41,3 @@ NON_PUBLIC_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] =
         "3fff::/20",
     )
 )
-
-
-def is_public_address(ip_address: IpAddress) -> bool:
-    """Returns whether a connection to `ip_address` needs no grant."""
-    return not any(ip_address in network for network in NON_PUBLIC_NETWORKS)

@@ -5,6 +5,8 @@ import json
 from collections.abc import Sequence
 
 from . import box_egress
+from .app_endpoint import APP_URL_PORT
+from .app_gateway.proxy import rules as app_gateway_proxy_rules
 from .commands import (
     SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     capture_checked,
@@ -13,6 +15,8 @@ from .commands import (
     run_compose,
 )
 from .compose import (
+    APP_GATEWAY_PROXY_SERVICE,
+    APP_PORT,
     BOX_SERVICE,
     CREDENTIAL_PROXY_SERVICE,
     NETWORK_HOLDER_SERVICE,
@@ -20,7 +24,7 @@ from .compose import (
     write_plan,
 )
 from .errors import CommandError
-from .public_addresses import IpAddress
+from .nftables import DestinationPortTranslation
 from .workspace import Workspace
 from .writable_bind_sources import check_writable_bind_source
 
@@ -50,7 +54,13 @@ def _require_network_holder_id(ws: Workspace) -> str:
     return _require_service_id(ws, service=NETWORK_HOLDER_SERVICE, description="the network holder")
 
 
-def _inspect_ip_address(container_id: str) -> IpAddress:
+def _require_app_gateway_proxy_id(ws: Workspace) -> str:
+    return _require_service_id(
+        ws, service=APP_GATEWAY_PROXY_SERVICE, description="the proxy of the app gateway"
+    )
+
+
+def _inspect_ip_address(container_id: str) -> ipaddress.IPv4Address:
     """Returns the address of the container `container_id` in the network of the project."""
     networks_json = capture_checked(
         [
@@ -67,7 +77,8 @@ def _inspect_ip_address(container_id: str) -> IpAddress:
         networks = json.loads(networks_json)
         # The project has 1 network.
         (network,) = networks.values()
-        return ipaddress.ip_address(network["IPAddress"])
+        # Docker gives an IPv6 address in another field.
+        return ipaddress.IPv4Address(network["IPAddress"])
     except (ValueError, KeyError):
         raise CommandError(
             f"Docker did not give 1 address of the container {container_id}:"
@@ -76,7 +87,11 @@ def _inspect_ip_address(container_id: str) -> IpAddress:
 
 
 def start(ws: Workspace, *, plan: ProjectPlan, egress_image_id: str) -> None:
-    """Starts the containers of `plan`, with the egress limits in the namespace of the box."""
+    """Starts the containers of `plan`.
+
+    Loads the rules of nftables into the namespace of the box and into the
+    namespace of the proxy of the app gateway before the box starts.
+    """
     compose_file = write_plan(plan, ws=ws)
     for source in plan.writable_bind_sources:
         check_writable_bind_source(source)
@@ -86,9 +101,22 @@ def start(ws: Workspace, *, plan: ProjectPlan, egress_image_id: str) -> None:
     has_credential_proxy = plan.credential_proxy_config is not None
     services_before_box = [
         NETWORK_HOLDER_SERVICE,
+        APP_GATEWAY_PROXY_SERVICE,
         *([CREDENTIAL_PROXY_SERVICE] if has_credential_proxy else []),
     ]
     run_compose(project=ws.project, args=[*up_arguments, *services_before_box])
+    network_holder_id = _require_network_holder_id(ws)
+    app_gateway_proxy_rules.load(
+        container=_require_app_gateway_proxy_id(ws),
+        image=egress_image_id,
+        app_port_translation=DestinationPortTranslation(
+            # The box listens in the network namespace of the network holder.
+            address=_inspect_ip_address(network_holder_id),
+            requested_port=APP_URL_PORT,
+            target_port=APP_PORT,
+        ),
+        timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
+    )
     allowed_addresses = []
     if has_credential_proxy:
         credential_proxy_id = _require_service_id(
@@ -96,7 +124,7 @@ def start(ws: Workspace, *, plan: ProjectPlan, egress_image_id: str) -> None:
         )
         allowed_addresses.append(_inspect_ip_address(credential_proxy_id))
     box_egress.restrict(
-        container=_require_network_holder_id(ws),
+        container=network_holder_id,
         image=egress_image_id,
         allowed_addresses=allowed_addresses,
         timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
@@ -116,13 +144,13 @@ def require_box_id(ws: Workspace) -> str:
     return _require_service_id(ws, service=BOX_SERVICE, description="the box")
 
 
-def inspect_network_holder_ip_address(ws: Workspace) -> IpAddress:
-    """Returns the address of the running network holder of `ws` in the network of the project.
+def inspect_app_gateway_proxy_ip_address(ws: Workspace) -> ipaddress.IPv4Address:
+    """Returns the address of the running proxy of the app gateway of `ws`.
 
-    Raises CommandError when the network holder does not run, or when Docker
-    does not give 1 address.
+    The address is in the network of the project. Raises CommandError when
+    the proxy does not run, or when Docker does not give 1 address.
     """
-    return _inspect_ip_address(_require_network_holder_id(ws))
+    return _inspect_ip_address(_require_app_gateway_proxy_id(ws))
 
 
 def read_box_log(ws: Workspace) -> str:

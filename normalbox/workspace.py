@@ -63,8 +63,12 @@ class Workspace:
             workspace_name=self.name, feature_name=feature_name, volume_name=volume_name
         )
 
+    @property
+    def app_host(self) -> str:
+        return f"{self.name}.localhost"
+
     def app_endpoint(self, *, gateway_port: int) -> AppEndpoint:
-        return AppEndpoint(app_host=f"{self.name}.localhost", gateway_port=gateway_port)
+        return AppEndpoint(app_host=self.app_host, gateway_port=gateway_port)
 
     @property
     def state_dir(self) -> Path:

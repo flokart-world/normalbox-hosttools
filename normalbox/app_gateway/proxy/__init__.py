@@ -27,6 +27,9 @@ _COMMAND = ("squid", "-N", "-f", _CONFIG_TARGET)
 _FILE_DESCRIPTOR_LIMIT = 4096
 
 PORT = 3128
+# In this header field of a response that Squid wrote itself, Squid names why
+# it did not forward the response of the destination.
+ERROR_FIELD_NAME = "X-Squid-Error"
 
 
 def build(*, no_cache: bool) -> str:

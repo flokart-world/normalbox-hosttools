@@ -59,6 +59,15 @@ BUILTIN_ENV_NAMES = frozenset(
 APP = FakeApp()
 WARN = mock.Mock()
 _NETWORK_HOLDER_IMAGE_ID = "sha256:" + "5" * 64
+_APP_GATEWAY_PROXY_IMAGE_ID = "sha256:" + "6" * 64
+_ALL_SERVICES = frozenset(
+    {
+        "reserved_app-gateway-proxy",
+        "reserved_box",
+        "reserved_credential-proxy",
+        "reserved_network-holder",
+    }
+)
 
 
 FAKE_HOST_DIRECTORY = Path("/host/fake")
@@ -198,6 +207,7 @@ class BuildPlanTest(unittest.TestCase):
         return draft.finish(
             select_nginx_image=select_nginx_image or self.select_nginx_image,
             network_holder_image_id=_NETWORK_HOLDER_IMAGE_ID,
+            app_gateway_proxy_image_id=_APP_GATEWAY_PROXY_IMAGE_ID,
         )
 
     def build(self, config=None, **draft_options):
@@ -228,13 +238,11 @@ class BuildPlanTest(unittest.TestCase):
             self.assertIn(mount, self.build().document["services"]["reserved_box"]["volumes"])
 
     def test_no_service_publishes_a_port(self):
-        # Only the app gateway reaches the app, at the address of the box.
+        # The relay of the app gateway reaches its proxy at the address of
+        # the proxy, and the proxy reaches the app at the address of the box.
         config = GuestConfig(upstreams=("rxkv",))
         plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
-        self.assertEqual(
-            plan.document["services"].keys(),
-            {"reserved_box", "reserved_network-holder", "reserved_credential-proxy"},
-        )
+        self.assertEqual(plan.document["services"].keys(), _ALL_SERVICES)
         for service in plan.document["services"].values():
             self.assertNotIn("ports", service)
 
@@ -261,6 +269,23 @@ class BuildPlanTest(unittest.TestCase):
                 "security_opt": ["no-new-privileges"],
                 "read_only": True,
                 "sysctls": {"net.ipv4.ip_local_port_range": "20000 29999"},
+                "networks": {"default": {"aliases": ["ws.localhost"]}},
+            },
+        )
+
+    def test_the_proxy_of_the_app_gateway_runs_squid_without_privileges(self):
+        proxy = self.build().document["services"]["reserved_app-gateway-proxy"]
+        self.assertEqual(
+            proxy,
+            {
+                "image": _APP_GATEWAY_PROXY_IMAGE_ID,
+                "command": ["squid", "-N", "-f", "/etc/normalbox/squid.conf"],
+                "user": "65534:65534",
+                "runtime": "runc",
+                "cap_drop": ["ALL"],
+                "security_opt": ["no-new-privileges"],
+                "read_only": True,
+                "ulimits": {"nofile": 4096},
             },
         )
 
@@ -278,10 +303,7 @@ class BuildPlanTest(unittest.TestCase):
         config = GuestConfig(upstreams=("rxkv",))
         plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
         services = plan.document["services"]
-        self.assertEqual(
-            services.keys(),
-            {"reserved_box", "reserved_network-holder", "reserved_credential-proxy"},
-        )
+        self.assertEqual(services.keys(), _ALL_SERVICES)
         for name, service in services.items():
             with self.subTest(name):
                 self.assertEqual(service["runtime"], "runc")
@@ -421,7 +443,7 @@ class BuildPlanTest(unittest.TestCase):
         box = self.build().document["services"]["reserved_box"]
         self.assertEqual(box["environment"]["NORMALBOX_VSCODE_EXTENSIONS"], "")
 
-    def test_box_listens_on_the_port_that_the_gateway_connects_to(self):
+    def test_box_listens_on_the_port_that_the_app_gateway_connects_to(self):
         box = self.build().document["services"]["reserved_box"]
         self.assertEqual(box["environment"]["NORMALBOX_APP_PORT"], "8000")
 
@@ -751,6 +773,11 @@ class BuildPlanTest(unittest.TestCase):
         for name in services:
             with self.subTest(name):
                 self.assertIsNone(ENTRY_NAME_RE.fullmatch(name))
+
+    def test_no_upstream_can_have_the_host_name_of_the_app(self):
+        holder = self.build().document["services"]["reserved_network-holder"]
+        (app_host,) = holder["networks"]["default"]["aliases"]
+        self.assertIsNone(ENTRY_NAME_RE.fullmatch(app_host))
 
 
 class WritePlanTest(unittest.TestCase):

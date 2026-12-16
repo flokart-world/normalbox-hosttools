@@ -1,13 +1,17 @@
 from dataclasses import dataclass
 
+# `AppEndpoint.app_url` names no port, so a client asks for the port of the
+# scheme http.
+APP_URL_PORT = 80
+
 
 @dataclass(frozen=True, kw_only=True)
 class AppEndpoint:
     """Where a client on the host finds the app of a workspace.
 
-    No name service connects `app_host` to the box. Only the app gateway of the
-    workspace does, so a client must send its request for the app to the
-    gateway as to a proxy.
+    No name service of the host connects `app_host` to the box. Only the app
+    gateway of the workspace does, so a client must send its request for the
+    app to the gateway as to a proxy.
     """
 
     app_host: str

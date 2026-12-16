@@ -57,7 +57,8 @@ _SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
 _EGRESS_IMAGE_ID = "sha256:" + "e" * 64
 _BUILDER_APPARMOR_PROFILE_NAME = "profile-of-the-builder"
 _BUILD_ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
-_HOLDER_IP_ADDRESS = ipaddress.ip_address("172.18.0.2")
+_APP_GATEWAY_PROXY_IMAGE_ID = "sha256:" + "a" * 64
+_APP_GATEWAY_PROXY_IP_ADDRESS = ipaddress.IPv4Address("172.18.0.4")
 _RESPONSE_FAILURE = "the status is 202"
 
 
@@ -111,7 +112,6 @@ class _RunMocks(NamedTuple):
     start_interop_keeper: mock.Mock
     browser_steps: mock.Mock
     build_plan_draft: mock.Mock
-    gateway_class: mock.Mock
     start_containers: mock.Mock
     start_url_opener: mock.Mock
     app_chrome_owner_class: mock.Mock
@@ -576,7 +576,7 @@ class LifecycleTest(WorkspaceTestCase):
         workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
         callback_registry_class=None,
         forward_registry_class=None,
-        gateway_class=None,
+        app_gateway_relay_class=None,
         app=None,
         status=0,
         events=None,
@@ -586,8 +586,7 @@ class LifecycleTest(WorkspaceTestCase):
         workers=(),
     ) -> _RunMocks:
         events = [] if events is None else events
-        gateway_class = gateway_class or mock.Mock()
-        gateway_class.return_value.endpoint = ENDPOINT
+        app_gateway_relay_class = app_gateway_relay_class or mock.Mock()
         context_class = _context_class(events=events)
         context = context_class.return_value
         context.enter_running.side_effect = lambda **kwargs: events.append("running")
@@ -622,6 +621,10 @@ class LifecycleTest(WorkspaceTestCase):
                 Path(command[command.index("--iidfile") + 1]).write_text(_SIDECAR_IMAGE_ID)
             if "normalbox-egress" in command:
                 Path(command[command.index("--iidfile") + 1]).write_text(_EGRESS_IMAGE_ID)
+            if "normalbox-app-gateway-proxy" in command:
+                Path(command[command.index("--iidfile") + 1]).write_text(
+                    _APP_GATEWAY_PROXY_IMAGE_ID
+                )
             return completed()
 
         def start_containers(ws, **kwargs):
@@ -656,13 +659,13 @@ class LifecycleTest(WorkspaceTestCase):
             # The real function starts a thread that never ends.
             mock.patch.object(lifecycle, "start_url_opener") as start_url_opener,
             mock.patch.object(lifecycle, "AppChromeOwner") as app_chrome_owner_class,
-            # The real gateway listens on a port of the host, and the real
+            # The real relay listens on a port of the host, and the real
             # function asks Docker for the address.
-            mock.patch.object(lifecycle, "AppGateway", gateway_class) as gateway,
+            mock.patch.object(lifecycle, "AppGatewayRelay", app_gateway_relay_class),
             mock.patch.object(
                 project_containers,
-                "inspect_network_holder_ip_address",
-                return_value=_HOLDER_IP_ADDRESS,
+                "inspect_app_gateway_proxy_ip_address",
+                return_value=_APP_GATEWAY_PROXY_IP_ADDRESS,
             ),
             mock.patch("subprocess.run", side_effect=run_command) as run,
         ):
@@ -691,7 +694,6 @@ class LifecycleTest(WorkspaceTestCase):
             start_interop_keeper=start_interop_keeper,
             browser_steps=browser_steps,
             build_plan_draft=build_plan_draft,
-            gateway_class=gateway,
             start_containers=start_containers_mock,
             start_url_opener=start_url_opener,
             app_chrome_owner_class=app_chrome_owner_class,
@@ -831,6 +833,25 @@ class LifecycleTest(WorkspaceTestCase):
         commands = self.run_commands(rebuild=True)
         self.assertIn("--no-cache", commands[self.find_build(commands, tag="normalbox-egress")])
 
+    def test_the_plan_gets_the_image_of_the_proxy_of_the_app_gateway_of_the_run(self):
+        mocks = self.run_with_plan()
+        commands = [call.args[0] for call in mocks.run.call_args_list]
+        self.assertNotIn(
+            "--no-cache", commands[self.find_build(commands, tag="normalbox-app-gateway-proxy")]
+        )
+        self.assertEqual(
+            mocks.build_plan_draft.return_value.finish.call_args.kwargs[
+                "app_gateway_proxy_image_id"
+            ],
+            _APP_GATEWAY_PROXY_IMAGE_ID,
+        )
+
+    def test_rebuild_builds_the_image_of_the_proxy_of_the_app_gateway_without_the_cache(self):
+        commands = self.run_commands(rebuild=True)
+        self.assertIn(
+            "--no-cache", commands[self.find_build(commands, tag="normalbox-app-gateway-proxy")]
+        )
+
     def test_the_builder_gets_the_apparmor_profile_of_the_trust(self):
         self.run_with_plan(
             trust=make_trust(builder_apparmor_profile_name=_BUILDER_APPARMOR_PROFILE_NAME)
@@ -879,13 +900,15 @@ class LifecycleTest(WorkspaceTestCase):
         )
         registry.close.assert_called_once_with()
 
-    def test_a_start_closes_the_forwards_the_relays_and_the_gateway_before_the_cleanup(self):
+    def test_a_start_closes_the_forwards_and_the_relays_before_the_cleanup(self):
         events = []
-        gateway_class = mock.Mock()
-        gateway_class.return_value.close.side_effect = lambda: events.append("close gateway")
+        app_gateway_relay_class = mock.Mock()
+        app_gateway_relay_class.return_value.close.side_effect = lambda: events.append(
+            "close relay of the app gateway"
+        )
         callback_registry_class = mock.Mock()
         callback_registry_class.return_value.close.side_effect = lambda: events.append(
-            "close relays"
+            "close relays of the callbacks"
         )
         forward_registry_class = mock.Mock()
         forward_registry_class.return_value.close.side_effect = lambda: events.append(
@@ -901,7 +924,7 @@ class LifecycleTest(WorkspaceTestCase):
                 relays_callbacks=True,
                 callback_registry_class=callback_registry_class,
                 forward_registry_class=forward_registry_class,
-                gateway_class=gateway_class,
+                app_gateway_relay_class=app_gateway_relay_class,
                 events=events,
             )
         self.assertEqual(
@@ -909,49 +932,52 @@ class LifecycleTest(WorkspaceTestCase):
             [
                 "stop",
                 "close forwards",
-                "close relays",
-                "close gateway",
+                "close relays of the callbacks",
+                "close relay of the app gateway",
                 "cleanup",
                 ("cleanup returns", True),
             ],
         )
 
-    def test_the_gateway_connects_the_app_to_the_box_before_the_wait_for_the_app(self):
+    def test_the_relay_of_the_app_gateway_connects_to_the_proxy_before_the_wait_for_the_app(self):
         events = []
-        gateway_class = mock.Mock()
-        gateway_class.side_effect = lambda **kwargs: (
-            events.append("gateway") or gateway_class.return_value
+        app_gateway_relay_class = mock.Mock()
+        app_gateway_relay_class.side_effect = lambda **kwargs: (
+            events.append("relay of the app gateway") or app_gateway_relay_class.return_value
         )
         app = mock_app(response_failure=None)
         app.find_response_failure.side_effect = lambda **kwargs: events.append("check of the app")
-        self.run_with_plan(gateway_class=gateway_class, events=events, app=app)
-        self.assertEqual(events[:3], ["containers", "gateway", "check of the app"])
-        arguments = gateway_class.call_args.kwargs
+        self.run_with_plan(app_gateway_relay_class=app_gateway_relay_class, events=events, app=app)
+        self.assertEqual(events[:3], ["containers", "relay of the app gateway", "check of the app"])
+        arguments = app_gateway_relay_class.call_args.kwargs
         self.assertEqual(
-            (arguments["endpoint"], arguments["box_app_socket_address"]),
-            (ENDPOINT, (str(_HOLDER_IP_ADDRESS), 8000)),
+            (arguments["endpoint"], arguments["proxy_socket_address"]),
+            (ENDPOINT, ("172.18.0.4", 3128)),
         )
+        app.find_response_failure.assert_called_once_with(endpoint=ENDPOINT, token=mock.ANY)
 
-    def test_the_gateway_waits_for_the_hooks_of_the_windows_of_the_run(self):
-        gateway_class = mock.Mock()
-        mocks = self.run_with_plan(gateway_class=gateway_class)
+    def test_the_relay_of_the_app_gateway_waits_for_the_hooks_of_the_windows_of_the_run(self):
+        app_gateway_relay_class = mock.Mock()
+        mocks = self.run_with_plan(app_gateway_relay_class=app_gateway_relay_class)
         self.assertIs(
-            gateway_class.call_args.kwargs["relay_condition"],
+            app_gateway_relay_class.call_args.kwargs["condition"],
             self.chrome_starter_of_the_run(mocks).all_hooks_work,
         )
 
-    def test_a_run_reports_a_gateway_that_cannot_listen(self):
-        gateway_class = mock.Mock(
+    def test_a_run_reports_a_relay_of_the_app_gateway_that_cannot_listen(self):
+        app_gateway_relay_class = mock.Mock(
             side_effect=CommandError("cannot listen on http://127.0.0.1:47100")
         )
         with self.assertRaisesRegex(CommandError, "cannot listen on http://127.0.0.1:47100"):
-            self.run_with_plan(gateway_class=gateway_class)
+            self.run_with_plan(app_gateway_relay_class=app_gateway_relay_class)
 
-    def test_a_run_reports_a_gateway_that_cannot_close(self):
-        gateway_class = mock.Mock()
-        gateway_class.return_value.close.side_effect = OSError("close failed")
-        self.run_with_plan(gateway_class=gateway_class, status=1)
-        self.assertIn("cannot close the app gateway: close failed", self.stderr.getvalue())
+    def test_a_run_reports_a_relay_of_the_app_gateway_that_cannot_close(self):
+        app_gateway_relay_class = mock.Mock()
+        app_gateway_relay_class.return_value.close.side_effect = OSError("close failed")
+        self.run_with_plan(app_gateway_relay_class=app_gateway_relay_class, status=1)
+        self.assertIn(
+            "cannot close the relay of the app gateway: close failed", self.stderr.getvalue()
+        )
         self.assertTrue(feature_record_path(self.ws).exists())
 
     def make_worker(self, *, name, events, start_error=None, stop_error=None):
@@ -1053,30 +1079,33 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(events[-3:], ["stop b", "stop a", ("cleanup returns", False)])
         self.assertTrue(feature_record_path(self.ws).exists())
 
-    def test_the_gateway_connects_to_the_address_of_the_network_holder(self):
+    def test_the_relay_of_the_app_gateway_connects_to_the_address_of_the_proxy(self):
+        warn = mock.Mock()
         with (
             mock.patch.object(
                 project_containers,
-                "inspect_network_holder_ip_address",
-                return_value=_HOLDER_IP_ADDRESS,
-            ) as inspect_network_holder_ip_address,
-            mock.patch.object(lifecycle, "AppGateway") as gateway_class,
+                "inspect_app_gateway_proxy_ip_address",
+                return_value=_APP_GATEWAY_PROXY_IP_ADDRESS,
+            ) as inspect_app_gateway_proxy_ip_address,
+            mock.patch.object(lifecycle, "AppGatewayRelay") as app_gateway_relay_class,
         ):
             all_hooks_work = EventConjunction()
-            gateway = lifecycle._start_gateway(
-                ws=self.ws, endpoint=ENDPOINT, all_hooks_work=all_hooks_work, warn=mock.Mock()
+            app_gateway_relay = lifecycle._start_app_gateway_relay(
+                ws=self.ws, endpoint=ENDPOINT, all_hooks_work=all_hooks_work, warn=warn
             )
-        self.assertIs(gateway, gateway_class.return_value)
-        arguments = gateway_class.call_args.kwargs
+        self.assertIs(app_gateway_relay, app_gateway_relay_class.return_value)
+        arguments = app_gateway_relay_class.call_args.kwargs
         self.assertEqual(arguments["endpoint"], ENDPOINT)
-        self.assertIs(arguments["relay_condition"], all_hooks_work)
+        self.assertEqual(arguments["proxy_socket_address"], ("172.18.0.4", 3128))
+        self.assertIs(arguments["condition"], all_hooks_work)
+        self.assertIs(arguments["warn"], warn)
         self.assertEqual(
-            arguments["relay_error_explanation"],
+            arguments["unmet_condition_explanation"],
             "A Chrome of the workspace runs without a working link hook. The possible causes are"
             " the following: Chrome has not yet accepted the commands of the link hook, the"
             " policy RemoteDebuggingAllowed of Chrome is false, or the link hook stopped.",
         )
-        inspect_network_holder_ip_address.assert_called_once_with(self.ws)
+        inspect_app_gateway_proxy_ip_address.assert_called_once_with(self.ws)
 
     def test_the_builder_gets_the_egress_limits_of_a_builder(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
@@ -1533,11 +1562,6 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(run.call_args.args[0][-2:], ["down", "--remove-orphans"])
         self.assertIn("cannot remove the builder: docker buildx rm failed", self.stderr.getvalue())
 
-    def make_gateway_that_reaches_the_app(self):
-        gateway = mock.Mock(endpoint=ENDPOINT)
-        gateway.find_app_connect_error.return_value = None
-        return gateway
-
     def test_wait_ready_saves_the_log_of_a_stopped_box(self):
         results = [completed(stdout=""), completed(stdout="box failed\n")]
         log = self.ws.state_dir / "box.log"
@@ -1551,7 +1575,7 @@ class LifecycleTest(WorkspaceTestCase):
                 ws=self.ws,
                 app=mock_app(response_failure=_RESPONSE_FAILURE),
                 token="t",
-                gateway=self.make_gateway_that_reaches_the_app(),
+                endpoint=ENDPOINT,
             )
         self.assertEqual(run.call_args.args[0][4:], ["logs", "--no-color", "reserved_box"])
         self.assertEqual(run.call_args.kwargs["errors"], "replace")
@@ -1571,7 +1595,7 @@ class LifecycleTest(WorkspaceTestCase):
                 ws=self.ws,
                 app=mock_app(response_failure=_RESPONSE_FAILURE),
                 token="t",
-                gateway=self.make_gateway_that_reaches_the_app(),
+                endpoint=ENDPOINT,
             )
 
     def test_wait_ready_reports_a_log_that_cannot_be_saved(self):
@@ -1584,7 +1608,7 @@ class LifecycleTest(WorkspaceTestCase):
                 ws=self.ws,
                 app=mock_app(response_failure=_RESPONSE_FAILURE),
                 token="t",
-                gateway=self.make_gateway_that_reaches_the_app(),
+                endpoint=ENDPOINT,
             )
 
     def test_wait_ready_reports_a_failure_of_compose(self):
@@ -1597,10 +1621,10 @@ class LifecycleTest(WorkspaceTestCase):
                 ws=self.ws,
                 app=mock_app(response_failure=_RESPONSE_FAILURE),
                 token="t",
-                gateway=self.make_gateway_that_reaches_the_app(),
+                endpoint=ENDPOINT,
             )
 
-    def wait_ready_until_the_deadline(self, gateway):
+    def wait_ready_until_the_deadline(self):
         app = mock_app(response_failure=None)
         app.find_response_failure.side_effect = ["the status is 503", _RESPONSE_FAILURE]
         with (
@@ -1612,27 +1636,15 @@ class LifecycleTest(WorkspaceTestCase):
                 ws=self.ws,
                 app=app,
                 token="t",
-                gateway=gateway,
+                endpoint=ENDPOINT,
             )
 
-    def test_wait_ready_gives_up_at_the_deadline(self):
+    def test_wait_ready_gives_up_at_the_deadline_with_the_failure_of_the_last_check(self):
         with self.assertRaisesRegex(
             CommandError,
             f"^the app did not start in time. At the last check, {_RESPONSE_FAILURE}$",
         ):
-            self.wait_ready_until_the_deadline(self.make_gateway_that_reaches_the_app())
-
-    def test_wait_ready_tells_at_the_deadline_that_the_gateway_does_not_reach_the_app(self):
-        gateway = mock.Mock(endpoint=ENDPOINT)
-        gateway.find_app_connect_error.return_value = (
-            "cannot connect to the app at 172.18.0.2:8000: timed out"
-        )
-        with self.assertRaisesRegex(
-            CommandError,
-            f"^the app did not start in time. At the last check, {_RESPONSE_FAILURE}."
-            " The app gateway cannot connect to the app at 172.18.0.2:8000: timed out$",
-        ):
-            self.wait_ready_until_the_deadline(gateway)
+            self.wait_ready_until_the_deadline()
 
 
 if __name__ == "__main__":

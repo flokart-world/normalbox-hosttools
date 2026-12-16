@@ -12,52 +12,69 @@ from tests.app_fixtures import ENDPOINT
 class ServeWebResponseFailureTest(unittest.TestCase):
     def test_finds_a_failure_unless_the_server_is_ready(self):
         cases = {
-            "workbench": (serve_web._StatusLine(200, "OK"), None),
-            "redirect to the workbench": (serve_web._StatusLine(302, "Found"), None),
+            "workbench": (serve_web._ResponseHead(200, "OK", None), None),
+            "redirect to the workbench": (serve_web._ResponseHead(302, "Found", None), None),
             "server download": (
-                serve_web._StatusLine(202, "Accepted"),
-                "the response to the request for the app has the status 202 Accepted",
+                serve_web._ResponseHead(202, "Accepted", None),
+                "the response to the request for the app has the status 202 'Accepted'",
             ),
             "wrong token": (
-                serve_web._StatusLine(403, "Forbidden"),
-                "the response to the request for the app has the status 403 Forbidden",
+                serve_web._ResponseHead(403, "Forbidden", None),
+                "the response to the request for the app has the status 403 'Forbidden'",
             ),
-            "refused by the gateway": (
-                serve_web._StatusLine(502, "Bad Gateway"),
-                "the response to the request for the app has the status 502 Bad Gateway",
+            "a reason phrase with a control character": (
+                serve_web._ResponseHead(500, "\x1b[2J", None),
+                "the response to the request for the app has the status 500 '\\x1b[2J'",
+            ),
+            "an error of the gateway": (
+                serve_web._ResponseHead(503, "Service Unavailable", "ERR_CONNECT_FAIL 111"),
+                "the response to the request for the app has the status 503"
+                " 'Service Unavailable', and the field X-Squid-Error of the response has the value"
+                " 'ERR_CONNECT_FAIL 111'",
+            ),
+            "an error of the gateway with a control character": (
+                serve_web._ResponseHead(503, "Service Unavailable", "\x1b[2J"),
+                "the response to the request for the app has the status 503"
+                " 'Service Unavailable', and the field X-Squid-Error of the response has the"
+                " value '\\x1b[2J'",
             ),
             "no gateway": (
                 ConnectionRefusedError(111, "Connection refused"),
                 "the request for the app failed with ConnectionRefusedError:"
-                " [Errno 111] Connection refused",
+                " '[Errno 111] Connection refused'",
             ),
             "an answer that is not HTTP": (
-                http.client.BadStatusLine("x"),
-                "the request for the app failed with BadStatusLine: x",
+                http.client.BadStatusLine("\x1b[2J"),
+                "the request for the app failed with BadStatusLine: '\\x1b[2J'",
             ),
         }
         for label, (result, expected) in cases.items():
             with (
                 self.subTest(label),
                 mock.patch.object(
-                    serve_web, "_get_status_line", side_effect=[result]
-                ) as get_status_line,
+                    serve_web, "_get_response_head", side_effect=[result]
+                ) as get_response_head,
             ):
                 self.assertEqual(
                     serve_web.find_response_failure(endpoint=ENDPOINT, token="t"), expected
                 )
-                get_status_line.assert_called_once_with(
+                get_response_head.assert_called_once_with(
                     endpoint=ENDPOINT, url="http://my-ws.localhost/?tkn=t"
                 )
 
-    def start_gateway_that_answers(self, *, status, request_lines):
-        """Returns the endpoint of a server that answers `status` to each request."""
+    def start_gateway_that_answers(self, *, status, request_lines, fields=()):
+        """Returns the endpoint of a server that answers `status` to each request.
+
+        Each answer has `fields`, which are pairs of a name and a value.
+        """
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 request_lines.append(self.requestline)
                 self.send_response(status)
                 self.send_header("Location", "/workbench")
+                for name, value in fields:
+                    self.send_header(name, value)
                 self.end_headers()
 
             def log_message(self, *args):
@@ -84,7 +101,17 @@ class ServeWebResponseFailureTest(unittest.TestCase):
         endpoint = self.start_gateway_that_answers(status=503, request_lines=[])
         self.assertEqual(
             serve_web.find_response_failure(endpoint=endpoint, token="t"),
-            "the response to the request for the app has the status 503 Service Unavailable",
+            "the response to the request for the app has the status 503 'Service Unavailable'",
+        )
+
+    def test_the_failure_has_the_error_that_the_gateway_names_in_the_response(self):
+        endpoint = self.start_gateway_that_answers(
+            status=503, request_lines=[], fields=[("X-Squid-Error", "ERR_CONNECT_FAIL 111")]
+        )
+        self.assertEqual(
+            serve_web.find_response_failure(endpoint=endpoint, token="t"),
+            "the response to the request for the app has the status 503 'Service Unavailable',"
+            " and the field X-Squid-Error of the response has the value 'ERR_CONNECT_FAIL 111'",
         )
 
 

@@ -27,12 +27,12 @@ from . import (
 )
 from .app_chrome_owner import AppChromeOwner
 from .app_endpoint import AppEndpoint
-from .app_gateway import AppGateway
+from .app_gateway import proxy as app_gateway_proxy
+from .app_gateway.relay import Relay as AppGatewayRelay
 from .build_environment import prepare_build_environment
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import SHORT_COMMAND_TIMEOUT_IN_SECONDS
 from .compose import (
-    APP_PORT,
     build_plan_draft,
     feature_runtime_root,
     remove_plan_files,
@@ -238,40 +238,38 @@ def _build_stopped_box_error(log_note: str) -> CommandError:
     return CommandError(f"the container stopped. {log_note}")
 
 
-def _start_gateway(
+def _start_app_gateway_relay(
     *,
     ws: Workspace,
     endpoint: AppEndpoint,
     all_hooks_work: EventConjunction,
     warn: Callable[[str], None],
-) -> AppGateway:
-    """Returns the running app gateway of a run of `ws`.
+) -> AppGatewayRelay:
+    """Returns the running relay of the app gateway of a run of `ws`.
 
-    The gateway starts to relay a connection only while `all_hooks_work` is set.
+    The relay starts to forward a connection only while `all_hooks_work` is set.
 
     The containers of the run must have started. Raises CommandError when
-    Docker gives no address of the network holder, or when the gateway cannot
-    listen.
+    Docker gives no address of the proxy of the app gateway, or when the
+    relay cannot listen.
     """
-    # The box listens in the network namespace of the network holder, so the
-    # host reaches the app at the address of the network holder.
-    holder_ip_address = project_containers.inspect_network_holder_ip_address(ws)
-    return AppGateway(
+    proxy_ip_address = project_containers.inspect_app_gateway_proxy_ip_address(ws)
+    return AppGatewayRelay(
         endpoint=endpoint,
-        box_app_socket_address=(str(holder_ip_address), APP_PORT),
+        proxy_socket_address=(str(proxy_ip_address), app_gateway_proxy.PORT),
         # A Chrome without a working link hook could show any site in the
         # profile.
-        relay_condition=all_hooks_work,
-        relay_error_explanation=browser.MISSING_LINK_HOOK_EXPLANATION,
+        condition=all_hooks_work,
+        unmet_condition_explanation=browser.MISSING_LINK_HOOK_EXPLANATION,
         warn=warn,
     )
 
 
-def _wait_ready(*, ws: Workspace, app: App, token: str, gateway: AppGateway) -> None:
+def _wait_ready(*, ws: Workspace, app: App, token: str, endpoint: AppEndpoint) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_IN_SECONDS
     say("waiting for the app")
     while True:
-        failure = app.find_response_failure(endpoint=gateway.endpoint, token=token)
+        failure = app.find_response_failure(endpoint=endpoint, token=token)
         if failure is None:
             return
         if not project_containers.is_box_running(ws):
@@ -279,11 +277,7 @@ def _wait_ready(*, ws: Workspace, app: App, token: str, gateway: AppGateway) -> 
         if time.monotonic() >= deadline:
             break
         time.sleep(_READY_POLL_INTERVAL_IN_SECONDS)
-    # A host on which the gateway does not reach the address of the box gives
-    # the same result as a slow app, so the error tells the difference.
-    connect_error = gateway.find_app_connect_error()
-    gateway_note = "" if connect_error is None else f". The app gateway {connect_error}"
-    raise CommandError(f"the app did not start in time. At the last check, {failure}{gateway_note}")
+    raise CommandError(f"the app did not start in time. At the last check, {failure}")
 
 
 # The redirection puts the output of stop.sh in the log of the container,
@@ -560,7 +554,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
     context: SupervisorContext | None = None
     relay_registry: CallbackRelayRegistry | None = None
     forward_registry: ForwardRegistry | None = None
-    gateway: AppGateway | None = None
+    app_gateway_relay: AppGatewayRelay | None = None
     running_workers = contextlib.ExitStack()
     ready = False
     try:
@@ -581,7 +575,9 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         )
         egress_image_id = egress_image.build(no_cache=spec.rebuild)
         plan = draft.finish(
-            select_nginx_image=select_nginx_image, network_holder_image_id=egress_image_id
+            select_nginx_image=select_nginx_image,
+            network_holder_image_id=egress_image_id,
+            app_gateway_proxy_image_id=app_gateway_proxy.build(no_cache=spec.rebuild),
         )
         for warning in plan.warnings:
             warn(warning)
@@ -617,10 +613,10 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             launcher = browser.prepare_native_launcher(ws, endpoint=endpoint)
         project_containers.start(ws, plan=plan, egress_image_id=egress_image_id)
         all_hooks_work = EventConjunction()
-        gateway = _start_gateway(
+        app_gateway_relay = _start_app_gateway_relay(
             ws=ws, endpoint=endpoint, all_hooks_work=all_hooks_work, warn=context.warn
         )
-        _wait_ready(ws=ws, app=app, token=token, gateway=gateway)
+        _wait_ready(ws=ws, app=app, token=token, endpoint=endpoint)
         forward_registry = ForwardRegistry(
             project=ws.project,
             find_box_id=lambda: project_containers.require_box_id(ws),
@@ -674,8 +670,8 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             relays_closed = relay_registry is None or _run_cleanup_step(
                 relay_registry.close, description="close the relays of the callbacks"
             )
-            gateway_closed = gateway is None or _run_cleanup_step(
-                gateway.close, description="close the app gateway"
+            app_gateway_relay_closed = app_gateway_relay is None or _run_cleanup_step(
+                app_gateway_relay.close, description="close the relay of the app gateway"
             )
             cleaned = _cleanup(ws)
             # The workers stop after the cleanup, because the cleanup runs the
@@ -690,7 +686,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
                 cleaned
                 and forwards_closed
                 and relays_closed
-                and gateway_closed
+                and app_gateway_relay_closed
                 and workers_stopped
                 and parts_succeeded
                 and _remove_record(ws)
