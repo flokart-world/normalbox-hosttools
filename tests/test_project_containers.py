@@ -3,6 +3,7 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
+from types import MappingProxyType
 from unittest import mock
 
 from normalbox import project_containers
@@ -17,6 +18,20 @@ _COMPOSE_PREFIX_LENGTH = 4
 def _compose_arguments(run):
     """Returns the arguments that each call of `run` gave after the options of the project."""
     return [call.args[0][_COMPOSE_PREFIX_LENGTH:] for call in run.call_args_list]
+
+
+def _fake_subprocess_run(*, running_services=(), networks_by_container=MappingProxyType({})):
+    """Returns a fake of subprocess.run that answers for the containers of a project."""
+
+    def run(command, **kwargs):
+        if command[_COMPOSE_PREFIX_LENGTH:-1] == ["ps", "-q", "--status", "running"]:
+            service = command[-1]
+            return completed(stdout=f"{service}-id\n" if service in running_services else "\n")
+        if command[:2] == ["docker", "inspect"]:
+            return completed(stdout=json.dumps(networks_by_container[command[-1]]) + "\n")
+        return completed()
+
+    return mock.Mock(side_effect=run)
 
 
 class StartTest(WorkspaceTestCase):
@@ -58,7 +73,7 @@ class StartTest(WorkspaceTestCase):
         run.assert_not_called()
 
     def test_the_box_starts_after_the_egress_limits_are_in_its_network_namespace(self):
-        run = mock.Mock(side_effect=[completed(), completed(stdout="holder-id\n"), completed()])
+        run = _fake_subprocess_run(running_services={"reserved_network-holder"})
         command_counts_at_the_limits = []
         restrict_box_egress = mock.Mock(
             side_effect=lambda **kwargs: command_counts_at_the_limits.append(run.call_count)
@@ -75,7 +90,7 @@ class StartTest(WorkspaceTestCase):
         )
         self.assertEqual(command_counts_at_the_limits, [2])
         restrict_box_egress.assert_called_once_with(
-            container="holder-id",
+            container="reserved_network-holder-id",
             image=_EGRESS_IMAGE_ID,
             allowed_addresses=[],
             timeout_in_seconds=30,
@@ -83,14 +98,9 @@ class StartTest(WorkspaceTestCase):
 
     def test_the_egress_limits_allow_the_address_of_the_credential_proxy(self):
         networks = {"normalbox-my-ws_default": {"IPAddress": "172.18.0.3"}}
-        run = mock.Mock(
-            side_effect=[
-                completed(),
-                completed(stdout="credential-proxy-id\n"),
-                completed(stdout=json.dumps(networks)),
-                completed(stdout="holder-id\n"),
-                completed(),
-            ]
+        run = _fake_subprocess_run(
+            running_services={"reserved_network-holder", "reserved_credential-proxy"},
+            networks_by_container={"reserved_credential-proxy-id": networks},
         )
         restrict_box_egress = mock.Mock()
         self.start(
@@ -114,7 +124,7 @@ class StartTest(WorkspaceTestCase):
         )
 
     def test_the_box_does_not_start_when_the_egress_limits_cannot_be_loaded(self):
-        run = mock.Mock(side_effect=[completed(), completed(stdout="holder-id\n")])
+        run = _fake_subprocess_run(running_services={"reserved_network-holder"})
         restrict_box_egress = mock.Mock(side_effect=CommandError("nft failed"))
         with self.assertRaisesRegex(CommandError, "^nft failed$"):
             self.start(
@@ -123,7 +133,7 @@ class StartTest(WorkspaceTestCase):
         self.assertEqual(run.call_count, 2)
 
     def test_the_box_does_not_start_when_the_network_holder_does_not_run(self):
-        run = mock.Mock(side_effect=[completed(), completed()])
+        run = _fake_subprocess_run()
         restrict_box_egress = mock.Mock()
         with self.assertRaisesRegex(CommandError, "^the network holder does not run$"):
             self.start(
@@ -133,7 +143,7 @@ class StartTest(WorkspaceTestCase):
         self.assertEqual(run.call_count, 2)
 
     def test_the_box_does_not_start_when_the_credential_proxy_does_not_run(self):
-        run = mock.Mock(side_effect=[completed(), completed()])
+        run = _fake_subprocess_run(running_services={"reserved_network-holder"})
         restrict_box_egress = mock.Mock()
         with self.assertRaisesRegex(CommandError, "^the credential proxy does not run$"):
             self.start(
@@ -197,8 +207,11 @@ class BoxTest(WorkspaceTestCase):
 class NetworkHolderAddressTest(WorkspaceTestCase):
     def test_returns_the_address_of_the_running_network_holder(self):
         networks = {"normalbox-my-ws_default": {"IPAddress": "172.18.0.2", "Gateway": "172.18.0.1"}}
-        results = [completed(stdout="holder-id\n"), completed(stdout=json.dumps(networks) + "\n")]
-        with mock.patch("subprocess.run", side_effect=results) as run:
+        run = _fake_subprocess_run(
+            running_services={"reserved_network-holder"},
+            networks_by_container={"reserved_network-holder-id": networks},
+        )
+        with mock.patch("subprocess.run", run):
             self.assertEqual(
                 project_containers.inspect_network_holder_ip_address(self.ws),
                 ipaddress.ip_address("172.18.0.2"),
@@ -216,13 +229,13 @@ class NetworkHolderAddressTest(WorkspaceTestCase):
                 "--format",
                 "{{json .NetworkSettings.Networks}}",
                 "--",
-                "holder-id",
+                "reserved_network-holder-id",
             ],
         )
 
     def test_reports_a_network_holder_that_does_not_run(self):
         with (
-            mock.patch("subprocess.run", return_value=completed(stdout="\n")),
+            mock.patch("subprocess.run", _fake_subprocess_run()),
             self.assertRaisesRegex(CommandError, "^the network holder does not run$"),
         ):
             project_containers.inspect_network_holder_ip_address(self.ws)
@@ -235,12 +248,16 @@ class NetworkHolderAddressTest(WorkspaceTestCase):
             "no address field": {"a": {}},
         }
         for label, networks in cases.items():
-            results = [completed(stdout="holder-id\n"), completed(stdout=json.dumps(networks))]
+            run = _fake_subprocess_run(
+                running_services={"reserved_network-holder"},
+                networks_by_container={"reserved_network-holder-id": networks},
+            )
             with (
                 self.subTest(label),
-                mock.patch("subprocess.run", side_effect=results),
+                mock.patch("subprocess.run", run),
                 self.assertRaisesRegex(
-                    CommandError, "^Docker did not give 1 address of the container holder-id: "
+                    CommandError,
+                    "^Docker did not give 1 address of the container reserved_network-holder-id: ",
                 ),
             ):
                 project_containers.inspect_network_holder_ip_address(self.ws)
