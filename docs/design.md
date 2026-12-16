@@ -251,6 +251,13 @@ the design assumes the following conditions of the host and of Chrome:
   so the cookies and the site of `localhost` do not apply to it.
   normalbox does not limit the requests that such a page sends, for
   example to the loopback interface of the host or to the local network.
+- Any program in the network namespace of the supervisor can also
+  connect to the address of the proxy of the app gateway, and can use it
+  as a proxy without the relay. So
+  [the wait for the link hook](app-gateway.md#the-wait-for-the-link-hook)
+  does not apply to such a program. The proxy gives the program the app
+  and the public addresses, which the program reaches without the proxy
+  too.
 - On WSL, when Chrome on Windows permits integrated authentication with
   the app, an attacker can receive an answer that Chrome computes from
   the credentials of the user of Windows. With integrated

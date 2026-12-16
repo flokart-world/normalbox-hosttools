@@ -173,8 +173,11 @@ So no program of the box runs in the namespace before the rules. When
 the rules cannot be loaded, the box does not start.
 
 The proxy of the app gateway runs before its rules are in its namespace.
-It receives its first request from the relay of the supervisor, and the
-relay starts after step 4.
+Until step 2 ends, the proxy connects each client that reaches its
+address to any destination. No program that the box controls reaches
+that address then. The box has not started, and a Chrome of the profile
+reaches the proxy only through the relay of the supervisor, which starts
+after step 4.
 
 For the builder, `start` starts the container of the builder, loads the
 rules, and then runs the build. When the rules cannot be loaded, the
