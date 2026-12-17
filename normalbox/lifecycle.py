@@ -38,6 +38,7 @@ from .compose import (
     remove_plan_files,
 )
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
+from .docker_client import DockerClient
 from .errors import CommandError
 from .event_conjunction import EventConjunction
 from .feature_record import (
@@ -143,12 +144,13 @@ def _install_signal_handlers() -> None:
 
 
 @contextmanager
-def _build_environment(ws: Workspace) -> Iterator[dict[str, str]]:
+def _prepare_docker_client_of_builds(ws: Workspace) -> Iterator[DockerClient]:
     make_private_directory(ws.runtime_dir)
     with tempfile.TemporaryDirectory(
         dir=ws.runtime_dir, prefix=_BUILD_DOCKER_CONFIG_PREFIX
     ) as docker_config_dir:
-        yield prepare_build_environment(config_dir=Path(docker_config_dir))
+        environment = prepare_build_environment(config_dir=Path(docker_config_dir))
+        yield DockerClient(environment=environment)
 
 
 def _build_images(
@@ -182,15 +184,15 @@ def _build_images(
                 dockerfile=dockerfile,
                 context_dir=context_dir,
             ) as bake_file,
-            _build_environment(ws) as environment,
+            _prepare_docker_client_of_builds(ws) as docker_client,
         ):
             builder.build_image(
                 ws,
-                builder_images=builder.pull_builder_images(environment=environment),
+                builder_images=builder.pull_builder_images(docker_client=docker_client),
                 apparmor_profile_name=builder_apparmor_profile_name,
                 bake_file=bake_file,
                 discard_state=rebuild,
-                environment=environment,
+                docker_client=docker_client,
                 restrict_egress=lambda container_name: builder_egress.restrict(
                     container=container_name,
                     image=egress_image_id,
@@ -327,8 +329,8 @@ def _remove_build_leftovers(ws: Workspace) -> None:
 
 
 def _remove_builder(ws: Workspace) -> None:
-    with _build_environment(ws) as environment:
-        builder.remove_builder(ws, environment=environment)
+    with _prepare_docker_client_of_builds(ws) as docker_client:
+        builder.remove_builder(ws, docker_client=docker_client)
 
 
 def _run_cleanup_step(step: Callable[[], None], *, description: str) -> bool:

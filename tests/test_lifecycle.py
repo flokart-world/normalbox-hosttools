@@ -23,6 +23,7 @@ from normalbox import (
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
 from normalbox.commands import SHORT_COMMAND_TIMEOUT_IN_SECONDS
 from normalbox.compose import compose_file_path
+from normalbox.docker_client import DockerClient
 from normalbox.errors import CommandError
 from normalbox.event_conjunction import EventConjunction
 from normalbox.feature_record import (
@@ -1517,7 +1518,8 @@ class LifecycleTest(WorkspaceTestCase):
         self.build_images(rebuild=False)
         self.assertEqual(self.builder.build_image.call_args.args, (self.ws,))
         self.assertEqual(
-            self.builder.build_image.call_args.kwargs["environment"], _BUILD_ENVIRONMENT
+            self.builder.build_image.call_args.kwargs["docker_client"],
+            DockerClient(environment=_BUILD_ENVIRONMENT),
         )
         (config_dir,) = self.build_config_dirs
         self.assertEqual(config_dir.parent, self.ws.runtime_dir)
@@ -1527,7 +1529,9 @@ class LifecycleTest(WorkspaceTestCase):
     def test_the_build_runs_with_the_builder_images_that_the_pull_returns(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
         self.build_images(rebuild=False)
-        self.builder.pull_builder_images.assert_called_once_with(environment=_BUILD_ENVIRONMENT)
+        self.builder.pull_builder_images.assert_called_once_with(
+            docker_client=DockerClient(environment=_BUILD_ENVIRONMENT)
+        )
         self.assertIs(
             self.builder.build_image.call_args.kwargs["builder_images"],
             self.builder.pull_builder_images.return_value,
@@ -1549,7 +1553,8 @@ class LifecycleTest(WorkspaceTestCase):
             self.assertTrue(lifecycle._cleanup(self.ws))
         self.assertEqual(self.builder.remove_builder.call_args.args, (self.ws,))
         self.assertEqual(
-            self.builder.remove_builder.call_args.kwargs["environment"], _BUILD_ENVIRONMENT
+            self.builder.remove_builder.call_args.kwargs["docker_client"],
+            DockerClient(environment=_BUILD_ENVIRONMENT),
         )
         (config_dir,) = self.build_config_dirs
         self.assertEqual(config_dir.parent, self.ws.runtime_dir)

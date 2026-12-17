@@ -25,6 +25,8 @@ from normalbox import (
     seccomp,
     sidecar_image,
 )
+from normalbox.commands import pipe_checked
+from normalbox.docker_client import DockerClient
 from normalbox.errors import CommandError
 from normalbox.features.base import ImageLayer
 from normalbox.guest_config import GuestConfig
@@ -42,6 +44,7 @@ from tests.process_results import completed
 from tests.stderr_fd import capture_stderr_fd
 
 _ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
+_DOCKER_CLIENT = DockerClient(environment=_ENVIRONMENT)
 _PULL = ["docker", "pull", "moby/buildkit:rootless"]
 _INSPECT = ["docker", "image", "inspect", "--format", "{{.Id}}", "moby/buildkit:rootless"]
 _PULL_BUILDX = ["docker", "pull", "docker/buildx-bin:latest"]
@@ -229,7 +232,9 @@ class BuilderCommandTest(unittest.TestCase):
     def fake_docker(self, outcomes=(), *, metadata=None):
         docker = _FakeDocker(outcomes, metadata=metadata)
         self.enterContext(mock.patch("subprocess.run", side_effect=docker.run))
-        self.enterContext(mock.patch.object(builder, "pipe_checked", side_effect=docker.pipe))
+        self.enterContext(
+            mock.patch("normalbox.docker_client.pipe_checked", side_effect=docker.pipe)
+        )
         return docker
 
     def build(self, *, discard_state=False, apparmor_profile_name=None):
@@ -241,7 +246,7 @@ class BuilderCommandTest(unittest.TestCase):
             apparmor_profile_name=apparmor_profile_name,
             bake_file=self.bake_file,
             discard_state=discard_state,
-            environment=_ENVIRONMENT,
+            docker_client=_DOCKER_CLIENT,
             restrict_egress=self.restrict_egress,
         )
 
@@ -253,7 +258,7 @@ class BuilderCommandTest(unittest.TestCase):
             completed(stdout="sha256:5678\n"),
         ]
         with mock.patch("subprocess.run", side_effect=results) as run:
-            builder_images = builder.pull_builder_images(environment=_ENVIRONMENT)
+            builder_images = builder.pull_builder_images(docker_client=_DOCKER_CLIENT)
         self.assertEqual(
             builder_images,
             builder.BuilderImageSet(buildkit_image="sha256:1234", buildx_image="sha256:5678"),
@@ -420,7 +425,7 @@ class BuilderCommandTest(unittest.TestCase):
             with (
                 self.subTest(metadata=metadata),
                 mock.patch("subprocess.run", side_effect=docker.run),
-                mock.patch.object(builder, "pipe_checked", side_effect=docker.pipe),
+                mock.patch("normalbox.docker_client.pipe_checked", side_effect=docker.pipe),
                 self.assertRaisesRegex(CommandError, "^cannot read the digest of the built image"),
             ):
                 self.build()
@@ -470,7 +475,7 @@ class BuilderCommandTest(unittest.TestCase):
 
         with (
             mock.patch("subprocess.run", side_effect=read_profile),
-            mock.patch.object(builder, "pipe_checked", side_effect=docker.pipe),
+            mock.patch("normalbox.docker_client.pipe_checked", side_effect=docker.pipe),
         ):
             self.build()
         self.assertEqual(profiles, [seccomp.build_builder_profile()])
@@ -585,7 +590,7 @@ class BuilderCommandTest(unittest.TestCase):
 
     def test_the_removal_removes_the_containers_of_the_builder(self):
         docker = self.fake_docker()
-        builder.remove_builder(self.ws, environment=_ENVIRONMENT)
+        builder.remove_builder(self.ws, docker_client=_DOCKER_CLIENT)
         self.assertEqual(docker.commands, [_REMOVE])
         self.assertEqual(docker.calls[0]["env"], _ENVIRONMENT)
         self.assertIsNotNone(docker.calls[0]["timeout"])
@@ -624,7 +629,9 @@ class _RecordingHandler(http.server.BaseHTTPRequestHandler):
 class BuildOnBuilderTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.builder_images = builder.pull_builder_images(environment=os.environ)
+        cls.builder_images = builder.pull_builder_images(
+            docker_client=DockerClient(environment=None)
+        )
         test_buildkit_image = os.environ.get("NORMALBOX_TEST_BUILDKIT_IMAGE")
         if test_buildkit_image:
             cls.builder_images = dataclasses.replace(
@@ -665,9 +672,10 @@ class BuildOnBuilderTest(unittest.TestCase):
         self.state_volume = f"normalbox-{self.ws.name}_builder-state"
         self.addCleanup(self.remove_from_docker)
 
-    def environment(self):
+    def prepare_docker_client(self):
         config_dir = Path(tempfile.mkdtemp(dir=self.base))
-        return build_environment.prepare_build_environment(config_dir=config_dir)
+        environment = build_environment.prepare_build_environment(config_dir=config_dir)
+        return DockerClient(environment=environment)
 
     def restrict_builder_egress(self, container_name):
         builder_egress.restrict(
@@ -692,15 +700,17 @@ class BuildOnBuilderTest(unittest.TestCase):
                 apparmor_profile_name=None,
                 bake_file=bake_file,
                 discard_state=discard_state,
-                environment=self.environment(),
+                docker_client=self.prepare_docker_client(),
                 restrict_egress=self.restrict_builder_egress if limits_egress else mock.Mock(),
             )
 
     def build_and_count_loads(self, dockerfile_text):
         """Builds `dockerfile_text`, and returns how many commands loaded the image into Docker."""
-        with mock.patch.object(builder, "pipe_checked", wraps=builder.pipe_checked) as pipe_checked:
+        with mock.patch(
+            "normalbox.docker_client.pipe_checked", wraps=pipe_checked
+        ) as recorded_pipe:
             self.build(dockerfile_text)
-        sinks = [call.kwargs["sink"] for call in pipe_checked.call_args_list]
+        sinks = [call.kwargs["sink"] for call in recorded_pipe.call_args_list]
         return sinks.count(["docker", "load"])
 
     def read_from_image(self, path):
@@ -937,7 +947,7 @@ class BuildOnBuilderTest(unittest.TestCase):
 
     def test_the_removal_removes_the_container_that_a_killed_run_left(self):
         run_docker("run", "-d", "--name", self.builder_container, "busybox", "sleep", "inf")
-        builder.remove_builder(self.ws, environment=self.environment())
+        builder.remove_builder(self.ws, docker_client=self.prepare_docker_client())
         self.assertEqual(self.docker_names("ps", "-a"), [])
 
     def test_a_build_replaces_the_container_that_a_killed_run_left(self):
@@ -946,7 +956,7 @@ class BuildOnBuilderTest(unittest.TestCase):
         self.assert_only_the_state_of_the_builder_remains()
 
     def test_the_removal_succeeds_without_a_container(self):
-        builder.remove_builder(self.ws, environment=self.environment())
+        builder.remove_builder(self.ws, docker_client=self.prepare_docker_client())
         self.assertEqual(self.docker_names("ps", "-a"), [])
 
 

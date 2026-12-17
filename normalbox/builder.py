@@ -17,14 +17,15 @@ import json
 import sys
 import tarfile
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
 from . import seccomp
-from .commands import UNWRITABLE_CWD, capture_checked, feed_checked, pipe_checked, run_checked
+from .commands import UNWRITABLE_CWD
 from .container_runtime import CONTAINER_RUNTIME
+from .docker_client import DockerClient
 from .errors import CommandError
 from .images import IMAGE_TARGET, BakeFile, tagged_image_name
 from .log import warn
@@ -83,11 +84,10 @@ def _state_volume_name(ws: Workspace) -> str:
     return ws.docker_volume_name("builder-state")
 
 
-def _pull_and_read_id(image: str, *, environment: Mapping[str, str]) -> str:
-    run_checked(["docker", "pull", image], env=environment)
-    return capture_checked(
-        ["docker", "image", "inspect", "--format", "{{.Id}}", image],
-        env=environment,
+def _pull_and_read_id(image: str, *, docker_client: DockerClient) -> str:
+    docker_client.run(["pull", image])
+    return docker_client.capture(
+        ["image", "inspect", "--format", "{{.Id}}", image],
         timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
     ).strip()
 
@@ -105,19 +105,18 @@ class BuilderImageSet:
     buildx_image: str
 
 
-def pull_builder_images(*, environment: Mapping[str, str]) -> BuilderImageSet:
+def pull_builder_images(*, docker_client: DockerClient) -> BuilderImageSet:
     """Pulls the images of rootless BuildKit and of Buildx, and returns their IDs."""
     return BuilderImageSet(
-        buildkit_image=_pull_and_read_id(_IMAGE, environment=environment),
-        buildx_image=_pull_and_read_id(_BUILDX_IMAGE, environment=environment),
+        buildkit_image=_pull_and_read_id(_IMAGE, docker_client=docker_client),
+        buildx_image=_pull_and_read_id(_BUILDX_IMAGE, docker_client=docker_client),
     )
 
 
-def _build_run_command(
+def _build_run_arguments(
     ws: Workspace, *, buildkit_image: str, seccomp_profile: Path, apparmor_profile_name: str | None
 ) -> list[str]:
     return [
-        "docker",
         "run",
         "--detach",
         "--name",
@@ -154,20 +153,19 @@ def _start(
     *,
     buildkit_image: str,
     apparmor_profile_name: str | None,
-    environment: Mapping[str, str],
+    docker_client: DockerClient,
 ) -> None:
-    # The Docker client reads the profile during the command.
+    # `docker` reads the profile while the command runs.
     with tempfile.TemporaryDirectory() as profile_dir:
         seccomp_profile = Path(profile_dir) / _SECCOMP_PROFILE_FILE_NAME
         seccomp_profile.write_text(json.dumps(seccomp.build_builder_profile()))
-        capture_checked(
-            _build_run_command(
+        docker_client.capture(
+            _build_run_arguments(
                 ws,
                 buildkit_image=buildkit_image,
                 seccomp_profile=seccomp_profile,
                 apparmor_profile_name=apparmor_profile_name,
             ),
-            env=environment,
             timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
         )
 
@@ -210,26 +208,22 @@ def _write_build_archive(bake_file: BakeFile, *, archive: IO[bytes]) -> None:
         raise CommandError(f"cannot read the files of the build: {archive_error}") from None
 
 
-def _send_build_files(
-    ws: Workspace, *, bake_file: BakeFile, environment: Mapping[str, str]
-) -> None:
+def _send_build_files(ws: Workspace, *, bake_file: BakeFile, docker_client: DockerClient) -> None:
     """Puts the directory of the build of `bake_file` into the container of the builder of `ws`."""
     with tempfile.TemporaryFile() as archive:
         _write_build_archive(bake_file, archive=archive)
         archive.seek(0)
-        feed_checked(
+        docker_client.feed(
             [
-                "docker",
                 "cp",
                 "-",
                 f"{_container_name(ws)}:/",
             ],
-            env=environment,
             input_file=archive,
         )
 
 
-def _install_buildx(ws: Workspace, *, buildx_image: str, environment: Mapping[str, str]) -> None:
+def _install_buildx(ws: Workspace, *, buildx_image: str, docker_client: DockerClient) -> None:
     """Copies the program of Buildx from `buildx_image` into the directory of the build.
 
     The directory must exist in the container of the builder of `ws`. The
@@ -240,19 +234,17 @@ def _install_buildx(ws: Workspace, *, buildx_image: str, environment: Mapping[st
     # The command is a placeholder. `docker create` fails without one (Docker
     # Engine 29.10.1), because the image declares none (the stage
     # `binaries-unix` of the Dockerfile of Buildx v0.39.1).
-    capture_checked(
-        ["docker", "create", "--name", source_container, buildx_image, _BUILDX_PATH_IN_IMAGE],
-        env=environment,
+    docker_client.capture(
+        ["create", "--name", source_container, buildx_image, _BUILDX_PATH_IN_IMAGE],
     )
-    pipe_checked(
-        source=["docker", "cp", f"{source_container}:{_BUILDX_PATH_IN_IMAGE}", "-"],
-        sink=["docker", "cp", "-", f"{_container_name(ws)}:{_BUILD_DIR}"],
-        env=environment,
+    docker_client.pipe(
+        source=["cp", f"{source_container}:{_BUILDX_PATH_IN_IMAGE}", "-"],
+        sink=["cp", "-", f"{_container_name(ws)}:{_BUILD_DIR}"],
     )
 
 
-def _build_buildx_command(ws: Workspace, arguments: list[str], *, tty: bool = False) -> list[str]:
-    """Returns the command that runs Buildx with `arguments` in the container of the builder.
+def _build_buildx_arguments(ws: Workspace, arguments: list[str], *, tty: bool = False) -> list[str]:
+    """Returns the arguments of `docker` that run Buildx with `arguments` in the builder.
 
     Buildx runs as the user of BuildKit in the directory of the build. With
     `tty`, Buildx writes to a terminal, and the command writes the standard
@@ -260,7 +252,6 @@ def _build_buildx_command(ws: Workspace, arguments: list[str], *, tty: bool = Fa
     (Docker Engine 29.10.1).
     """
     return [
-        "docker",
         "exec",
         # Buildx shows the progress in the form for a terminal only when it
         # writes to a terminal (`auto` under "Set type of progress output"
@@ -276,54 +267,50 @@ def _build_buildx_command(ws: Workspace, arguments: list[str], *, tty: bool = Fa
     ]
 
 
-def _register(ws: Workspace, *, environment: Mapping[str, str]) -> None:
-    capture_checked(
-        _build_buildx_command(
+def _register(ws: Workspace, *, docker_client: DockerClient) -> None:
+    docker_client.capture(
+        _build_buildx_arguments(
             ws,
             ["create", "--name", _BUILDX_BUILDER_NAME, "--driver", "remote", _BUILDKIT_ADDRESS],
         ),
-        env=environment,
     )
 
 
-def remove_builder(ws: Workspace, *, environment: Mapping[str, str]) -> None:
+def remove_builder(ws: Workspace, *, docker_client: DockerClient) -> None:
     """Removes the containers of the builder of `ws`.
 
     The containers are the container of the builder and the container
     that gives the program of Buildx. Succeeds when no container exists.
     """
-    capture_checked(
-        ["docker", "rm", "--force", _container_name(ws), _buildx_source_name(ws)],
-        env=environment,
+    docker_client.capture(
+        ["rm", "--force", _container_name(ws), _buildx_source_name(ws)],
         timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
     )
 
 
-def _discard_state(ws: Workspace, *, environment: Mapping[str, str]) -> None:
-    capture_checked(
-        ["docker", "volume", "rm", "--force", _state_volume_name(ws)],
-        env=environment,
+def _discard_state(ws: Workspace, *, docker_client: DockerClient) -> None:
+    docker_client.capture(
+        ["volume", "rm", "--force", _state_volume_name(ws)],
         timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
     )
 
 
-def _remove_after_failure(ws: Workspace, *, environment: Mapping[str, str]) -> None:
+def _remove_after_failure(ws: Workspace, *, docker_client: DockerClient) -> None:
     try:
-        remove_builder(ws, environment=environment)
+        remove_builder(ws, docker_client=docker_client)
     except CommandError as removal_error:
         # The error of the build is the one that the user must see.
         warn(f"cannot remove the builder: {removal_error}")
 
 
-def _show_output_of_exited_builder(ws: Workspace, *, environment: Mapping[str, str]) -> None:
+def _show_output_of_exited_builder(ws: Workspace, *, docker_client: DockerClient) -> None:
     """Shows the output of the container of the builder of `ws` when the container exited.
 
     Does nothing when the container runs or does not exist.
     """
     try:
-        exited_container_id = capture_checked(
+        exited_container_id = docker_client.capture(
             [
-                "docker",
                 "ps",
                 "--all",
                 "--quiet",
@@ -334,15 +321,13 @@ def _show_output_of_exited_builder(ws: Workspace, *, environment: Mapping[str, s
                 "--filter",
                 "status=exited",
             ],
-            env=environment,
             timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
         )
         if not exited_container_id:
             return
         warn("the builder exited. Its output follows.")
-        run_checked(
-            ["docker", "logs", _container_name(ws)],
-            env=environment,
+        docker_client.run(
+            ["logs", _container_name(ws)],
             timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
         )
     except CommandError as output_error:
@@ -370,7 +355,7 @@ def _build_bake_arguments(options: list[str]) -> list[str]:
     ]
 
 
-def _build_and_read_digest(ws: Workspace, *, environment: Mapping[str, str]) -> str:
+def _build_and_read_digest(ws: Workspace, *, docker_client: DockerClient) -> str:
     """Builds the image of `ws` without loading it, and returns the digest of its manifest."""
     arguments = _build_bake_arguments(
         [
@@ -378,14 +363,12 @@ def _build_and_read_digest(ws: Workspace, *, environment: Mapping[str, str]) -> 
             f"--metadata-file={_METADATA_PATH}",
         ]
     )
-    run_checked(
-        _build_buildx_command(ws, arguments, tty=sys.stdout.isatty()),
+    docker_client.run(
+        _build_buildx_arguments(ws, arguments, tty=sys.stdout.isatty()),
         cwd=UNWRITABLE_CWD,
-        env=environment,
     )
-    metadata = capture_checked(
-        ["docker", "exec", _container_name(ws), "cat", _METADATA_PATH],
-        env=environment,
+    metadata = docker_client.capture(
+        ["exec", _container_name(ws), "cat", _METADATA_PATH],
     )
     try:
         digest = json.loads(metadata)[IMAGE_TARGET][_DIGEST_KEY]
@@ -398,27 +381,25 @@ def _build_and_read_digest(ws: Workspace, *, environment: Mapping[str, str]) -> 
     return digest
 
 
-def _read_loaded_image_id(ws: Workspace, *, environment: Mapping[str, str]) -> str:
+def _read_loaded_image_id(ws: Workspace, *, docker_client: DockerClient) -> str:
     """Returns the ID of the image of `ws` in Docker, or an empty text when Docker has none."""
-    return capture_checked(
-        ["docker", "image", "ls", "--quiet", "--no-trunc", tagged_image_name(ws)],
-        env=environment,
+    return docker_client.capture(
+        ["image", "ls", "--quiet", "--no-trunc", tagged_image_name(ws)],
         timeout_in_seconds=_COMMAND_TIMEOUT_IN_SECONDS,
     ).strip()
 
 
-def _build_and_load(ws: Workspace, *, environment: Mapping[str, str]) -> None:
+def _build_and_load(ws: Workspace, *, docker_client: DockerClient) -> None:
     # The output for Docker is a tarball of the whole image. So the build
     # that has this output runs only for an image that Docker does not have.
-    digest = _build_and_read_digest(ws, environment=environment)
-    if _read_loaded_image_id(ws, environment=environment) == digest:
+    digest = _build_and_read_digest(ws, docker_client=docker_client)
+    if _read_loaded_image_id(ws, docker_client=docker_client) == digest:
         return
     arguments = _build_bake_arguments([f"--set={IMAGE_TARGET}.output={_OUTPUT_TO_STDOUT}"])
-    pipe_checked(
-        source=_build_buildx_command(ws, arguments),
-        sink=["docker", "load"],
+    docker_client.pipe(
+        source=_build_buildx_arguments(ws, arguments),
+        sink=["load"],
         cwd=UNWRITABLE_CWD,
-        env=environment,
     )
 
 
@@ -429,7 +410,7 @@ def build_image(
     apparmor_profile_name: str | None,
     bake_file: BakeFile,
     discard_state: bool,
-    environment: Mapping[str, str],
+    docker_client: DockerClient,
     restrict_egress: Callable[[str], None],
 ) -> None:
     """Builds the image of the container of `ws` on the builder of `ws`.
@@ -456,32 +437,32 @@ def build_image(
     destinations of the network namespace of that container, or raise
     CommandError.
 
-    `environment` is the environment of each command of Docker.
+    `docker_client` runs each command of Docker.
     """
     # A run that was killed during a build leaves the container, and the
     # container uses the state.
-    remove_builder(ws, environment=environment)
+    remove_builder(ws, docker_client=docker_client)
     if discard_state:
-        _discard_state(ws, environment=environment)
+        _discard_state(ws, docker_client=docker_client)
     try:
         _start(
             ws,
             buildkit_image=builder_images.buildkit_image,
             apparmor_profile_name=apparmor_profile_name,
-            environment=environment,
+            docker_client=docker_client,
         )
         restrict_egress(_container_name(ws))
-        _send_build_files(ws, bake_file=bake_file, environment=environment)
-        _install_buildx(ws, buildx_image=builder_images.buildx_image, environment=environment)
-        _register(ws, environment=environment)
-        _build_and_load(ws, environment=environment)
+        _send_build_files(ws, bake_file=bake_file, docker_client=docker_client)
+        _install_buildx(ws, buildx_image=builder_images.buildx_image, docker_client=docker_client)
+        _register(ws, docker_client=docker_client)
+        _build_and_load(ws, docker_client=docker_client)
     except BaseException as build_error:
         try:
             if isinstance(build_error, CommandError):
                 # `docker rm` removes the output of the container. When the
                 # container has exited, only that output states the reason.
-                _show_output_of_exited_builder(ws, environment=environment)
+                _show_output_of_exited_builder(ws, docker_client=docker_client)
         finally:
-            _remove_after_failure(ws, environment=environment)
+            _remove_after_failure(ws, docker_client=docker_client)
         raise
-    remove_builder(ws, environment=environment)
+    remove_builder(ws, docker_client=docker_client)
