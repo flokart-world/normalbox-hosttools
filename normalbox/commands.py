@@ -1,5 +1,6 @@
 import subprocess
 from collections.abc import Mapping
+from typing import IO
 
 from .errors import CommandError
 from .filtered_output import open_filtered_output
@@ -26,6 +27,7 @@ def _run_command(
     pass_fds: tuple[int, ...],
     env: Mapping[str, str] | None = None,
     input_text: str | None = None,
+    input_file: IO[bytes] | None = None,
 ) -> subprocess.CompletedProcess:
     def run(*, stdout: int, stderr: int) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -33,6 +35,7 @@ def _run_command(
             cwd=cwd,
             env=env,
             input=input_text,
+            stdin=input_file,
             timeout=timeout_in_seconds,
             stdout=stdout,
             stderr=stderr,
@@ -102,6 +105,90 @@ def capture_checked(
         env=env,
         input_text=input_text,
     ).stdout
+
+
+def feed_checked(
+    command: list[str],
+    *,
+    input_file: IO[bytes],
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Runs `command` with the rest of `input_file` as its standard input.
+
+    Reports a failure with the standard error of the command, as
+    capture_checked does.
+    """
+    _run_command(
+        command,
+        cwd=None,
+        timeout_in_seconds=None,
+        capture=True,
+        pass_fds=(),
+        env=env,
+        input_file=input_file,
+    )
+
+
+def _kill_and_reap(processes: list[subprocess.Popen]) -> None:
+    for process in processes:
+        process.kill()
+    for process in processes:
+        process.wait()
+        if process.stdout is not None:
+            process.stdout.close()
+
+
+def pipe_checked(
+    *,
+    source: list[str],
+    sink: list[str],
+    cwd: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Runs `source` and `sink`, and gives `sink` the standard output of `source` as its input.
+
+    The rest of the output of the 2 commands passes the filter, as the
+    output of run_checked does. Raises CommandError when a command cannot
+    start or when a command fails. The error names each command that failed.
+    """
+    commands = (source, sink)
+    command_lines = [quote_untrusted_text(" ".join(command)) for command in commands]
+    processes: list[subprocess.Popen] = []
+    try:
+        with open_filtered_output() as files:
+            for command, stdout in ((source, subprocess.PIPE), (sink, files.stdout)):
+                try:
+                    process = subprocess.Popen(
+                        command,
+                        cwd=cwd,
+                        env=env,
+                        stdin=processes[0].stdout if processes else None,
+                        stdout=stdout,
+                        stderr=files.stderr,
+                        # The terminal sends SIGINT and SIGHUP to no command
+                        # of a new session. normalbox ends the 2 commands
+                        # itself.
+                        start_new_session=True,
+                    )
+                except OSError as run_error:
+                    raise CommandError(
+                        f"cannot run {quote_untrusted_path(command[0])}: {run_error}"
+                    ) from None
+                processes.append(process)
+            assert processes[0].stdout is not None
+            processes[0].stdout.close()
+            for process in processes:
+                process.wait()
+    except BaseException:
+        _kill_and_reap(processes)
+        raise
+    failures = [
+        f"{command_line} failed with status {process.returncode}"
+        for command_line, process in zip(command_lines, processes, strict=True)
+        if process.returncode != 0
+    ]
+    if failures:
+        raise CommandError(", and ".join(failures))
 
 
 def _compose_command(*, project: str, args: list[str]) -> list[str]:

@@ -1,7 +1,7 @@
 import json
 import os
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,13 +35,20 @@ def feature_target(index: int) -> str:
 
 @dataclass(frozen=True, kw_only=True)
 class BakeFile:
+    """A bake file, and the directories that its targets build.
+
+    Each target names its build context by a path relative to the working
+    directory of the build. `context_dirs` gives the directory of the host
+    for each of these paths. So the build must run in a directory that has
+    the files of each directory of `context_dirs` under the path of its key.
+    """
+
     path: Path
-    context_dirs: tuple[Path, ...]
+    context_dirs: Mapping[str, Path]
 
 
-def _layer_target(*, context_dir: Path, build_args: dict[str, str], target_below: str) -> dict:
+def _layer_definition(*, build_args: dict[str, str], target_below: str) -> dict:
     return {
-        "context": str(context_dir),
         "args": {**build_args, "BASE": _IMAGE_BELOW_CONTEXT},
         "contexts": {_IMAGE_BELOW_CONTEXT: f"target:{target_below}"},
     }
@@ -58,7 +65,8 @@ def write_bake_file(
 ) -> Iterator[BakeFile]:
     """Writes and gives the bake file that builds the image of the container of `ws`.
 
-    The target BASE_TARGET builds `dockerfile` with `context_dir`. A target
+    The target BASE_TARGET builds `dockerfile` with `context_dir`, and
+    `dockerfile` must be in `context_dir`. A target
     for each layer of `image_layers` follows in order, and each one builds on
     the target before it. The target IMAGE_TARGET is the last one. It builds
     the layer of the host tools, and it names the result as the image of
@@ -69,13 +77,24 @@ def write_bake_file(
     The build must run inside the `with` block, because it reads the files
     of the layers from a temporary directory that the block removes.
     """
-    targets: dict[str, dict] = {
-        BASE_TARGET: {
-            "context": str(context_dir),
-            "dockerfile": str(dockerfile),
+    targets: dict[str, dict] = {}
+    context_dirs: dict[str, Path] = {}
+
+    def add_target(name: str, *, target_context_dir: Path, definition: dict) -> None:
+        targets[name] = {"context": name, **definition}
+        context_dirs[name] = target_context_dir
+
+    add_target(
+        BASE_TARGET,
+        target_context_dir=context_dir,
+        definition={
+            # Bake joins a relative path of the Dockerfile to the path of
+            # the build context (toBuildOpt() in bake/bake.go of Buildx
+            # v0.39.1).
+            "dockerfile": str(dockerfile.relative_to(context_dir)),
             "args": {"HOST_UID": str(os.getuid()), "HOST_GID": str(os.getgid())},
-        }
-    }
+        },
+    )
     target_below = BASE_TARGET
     with tempfile.TemporaryDirectory() as build_dir_name:
         build_dir = Path(build_dir_name)
@@ -84,21 +103,26 @@ def write_bake_file(
             layer_context_dir = build_dir / target_name
             layer_context_dir.mkdir()
             layer.write_context(directory=layer_context_dir)
-            targets[target_name] = _layer_target(
-                context_dir=layer_context_dir,
-                build_args={**layer.build_args(), "USER": config.user},
-                target_below=target_below,
+            add_target(
+                target_name,
+                target_context_dir=layer_context_dir,
+                definition=_layer_definition(
+                    build_args={**layer.build_args(), "USER": config.user},
+                    target_below=target_below,
+                ),
             )
             target_below = target_name
-        targets[IMAGE_TARGET] = {
-            **_layer_target(
-                context_dir=LAYER_CONTEXT,
-                build_args={"USER": config.user, "HOST_UID": str(os.getuid())},
-                target_below=target_below,
-            ),
-            "tags": [tagged_image_name(ws)],
-        }
+        add_target(
+            IMAGE_TARGET,
+            target_context_dir=LAYER_CONTEXT,
+            definition={
+                **_layer_definition(
+                    build_args={"USER": config.user, "HOST_UID": str(os.getuid())},
+                    target_below=target_below,
+                ),
+                "tags": [tagged_image_name(ws)],
+            },
+        )
         path = build_dir / _BAKE_FILE_NAME
         path.write_text(json.dumps({"target": targets}))
-        context_dirs = tuple(Path(definition["context"]) for definition in targets.values())
         yield BakeFile(path=path, context_dirs=context_dirs)

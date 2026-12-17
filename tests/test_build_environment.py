@@ -51,17 +51,4 @@ class BuildEnvironmentTest(unittest.TestCase):
         self.prepare(environment={"HOME": "/home/user"})
         self.assertEqual(os.listdir(self.config_dir), ["config.json"])
         config = self.read_config()
-        self.assertEqual(config["auths"], {"normalbox.invalid": {}})
-        self.assertEqual(set(config), {"auths", "cliPluginsExtraDirs"})
-
-    def test_the_configuration_names_the_plugins_dir_of_the_user(self):
-        self.prepare(environment={"HOME": "/home/user"})
-        self.assertEqual(
-            self.read_config()["cliPluginsExtraDirs"], ["/home/user/.docker/cli-plugins"]
-        )
-
-    def test_the_plugins_dir_follows_the_docker_config_of_the_user(self):
-        self.prepare(environment={"HOME": "/home/user", "DOCKER_CONFIG": "/etc/docker-user"})
-        self.assertEqual(
-            self.read_config()["cliPluginsExtraDirs"], ["/etc/docker-user/cli-plugins"]
-        )
+        self.assertEqual(config, {"auths": {"normalbox.invalid": {}}})

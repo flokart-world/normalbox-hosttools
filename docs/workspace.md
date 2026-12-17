@@ -38,7 +38,8 @@ that program control such a program of the host.
 A program in the box can write the Dockerfile. So the build runs on a
 builder of the workspace, and it does not use the configuration of your
 Docker client. The builder is a rootless BuildKit in a container on the
-daemon of your current Docker context. The container exists only during
+daemon of your current Docker context. Docker Buildx runs in the same
+container, and not on the host. The container exists only during
 the build. [builder.md](builder.md) describes the builder. The build has
 the following limits:
 
@@ -46,11 +47,14 @@ the following limits:
   you built with `docker build`. The build pulls each image from a
   registry.
 - It cannot pull an image that needs the credentials of a registry, such
-  as the credentials that `docker login` stores.
+  as the credentials that `docker login` stores or that an environment
+  variable holds. ["Buildx"](builder.md#buildx) states the reason.
 - It cannot connect to a service on the loopback interface of the host.
 - It cannot send a packet to an address that is not public, except to
   port 53 of the name servers of the host. See
   ["The rules of the builder"](egress.md#the-rules-of-the-builder).
+  These 2 limits also hold for the requests that Buildx makes for a
+  registry of the Dockerfile.
 - It does not get the proxy settings of `config.json` as build args.
 - It cannot use a user or a group with an ID above 65536.
 - It cannot run a step with `RUN --security=insecure`.

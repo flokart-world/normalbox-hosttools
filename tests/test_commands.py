@@ -1,5 +1,6 @@
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,11 @@ from normalbox import commands
 from normalbox.errors import CommandError
 from tests.process_results import completed
 from tests.stderr_fd import capture_stderr_fd
+
+# record_started_processes replaces subprocess.Popen, so these names keep
+# the class and its wait.
+_Popen = subprocess.Popen
+_wait = subprocess.Popen.wait
 
 
 class CommandsTest(unittest.TestCase):
@@ -78,6 +84,132 @@ class CommandsTest(unittest.TestCase):
             ["sh", "-c", f"head -c 4 <&{read_fd}"], pass_fds=(read_fd,)
         )
         self.assertEqual(output, "data")
+
+    def temporary_path(self, name):
+        return Path(self.enterContext(tempfile.TemporaryDirectory())) / name
+
+    def test_feeds_a_command_the_rest_of_the_given_file(self):
+        output_file = self.temporary_path("output")
+        with tempfile.TemporaryFile() as input_file:
+            input_file.write(b"skipped data")
+            input_file.seek(len(b"skipped "))
+            commands.feed_checked(["sh", "-c", f"cat > {output_file}"], input_file=input_file)
+        self.assertEqual(output_file.read_bytes(), b"data")
+
+    def test_reports_a_failed_command_that_was_fed_with_its_stderr(self):
+        with (
+            tempfile.TemporaryFile() as input_file,
+            self.assertRaisesRegex(CommandError, r"sh -c .* failed with status 3: 'bad'"),
+        ):
+            commands.feed_checked(["sh", "-c", "echo bad >&2; exit 3"], input_file=input_file)
+
+    def test_a_pipe_gives_the_output_of_the_source_to_the_sink(self):
+        output_file = self.temporary_path("output")
+        commands.pipe_checked(
+            source=["printf", "a\\377b"],
+            sink=["sh", "-c", f"cat > {output_file}"],
+            cwd="/",
+            env=os.environ,
+        )
+        self.assertEqual(output_file.read_bytes(), b"a\xffb")
+
+    def test_a_pipe_runs_each_command_in_the_given_directory_and_environment(self):
+        output_file = self.temporary_path("output")
+        show = "pwd; echo $ONLY_VARIABLE"
+        commands.pipe_checked(
+            source=["/bin/sh", "-c", show],
+            sink=["/bin/sh", "-c", f"/bin/cat > {output_file}; {{ {show}; }} >> {output_file}"],
+            cwd="/",
+            env={"ONLY_VARIABLE": "value"},
+        )
+        self.assertEqual(output_file.read_text(), "/\nvalue\n/\nvalue\n")
+
+    def test_a_pipe_passes_the_other_output_of_its_commands_through_the_filter(self):
+        output_file = self.temporary_path("output")
+        with capture_stderr_fd(output_file):
+            commands.pipe_checked(
+                source=["sh", "-c", r'printf "a\033]52;c;ZWNobw==\007b\n" >&2'],
+                sink=["sh", "-c", "cat; echo sink >&2"],
+            )
+        self.assertEqual(sorted(output_file.read_text().splitlines()), ["ab", "sink"])
+
+    def test_a_pipe_reports_each_command_that_failed(self):
+        for source_status, sink_status, message in (
+            (3, 0, "^'sh -c exit 3' failed with status 3$"),
+            (0, 4, "^'sh -c cat; exit 4' failed with status 4$"),
+            (
+                3,
+                4,
+                "^'sh -c exit 3' failed with status 3,"
+                " and 'sh -c cat; exit 4' failed with status 4$",
+            ),
+        ):
+            with self.subTest(message), self.assertRaisesRegex(CommandError, message):
+                commands.pipe_checked(
+                    source=["sh", "-c", f"exit {source_status}"],
+                    sink=["sh", "-c", f"cat; exit {sink_status}"],
+                )
+
+    def record_started_processes(self):
+        """Returns the list that gets each process that a later call of subprocess.Popen starts."""
+        processes = []
+
+        def start_and_record(*args, **kwargs):
+            process = _Popen(*args, **kwargs)
+            processes.append(process)
+            return process
+
+        self.enterContext(mock.patch("subprocess.Popen", side_effect=start_and_record))
+        return processes
+
+    def test_a_pipe_reports_a_command_that_cannot_start(self):
+        missing = str(self.temporary_path("missing"))
+        with self.assertRaisesRegex(CommandError, f"^cannot run {re.escape(repr(missing))}"):
+            commands.pipe_checked(source=[missing], sink=["cat"])
+        processes = self.record_started_processes()
+        with self.assertRaisesRegex(CommandError, f"^cannot run {re.escape(repr(missing))}"):
+            commands.pipe_checked(source=["sleep", "30"], sink=[missing])
+        (source,) = processes
+        self.assertEqual(source.returncode, -signal.SIGKILL)
+
+    def test_the_source_of_a_pipe_ends_when_the_sink_has_exited(self):
+        with self.assertRaisesRegex(CommandError, f"^'yes' failed with status {-signal.SIGPIPE}$"):
+            commands.pipe_checked(source=["yes"], sink=["true"])
+
+    def test_an_interrupt_ends_the_commands_of_a_pipe(self):
+        processes = self.record_started_processes()
+        waits = []
+
+        def interrupt_first_wait(process, timeout=None):
+            waits.append(process)
+            if len(waits) == 1:
+                raise KeyboardInterrupt
+            return _wait(process, timeout)
+
+        with (
+            mock.patch.object(_Popen, "wait", autospec=True, side_effect=interrupt_first_wait),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            commands.pipe_checked(source=["sleep", "30"], sink=["cat"])
+        # The first wait is the interrupted one, and the other 2 are the
+        # waits that reap the 2 commands.
+        self.assertEqual(len(waits), 3)
+        self.assertEqual(
+            [process.returncode for process in processes], [-signal.SIGKILL, -signal.SIGKILL]
+        )
+        source, _ = processes
+        self.assertTrue(source.stdout.closed)
+
+    def test_a_pipe_runs_each_command_in_a_session_of_its_own(self):
+        output_file = self.temporary_path("output")
+        show = "ps -o sid= -p $$"
+        commands.pipe_checked(
+            source=["sh", "-c", show],
+            sink=["sh", "-c", f"cat > {output_file}; {show} >> {output_file}"],
+        )
+        sessions = {int(session) for session in output_file.read_text().split()}
+        self.assertEqual(len(sessions), 2)
+        self.assertNotIn(os.getsid(0), sessions)
 
     def test_compose_runs_in_the_root_directory_with_the_project(self):
         with mock.patch.object(commands, "run_checked") as run:

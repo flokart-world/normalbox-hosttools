@@ -25,7 +25,8 @@ systemd, in which they install these files. The tests of
 `dockerbot-dind` run a program that replaces Docker.
 [dind-host.md](dind-host.md) describes these files.
 
-The tests of the builder run the image `moby/buildkit:rootless`, which
+The tests of the builder pull the images `docker/buildx-bin:latest` and
+`moby/buildkit:rootless`. They run the second image, which
 needs the IDs that ["Requirements"](builder.md#requirements) states. On
 a daemon without them, `NORMALBOX_TEST_BUILDKIT_IMAGE` must be set to an
 image of rootless BuildKit whose `/etc/subuid` and `/etc/subgid` name IDs
@@ -77,7 +78,7 @@ env NORMALBOX_WINDOWS_TEST=native python3 -m unittest tests.test_chrome_bridge_o
 
 ["The seccomp profile"](builder.md#the-seccomp-profile) states why
 `start` can fail at the build with a later release of BuildKit. The
-tests of the builder pull the same image when
+tests of the builder run the same image when
 `NORMALBOX_TEST_BUILDKIT_IMAGE` is not set, so they fail with such a
 release. Do the following steps then:
 

@@ -160,10 +160,10 @@ def _build_images(
     egress_image_id: str,
     builder_apparmor_profile_name: str | None,
 ) -> None:
-    # The Docker client follows a symbolic link in the path of the build
-    # context and of the Dockerfile (Docker Buildx v0.39.1), and a program in
-    # the box can make such a link at any time. The build therefore reads a
-    # copy that only the Unix user of the host can write.
+    # A program in the box can replace a part of a path in the workspace with
+    # a symbolic link at any time. If we read the build context in the
+    # workspace, such a link makes us send a file that is outside the
+    # workspace to the builder.
     make_private_directory(ws.runtime_dir)
     with tempfile.TemporaryDirectory(dir=ws.runtime_dir, prefix=_BUILD_CONTEXT_PREFIX) as name:
         context_dir = Path(name)
@@ -186,7 +186,7 @@ def _build_images(
         ):
             builder.build_image(
                 ws,
-                builder_image=builder.pull_builder_image(environment=environment),
+                builder_images=builder.pull_builder_images(environment=environment),
                 apparmor_profile_name=builder_apparmor_profile_name,
                 bake_file=bake_file,
                 discard_state=rebuild,

@@ -83,8 +83,8 @@ class BakeFileTest(unittest.TestCase):
             self.assertEqual(
                 targets["base"],
                 {
-                    "context": "/c",
-                    "dockerfile": "/c/Dockerfile",
+                    "context": "base",
+                    "dockerfile": "Dockerfile",
                     "args": {"HOST_UID": "1234", "HOST_GID": "5678"},
                 },
             )
@@ -94,7 +94,7 @@ class BakeFileTest(unittest.TestCase):
             FakeImageLayer(text="FROM first\n", layer_build_args={"FIRST": "1"}),
             FakeImageLayer(text="FROM second\n"),
         )
-        with bake_targets(ws=self.ws, image_layers=layers) as (targets, _):
+        with bake_targets(ws=self.ws, image_layers=layers) as (targets, bake_file):
             self.assertEqual(list(targets), ["base", "feature-0", "feature-1", "image"])
             for name, name_below, args, text in (
                 ("feature-0", "base", {"USER": "dev", "FIRST": "1"}, "FROM first\n"),
@@ -105,7 +105,9 @@ class BakeFileTest(unittest.TestCase):
                     base = target["args"]["BASE"]
                     self.assertEqual(target["args"], {**args, "BASE": base})
                     self.assertEqual(target["contexts"], {base: f"target:{name_below}"})
-                    self.assertEqual((Path(target["context"]) / "Dockerfile").read_text(), text)
+                    self.assertEqual(target["context"], name)
+                    context_dir = bake_file.context_dirs[name]
+                    self.assertEqual((context_dir / "Dockerfile").read_text(), text)
                     self.assertNotIn("tags", target)
                     self.assertNotIn("output", target)
             image = targets["image"]
@@ -123,7 +125,7 @@ class BakeFileTest(unittest.TestCase):
     def test_only_the_image_target_names_an_image_and_no_target_states_an_output(self):
         with bake_targets(ws=self.ws) as (targets, _):
             image = targets["image"]
-            self.assertEqual(image["context"], str(images.LAYER_CONTEXT))
+            self.assertEqual(image["context"], "image")
             self.assertEqual(image["contexts"], {image["args"]["BASE"]: "target:base"})
             self.assertEqual(image["tags"], ["normalbox-workspace-ws:latest"])
             self.assertNotIn("tags", targets["base"])
@@ -136,18 +138,34 @@ class BakeFileTest(unittest.TestCase):
         self.assertEqual(args["USER"], "dev")
         self.assertEqual(args["HOST_UID"], "1234")
 
-    def test_names_each_directory_that_the_builds_read(self):
+    def test_gives_the_directory_of_the_build_context_of_each_target(self):
         layer = FakeImageLayer(text="FROM first\n")
         with bake_targets(ws=self.ws, image_layers=(layer,)) as (targets, bake_file):
             self.assertEqual(
-                [str(directory) for directory in bake_file.context_dirs],
+                list(bake_file.context_dirs),
                 [targets[name]["context"] for name in ("base", "feature-0", "image")],
             )
+            self.assertEqual(bake_file.context_dirs["base"], Path("/c"))
+            self.assertEqual(bake_file.context_dirs["image"], images.LAYER_CONTEXT)
+            self.assertEqual(
+                (bake_file.context_dirs["feature-0"] / "Dockerfile").read_text(), "FROM first\n"
+            )
+
+    def test_the_base_target_names_its_dockerfile_by_the_path_in_the_build_context(self):
+        with images.write_bake_file(
+            ws=self.ws,
+            config=GuestConfig(user="dev"),
+            image_layers=(),
+            dockerfile=Path("/c/sub/Dockerfile"),
+            context_dir=Path("/c"),
+        ) as bake_file:
+            base = json.loads(bake_file.path.read_text())["target"]["base"]
+        self.assertEqual(base["dockerfile"], "sub/Dockerfile")
 
     def test_removes_the_files_of_the_layers_after_the_block(self):
         layer = FakeImageLayer(text="FROM first\n")
         with bake_targets(ws=self.ws, image_layers=(layer,)) as (targets, bake_file):
-            layer_context_dir = Path(targets["feature-0"]["context"])
+            layer_context_dir = bake_file.context_dirs["feature-0"]
             self.assertTrue(layer_context_dir.is_dir())
         self.assertFalse(layer_context_dir.exists())
         self.assertFalse(bake_file.path.exists())

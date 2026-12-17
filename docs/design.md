@@ -499,6 +499,17 @@ image and the volume of the builder through the Dockerfile.
     has the images of the other workspaces.
   - A cache mount of `RUN --mount=type=cache` is shared by every build on
     the daemon that names the same id.
+- **Docker Buildx on the host.** ["Buildx"](builder.md#buildx) states
+  what a registry of the Dockerfile can make the client of BuildKit do.
+- **The variable `BUILDKIT_NO_CLIENT_TOKEN` for a Buildx on the host.**
+  With the variable, BuildKit requests the token itself, in the
+  container of the builder. BuildKit then asks the client for the
+  credentials themselves in place of a token (`AddResponses` in
+  `util/resolver/authorizer.go` of BuildKit v0.35.1). So the variable is
+  safe only while the client finds no credentials of the user, and a
+  later release of Buildx can add a place where it finds them. The
+  documents of BuildKit v0.35.1 and of Buildx v0.39.1 do not state the
+  variable.
 - **A container of the builder that stays while the workspace runs.** No
   program uses the container between 2 builds.
 - **The `docker-container` driver of Docker Buildx.** The driver starts

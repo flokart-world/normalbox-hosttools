@@ -36,7 +36,7 @@ def target_build_command(*, ws, config, image_layers, target, tag):
         command = ["docker", "build", "-t", tag]
         for name, value in {**definition["args"], "BASE": base_image_name(ws)}.items():
             command += ["--build-arg", f"{name}={value}"]
-        yield [*command, definition["context"]]
+        yield [*command, str(bake_file.context_dirs[definition["context"]])]
 
 
 def feature_layer_build_command(*, ws, config, image_layers):

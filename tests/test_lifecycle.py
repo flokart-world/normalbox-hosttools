@@ -1455,8 +1455,9 @@ class LifecycleTest(WorkspaceTestCase):
 
         def build_image(ws, *, bake_file, **kwargs):
             base = json.loads(bake_file.path.read_text())["target"]["base"]
-            dockerfile = Path(base["dockerfile"])
-            builds.append((Path(base["context"]), dockerfile, dockerfile.read_text()))
+            context_dir = bake_file.context_dirs[base["context"]]
+            dockerfile = context_dir / base["dockerfile"]
+            builds.append((context_dir, dockerfile, dockerfile.read_text()))
 
         self.builder.build_image.side_effect = build_image
         self.build_images(rebuild=False)
@@ -1523,13 +1524,13 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(config_dirs_during_the_build, [True])
         self.assertFalse(config_dir.exists())
 
-    def test_the_build_runs_on_the_builder_image_that_the_pull_returns(self):
+    def test_the_build_runs_with_the_builder_images_that_the_pull_returns(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
-        self.builder.pull_builder_image.return_value = "pulled-image-id"
         self.build_images(rebuild=False)
-        self.builder.pull_builder_image.assert_called_once_with(environment=_BUILD_ENVIRONMENT)
-        self.assertEqual(
-            self.builder.build_image.call_args.kwargs["builder_image"], "pulled-image-id"
+        self.builder.pull_builder_images.assert_called_once_with(environment=_BUILD_ENVIRONMENT)
+        self.assertIs(
+            self.builder.build_image.call_args.kwargs["builder_images"],
+            self.builder.pull_builder_images.return_value,
         )
 
     def test_only_a_rebuild_discards_the_state_of_the_builder(self):

@@ -13,13 +13,8 @@ from .errors import CommandError
 
 _CONTEXT_INSPECT_TIMEOUT_IN_SECONDS = 30
 _CONFIG_FILE_NAME = "config.json"
-_PLUGINS_DIR_NAME = "cli-plugins"
 # The reserved top-level domain .invalid names no registry.
 _PLACEHOLDER_REGISTRY = "normalbox.invalid"
-
-
-def _user_config_dir() -> Path:
-    return Path(os.environ.get("DOCKER_CONFIG") or Path.home() / ".docker")
 
 
 def _resolve_docker_host() -> str:
@@ -53,11 +48,6 @@ def prepare_build_environment(*, config_dir: Path) -> dict[str, str]:
         # the configuration has no entry in "auths", no credential store and
         # no credential helper. So this entry prevents the use of the helper.
         "auths": {_PLACEHOLDER_REGISTRY: {}},
-        # The configuration directory of the user can hold the Buildx that
-        # the user installed. docker also looks for a plugin in the
-        # directories of this key (getPluginDirs() in
-        # cli-plugins/manager/manager.go of Docker CLI v29.10.1).
-        "cliPluginsExtraDirs": [str(_user_config_dir() / _PLUGINS_DIR_NAME)],
     }
     (config_dir / _CONFIG_FILE_NAME).write_text(json.dumps(config))
     environment = {**os.environ, "DOCKER_CONFIG": str(config_dir), "DOCKER_HOST": host}

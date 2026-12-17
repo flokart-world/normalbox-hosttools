@@ -2,7 +2,8 @@
 
 The builder is a rootless BuildKit that builds the image of a workspace.
 A workspace does not share its builder with another workspace. The
-builder runs in a container on the daemon of Docker.
+builder runs in a container on the daemon of Docker. Docker Buildx, the
+client of BuildKit, runs in the same container.
 ["Dockerfile"](workspace.md#dockerfile) states the limits of a build.
 
 The following files of BuildKit v0.35.1 are the sources of this file.
@@ -12,6 +13,8 @@ of https://github.com/moby/buildkit:
 - `docs/rootless.md`, which this file calls the rootless document.
 - `executor/oci/spec_linux.go` and `go.mod`, which were read and not
   run.
+- `exporter/oci/export.go` and
+  `session/auth/authprovider/authprovider.go`.
 
 ## Requirements
 
@@ -76,22 +79,28 @@ above restricts nothing, so it allows them.
 
 `start` does the following steps for a build:
 
-1. It pulls the image `moby/buildkit:rootless` of Docker Hub. The tag
-   moves with each release of BuildKit.
-2. It removes the container of the builder, which a killed run can
-   leave. With `--rebuild`, it also removes the volume that holds the
+1. It pulls the images `moby/buildkit:rootless` and
+   `docker/buildx-bin:latest` of Docker Hub. The first tag moves with
+   each release of BuildKit, and the second one with each release of
+   Buildx.
+2. It removes the 2 containers of step 3 and step 5, which a killed run
+   can leave. With `--rebuild`, it also removes the volume that holds the
    layer cache and the cache mounts of the earlier builds.
-3. It starts the container.
+3. It starts the container of the builder.
 4. It loads [the egress limits](egress.md) into the network namespace
    of the container.
-5. It runs the build through the `remote` driver of Docker Buildx.
-   Buildx connects to BuildKit through the daemon of Docker, so the
+5. It copies the files of the build and the program of Buildx into the
+   container. The program comes from a second container, which `start`
+   creates from the image of Buildx and does not start.
+6. It runs the build with Buildx in the container. Buildx connects to
+   BuildKit through the socket of BuildKit in the container, so the
    container publishes no port. The build gives the digest of the
    manifest of the image.
-6. It loads the image into Docker, unless Docker has an image of the
-   workspace whose ID is that digest. ["The load"](#the-load) states
-   when the 2 values are equal.
-7. It removes the container.
+7. It loads the image into Docker, unless Docker has an image of the
+   workspace whose ID is that digest. For the load, Buildx writes the
+   tarball of the image to its standard output, and `docker load` reads
+   it. ["The load"](#the-load) states when the 2 values are equal.
+8. It removes the 2 containers.
 
 When a step fails and the container has exited, `start` shows the
 output of the container before it removes the container.
@@ -128,6 +137,23 @@ rootless document states the following 2 facts about a build step:
 So a build step runs in the network namespace of the container, which
 has the egress limits.
 
+## Buildx
+
+A program in the box can write the Dockerfile, so it chooses the
+registries of a build. A registry can make the client of BuildKit request
+a URL that the registry chooses, and can make the client send the
+credentials that it finds for the registry (`FetchToken` and
+`Credentials` in `session/auth/authprovider/authprovider.go`). So
+normalbox runs Buildx in the container of the builder, where the
+following facts hold:
+
+- The requests of Buildx start in the network namespace of the
+  container, which has the egress limits. The loopback interface that
+  Buildx reaches is the loopback interface of the container.
+- Buildx has no environment variable of the host.
+- Of the files of the host, Buildx has only the bake file that normalbox
+  writes and a copy of each build context.
+
 ## The load
 
 `start` loads the image when the ID of the image in Docker differs from
@@ -138,10 +164,10 @@ image the container gets:
 - A daemon with the containerd image store makes the ID of an image
   from the digest of the manifest or of the index that the image names
   (`daemon/containerd/image_list.go` of Docker Engine 29.10.1). The
-  image that `start` loads names a manifest. For such a daemon, Buildx
-  asks BuildKit for that digest and not for the digest of the image
-  config (`build/opt.go` of Buildx v0.39.1). On a daemon that makes the
-  ID from another value, each `start` loads the image.
+  tarball that BuildKit writes for the load names the manifest of the
+  image (`archiveexporter.WithManifest` in `exporter/oci/export.go`). On
+  a daemon that makes the ID from another value, each `start` loads the
+  image.
 - BuildKit does not state that 2 builds give the same digest. In
   BuildKit v0.35.1, a build writes no time of its own into the image
   when no `SOURCE_DATE_EPOCH` is set. The Dockerfile frontend removes

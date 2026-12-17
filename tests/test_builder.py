@@ -1,3 +1,5 @@
+import contextlib
+import dataclasses
 import http.server
 import io
 import json
@@ -5,6 +7,7 @@ import os
 import platform
 import signal
 import subprocess
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -39,10 +42,21 @@ from tests.process_results import completed
 from tests.stderr_fd import capture_stderr_fd
 
 _ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
-_BAKE_FILE = BakeFile(path=Path("/b/bake.json"), context_dirs=(Path("/c"), Path("/l")))
 _PULL = ["docker", "pull", "moby/buildkit:rootless"]
 _INSPECT = ["docker", "image", "inspect", "--format", "{{.Id}}", "moby/buildkit:rootless"]
-_REMOVE = ["docker", "rm", "--force", "normalbox-ws-builder"]
+_PULL_BUILDX = ["docker", "pull", "docker/buildx-bin:latest"]
+_INSPECT_BUILDX = [
+    "docker",
+    "image",
+    "inspect",
+    "--format",
+    "{{.Id}}",
+    "docker/buildx-bin:latest",
+]
+_BUILDER = "normalbox-ws-builder"
+_BUILDX_SOURCE = "normalbox-ws-buildx-source"
+_BUILD_DIR = "/opt/normalbox"
+_REMOVE = ["docker", "rm", "--force", _BUILDER, _BUILDX_SOURCE]
 _FIND_EXITED = [
     "docker",
     "ps",
@@ -53,14 +67,14 @@ _FIND_EXITED = [
     "--filter",
     "status=exited",
 ]
-_SHOW_OUTPUT = ["docker", "logs", "normalbox-ws-builder"]
+_SHOW_OUTPUT = ["docker", "logs", _BUILDER]
 _DISCARD_STATE = ["docker", "volume", "rm", "--force", "normalbox-ws_builder-state"]
 _RUN = [
     "docker",
     "run",
     "--detach",
     "--name",
-    "normalbox-ws-builder",
+    _BUILDER,
     "--runtime",
     "runc",
     "--security-opt",
@@ -81,37 +95,59 @@ _RUN = [
 ]
 _SECCOMP_OPTION_INDEX = _RUN.index("seccomp=<profile>")
 _APPARMOR_OPTION_INDEX = _RUN.index("apparmor=unconfined")
-_REGISTER = [
+_SEND_FILES = ["docker", "cp", "-", f"{_BUILDER}:/"]
+_CREATE_BUILDX_SOURCE = [
     "docker",
-    "buildx",
     "create",
     "--name",
-    "normalbox-ws",
+    _BUILDX_SOURCE,
+    "buildx-image-id",
+    "/buildx",
+]
+_COPY_BUILDX = [
+    *["docker", "cp", f"{_BUILDX_SOURCE}:/buildx", "-"],
+    "|",
+    *["docker", "cp", "-", f"{_BUILDER}:{_BUILD_DIR}"],
+]
+_BUILDX_IN_BUILDER = [
+    "--user",
+    "1000:1000",
+    "--workdir",
+    _BUILD_DIR,
+    _BUILDER,
+    f"{_BUILD_DIR}/buildx",
+]
+_BUILDX = ["docker", "exec", *_BUILDX_IN_BUILDER]
+_BUILDX_ON_TERMINAL = ["docker", "exec", "--tty", *_BUILDX_IN_BUILDER]
+_REGISTER = [
+    *_BUILDX,
+    "create",
+    "--name",
+    "normalbox",
     "--driver",
     "remote",
-    "docker-container://normalbox-ws-builder",
+    "unix:///run/user/1000/buildkit/buildkitd.sock",
 ]
-_BAKE_COMMAND_PREFIX = [
-    "docker",
-    "buildx",
-    "bake",
-    "--builder",
-    "normalbox-ws",
-    "--allow=fs.read=/c",
-    "--allow=fs.read=/l",
-    "-f",
-    "/b/bake.json",
-    "--provenance=false",
-]
-_METADATA_OPTION_PREFIX = "--metadata-file="
-_BUILD_FOR_DIGEST = [
-    *_BAKE_COMMAND_PREFIX,
+_BAKE_ARGUMENTS = ["bake", "--builder", "normalbox", "-f", "bake.json", "--provenance=false"]
+_BAKE = [*_BUILDX, *_BAKE_ARGUMENTS]
+_DIGEST_BUILD_ARGUMENTS = [
+    *_BAKE_ARGUMENTS,
     "--set=image.output=type=image",
-    f"{_METADATA_OPTION_PREFIX}<metadata>",
+    f"--metadata-file={_BUILD_DIR}/metadata.json",
     "image",
 ]
+_BUILD_FOR_DIGEST = [*_BUILDX, *_DIGEST_BUILD_ARGUMENTS]
+_BUILD_FOR_DIGEST_ON_TERMINAL = [*_BUILDX_ON_TERMINAL, *_DIGEST_BUILD_ARGUMENTS]
+_READ_METADATA = ["docker", "exec", _BUILDER, "cat", f"{_BUILD_DIR}/metadata.json"]
 _FIND_LOADED = ["docker", "image", "ls", "--quiet", "--no-trunc", "normalbox-workspace-ws:latest"]
-_LOAD = [*_BAKE_COMMAND_PREFIX, "--set=image.output=type=docker", "image"]
+_LOAD = [*_BAKE, "--set=image.output=type=docker,dest=-", "image", "|", "docker", "load"]
+_PREPARE = [
+    _RUN,
+    _SEND_FILES,
+    _CREATE_BUILDX_SOURCE,
+    _COPY_BUILDX,
+    _REGISTER,
+]
 _DIGEST_KEY = "containerimage.digest"
 _DIGEST = "sha256:1234"
 # The shell reports 128 plus the number of the signal that ended a program.
@@ -122,117 +158,253 @@ def _is_start(command):
     return command[:2] == ["docker", "run"]
 
 
-def _find_metadata_file(command):
-    for argument in command:
-        if argument.startswith(_METADATA_OPTION_PREFIX):
-            return Path(argument.removeprefix(_METADATA_OPTION_PREFIX))
-    return None
+class _FakeDocker:
+    """Replaces the commands of Docker, and records them in the order of their start.
 
+    `commands` has each command without the path of a temporary file. A
+    pipe of 2 commands is 1 command with the item "|" between them. `calls`
+    has the keyword arguments of each command in the same order.
 
-def _commands(run):
-    """Returns the commands of the calls of `run`, without the paths of the temporary files."""
-    commands = [list(call.args[0]) for call in run.call_args_list]
-    for command in commands:
-        if _is_start(command):
-            command[_SECCOMP_OPTION_INDEX] = "seccomp=<profile>"
-        for index, argument in enumerate(command):
-            if argument.startswith(_METADATA_OPTION_PREFIX):
-                command[index] = f"{_METADATA_OPTION_PREFIX}<metadata>"
-    return commands
-
-
-def _fake_run(results=None, *, metadata=None):
-    """Returns a replacement of `subprocess.run` that writes the metadata file of a build.
-
-    The calls return `results` in order, or raise the result that is an
-    exception. Without `results`, each call succeeds with no output. A
-    build that succeeds writes `metadata`, which by default states _DIGEST.
+    Each item of `outcomes` is a command and its outcome. A command takes
+    the first outcome of its own that no command took before. The outcome
+    is the result of the command, or an exception that the command raises.
+    A command without an outcome succeeds. Then the read of the metadata
+    gives `metadata`, which by default states _DIGEST, and any other
+    command gives no output.
     """
-    remaining_results = None if results is None else iter(results)
-    if metadata is None:
-        metadata = {"image": {_DIGEST_KEY: _DIGEST}}
 
-    def run(command, **kwargs):
-        result = completed() if remaining_results is None else next(remaining_results)
-        if isinstance(result, BaseException):
-            raise result
-        metadata_file = _find_metadata_file(command)
-        if metadata_file is not None and result.returncode == 0:
-            metadata_file.write_text(json.dumps(metadata))
-        return result
+    def __init__(self, outcomes=(), *, metadata=None):
+        self.commands = []
+        self.calls = []
+        self.archive = None
+        self._outcomes = list(outcomes)
+        self._metadata = {"image": {_DIGEST_KEY: _DIGEST}} if metadata is None else metadata
 
-    return run
+    def _record(self, command, kwargs):
+        recorded_command = list(command)
+        if _is_start(recorded_command):
+            recorded_command[_SECCOMP_OPTION_INDEX] = "seccomp=<profile>"
+        self.commands.append(recorded_command)
+        self.calls.append(kwargs)
+        for index, (outcome_command, outcome) in enumerate(self._outcomes):
+            if outcome_command == recorded_command:
+                del self._outcomes[index]
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return outcome
+        return None
+
+    def run(self, command, **kwargs):
+        if list(command) == _SEND_FILES:
+            self.archive = kwargs["stdin"].read()
+        outcome = self._record(command, kwargs)
+        if outcome is not None:
+            return outcome
+        if list(command) == _READ_METADATA:
+            return completed(stdout=json.dumps(self._metadata))
+        return completed()
+
+    def pipe(self, *, source, sink, **kwargs):
+        self._record([*source, "|", *sink], kwargs)
+
+    def call_of(self, command):
+        return self.calls[self.commands.index(command)]
 
 
 class BuilderCommandTest(unittest.TestCase):
     def setUp(self):
         self.ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
         self.stderr = self.enterContext(redirect_stderr(io.StringIO()))
+        # The commands depend on whether the output is a terminal, so each
+        # test fixes that.
+        self.stdout_isatty = self.enterContext(mock.patch("sys.stdout.isatty", return_value=False))
         self.restrict_egress = mock.Mock()
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bake_path = self.base / "written-bake.json"
+        bake_path.write_text('{"target": {}}')
+        self.context_dir = self.base / "context"
+        self.context_dir.mkdir()
+        self.bake_file = BakeFile(path=bake_path, context_dirs={"base": self.context_dir})
+
+    def fake_docker(self, outcomes=(), *, metadata=None):
+        docker = _FakeDocker(outcomes, metadata=metadata)
+        self.enterContext(mock.patch("subprocess.run", side_effect=docker.run))
+        self.enterContext(mock.patch.object(builder, "pipe_checked", side_effect=docker.pipe))
+        return docker
 
     def build(self, *, discard_state=False, apparmor_profile_name=None):
         builder.build_image(
             self.ws,
-            builder_image="image-id",
+            builder_images=builder.BuilderImageSet(
+                buildkit_image="image-id", buildx_image="buildx-image-id"
+            ),
             apparmor_profile_name=apparmor_profile_name,
-            bake_file=_BAKE_FILE,
+            bake_file=self.bake_file,
             discard_state=discard_state,
             environment=_ENVIRONMENT,
             restrict_egress=self.restrict_egress,
         )
 
-    def test_the_pull_returns_the_id_of_the_pulled_image(self):
-        results = [completed(), completed(stdout="sha256:1234\n")]
+    def test_the_pull_returns_the_ids_of_the_pulled_images(self):
+        results = [
+            completed(),
+            completed(stdout="sha256:1234\n"),
+            completed(),
+            completed(stdout="sha256:5678\n"),
+        ]
         with mock.patch("subprocess.run", side_effect=results) as run:
-            image = builder.pull_builder_image(environment=_ENVIRONMENT)
-        self.assertEqual(image, "sha256:1234")
-        self.assertEqual(_commands(run), [_PULL, _INSPECT])
-        pull, inspect = run.call_args_list
-        self.assertEqual(pull.kwargs["env"], _ENVIRONMENT)
-        self.assertEqual(inspect.kwargs["env"], _ENVIRONMENT)
-        self.assertIsNone(pull.kwargs["timeout"])
-        self.assertIsNotNone(inspect.kwargs["timeout"])
-
-    def test_the_builder_runs_under_the_named_apparmor_profile(self):
-        with mock.patch("subprocess.run", side_effect=_fake_run()) as run:
-            self.build(apparmor_profile_name="profile-of-the-builder")
-        run_command = _commands(run)[1]
-        self.assertEqual(run_command[_APPARMOR_OPTION_INDEX], "apparmor=profile-of-the-builder")
-
-    def test_a_build_runs_on_a_builder_that_exists_only_during_the_build(self):
-        with mock.patch("subprocess.run", side_effect=_fake_run()) as run:
-            self.build()
+            builder_images = builder.pull_builder_images(environment=_ENVIRONMENT)
         self.assertEqual(
-            _commands(run),
-            [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_LOADED, _LOAD, _REMOVE],
+            builder_images,
+            builder.BuilderImageSet(buildkit_image="sha256:1234", buildx_image="sha256:5678"),
+        )
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list],
+            [_PULL, _INSPECT, _PULL_BUILDX, _INSPECT_BUILDX],
         )
         for call in run.call_args_list:
             self.assertEqual(call.kwargs["env"], _ENVIRONMENT)
-        remove_stale, start, register, build, find_loaded, load, remove = run.call_args_list
-        for call in (build, load):
-            self.assertEqual(call.kwargs["cwd"], "/")
+        pull, inspect, pull_buildx, inspect_buildx = run.call_args_list
+        for call in (pull, pull_buildx):
             self.assertIsNone(call.kwargs["timeout"])
-        for call in (remove_stale, start, register, find_loaded, remove):
+        for call in (inspect, inspect_buildx):
             self.assertIsNotNone(call.kwargs["timeout"])
 
-    def test_a_build_does_not_load_the_image_that_docker_has(self):
-        results = [completed(), completed(), completed(), completed()]
-        results += [completed(stdout=f"{_DIGEST}\n"), completed()]
-        with mock.patch("subprocess.run", side_effect=_fake_run(results)) as run:
-            self.build()
+    def test_the_builder_runs_under_the_named_apparmor_profile(self):
+        docker = self.fake_docker()
+        self.build(apparmor_profile_name="profile-of-the-builder")
+        run_command = docker.commands[1]
+        self.assertEqual(run_command[_APPARMOR_OPTION_INDEX], "apparmor=profile-of-the-builder")
+
+    def test_a_build_runs_on_a_builder_that_exists_only_during_the_build(self):
+        docker = self.fake_docker()
+        self.build()
         self.assertEqual(
-            _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_LOADED, _REMOVE]
+            docker.commands,
+            [_REMOVE, *_PREPARE, _BUILD_FOR_DIGEST, _READ_METADATA, _FIND_LOADED, _LOAD, _REMOVE],
+        )
+        for call in docker.calls:
+            self.assertEqual(call["env"], _ENVIRONMENT)
+        for command in (_BUILD_FOR_DIGEST, _LOAD):
+            self.assertEqual(docker.call_of(command)["cwd"], "/")
+        # The user can interrupt these commands, and they take longer on a
+        # busy host.
+        for command in (
+            _SEND_FILES,
+            _CREATE_BUILDX_SOURCE,
+            _REGISTER,
+            _BUILD_FOR_DIGEST,
+            _READ_METADATA,
+        ):
+            self.assertIsNone(docker.call_of(command)["timeout"])
+        for command in (_REMOVE, _RUN, _FIND_LOADED):
+            self.assertIsNotNone(docker.call_of(command)["timeout"])
+
+    def read_archive(self, docker):
+        with tarfile.open(fileobj=io.BytesIO(docker.archive)) as archive:
+            return {
+                entry.name: (
+                    entry,
+                    archive.extractfile(entry).read() if entry.isfile() else None,
+                )
+                for entry in archive.getmembers()
+            }
+
+    def test_the_builder_gets_the_files_of_the_build_as_files_of_the_user_of_buildkit(self):
+        (self.context_dir / "Dockerfile").write_text("FROM scratch\n")
+        script = self.context_dir / "sub" / "script.sh"
+        script.parent.mkdir()
+        script.write_text("#!/bin/sh\n")
+        script.chmod(0o750)
+        # Only the owner can read the directory, as in the copy of the
+        # build context that normalbox makes.
+        self.context_dir.chmod(0o700)
+        docker = self.fake_docker()
+        self.build()
+        entries = self.read_archive(docker)
+        self.assertEqual(
+            sorted(entries),
+            [
+                "opt/normalbox",
+                "opt/normalbox/bake.json",
+                "opt/normalbox/base",
+                "opt/normalbox/base/Dockerfile",
+                "opt/normalbox/base/sub",
+                "opt/normalbox/base/sub/script.sh",
+            ],
+        )
+        for name, (entry, _) in entries.items():
+            with self.subTest(name):
+                self.assertEqual((entry.uid, entry.gid), (1000, 1000))
+        self.assertEqual(entries["opt/normalbox/bake.json"][1], b'{"target": {}}')
+        self.assertEqual(entries["opt/normalbox/base/Dockerfile"][1], b"FROM scratch\n")
+        self.assertEqual(entries["opt/normalbox"][0].mode, 0o700)
+        self.assertEqual(entries["opt/normalbox/base"][0].mode, 0o700)
+        self.assertEqual(entries["opt/normalbox/base/sub/script.sh"][0].mode, 0o750)
+
+    def test_the_builder_gets_a_symbolic_link_as_a_link_and_not_the_file_that_it_names(self):
+        # The copy of the build context that normalbox makes has no link,
+        # but the archive must store a symbolic link of any build context
+        # as a link.
+        outside = self.base / "outside"
+        outside.write_text("content outside the build context\n")
+        (self.context_dir / "file-link").symlink_to(outside)
+        (self.context_dir / "directory-link").symlink_to(self.base)
+        docker = self.fake_docker()
+        self.build()
+        entries = self.read_archive(docker)
+        self.assertEqual(
+            sorted(entries),
+            [
+                "opt/normalbox",
+                "opt/normalbox/bake.json",
+                "opt/normalbox/base",
+                "opt/normalbox/base/directory-link",
+                "opt/normalbox/base/file-link",
+            ],
+        )
+        for name, target in (("file-link", outside), ("directory-link", self.base)):
+            entry, content = entries[f"opt/normalbox/base/{name}"]
+            self.assertTrue(entry.issym())
+            self.assertEqual(entry.linkname, str(target))
+            self.assertIsNone(content)
+        self.assertNotIn(b"content outside the build context", docker.archive)
+
+    def test_a_build_does_not_start_buildx_when_a_file_of_the_build_cannot_be_read(self):
+        self.bake_file = BakeFile(
+            path=self.bake_file.path, context_dirs={"base": self.base / "missing"}
+        )
+        docker = self.fake_docker()
+        with self.assertRaisesRegex(CommandError, "^cannot read the files of the build: "):
+            self.build()
+        self.assertEqual(docker.commands, [_REMOVE, _RUN, _FIND_EXITED, _REMOVE])
+
+    def commands_with_a_terminal(self, docker):
+        return [command for command in docker.commands if "--tty" in command]
+
+    def test_buildx_gets_a_terminal_for_the_first_build_when_the_output_is_a_terminal(self):
+        self.stdout_isatty.return_value = True
+        docker = self.fake_docker()
+        self.build()
+        self.assertEqual(self.commands_with_a_terminal(docker), [_BUILD_FOR_DIGEST_ON_TERMINAL])
+
+    def test_buildx_gets_no_terminal_when_the_output_is_no_terminal(self):
+        docker = self.fake_docker()
+        self.build()
+        self.assertEqual(self.commands_with_a_terminal(docker), [])
+
+    def test_a_build_does_not_load_the_image_that_docker_has(self):
+        docker = self.fake_docker([(_FIND_LOADED, completed(stdout=f"{_DIGEST}\n"))])
+        self.build()
+        self.assertEqual(
+            docker.commands,
+            [_REMOVE, *_PREPARE, _BUILD_FOR_DIGEST, _READ_METADATA, _FIND_LOADED, _REMOVE],
         )
 
     def test_a_build_loads_the_image_when_docker_has_another_image(self):
-        results = [completed(), completed(), completed(), completed()]
-        results += [completed(stdout="sha256:5678\n"), completed(), completed()]
-        with mock.patch("subprocess.run", side_effect=_fake_run(results)) as run:
-            self.build()
-        self.assertEqual(
-            _commands(run),
-            [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_LOADED, _LOAD, _REMOVE],
-        )
+        docker = self.fake_docker([(_FIND_LOADED, completed(stdout="sha256:5678\n"))])
+        self.build()
+        self.assertEqual(docker.commands[-3:], [_FIND_LOADED, _LOAD, _REMOVE])
 
     def test_a_build_fails_when_the_metadata_of_the_build_states_no_digest(self):
         without_digest = (
@@ -244,33 +416,43 @@ class BuilderCommandTest(unittest.TestCase):
             {"image": {_DIGEST_KEY: ""}},
         )
         for metadata in without_digest:
+            docker = _FakeDocker(metadata=metadata)
             with (
                 self.subTest(metadata=metadata),
-                mock.patch("subprocess.run", side_effect=_fake_run(metadata=metadata)) as run,
+                mock.patch("subprocess.run", side_effect=docker.run),
+                mock.patch.object(builder, "pipe_checked", side_effect=docker.pipe),
                 self.assertRaisesRegex(CommandError, "^cannot read the digest of the built image"),
             ):
                 self.build()
             self.assertEqual(
-                _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE]
+                docker.commands,
+                [_REMOVE, *_PREPARE, _BUILD_FOR_DIGEST, _READ_METADATA, _FIND_EXITED, _REMOVE],
             )
 
+    def test_a_build_fails_when_the_metadata_of_the_build_is_no_json(self):
+        docker = self.fake_docker([(_READ_METADATA, completed(stdout="not json"))])
+        with self.assertRaisesRegex(CommandError, "^cannot read the digest of the built image"):
+            self.build()
+        self.assertEqual(docker.commands[-2:], [_FIND_EXITED, _REMOVE])
+
     def test_a_failed_load_removes_the_builder(self):
-        results = [completed(), completed(), completed(), completed(), completed()]
-        results += [completed(returncode=1), completed(), completed()]
-        with (
-            mock.patch("subprocess.run", side_effect=_fake_run(results)) as run,
-            self.assertRaisesRegex(CommandError, "output=type=docker .*' failed with status 1"),
-        ):
+        docker = self.fake_docker([(_LOAD, CommandError("the load failed"))])
+        with self.assertRaisesRegex(CommandError, "^the load failed$"):
+            self.build()
+        self.assertEqual(docker.commands[-4:], [_FIND_LOADED, _LOAD, _FIND_EXITED, _REMOVE])
+
+    def test_a_failed_copy_of_buildx_removes_the_builder_and_the_source_of_buildx(self):
+        docker = self.fake_docker([(_COPY_BUILDX, CommandError("the copy failed"))])
+        with self.assertRaisesRegex(CommandError, "^the copy failed$"):
             self.build()
         self.assertEqual(
-            _commands(run),
+            docker.commands,
             [
                 _REMOVE,
                 _RUN,
-                _REGISTER,
-                _BUILD_FOR_DIGEST,
-                _FIND_LOADED,
-                _LOAD,
+                _SEND_FILES,
+                _CREATE_BUILDX_SOURCE,
+                _COPY_BUILDX,
                 _FIND_EXITED,
                 _REMOVE,
             ],
@@ -278,172 +460,118 @@ class BuilderCommandTest(unittest.TestCase):
 
     def test_the_builder_starts_with_the_seccomp_profile_of_the_builder(self):
         profiles = []
-        write_metadata = _fake_run()
+        docker = _FakeDocker()
 
         def read_profile(command, **kwargs):
             if _is_start(command):
                 path = command[_SECCOMP_OPTION_INDEX].removeprefix("seccomp=")
                 profiles.append(json.loads(Path(path).read_text()))
-            return write_metadata(command, **kwargs)
+            return docker.run(command, **kwargs)
 
-        with mock.patch("subprocess.run", side_effect=read_profile):
+        with (
+            mock.patch("subprocess.run", side_effect=read_profile),
+            mock.patch.object(builder, "pipe_checked", side_effect=docker.pipe),
+        ):
             self.build()
         self.assertEqual(profiles, [seccomp.build_builder_profile()])
 
-    def test_the_container_of_the_builder_gets_the_egress_limits_before_the_build(self):
+    def test_the_container_of_the_builder_gets_the_egress_limits_before_it_gets_a_file(self):
         commands_before_the_limits = []
-        with mock.patch("subprocess.run", side_effect=_fake_run()) as run:
-            self.restrict_egress.side_effect = lambda container_name: (
-                commands_before_the_limits.extend(_commands(run))
-            )
-            self.build()
-        self.restrict_egress.assert_called_once_with("normalbox-ws-builder")
+        docker = self.fake_docker()
+        self.restrict_egress.side_effect = lambda container_name: commands_before_the_limits.extend(
+            docker.commands
+        )
+        self.build()
+        self.restrict_egress.assert_called_once_with(_BUILDER)
         self.assertEqual(commands_before_the_limits, [_REMOVE, _RUN])
 
     def test_a_build_does_not_run_when_the_egress_limits_cannot_be_loaded(self):
         self.restrict_egress.side_effect = CommandError("nft failed")
-        with (
-            mock.patch("subprocess.run", return_value=completed()) as run,
-            self.assertRaisesRegex(CommandError, "^nft failed$"),
-        ):
+        docker = self.fake_docker()
+        with self.assertRaisesRegex(CommandError, "^nft failed$"):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _FIND_EXITED, _REMOVE])
+        self.assertEqual(docker.commands, [_REMOVE, _RUN, _FIND_EXITED, _REMOVE])
 
     def test_a_build_can_discard_the_state_of_the_builder_first(self):
-        with mock.patch("subprocess.run", side_effect=_fake_run()) as run:
-            self.build(discard_state=True)
-        self.assertEqual(
-            _commands(run),
-            [
-                _REMOVE,
-                _DISCARD_STATE,
-                _RUN,
-                _REGISTER,
-                _BUILD_FOR_DIGEST,
-                _FIND_LOADED,
-                _LOAD,
-                _REMOVE,
-            ],
-        )
+        docker = self.fake_docker()
+        self.build(discard_state=True)
+        self.assertEqual(docker.commands[:3], [_REMOVE, _DISCARD_STATE, _RUN])
 
     def test_a_build_does_not_start_a_builder_when_the_old_container_cannot_be_removed(self):
-        with (
-            mock.patch("subprocess.run", return_value=completed(returncode=1)) as run,
-            self.assertRaisesRegex(CommandError, "'docker rm .*' failed with status 1"),
-        ):
+        docker = self.fake_docker([(_REMOVE, completed(returncode=1))])
+        with self.assertRaisesRegex(CommandError, "'docker rm .*' failed with status 1"):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE])
+        self.assertEqual(docker.commands, [_REMOVE])
 
     def test_an_interrupted_start_of_the_builder_removes_the_builder(self):
-        results = [completed(), KeyboardInterrupt(), completed()]
-        with (
-            mock.patch("subprocess.run", side_effect=results) as run,
-            self.assertRaises(KeyboardInterrupt),
-        ):
+        docker = self.fake_docker([(_RUN, KeyboardInterrupt())])
+        with self.assertRaises(KeyboardInterrupt):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REMOVE])
+        self.assertEqual(docker.commands, [_REMOVE, _RUN, _REMOVE])
         self.assertEqual(self.stderr.getvalue(), "")
 
     def test_a_failed_build_removes_the_builder(self):
-        results = [
-            completed(),
-            completed(),
-            completed(),
-            completed(returncode=1),
-            completed(),
-            completed(),
-        ]
-        with (
-            mock.patch("subprocess.run", side_effect=results) as run,
-            self.assertRaisesRegex(CommandError, "'docker buildx bake .*' failed with status 1"),
-        ):
+        docker = self.fake_docker([(_BUILD_FOR_DIGEST, completed(returncode=1))])
+        with self.assertRaisesRegex(CommandError, "'docker exec .* bake .*' failed with status 1"):
             self.build()
         self.assertEqual(
-            _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE]
+            docker.commands, [_REMOVE, *_PREPARE, _BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE]
         )
         self.assertEqual(self.stderr.getvalue(), "")
 
     def test_a_failed_build_shows_the_output_of_a_builder_that_exited(self):
         self.restrict_egress.side_effect = CommandError("nft failed")
-        results = [completed(), completed(), completed(stdout="1234\n"), completed(), completed()]
-        with (
-            mock.patch("subprocess.run", side_effect=results) as run,
-            self.assertRaisesRegex(CommandError, "^nft failed$"),
-        ):
+        docker = self.fake_docker([(_FIND_EXITED, completed(stdout="1234\n"))])
+        with self.assertRaisesRegex(CommandError, "^nft failed$"):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _FIND_EXITED, _SHOW_OUTPUT, _REMOVE])
-        find_exited, show_output = run.call_args_list[2:4]
-        for call in (find_exited, show_output):
-            self.assertEqual(call.kwargs["env"], _ENVIRONMENT)
-            self.assertIsNotNone(call.kwargs["timeout"])
-        self.assertNotEqual(show_output.kwargs["stdout"], subprocess.PIPE)
+        self.assertEqual(docker.commands, [_REMOVE, _RUN, _FIND_EXITED, _SHOW_OUTPUT, _REMOVE])
+        for command in (_FIND_EXITED, _SHOW_OUTPUT):
+            self.assertEqual(docker.call_of(command)["env"], _ENVIRONMENT)
+            self.assertIsNotNone(docker.call_of(command)["timeout"])
+        self.assertNotEqual(docker.call_of(_SHOW_OUTPUT)["stdout"], subprocess.PIPE)
         self.assertEqual(
             self.stderr.getvalue(),
             "normalbox: warning: the builder exited. Its output follows.\n",
         )
 
     def test_an_interrupted_search_for_the_exited_builder_removes_the_builder(self):
-        results = [
-            completed(),
-            completed(),
-            completed(),
-            completed(returncode=1),
-            KeyboardInterrupt(),
-            completed(),
-        ]
-        with (
-            mock.patch("subprocess.run", side_effect=results) as run,
-            self.assertRaises(KeyboardInterrupt),
-        ):
-            self.build()
-        self.assertEqual(
-            _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE]
+        docker = self.fake_docker(
+            [(_BUILD_FOR_DIGEST, completed(returncode=1)), (_FIND_EXITED, KeyboardInterrupt())]
         )
+        with self.assertRaises(KeyboardInterrupt):
+            self.build()
+        self.assertEqual(docker.commands[-3:], [_BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE])
 
     def test_a_failed_build_reports_its_error_when_the_output_cannot_be_shown(self):
-        results = [
-            completed(),
-            completed(),
-            completed(),
-            completed(returncode=1),
-            completed(returncode=2),
-            completed(),
-        ]
-        with (
-            mock.patch("subprocess.run", side_effect=results) as run,
-            self.assertRaisesRegex(CommandError, "'docker buildx bake .*' failed with status 1"),
-        ):
-            self.build()
-        self.assertEqual(
-            _commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE]
+        docker = self.fake_docker(
+            [
+                (_BUILD_FOR_DIGEST, completed(returncode=1)),
+                (_FIND_EXITED, completed(returncode=2)),
+            ]
         )
+        with self.assertRaisesRegex(CommandError, "'docker exec .* bake .*' failed with status 1"):
+            self.build()
+        self.assertEqual(docker.commands[-3:], [_BUILD_FOR_DIGEST, _FIND_EXITED, _REMOVE])
         self.assertRegex(
             self.stderr.getvalue(),
             "warning: cannot show the output of the builder: 'docker ps .*' failed with status 2",
         )
 
     def test_an_interrupted_build_removes_the_builder(self):
-        results = [completed(), completed(), completed(), KeyboardInterrupt(), completed()]
-        with (
-            mock.patch("subprocess.run", side_effect=results) as run,
-            self.assertRaises(KeyboardInterrupt),
-        ):
+        docker = self.fake_docker([(_BUILD_FOR_DIGEST, KeyboardInterrupt())])
+        with self.assertRaises(KeyboardInterrupt):
             self.build()
-        self.assertEqual(_commands(run), [_REMOVE, _RUN, _REGISTER, _BUILD_FOR_DIGEST, _REMOVE])
+        self.assertEqual(docker.commands[-2:], [_BUILD_FOR_DIGEST, _REMOVE])
 
     def test_a_failed_build_reports_its_error_when_the_builder_cannot_be_removed(self):
-        results = [
-            completed(),
-            completed(),
-            completed(),
-            completed(returncode=1),
-            completed(),
-            completed(returncode=2),
-        ]
-        with (
-            mock.patch("subprocess.run", side_effect=results),
-            self.assertRaisesRegex(CommandError, "'docker buildx bake .*' failed with status 1"),
-        ):
+        self.fake_docker(
+            [
+                (_REMOVE, completed()),
+                (_BUILD_FOR_DIGEST, completed(returncode=1)),
+                (_REMOVE, completed(returncode=2)),
+            ]
+        )
+        with self.assertRaisesRegex(CommandError, "'docker exec .* bake .*' failed with status 1"):
             self.build()
         self.assertRegex(
             self.stderr.getvalue(),
@@ -451,20 +579,16 @@ class BuilderCommandTest(unittest.TestCase):
         )
 
     def test_a_build_fails_when_the_builder_cannot_be_removed(self):
-        results = [completed(), completed(), completed(), completed(), completed(), completed()]
-        results += [completed(returncode=2)]
-        with (
-            mock.patch("subprocess.run", side_effect=_fake_run(results)),
-            self.assertRaisesRegex(CommandError, "'docker rm .*' failed with status 2"),
-        ):
+        self.fake_docker([(_REMOVE, completed()), (_REMOVE, completed(returncode=2))])
+        with self.assertRaisesRegex(CommandError, "'docker rm .*' failed with status 2"):
             self.build()
 
-    def test_the_removal_removes_the_container_of_the_builder(self):
-        with mock.patch("subprocess.run", return_value=completed()) as run:
-            builder.remove_builder(self.ws, environment=_ENVIRONMENT)
-        self.assertEqual(_commands(run), [_REMOVE])
-        self.assertEqual(run.call_args.kwargs["env"], _ENVIRONMENT)
-        self.assertIsNotNone(run.call_args.kwargs["timeout"])
+    def test_the_removal_removes_the_containers_of_the_builder(self):
+        docker = self.fake_docker()
+        builder.remove_builder(self.ws, environment=_ENVIRONMENT)
+        self.assertEqual(docker.commands, [_REMOVE])
+        self.assertEqual(docker.calls[0]["env"], _ENVIRONMENT)
+        self.assertIsNotNone(docker.calls[0]["timeout"])
 
 
 _BASE_DOCKERFILE = 'FROM busybox\nARG HOST_UID\nRUN adduser -D -u "$HOST_UID" dev\n'
@@ -500,9 +624,12 @@ class _RecordingHandler(http.server.BaseHTTPRequestHandler):
 class BuildOnBuilderTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.builder_image = os.environ.get(
-            "NORMALBOX_TEST_BUILDKIT_IMAGE"
-        ) or builder.pull_builder_image(environment=os.environ)
+        cls.builder_images = builder.pull_builder_images(environment=os.environ)
+        test_buildkit_image = os.environ.get("NORMALBOX_TEST_BUILDKIT_IMAGE")
+        if test_buildkit_image:
+            cls.builder_images = dataclasses.replace(
+                cls.builder_images, buildkit_image=test_buildkit_image
+            )
         cls.egress_image_id = egress_image.build(no_cache=False)
         # The image has ncat, with which the peers listen.
         cls.ncat_image_id = sidecar_image.build(no_cache=False)
@@ -561,7 +688,7 @@ class BuildOnBuilderTest(unittest.TestCase):
         ) as bake_file:
             builder.build_image(
                 self.ws,
-                builder_image=self.builder_image,
+                builder_images=self.builder_images,
                 apparmor_profile_name=None,
                 bake_file=bake_file,
                 discard_state=discard_state,
@@ -571,10 +698,10 @@ class BuildOnBuilderTest(unittest.TestCase):
 
     def build_and_count_loads(self, dockerfile_text):
         """Builds `dockerfile_text`, and returns how many commands loaded the image into Docker."""
-        with mock.patch.object(builder, "run_checked", wraps=builder.run_checked) as run_checked:
+        with mock.patch.object(builder, "pipe_checked", wraps=builder.pipe_checked) as pipe_checked:
             self.build(dockerfile_text)
-        commands = [call.args[0] for call in run_checked.call_args_list]
-        return sum("--set=image.output=type=docker" in command for command in commands)
+        sinks = [call.kwargs["sink"] for call in pipe_checked.call_args_list]
+        return sinks.count(["docker", "load"])
 
     def read_from_image(self, path):
         return subprocess.run(
@@ -646,7 +773,7 @@ class BuildOnBuilderTest(unittest.TestCase):
             capture_output=True,
             check=True,
         )
-        self.builder_image = exiting_image
+        self.builder_images = dataclasses.replace(self.builder_images, buildkit_image=exiting_image)
         output = self.base / "stderr"
         with capture_stderr_fd(output), self.assertRaises(CommandError):
             self.build(_BASE_DOCKERFILE)
@@ -658,18 +785,83 @@ class BuildOnBuilderTest(unittest.TestCase):
             self.build("FROM busybox\nRUN --security=insecure true\n")
         self.assert_only_the_state_of_the_builder_remains()
 
-    def test_a_build_cannot_read_the_loopback_interface_of_the_host(self):
+    @contextlib.contextmanager
+    def serve_on_the_loopback_interface_of_the_host(self):
+        """Gives a server that records the path of each request in its list `paths`."""
         server = http.server.HTTPServer(("127.0.0.1", 0), _RecordingHandler)
         server.paths = []
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            with self.assertRaises(CommandError):
-                self.build(f"FROM busybox\nADD http://127.0.0.1:{server.server_port}/file /file\n")
+            yield server
         finally:
             server.shutdown()
             thread.join()
             server.server_close()
+
+    def test_a_build_cannot_read_the_loopback_interface_of_the_host(self):
+        with (
+            self.serve_on_the_loopback_interface_of_the_host() as server,
+            self.assertRaises(CommandError),
+        ):
+            self.build(f"FROM busybox\nADD http://127.0.0.1:{server.server_port}/file /file\n")
+        self.assertEqual(server.paths, [])
+
+    def serve_in_namespace_of(self, container, *, port, status, headers=()):
+        """Starts a server in the network namespace of `container`, and returns its container.
+
+        The server answers each request with `status` and `headers`, and
+        writes the first line of the request to its standard error.
+        """
+        response = "\\r\\n".join(
+            [f"HTTP/1.1 {status}", *headers, "Content-Length: 0", "Connection: close", "", ""]
+        )
+        return start_container(
+            self,
+            *("ncat", "-lk", str(port)),
+            *("--sh-exec", f"read -r request; echo \"$request\" >&2; printf '{response}'"),
+            image=self.ncat_image_id,
+            options=("--network", f"container:{container}"),
+        )
+
+    def test_a_registry_cannot_make_buildx_request_the_loopback_interface_of_the_host(self):
+        # A registry names the URL of its token server in the challenge of
+        # a response, and the client of BuildKit requests that URL
+        # (FetchToken() in session/auth/authprovider/authprovider.go of
+        # BuildKit v0.35.1).
+        registry_port = 5000
+        token_servers_of_the_builder = []
+
+        def start_servers(*, builder_container, token_server_port):
+            # The registry is at a loopback address of the builder. Without
+            # a configuration, BuildKit uses HTTP without TLS only for a
+            # registry at such an address (fillInsecureOpts() in
+            # util/resolver/resolver.go of BuildKit v0.35.1).
+            self.serve_in_namespace_of(
+                builder_container,
+                port=registry_port,
+                status="401 Unauthorized",
+                headers=[
+                    f'WWW-Authenticate: Bearer realm="http://127.0.0.1:{token_server_port}/token"'
+                ],
+            )
+            # This server has the address and the port of the server of
+            # the host. So a request for the URL of the challenge arrives
+            # at the server whose network namespace Buildx runs in.
+            token_servers_of_the_builder.append(
+                self.serve_in_namespace_of(
+                    builder_container, port=token_server_port, status="404 Not Found"
+                )
+            )
+
+        with self.serve_on_the_loopback_interface_of_the_host() as server:
+            self.restrict_builder_egress = lambda container_name: start_servers(
+                builder_container=container_name, token_server_port=server.server_port
+            )
+            with self.assertRaises(CommandError):
+                self.build(f"FROM 127.0.0.1:{registry_port}/image\n")
+        (token_server_of_the_builder,) = token_servers_of_the_builder
+        self.assertIn("GET /token", run_docker("logs", token_server_of_the_builder).stderr)
         self.assertEqual(server.paths, [])
 
     def start_peer(self, *command):
