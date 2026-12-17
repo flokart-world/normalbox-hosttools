@@ -25,6 +25,12 @@ systemd, in which they install these files. The tests of
 `dockerbot-dind` run a program that replaces Docker.
 [dind-host.md](dind-host.md) describes these files.
 
+The tests of `dockerd-seccomp` that create a socket of vsock need a
+Docker daemon whose containers can create such a socket. The containers
+cannot when the kernel has no vsock, or when the daemon already runs
+under `dockerd-seccomp`. On such a daemon, the tests fail. Set
+`NORMALBOX_DOCKER_VSOCK_TESTS=skip` to skip them on such a daemon.
+
 The tests of the builder pull the images `docker/buildx-bin:latest` and
 `moby/buildkit:rootless`. They run the second image, which
 needs the IDs that ["Requirements"](builder.md#requirements) states. On

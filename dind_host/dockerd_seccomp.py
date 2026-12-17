@@ -8,6 +8,8 @@ import sys
 
 import seccomp
 
+_INT_MASK = 0xFFFFFFFF
+
 # The filter covers only the native architecture, so a system call of the
 # i386 or x32 ABI gets the default action for a foreign architecture,
 # which ends the process. This also closes socketcall(2) of the i386 ABI,
@@ -17,8 +19,14 @@ syscall_filter = seccomp.SyscallFilter(defaction=seccomp.ALLOW)
 # CAP_SYS_ADMIN in the RootlessKit user namespace, so the kernel accepts
 # the filter without no_new_privs.
 syscall_filter.set_attr(seccomp.Attr.CTL_NNP, 0)
+# The family is an `int`, so the kernel reads only the lower 32 bits of the
+# argument, but a filter sees all 64 bits (seccomp(2)). A comparison of
+# all 64 bits would not match a family of vsock that has a set bit in the
+# upper 32 bits, and the kernel would create the socket.
 syscall_filter.add_rule(
-    seccomp.ERRNO(errno.EAFNOSUPPORT), "socket", seccomp.Arg(0, seccomp.EQ, socket.AF_VSOCK)
+    seccomp.ERRNO(errno.EAFNOSUPPORT),
+    "socket",
+    seccomp.Arg(0, seccomp.MASKED_EQ, _INT_MASK, socket.AF_VSOCK),
 )
 # IORING_OP_SOCKET creates a socket without the socket system call, so the
 # rule above cannot see its family. ENOSYS is the error of a kernel that

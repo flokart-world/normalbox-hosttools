@@ -342,6 +342,19 @@ remove the drop-in that selects the filter.
    OUTER
    ```
 
+   The following command calls `socket`, which is the system call 41
+   on x86-64. The family is the family of vsock (40) with 1 set bit in
+   the upper 32 bits of the argument. The kernel reads only the lower
+   32 bits of the family (`seccomp(2)`), so the filter must also refuse
+   this value. The command must print
+   `Address family not supported by protocol`:
+
+   ```bash
+   as_dockerbot bash -s <<'OUTER'
+   docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(41, ctypes.c_ulong((1 << 32) | 40), 1, 0); print(os.strerror(ctypes.get_errno()))"
+   OUTER
+   ```
+
    The following command calls `io_uring_setup`, which is the system
    call 425, with a buffer of the size of `struct io_uring_params` (120
    bytes). It must print `Function not implemented`:

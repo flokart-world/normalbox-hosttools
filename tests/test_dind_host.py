@@ -1,6 +1,7 @@
 """Tests the files of dind_host/ in a container that runs systemd."""
 
 import os
+import socket
 import subprocess
 import time
 import unittest
@@ -17,6 +18,9 @@ _UNIT = "dockerbot-egress.service"
 _UNIT_DIR = "/etc/systemd/system"
 _DIND_PROGRAM = "/usr/local/libexec/dockerbot-dind"
 _EGRESS_PROGRAM = "/usr/local/libexec/dockerbot-egress"
+_SECCOMP_PROGRAM = "/usr/local/libexec/dockerd-seccomp"
+# dockerd-seccomp runs the program `dockerd` of the variable PATH.
+_FAKE_DOCKERD = "/usr/local/bin/dockerd"
 _DIND_SOCKET = "/run/dockerbot/ws/docker.sock"
 _TOOLS_USER = "bystander"
 _CONNECT_SCRIPT = "/usr/local/libexec/connect.py"
@@ -43,6 +47,9 @@ _REJECTED = "EHOSTUNREACH\n"
 _TIMED_OUT = "timeout\n"
 _REJECTED_OVER_IPV6 = "EACCES\n"
 _REFUSED = "ECONNREFUSED\n"
+# The outcomes that tests/dind_host/create_socket.py prints.
+_CREATED = "created\n"
+_UNSUPPORTED_FAMILY = "EAFNOSUPPORT\n"
 
 _CONNECT_AND_CLOSE_SCRIPT = """
 import socket
@@ -667,6 +674,51 @@ class DindUnitTest(HostTestCase):
         _, errors = process.communicate(timeout=_TIMEOUT_IN_SECONDS)
         self.assertNotEqual(process.returncode, 0)
         self.assertIn("'..' is not the name of a workspace", errors)
+
+
+# The skip needs its own variable, so that the tests fail, and are not
+# skipped, when a container of the daemon cannot create a socket of vsock.
+needs_vsock_in_containers = unittest.skipIf(
+    os.environ.get("NORMALBOX_DOCKER_VSOCK_TESTS") == "skip",
+    "NORMALBOX_DOCKER_VSOCK_TESTS=skip states that a container of the Docker daemon cannot"
+    " create a socket of vsock",
+)
+
+
+@needs_docker
+class DockerdSeccompTest(HostTestCase):
+    """Tests dockerd-seccomp with a program that replaces dockerd."""
+
+    def setUp(self):
+        self.start_host()
+        self.install(_DIND_HOST_DIR / "dockerd_seccomp.py", path=_SECCOMP_PROGRAM)
+        self.install(_TEST_DIR / "create_socket.py", path=_FAKE_DOCKERD)
+
+    def outcome_of_socket_creation(self, family, *, program):
+        """Returns the outcome that create_socket.py prints when `program` runs it."""
+        return self.run_on_host(program, str(family)).stdout
+
+    def assert_only_the_filter_refuses(self, family):
+        # A daemon whose containers cannot create the socket gives the same
+        # error as the filter.
+        outcome_without_filter = self.outcome_of_socket_creation(family, program=_FAKE_DOCKERD)
+        self.assertEqual(outcome_without_filter, _CREATED)
+        outcome_with_filter = self.outcome_of_socket_creation(family, program=_SECCOMP_PROGRAM)
+        self.assertEqual(outcome_with_filter, _UNSUPPORTED_FAMILY)
+
+    @needs_vsock_in_containers
+    def test_refuses_a_socket_of_vsock(self):
+        self.assert_only_the_filter_refuses(socket.AF_VSOCK)
+
+    @needs_vsock_in_containers
+    def test_refuses_a_socket_of_vsock_whose_family_has_a_set_bit_in_the_upper_32_bits(self):
+        for bit in (32, 63):
+            with self.subTest(bit=bit):
+                self.assert_only_the_filter_refuses((1 << bit) | socket.AF_VSOCK)
+
+    def test_creates_a_socket_of_another_family(self):
+        outcome = self.outcome_of_socket_creation(socket.AF_UNIX, program=_SECCOMP_PROGRAM)
+        self.assertEqual(outcome, _CREATED)
 
 
 if __name__ == "__main__":
