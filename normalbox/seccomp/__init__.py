@@ -19,17 +19,25 @@ from pathlib import Path
 
 DOCKER_DEFAULT_PROFILE = Path(__file__).parent / "docker-default.json"
 
-# The values of linux/sched.h, linux/personality.h and asm-generic/errno.h.
+# The values of linux/sched.h.
 _CLONE_NEWTIME = 0x00000080
 _CLONE_NEWNS = 0x00020000
 _CLONE_NEWCGROUP = 0x02000000
 _CLONE_NEWUTS = 0x04000000
 _CLONE_NEWIPC = 0x08000000
+# The value of linux/personality.h.
 _ADDR_NO_RANDOMIZE = 0x00040000
+# The values of asm-generic/errno.h.
+#
+# FIXME: MIPS does not use that file, and its 38 and 93 are other errors
+# (arch/mips/include/uapi/asm/errno.h). So on MIPS, the rules that return
+# these values still deny the system call, but the program does not get
+# the error that the rule needs.
 _ENOSYS = 38
 _EPROTONOSUPPORT = 93
-# The values of linux/socket.h and linux/netlink.h.
+# The value of linux/socket.h.
 _AF_NETLINK = 16
+# The value of linux/netlink.h.
 _NETLINK_AUDIT = 9
 
 # The namespaces that the box must not create. The other namespaces, user,
@@ -54,6 +62,10 @@ def _build_namespace_rule(*, name: str, denied_namespace_mask: int) -> dict:
 
 
 _ADDED_RULES = [
+    # FIXME: On s390x, the flags are the argument 1 of clone, and not the
+    # argument 0 (clone(2)). The rule compares the argument 0 on every
+    # architecture. So the profile does not prevent the creation of the
+    # denied namespaces with clone on s390x.
     _build_namespace_rule(name="clone", denied_namespace_mask=_DENIED_CLONE_NAMESPACES),
     _build_namespace_rule(name="unshare", denied_namespace_mask=_DENIED_UNSHARE_NAMESPACES),
     {
