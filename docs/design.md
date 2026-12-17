@@ -139,9 +139,32 @@ the design assumes the following conditions of the host and of Chrome:
   boundary from the Windows host"
   (`doc/docs/technical-documentation/security.md` of WSL at the tag
   3.0.5). normalbox separates the box from the host with the mechanisms
-  of the Linux kernel, such as the namespaces and seccomp. As far as the
-  authors know, a program in the box can use no path to Windows, for the
-  following reasons:
+  of the Linux kernel, such as the namespaces and seccomp.
+
+  The authors found 1 path to Windows that a program in the box can use,
+  and normalbox does not close it. WSL sets a program of its own as the
+  core dump handler of the kernel (`EnableCrashDumpCollection` in
+  `src/linux/init/main.cpp` of WSL at the tag 3.0.5). The kernel runs
+  the handler as root in the initial namespaces for each process that
+  ends with a core dump, also for a process in a container (core(5)).
+  The handler sends the core dump to Windows (`CaptureCrash` in
+  `src/linux/init/init.cpp`), and Windows writes it to a file
+  (`WslCoreVm::CollectCrashDumps` in
+  `src/windows/service/exe/WslCoreVm.cpp`). A program in the box chooses
+  the path of the executable file of the process, and the name of the
+  file on Windows holds that path. `CollectCrashDumps` replaces each
+  character of the name with `_`, unless the character is a letter, a
+  digit, `.` or `-`. So the program in the box cannot choose the
+  directory of the file. When the number of the crash dumps in the
+  directory has reached the limit of WSL (`MaxCrashDumpCount`), Windows
+  deletes the crash dump that was written least recently, before it
+  writes the new file (`EnforceFileLimit` in
+  `src/windows/common/wslutil.cpp`). So a program in the box can create
+  a file on Windows that holds the memory of the process that ended, and
+  it can remove the earlier crash dumps.
+
+  As far as the authors know, a program in the box can use no other
+  path to Windows, for the following reasons:
   - WSL runs a Windows program through a connection to a Unix socket.
     The path of the socket is in `/run/WSL`, or the environment variable
     `WSL_INTEROP` holds it (`UtilConnectToInteropServer` in
