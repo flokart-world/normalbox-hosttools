@@ -195,7 +195,6 @@ def _build_images(
                 docker_client=docker_client,
                 restrict_egress=restrict_builder_egress,
             )
-    image_labels.permit_only_oci_labels(ws, timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS)
 
 
 def _open_box_process(ws: Workspace, *, docker_client: DockerClient) -> BoxProcess:
@@ -417,11 +416,14 @@ def _cleanup(ws: Workspace, *, docker_client: DockerClient) -> bool:
     return all(results)
 
 
-def _run_cleanup_parts(ws: Workspace, *, features: Sequence[GlobalScopedFeature]) -> bool:
+def _run_cleanup_parts(
+    ws: Workspace, *, features: Sequence[GlobalScopedFeature], docker_client: DockerClient
+) -> bool:
     """Runs the cleanup part of each of `features`, and returns whether every part succeeded."""
     cleanup_spec = CleanupSpec(
         workspace_name=ws.name,
         timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
+        docker_client=docker_client,
     )
     results = []
     for feature in features:
@@ -479,7 +481,7 @@ def _down_locked(ws: Workspace, *, trust: Trust, docker_client: DockerClient) ->
         global_scoped_feature_registry[name] for name in sorted(feature_names - set(unknown_names))
     )
     cleaned = _cleanup(ws, docker_client=docker_client)
-    parts_succeeded = _run_cleanup_parts(ws, features=known_features)
+    parts_succeeded = _run_cleanup_parts(ws, features=known_features, docker_client=docker_client)
     all_steps_succeeded = cleaned and parts_succeeded and not unknown_names and _remove_record(ws)
     return exit_statuses.SUCCESS if all_steps_succeeded else exit_statuses.FAILURE
 
@@ -599,13 +601,16 @@ def _run_supervisor(
             workspace_dependency_set=spec.workspace_dependency_set,
             app=app,
             trust=trust,
+            docker_client=docker_client,
             warn=context.warn,
         )
-        egress_image_id = egress_image.build(no_cache=spec.rebuild)
+        egress_image_id = egress_image.build(no_cache=spec.rebuild, docker_client=docker_client)
         plan = draft.finish(
             select_nginx_image=select_nginx_image,
             network_holder_image_id=egress_image_id,
-            app_gateway_proxy_image_id=app_gateway_proxy.build(no_cache=spec.rebuild),
+            app_gateway_proxy_image_id=app_gateway_proxy.build(
+                no_cache=spec.rebuild, docker_client=docker_client
+            ),
         )
         for warning in plan.warnings:
             warn(warning)
@@ -622,7 +627,12 @@ def _run_supervisor(
                 timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
             ),
         )
-        lazy_sidecar_image = sidecar_image.LazySidecarImage(no_cache=spec.rebuild)
+        image_labels.permit_only_oci_labels(
+            ws, docker_client=docker_client, timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        )
+        lazy_sidecar_image = sidecar_image.LazySidecarImage(
+            no_cache=spec.rebuild, docker_client=docker_client
+        )
         # The image must be on the host before a callback arrives. The forwards
         # build it when the user first creates a forward.
         sidecar_image_id = lazy_sidecar_image.get_id() if ws.grant.callback_origins else None
@@ -721,7 +731,9 @@ def _run_supervisor(
                 running_workers.close, description="stop the workers of the features"
             )
             parts_succeeded = _run_cleanup_parts(
-                ws, features=spec.workspace_dependency_set.global_scoped_features
+                ws,
+                features=spec.workspace_dependency_set.global_scoped_features,
+                docker_client=docker_client,
             )
             return (
                 cleaned

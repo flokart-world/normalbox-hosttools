@@ -11,6 +11,7 @@ from normalbox.app_gateway.proxy import rules
 from normalbox.docker_client import create_docker_client
 from normalbox.nftables import DestinationPortTranslation
 from tests import TESTS_ROOT
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.docker_fixtures import (
     DOCKER_TIMEOUT_IN_SECONDS,
     inspect_network_field,
@@ -39,12 +40,13 @@ _CONNECT_ERROR_EXIT_STATUS = 3
 class BuildTest(unittest.TestCase):
     def test_builds_the_image_of_the_proxy_of_the_app_gateway(self):
         with mock.patch.object(proxy.shared_images, "build") as build:
-            image_id = proxy.build(no_cache=True)
+            image_id = proxy.build(no_cache=True, docker_client=TEST_DOCKER_CLIENT)
         self.assertIs(image_id, build.return_value)
         build.assert_called_once_with(
             context=HOSTTOOLS_ROOT / "normalbox" / "app_gateway" / "proxy" / "image",
             tag="normalbox-app-gateway-proxy",
             no_cache=True,
+            docker_client=TEST_DOCKER_CLIENT,
         )
 
     def test_the_command_names_the_configuration_that_the_image_holds(self):
@@ -76,8 +78,10 @@ class ProxyTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.proxy_image_id = proxy.build(no_cache=False)
-        cls.egress_image_id = egress_image.build(no_cache=False)
+        cls.proxy_image_id = proxy.build(no_cache=False, docker_client=create_docker_client())
+        cls.egress_image_id = egress_image.build(
+            no_cache=False, docker_client=create_docker_client()
+        )
 
     def start_origin(self, *, port, options=()):
         return start_container(

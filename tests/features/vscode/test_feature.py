@@ -33,6 +33,7 @@ from tests.docker_build_fixtures import (
     layer_image_name,
     with_check_call,
 )
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.feature_fixtures import PlainOther
 from tests.flavor_fixtures import scope_registry_to_flavor
 from tests.grant_fixtures import make_grant
@@ -201,6 +202,7 @@ class VscodeContainerRecipeTest(unittest.TestCase):
                 runtime_dir=Path("/run/normalbox/ws/features/vscode"),
                 warn=print,
                 integrations=integrations,
+                docker_client=TEST_DOCKER_CLIENT,
             )
         )
 

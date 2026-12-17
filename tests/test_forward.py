@@ -557,7 +557,7 @@ def _run_docker(*args):
 class ForwardOnDockerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.image_id = sidecar_image.build(no_cache=False)
+        cls.image_id = sidecar_image.build(no_cache=False, docker_client=create_docker_client())
 
     def setUp(self):
         self.box_port = 3000

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ..app_endpoint import AppEndpoint
+from ..docker_client import DockerClient
 from ..entry_names import ENTRY_NAME_RE, ENTRY_NAME_RULE
 from ..errors import CommandError
 from ..parsing import entry_context
@@ -117,6 +118,7 @@ class RecipeSpec:
     # Must be callable from any thread.
     warn: Callable[[str], None]
     integrations: tuple[Integration, ...]
+    docker_client: DockerClient
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -163,7 +165,8 @@ class Worker(AbstractContextManager[None]):
     worker starts, and each cleanup of the run removes it, also after a
     supervisor that was killed.
 
-    The worker gives its warnings to `warn` of the RecipeSpec.
+    The worker gives its warnings to `warn` of the RecipeSpec. A worker that
+    runs `docker` must run it through `docker_client` of the RecipeSpec.
     """
 
     @abstractmethod
@@ -209,6 +212,7 @@ class CleanupSpec:
     workspace_name: str
     # The limit of each command that the part runs.
     timeout_in_seconds: float
+    docker_client: DockerClient
 
 
 class Cleanup(ABC):
@@ -219,6 +223,9 @@ class Cleanup(ABC):
     workers of the run, also when such a step failed. So the part can stop
     what a worker of the feature left, and a container or a worker can still
     run when the part runs. The part also runs when the run left nothing.
+
+    A part that runs `docker` must run it through `docker_client` of the
+    CleanupSpec.
     """
 
     @abstractmethod

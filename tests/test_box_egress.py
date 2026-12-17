@@ -2,7 +2,8 @@ import unittest
 from unittest import mock
 
 from normalbox import box_egress
-from normalbox.docker_client import DockerClient, create_docker_client
+from normalbox.docker_client import create_docker_client
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.docker_fixtures import (
     DOCKER_TIMEOUT_IN_SECONDS,
     PEER_PORT,
@@ -46,7 +47,7 @@ class RestrictBoxEgressCommandTest(unittest.TestCase):
                 container="holder-id",
                 image=FAKE_IMAGE,
                 allowed_addresses=addresses("172.18.0.3"),
-                docker_client=DockerClient(environment=None),
+                docker_client=TEST_DOCKER_CLIENT,
                 timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
             )
         self.assertEqual(

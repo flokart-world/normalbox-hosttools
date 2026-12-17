@@ -7,9 +7,9 @@ from types import MappingProxyType
 from unittest import mock
 
 from normalbox import project_containers
-from normalbox.docker_client import DockerClient
 from normalbox.errors import CommandError
 from normalbox.nftables import DestinationPortTranslation
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.process_results import completed
 from tests.workspace_case import WorkspaceTestCase
 
@@ -18,7 +18,6 @@ _NETWORK_HOLDER = "reserved_network-holder"
 _APP_GATEWAY_PROXY = "reserved_app-gateway-proxy"
 _CREDENTIAL_PROXY = "reserved_credential-proxy"
 _COMPOSE_PREFIX_LENGTH = 4
-_DOCKER_CLIENT = DockerClient(environment=None)
 
 
 def _compose_arguments(run):
@@ -96,7 +95,7 @@ class StartTest(WorkspaceTestCase):
                     writable_bind_sources=writable_bind_sources,
                 ),
                 egress_image_id=_EGRESS_IMAGE_ID,
-                docker_client=_DOCKER_CLIENT,
+                docker_client=TEST_DOCKER_CLIENT,
             )
 
     def test_no_container_starts_when_another_user_can_reach_a_path_that_the_box_writes(self):
@@ -149,7 +148,7 @@ class StartTest(WorkspaceTestCase):
             container=f"{_NETWORK_HOLDER}-id",
             image=_EGRESS_IMAGE_ID,
             allowed_addresses=[],
-            docker_client=_DOCKER_CLIENT,
+            docker_client=TEST_DOCKER_CLIENT,
             timeout_in_seconds=30,
         )
 
@@ -170,7 +169,7 @@ class StartTest(WorkspaceTestCase):
             app_port_translation=DestinationPortTranslation(
                 address=ipaddress.IPv4Address("172.18.0.2"), requested_port=80, target_port=8000
             ),
-            docker_client=_DOCKER_CLIENT,
+            docker_client=TEST_DOCKER_CLIENT,
             timeout_in_seconds=30,
         )
 
@@ -255,7 +254,7 @@ class BoxTest(WorkspaceTestCase):
     def test_the_box_runs_when_compose_lists_its_running_container(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="box-id\n")) as run:
             self.assertTrue(
-                project_containers.is_box_running(self.ws, docker_client=_DOCKER_CLIENT)
+                project_containers.is_box_running(self.ws, docker_client=TEST_DOCKER_CLIENT)
             )
         self.assertEqual(
             _compose_arguments(run), [["ps", "-q", "--status", "running", "reserved_box"]]
@@ -264,13 +263,14 @@ class BoxTest(WorkspaceTestCase):
     def test_the_box_does_not_run_when_compose_lists_no_running_container(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="\n")):
             self.assertFalse(
-                project_containers.is_box_running(self.ws, docker_client=_DOCKER_CLIENT)
+                project_containers.is_box_running(self.ws, docker_client=TEST_DOCKER_CLIENT)
             )
 
     def test_returns_the_id_of_the_running_box(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="box-id\n")) as run:
             self.assertEqual(
-                project_containers.require_box_id(self.ws, docker_client=_DOCKER_CLIENT), "box-id"
+                project_containers.require_box_id(self.ws, docker_client=TEST_DOCKER_CLIENT),
+                "box-id",
             )
         self.assertEqual(
             _compose_arguments(run), [["ps", "-q", "--status", "running", "reserved_box"]]
@@ -281,12 +281,12 @@ class BoxTest(WorkspaceTestCase):
             mock.patch("subprocess.run", return_value=completed(stdout="\n")),
             self.assertRaisesRegex(CommandError, "^the box does not run$"),
         ):
-            project_containers.require_box_id(self.ws, docker_client=_DOCKER_CLIENT)
+            project_containers.require_box_id(self.ws, docker_client=TEST_DOCKER_CLIENT)
 
     def test_returns_what_the_box_has_printed(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="box failed\n")) as run:
             self.assertEqual(
-                project_containers.read_box_log(self.ws, docker_client=_DOCKER_CLIENT),
+                project_containers.read_box_log(self.ws, docker_client=TEST_DOCKER_CLIENT),
                 "box failed\n",
             )
         self.assertEqual(_compose_arguments(run), [["logs", "--no-color", "reserved_box"]])
@@ -294,7 +294,10 @@ class BoxTest(WorkspaceTestCase):
     def test_runs_a_command_in_the_box_without_showing_its_output(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="output\n")) as run:
             project_containers.run_in_box(
-                self.ws, ["bash", "stop.sh"], docker_client=_DOCKER_CLIENT, timeout_in_seconds=120
+                self.ws,
+                ["bash", "stop.sh"],
+                docker_client=TEST_DOCKER_CLIENT,
+                timeout_in_seconds=120,
             )
         self.assertEqual(
             _compose_arguments(run), [["exec", "-T", "reserved_box", "bash", "stop.sh"]]
@@ -309,7 +312,10 @@ class BoxTest(WorkspaceTestCase):
             self.assertRaisesRegex(CommandError, "failed with status 3"),
         ):
             project_containers.run_in_box(
-                self.ws, ["bash", "stop.sh"], docker_client=_DOCKER_CLIENT, timeout_in_seconds=120
+                self.ws,
+                ["bash", "stop.sh"],
+                docker_client=TEST_DOCKER_CLIENT,
+                timeout_in_seconds=120,
             )
 
 
@@ -323,7 +329,7 @@ class AppGatewayProxyAddressTest(WorkspaceTestCase):
         with mock.patch("subprocess.run", run):
             self.assertEqual(
                 project_containers.inspect_app_gateway_proxy_ip_address(
-                    self.ws, docker_client=_DOCKER_CLIENT
+                    self.ws, docker_client=TEST_DOCKER_CLIENT
                 ),
                 ipaddress.IPv4Address("172.18.0.4"),
             )
@@ -350,7 +356,7 @@ class AppGatewayProxyAddressTest(WorkspaceTestCase):
             self.assertRaisesRegex(CommandError, "^the proxy of the app gateway does not run$"),
         ):
             project_containers.inspect_app_gateway_proxy_ip_address(
-                self.ws, docker_client=_DOCKER_CLIENT
+                self.ws, docker_client=TEST_DOCKER_CLIENT
             )
 
     def test_reports_a_container_without_1_address(self):
@@ -375,7 +381,7 @@ class AppGatewayProxyAddressTest(WorkspaceTestCase):
                 ),
             ):
                 project_containers.inspect_app_gateway_proxy_ip_address(
-                    self.ws, docker_client=_DOCKER_CLIENT
+                    self.ws, docker_client=TEST_DOCKER_CLIENT
                 )
 
 
@@ -383,13 +389,13 @@ class HasContainersTest(WorkspaceTestCase):
     def test_a_project_with_a_stopped_container_has_containers(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="id\n")) as run:
             self.assertTrue(
-                project_containers.has_containers(self.ws, docker_client=_DOCKER_CLIENT)
+                project_containers.has_containers(self.ws, docker_client=TEST_DOCKER_CLIENT)
             )
         self.assertEqual(_compose_arguments(run), [["ps", "-a", "-q"]])
 
     def test_compose_lists_the_containers_of_the_project_from_the_root_directory(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="id\n")) as run:
-            project_containers.has_containers(self.ws, docker_client=_DOCKER_CLIENT)
+            project_containers.has_containers(self.ws, docker_client=TEST_DOCKER_CLIENT)
         self.assertEqual(
             run.call_args.args[0][:_COMPOSE_PREFIX_LENGTH],
             ["docker", "compose", "-p", "normalbox-my-ws"],
@@ -399,13 +405,15 @@ class HasContainersTest(WorkspaceTestCase):
     def test_a_project_that_compose_lists_no_container_of_has_no_containers(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="\n")):
             self.assertFalse(
-                project_containers.has_containers(self.ws, docker_client=_DOCKER_CLIENT)
+                project_containers.has_containers(self.ws, docker_client=TEST_DOCKER_CLIENT)
             )
 
 
 class HasContainersOrNetworksTest(WorkspaceTestCase):
     def has_containers_or_networks(self):
-        return project_containers._has_containers_or_networks(self.ws, docker_client=_DOCKER_CLIENT)
+        return project_containers._has_containers_or_networks(
+            self.ws, docker_client=TEST_DOCKER_CLIENT
+        )
 
     def test_a_project_without_containers_and_networks_is_found_empty(self):
         with mock.patch("subprocess.run", return_value=completed(stdout="\n")) as run:
@@ -447,12 +455,12 @@ class RemoveTest(WorkspaceTestCase):
         self.run = self.enterContext(mock.patch("subprocess.run", return_value=completed()))
 
     def test_runs_down_with_the_given_limit(self):
-        project_containers.remove(self.ws, docker_client=_DOCKER_CLIENT, timeout_in_seconds=300)
+        project_containers.remove(self.ws, docker_client=TEST_DOCKER_CLIENT, timeout_in_seconds=300)
         self.assertEqual(_compose_arguments(self.run), [["down", "--remove-orphans"]])
         self.assertEqual(self.run.call_args.kwargs["timeout"], 300)
 
     def test_compose_removes_the_containers_of_the_project_from_the_root_directory(self):
-        project_containers.remove(self.ws, docker_client=_DOCKER_CLIENT, timeout_in_seconds=300)
+        project_containers.remove(self.ws, docker_client=TEST_DOCKER_CLIENT, timeout_in_seconds=300)
         self.assertEqual(
             self.run.call_args.args[0][:_COMPOSE_PREFIX_LENGTH],
             ["docker", "compose", "-p", "normalbox-my-ws"],
@@ -461,15 +469,15 @@ class RemoveTest(WorkspaceTestCase):
 
     def test_does_not_run_down_for_a_project_without_containers_or_networks(self):
         self.project_has_containers_or_networks.return_value = False
-        project_containers.remove(self.ws, docker_client=_DOCKER_CLIENT, timeout_in_seconds=300)
+        project_containers.remove(self.ws, docker_client=TEST_DOCKER_CLIENT, timeout_in_seconds=300)
         self.run.assert_not_called()
         self.project_has_containers_or_networks.assert_called_once_with(
-            self.ws, docker_client=_DOCKER_CLIENT
+            self.ws, docker_client=TEST_DOCKER_CLIENT
         )
 
     def test_runs_down_when_the_containers_and_networks_cannot_be_listed(self):
         self.project_has_containers_or_networks.side_effect = CommandError("cannot connect")
-        project_containers.remove(self.ws, docker_client=_DOCKER_CLIENT, timeout_in_seconds=300)
+        project_containers.remove(self.ws, docker_client=TEST_DOCKER_CLIENT, timeout_in_seconds=300)
         self.assertEqual(_compose_arguments(self.run), [["down", "--remove-orphans"]])
         self.assertEqual(self.stderr.getvalue(), "")
 

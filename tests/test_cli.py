@@ -145,6 +145,7 @@ class CliTest(WorkspaceTestCase):
                 BUILTIN_TRUST.global_scoped_feature_registry["dind"],
                 BUILTIN_TRUST.global_scoped_feature_registry["vscode"],
             ),
+            docker_client=DockerClient(environment=None),
         )
 
     def test_stop_with_an_invalid_record_skips_the_features_keeps_the_record_and_fails(self):

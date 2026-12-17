@@ -3,6 +3,7 @@ import unittest
 from unittest import mock
 
 from normalbox import image_labels
+from normalbox.docker_client import DockerClient
 from normalbox.errors import CommandError
 from tests.workspace_case import WorkspaceTestCase
 
@@ -27,19 +28,19 @@ _OCI_LABELS = {
 
 class PermitOnlyOciLabelsTest(WorkspaceTestCase):
     def check_output(self, output):
-        with mock.patch.object(
-            image_labels, "capture_checked", return_value=output
-        ) as self.capture_checked:
-            image_labels.permit_only_oci_labels(self.ws, timeout_in_seconds=_TIMEOUT_IN_SECONDS)
+        self.docker_client = mock.Mock(spec=DockerClient)
+        self.docker_client.capture.return_value = output
+        image_labels.permit_only_oci_labels(
+            self.ws, docker_client=self.docker_client, timeout_in_seconds=_TIMEOUT_IN_SECONDS
+        )
 
     def check_labels(self, labels):
         self.check_output(json.dumps(labels) + "\n")
 
     def test_reads_the_labels_of_the_image_that_the_build_names(self):
         self.check_output("null\n")
-        self.capture_checked.assert_called_once_with(
+        self.docker_client.capture.assert_called_once_with(
             [
-                "docker",
                 "image",
                 "inspect",
                 "--format",

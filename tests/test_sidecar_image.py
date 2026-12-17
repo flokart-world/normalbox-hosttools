@@ -5,6 +5,7 @@ from unittest import mock
 
 from normalbox import HOSTTOOLS_ROOT, sidecar_image
 from normalbox.errors import CommandError
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.process_results import completed
 
 _WAIT_IN_SECONDS = 10
@@ -13,12 +14,13 @@ _WAIT_IN_SECONDS = 10
 class BuildTest(unittest.TestCase):
     def test_builds_the_image_of_the_sidecars(self):
         with mock.patch.object(sidecar_image.shared_images, "build") as build:
-            image_id = sidecar_image.build(no_cache=True)
+            image_id = sidecar_image.build(no_cache=True, docker_client=TEST_DOCKER_CLIENT)
         self.assertIs(image_id, build.return_value)
         build.assert_called_once_with(
             context=HOSTTOOLS_ROOT / "normalbox" / "sidecar_image" / "image",
             tag="normalbox-sidecar",
             no_cache=True,
+            docker_client=TEST_DOCKER_CLIENT,
         )
 
 
@@ -52,16 +54,27 @@ class LazySidecarImageTest(unittest.TestCase):
     def test_builds_at_the_first_call_only(self):
         self.results = [completed()]
         with mock.patch("subprocess.run", side_effect=self.run_build):
-            lazy_image = sidecar_image.LazySidecarImage(no_cache=True)
+            lazy_image = sidecar_image.LazySidecarImage(
+                no_cache=True, docker_client=TEST_DOCKER_CLIENT
+            )
             self.assertEqual(self.commands, [])
             self.assertEqual(lazy_image.get_id(), "sha256:1")
             self.assertEqual(lazy_image.get_id(), "sha256:1")
         self.assertEqual(len(self.commands), 1)
         self.assertIn("--no-cache", self.commands[0])
 
+    def test_builds_through_its_docker_client(self):
+        with mock.patch.object(sidecar_image.shared_images, "build") as build:
+            sidecar_image.LazySidecarImage(
+                no_cache=False, docker_client=TEST_DOCKER_CLIENT
+            ).get_id()
+        self.assertIs(build.call_args.kwargs["docker_client"], TEST_DOCKER_CLIENT)
+
     def test_builds_again_after_a_failed_build(self):
         self.results = [completed(returncode=1), completed()]
-        lazy_image = sidecar_image.LazySidecarImage(no_cache=False)
+        lazy_image = sidecar_image.LazySidecarImage(
+            no_cache=False, docker_client=TEST_DOCKER_CLIENT
+        )
         with mock.patch("subprocess.run", side_effect=self.run_build):
             with self.assertRaises(CommandError):
                 lazy_image.get_id()
@@ -84,7 +97,9 @@ class LazySidecarImageTest(unittest.TestCase):
 
         lock = _ObservedLock()
         with mock.patch.object(sidecar_image.threading, "Lock", return_value=lock):
-            lazy_image = sidecar_image.LazySidecarImage(no_cache=False)
+            lazy_image = sidecar_image.LazySidecarImage(
+                no_cache=False, docker_client=TEST_DOCKER_CLIENT
+            )
         image_ids = []
         with mock.patch("subprocess.run", side_effect=run_blocked_build):
             threads = [

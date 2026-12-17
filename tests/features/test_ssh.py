@@ -29,6 +29,7 @@ from tests.docker_build_fixtures import (
     layer_image_name,
     with_check_call,
 )
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.grant_fixtures import make_grant
 from tests.trust_fixtures import scope_builtin_feature_globally
 from tests.yaml_fixtures import yaml_document
@@ -198,6 +199,7 @@ class SshContainerRecipeTest(unittest.TestCase):
                 runtime_dir=self.base / "features" / "ssh",
                 warn=self.warn,
                 integrations=(),
+                docker_client=TEST_DOCKER_CLIENT,
             )
         )
 

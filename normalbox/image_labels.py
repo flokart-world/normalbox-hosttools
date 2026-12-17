@@ -12,7 +12,7 @@ which only describe the image. So the tools permit these labels.
 
 import json
 
-from .commands import capture_checked
+from .docker_client import DockerClient
 from .errors import CommandError
 from .images import tagged_image_name
 from .terminal_text import quote_untrusted_text
@@ -42,10 +42,11 @@ _OCI_LABEL_NAMES = frozenset(
 )
 
 
-def _read_label_names(ws: Workspace, *, timeout_in_seconds: float) -> set[str]:
-    output = capture_checked(
+def _read_label_names(
+    ws: Workspace, *, docker_client: DockerClient, timeout_in_seconds: float
+) -> set[str]:
+    output = docker_client.capture(
         [
-            "docker",
             "image",
             "inspect",
             "--format",
@@ -58,13 +59,17 @@ def _read_label_names(ws: Workspace, *, timeout_in_seconds: float) -> set[str]:
     return set(json.loads(output) or ())
 
 
-def permit_only_oci_labels(ws: Workspace, *, timeout_in_seconds: float) -> None:
+def permit_only_oci_labels(
+    ws: Workspace, *, docker_client: DockerClient, timeout_in_seconds: float
+) -> None:
     """Raises CommandError when the image has a label that the OCI Image Specification lacks.
 
     The image is the one that Docker has under the name that the build of
     `ws` gives.
     """
-    label_names = _read_label_names(ws, timeout_in_seconds=timeout_in_seconds)
+    label_names = _read_label_names(
+        ws, docker_client=docker_client, timeout_in_seconds=timeout_in_seconds
+    )
     refused_names = sorted(label_names - _OCI_LABEL_NAMES)
     if not refused_names:
         return

@@ -2,9 +2,9 @@ import unittest
 from unittest import mock
 
 from normalbox import network_namespace
-from normalbox.docker_client import DockerClient
 from normalbox.errors import CommandError
 from normalbox.network_namespace import NetworkNamespace
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.docker_fixtures import DOCKER_TIMEOUT_IN_SECONDS
 from tests.egress_fixtures import FAKE_IMAGE, addresses
 from tests.process_results import completed
@@ -66,7 +66,7 @@ class NetworkNamespaceTest(unittest.TestCase):
         self.namespace = NetworkNamespace(
             container="holder-id",
             image=FAKE_IMAGE,
-            docker_client=DockerClient(environment=None),
+            docker_client=TEST_DOCKER_CLIENT,
             timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
         )
 

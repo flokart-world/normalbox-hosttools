@@ -11,6 +11,7 @@ from types import MappingProxyType
 
 from ..commands import UNWRITABLE_CWD, capture_checked
 from ..configuration_scope import ConfigurationScope, check_no_configuration
+from ..docker_client import DockerClient
 from ..docker_names import feature_volume_name
 from ..errors import CommandError
 from ..log import say
@@ -70,21 +71,25 @@ def _find_docker_volume_name(workspace_name: str) -> str:
     )
 
 
-def _remove_volume(docker_volume_name: str, *, timeout_in_seconds: float) -> None:
+def _remove_volume(
+    docker_volume_name: str, *, docker_client: DockerClient, timeout_in_seconds: float
+) -> None:
     # With `--force`, the daemon reports no error for a volume that does
     # not exist. The reference of the command does not state this.
     #
     #   Moby docker-v29.4.2   daemon/volume/service/service.go
     #                           VolumesService.Remove
     #                             if IsNotExist(err) && cfg.PurgeOnError
-    capture_checked(
-        ["docker", "volume", "rm", "--force", "--", docker_volume_name],
+    docker_client.capture(
+        ["volume", "rm", "--force", "--", docker_volume_name],
         cwd=UNWRITABLE_CWD,
         timeout_in_seconds=timeout_in_seconds,
     )
 
 
-def _recreate_volume_of_open_directory(docker_volume_name: str, *, directory_fd: int) -> None:
+def _recreate_volume_of_open_directory(
+    docker_volume_name: str, *, directory_fd: int, docker_client: DockerClient
+) -> None:
     """Removes a volume of this name, and creates the volume that mounts the open directory.
 
     The volume mounts the directory that `directory_fd` holds, and only
@@ -95,7 +100,11 @@ def _recreate_volume_of_open_directory(docker_volume_name: str, *, directory_fd:
     # want to reuse the existing volume and doesn't return an error." A
     # volume that a killed supervisor left names a descriptor of a process
     # that ended, and the kernel can give the same PID to another process.
-    _remove_volume(docker_volume_name, timeout_in_seconds=_VOLUME_COMMAND_TIMEOUT_IN_SECONDS)
+    _remove_volume(
+        docker_volume_name,
+        docker_client=docker_client,
+        timeout_in_seconds=_VOLUME_COMMAND_TIMEOUT_IN_SECONDS,
+    )
     # A bind mount of the container cannot have the file of /proc as its
     # source. runc mounts the source from the mount namespace of the
     # container, and the kernel refuses with EINVAL a source whose mount
@@ -114,9 +123,8 @@ def _recreate_volume_of_open_directory(docker_volume_name: str, *, directory_fd:
     #   Moby docker-v29.4.2   daemon/volume/local/local.go
     #                           localVolume.Mount, localVolume.Unmount
     device = f"/proc/{os.getpid()}/fd/{directory_fd}"
-    capture_checked(
+    docker_client.capture(
         [
-            "docker",
             "volume",
             "create",
             "--driver=local",
@@ -275,11 +283,13 @@ class DindRun(Worker):
         command: tuple[str, ...],
         workspace_name: str,
         dind_dir: Path,
+        docker_client: DockerClient,
         warn: Callable[[str], None],
     ) -> None:
         self._command = [*command, _RUN_ACTION, workspace_name]
         self._workspace_name = workspace_name
         self._dind_dir = dind_dir
+        self._docker_client = docker_client
         self._docker_volume_name = _find_docker_volume_name(workspace_name)
         self._warn = warn
         self._stop_stack = contextlib.ExitStack()
@@ -334,10 +344,15 @@ class DindRun(Worker):
                 partial(
                     _remove_volume,
                     self._docker_volume_name,
+                    docker_client=self._docker_client,
                     timeout_in_seconds=_VOLUME_COMMAND_TIMEOUT_IN_SECONDS,
                 )
             )
-            _recreate_volume_of_open_directory(self._docker_volume_name, directory_fd=directory_fd)
+            _recreate_volume_of_open_directory(
+                self._docker_volume_name,
+                directory_fd=directory_fd,
+                docker_client=self._docker_client,
+            )
             say("the DinD is ready")
             # The worker reads the result of the command only at the stop of
             # the workspace, so it warns at once when the command returns
@@ -368,6 +383,7 @@ class DindCleanup(Cleanup):
             # A supervisor that was killed leaves the volume of its worker.
             _remove_volume(
                 _find_docker_volume_name(spec.workspace_name),
+                docker_client=spec.docker_client,
                 timeout_in_seconds=spec.timeout_in_seconds,
             )
         except CommandError as removal_error:
@@ -407,6 +423,7 @@ class DindContainerRecipe(ContainerRecipe):
                     command=require(self._configuration.command),
                     workspace_name=spec.workspace_name,
                     dind_dir=dind_dir,
+                    docker_client=spec.docker_client,
                     warn=spec.warn,
                 ),
             ),

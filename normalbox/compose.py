@@ -19,6 +19,7 @@ from typing import assert_never
 from . import callback_relay, credential_proxy, seccomp, shared_images, sidecar_containers, tokens
 from .app_gateway import proxy as app_gateway_proxy
 from .container_runtime import CONTAINER_RUNTIME
+from .docker_client import DockerClient
 from .errors import CommandError
 from .features.base import (
     App,
@@ -274,6 +275,7 @@ def build_plan_draft(
     workspace_dependency_set: DependencySet,
     app: App,
     trust: Trust,
+    docker_client: DockerClient,
     warn: Callable[[str], None],
 ) -> PlanDraft:
     """Returns the draft of the plan of the Compose project of a run of `ws`.
@@ -313,6 +315,7 @@ def build_plan_draft(
                 runtime_dir=feature_runtime_dir,
                 warn=warn,
                 integrations=workspace_dependency_set.integrations,
+                docker_client=docker_client,
             )
         )
         feature_env = _resolve_env(

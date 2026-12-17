@@ -637,9 +637,13 @@ class BuildOnBuilderTest(unittest.TestCase):
             cls.builder_images = dataclasses.replace(
                 cls.builder_images, buildkit_image=test_buildkit_image
             )
-        cls.egress_image_id = egress_image.build(no_cache=False)
+        cls.egress_image_id = egress_image.build(
+            no_cache=False, docker_client=create_docker_client()
+        )
         # The image has ncat, with which the peers listen.
-        cls.ncat_image_id = sidecar_image.build(no_cache=False)
+        cls.ncat_image_id = sidecar_image.build(
+            no_cache=False, docker_client=create_docker_client()
+        )
 
     def remove_from_docker(self):
         for command in (

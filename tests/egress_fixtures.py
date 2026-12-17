@@ -4,6 +4,7 @@ import unittest
 import uuid
 
 from normalbox import egress_image, sidecar_image
+from normalbox.docker_client import create_docker_client
 from tests import TESTS_ROOT
 from tests.docker_fixtures import (
     PEER_PORT,
@@ -36,9 +37,9 @@ class EgressTestCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.image = egress_image.build(no_cache=False)
+        cls.image = egress_image.build(no_cache=False, docker_client=create_docker_client())
         # The image has ncat, with which the peers listen and the tests connect.
-        cls.ncat_image = sidecar_image.build(no_cache=False)
+        cls.ncat_image = sidecar_image.build(no_cache=False, docker_client=create_docker_client())
 
     def start(self, *command):
         return start_container(

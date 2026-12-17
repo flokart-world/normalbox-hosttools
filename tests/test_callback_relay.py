@@ -23,6 +23,7 @@ from tests.connections import (
     open_connection,
     receive_all,
 )
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.fake_docker import create_fake_docker_client
 
 _HEADER = (
@@ -319,7 +320,6 @@ class OpenBoxProcessTest(unittest.TestCase):
 
 _IMAGE = "sha256:" + "0" * 64
 _PROJECT = "normalbox-test"
-_DOCKER_CLIENT = DockerClient(environment=None)
 # A test that replaces threading.Lock creates the real locks with this.
 _REAL_LOCK = threading.Lock
 # Represents the box. It has nginx and nc of BusyBox.
@@ -557,7 +557,7 @@ class CallbackRelayRegistryTest(unittest.TestCase):
             image=_IMAGE,
             project=_PROJECT,
             open_box=open_box,
-            docker_client=_DOCKER_CLIENT,
+            docker_client=TEST_DOCKER_CLIENT,
             warn=self.warnings.append,
         )
 
@@ -596,7 +596,7 @@ class CallbackRelayRegistryTest(unittest.TestCase):
         [relay] = self.started
         self.assertIs(relay.box, self.boxes[0])
         self.assertEqual((relay.image, relay.project, relay.port), (_IMAGE, _PROJECT, 20000))
-        self.assertIs(relay.docker_client, _DOCKER_CLIENT)
+        self.assertIs(relay.docker_client, TEST_DOCKER_CLIENT)
         self.assertEqual(self.warnings, [])
 
     def test_ignores_a_link_of_another_origin(self):
@@ -774,7 +774,9 @@ def _run_docker(*args):
 class SidecarOnDockerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.sidecar_image_id = sidecar_image.build(no_cache=False)
+        cls.sidecar_image_id = sidecar_image.build(
+            no_cache=False, docker_client=create_docker_client()
+        )
 
     def running_ids(self):
         return _run_docker("ps", "-q", "--filter", f"ancestor={self.sidecar_image_id}").split()

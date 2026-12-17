@@ -13,11 +13,13 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
+from normalbox.docker_client import DockerClient, create_docker_client
 from normalbox.errors import CommandError
 from normalbox.features import dind
 from normalbox.features.base import CleanupSpec, RecipeSpec, WorkspaceVolumeMount
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.parsing import MissingKey
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.docker_fixtures import run_docker
 from tests.trust_fixtures import scope_builtin_feature_globally
 from tests.workspace_dependency_set_fixtures import DIND_COMMAND, dind_config
@@ -76,7 +78,7 @@ def _scope_to_flavor(global_config, *, config=None):
     )
 
 
-def _contribute(global_config, *, workspace_name, warn):
+def _contribute(global_config, *, workspace_name, docker_client, warn):
     return (
         _scope_to_flavor(global_config)
         .container_recipe()
@@ -88,6 +90,7 @@ def _contribute(global_config, *, workspace_name, warn):
                 runtime_dir=Path("/run/normalbox/ws/features/dind"),
                 warn=warn,
                 integrations=(),
+                docker_client=docker_client,
             )
         )
     )
@@ -149,7 +152,11 @@ class DindCleanupTest(unittest.TestCase):
     def clean_up(self, script, *, timeout_in_seconds=_TIMEOUT_IN_SECONDS):
         config = {"command": [sys.executable, "-c", script, str(self.arguments_path)]}
         _scope_globally(config).cleanup().run(
-            CleanupSpec(workspace_name="my-ws", timeout_in_seconds=timeout_in_seconds)
+            CleanupSpec(
+                workspace_name="my-ws",
+                timeout_in_seconds=timeout_in_seconds,
+                docker_client=TEST_DOCKER_CLIENT,
+            )
         )
 
     def test_the_part_runs_the_action_stop_for_the_workspace(self):
@@ -162,7 +169,9 @@ class DindCleanupTest(unittest.TestCase):
     def test_the_part_removes_the_volume_that_a_killed_supervisor_left(self):
         self.clean_up("", timeout_in_seconds=_SHORT_STOP_TIMEOUT_IN_SECONDS)
         self.remove_volume.assert_called_once_with(
-            _DOCKER_VOLUME_NAME, timeout_in_seconds=_SHORT_STOP_TIMEOUT_IN_SECONDS
+            _DOCKER_VOLUME_NAME,
+            docker_client=TEST_DOCKER_CLIENT,
+            timeout_in_seconds=_SHORT_STOP_TIMEOUT_IN_SECONDS,
         )
 
     def test_the_part_stops_the_dind_when_the_volume_remains(self):
@@ -201,7 +210,11 @@ class DindCleanupTest(unittest.TestCase):
             CommandError, r"^configurations\.dind must have the keys: command$"
         ):
             _scope_globally({}).cleanup().run(
-                CleanupSpec(workspace_name="my-ws", timeout_in_seconds=_TIMEOUT_IN_SECONDS)
+                CleanupSpec(
+                    workspace_name="my-ws",
+                    timeout_in_seconds=_TIMEOUT_IN_SECONDS,
+                    docker_client=TEST_DOCKER_CLIENT,
+                )
             )
 
 
@@ -221,7 +234,7 @@ class DindContainerRecipeTest(unittest.TestCase):
             )
         )
 
-    def record_creation(self, docker_volume_name, *, directory_fd):
+    def record_creation(self, docker_volume_name, *, directory_fd, docker_client):
         self.opened_directories.append(Path(os.readlink(f"/proc/self/fd/{directory_fd}")))
 
     def config_value(self, script=_RUN_SCRIPT):
@@ -234,6 +247,7 @@ class DindContainerRecipeTest(unittest.TestCase):
         return _contribute(
             self.config_value() if config is None else config,
             workspace_name="my-ws",
+            docker_client=TEST_DOCKER_CLIENT,
             warn=self.warnings.append,
         )
 
@@ -281,11 +295,15 @@ class DindContainerRecipeTest(unittest.TestCase):
     def test_the_worker_keeps_the_volume_of_the_open_directory_until_it_stops(self):
         with self.worker():
             self.assertEqual(self.opened_directories, [self.dind_dir])
-            self.create_volume.assert_called_once_with(_DOCKER_VOLUME_NAME, directory_fd=mock.ANY)
+            self.create_volume.assert_called_once_with(
+                _DOCKER_VOLUME_NAME, directory_fd=mock.ANY, docker_client=TEST_DOCKER_CLIENT
+            )
             directory_fd = self.create_volume.call_args.kwargs["directory_fd"]
             os.fstat(directory_fd)
             self.remove_volume.assert_not_called()
-        self.remove_volume.assert_called_once_with(_DOCKER_VOLUME_NAME, timeout_in_seconds=mock.ANY)
+        self.remove_volume.assert_called_once_with(
+            _DOCKER_VOLUME_NAME, docker_client=TEST_DOCKER_CLIENT, timeout_in_seconds=mock.ANY
+        )
         with self.assertRaises(OSError):
             os.fstat(directory_fd)
 
@@ -608,16 +626,16 @@ class DindContainerRecipeTest(unittest.TestCase):
 
 class VolumeCommandTest(unittest.TestCase):
     def test_the_creation_follows_a_removal_and_names_the_descriptor_of_this_process(self):
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(dind, "capture_checked") as capture_checked,
-        ):
+        docker_client = mock.Mock(spec=DockerClient)
+        with tempfile.TemporaryDirectory() as tmp:
             directory_fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
             self.addCleanup(os.close, directory_fd)
-            dind._recreate_volume_of_open_directory("my-volume", directory_fd=directory_fd)
-        removal, creation = (call.args[0] for call in capture_checked.call_args_list)
-        self.assertEqual(removal[:3] + removal[-1:], ["docker", "volume", "rm", "my-volume"])
-        self.assertEqual(creation[:3] + creation[-1:], ["docker", "volume", "create", "my-volume"])
+            dind._recreate_volume_of_open_directory(
+                "my-volume", directory_fd=directory_fd, docker_client=docker_client
+            )
+        removal, creation = (call.args[0] for call in docker_client.capture.call_args_list)
+        self.assertEqual(removal[:2] + removal[-1:], ["volume", "rm", "my-volume"])
+        self.assertEqual(creation[:2] + creation[-1:], ["volume", "create", "my-volume"])
         self.assertIn(f"--opt=device=/proc/{os.getpid()}/fd/{directory_fd}", creation)
 
 
@@ -650,7 +668,12 @@ class DindVolumeWithDockerTest(unittest.TestCase):
             "root": str(self.dind_root),
             "command": [sys.executable, "-c", _RUN_SCRIPT, str(self.dind_root)],
         }
-        (worker,) = _contribute(config, workspace_name=self.workspace_name, warn=self.fail).workers
+        (worker,) = _contribute(
+            config,
+            workspace_name=self.workspace_name,
+            docker_client=create_docker_client(),
+            warn=self.fail,
+        ).workers
         return worker
 
     def read_marker_in_container(self):

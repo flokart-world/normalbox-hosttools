@@ -18,6 +18,7 @@ from normalbox.compose import (
     remove_plan_files,
     write_plan,
 )
+from normalbox.docker_client import DockerClient
 from normalbox.entry_names import ENTRY_NAME_RE
 from normalbox.errors import CommandError
 from normalbox.features.base import (
@@ -42,6 +43,7 @@ from normalbox.seccomp import build_box_profile
 from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
 from tests.app_fixtures import FakeApp
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.grant_fixtures import make_grant
 from tests.trust_fixtures import BUILTIN_TRUST, scope_registry_globally
 from tests.workspace_dependency_set_fixtures import (
@@ -76,6 +78,7 @@ FAKE_HOST_DIRECTORY = Path("/host/fake")
 @dataclass(frozen=True, kw_only=True)
 class FakeWorker(Worker):
     directory: Path
+    docker_client: DockerClient
     warn: Callable[[str], None]
 
     def __enter__(self):
@@ -93,7 +96,11 @@ def _fake_contribution(*, spec, env_handle):
             BindMount(source=FAKE_HOST_DIRECTORY, target="/fake", read_only=True),
         ),
         host_directories=(FAKE_HOST_DIRECTORY,),
-        workers=(FakeWorker(directory=spec.runtime_dir, warn=spec.warn),),
+        workers=(
+            FakeWorker(
+                directory=spec.runtime_dir, docker_client=spec.docker_client, warn=spec.warn
+            ),
+        ),
         warnings=("fake.conf is not shared",),
     )
 
@@ -200,6 +207,7 @@ class BuildPlanTest(unittest.TestCase):
             trust=Trust(
                 global_scoped_feature_registry=scope_registry_globally(unscoped_feature_registry),
             ),
+            docker_client=TEST_DOCKER_CLIENT,
             warn=WARN,
         )
 
@@ -517,7 +525,7 @@ class BuildPlanTest(unittest.TestCase):
         fake_runtime_dir = self.workspace().runtime_dir / "features" / "fake"
         self.assertEqual(
             plan.workers,
-            (FakeWorker(directory=fake_runtime_dir, warn=WARN),),
+            (FakeWorker(directory=fake_runtime_dir, docker_client=TEST_DOCKER_CLIENT, warn=WARN),),
         )
         self.assertEqual(
             plan.feature_runtime_dirs, (fake_runtime_dir, fake_runtime_dir.parent / "vscode")
@@ -633,6 +641,7 @@ class BuildPlanTest(unittest.TestCase):
             workspace_dependency_set=VSCODE_ONLY_DEPENDENCY_SET,
             app=APP,
             trust=BUILTIN_TRUST,
+            docker_client=TEST_DOCKER_CLIENT,
             warn=WARN,
         )
         box = self.finish(draft).document["services"]["reserved_box"]

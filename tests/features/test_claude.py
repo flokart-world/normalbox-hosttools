@@ -25,6 +25,7 @@ from tests.docker_build_fixtures import (
     layer_image_name,
     with_check_call,
 )
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.flavor_fixtures import scope_registry_to_flavor
 from tests.grant_fixtures import make_grant
 
@@ -54,6 +55,7 @@ class ClaudeContainerRecipeTest(unittest.TestCase):
                 runtime_dir=Path("/run/normalbox/ws/features/claude"),
                 warn=print,
                 integrations=(),
+                docker_client=TEST_DOCKER_CLIENT,
             )
         )
         self.assertEqual(

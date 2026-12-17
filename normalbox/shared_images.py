@@ -7,7 +7,7 @@ each image have the same Unix users and the same programs of BusyBox.
 import tempfile
 from pathlib import Path
 
-from .commands import run_checked
+from .docker_client import DockerClient
 
 # The user and the group nobody of Alpine Linux.
 NOBODY_USER = "65534:65534"
@@ -21,9 +21,8 @@ IDLE_COMMAND = ("sleep", "inf")
 _IMAGE_ID_FILE_NAME = "image-id"
 
 
-def build_command(*, context: Path, tag: str, image_id_file: Path, no_cache: bool) -> list[str]:
+def build_arguments(*, context: Path, tag: str, image_id_file: Path, no_cache: bool) -> list[str]:
     return [
-        "docker",
         "build",
         # The tag of the base image moves with each release of Alpine Linux.
         "--pull",
@@ -36,15 +35,17 @@ def build_command(*, context: Path, tag: str, image_id_file: Path, no_cache: boo
     ]
 
 
-def build(*, context: Path, tag: str, no_cache: bool) -> str:
-    """Builds the image of `context` with `tag`, and returns its ID.
+def build(*, context: Path, tag: str, no_cache: bool, docker_client: DockerClient) -> str:
+    """Builds the image of `context` with `tag` through `docker_client`, and returns its ID.
 
     The ID names the image that this build made, even when another run
     builds the tag again later.
     """
     with tempfile.TemporaryDirectory() as id_dir:
         image_id_file = Path(id_dir) / _IMAGE_ID_FILE_NAME
-        run_checked(
-            build_command(context=context, tag=tag, image_id_file=image_id_file, no_cache=no_cache)
+        docker_client.run(
+            build_arguments(
+                context=context, tag=tag, image_id_file=image_id_file, no_cache=no_cache
+            )
         )
         return image_id_file.read_text()
