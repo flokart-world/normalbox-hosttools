@@ -22,10 +22,11 @@ class DockerClientTest(unittest.TestCase):
     def test_captures_the_output_of_docker(self):
         client = DockerClient(environment=_ENVIRONMENT)
         with mock.patch("subprocess.run", return_value=completed(stdout="id\n")) as run:
-            output = client.capture(["ps", "-q"], timeout_in_seconds=5)
+            output = client.capture(["ps", "-q"], cwd="/", timeout_in_seconds=5)
         self.assertEqual(output, "id\n")
         self.assertEqual(run.call_args.args[0], ["docker", "ps", "-q"])
         self.assertEqual(run.call_args.kwargs["env"], _ENVIRONMENT)
+        self.assertEqual(run.call_args.kwargs["cwd"], "/")
         self.assertEqual(run.call_args.kwargs["timeout"], 5)
 
     def test_feeds_docker_the_given_file(self):

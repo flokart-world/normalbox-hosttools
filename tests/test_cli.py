@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from normalbox import cli, lifecycle, workspace_lock
+from normalbox.docker_client import DockerClient
 from normalbox.errors import CommandError
 from normalbox.feature_record import feature_record_path, write_feature_record
 from normalbox.forward import Forward, ForwardChange
@@ -110,7 +111,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
         ):
             self.assertEqual(cli._stop(self.ws, trust=BUILTIN_TRUST), 0)
-        cleanup.assert_called_once_with(self.ws)
+        cleanup.assert_called_once_with(self.ws, docker_client=DockerClient(environment=None))
 
     def test_stop_cleans_up_the_containers_that_a_run_left(self):
         self.assert_stop_cleans_up(containers="box-id\n")
@@ -720,7 +721,7 @@ class CliTest(WorkspaceTestCase):
     def test_the_supervisor_keeps_the_lock_after_the_start_returns(self):
         end_request_path = self.base / "end-request"
 
-        def run_supervisor(*, spec, completion):
+        def run_supervisor(*, spec, docker_client, completion):
             completion.move_output_and_report_ready()
             deadline = time.monotonic() + _TIMEOUT_IN_SEC
             while not end_request_path.exists() and time.monotonic() < deadline:

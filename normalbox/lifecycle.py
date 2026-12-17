@@ -38,7 +38,7 @@ from .compose import (
     remove_plan_files,
 )
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
-from .docker_client import DockerClient
+from .docker_client import DockerClient, create_docker_client
 from .errors import CommandError
 from .event_conjunction import EventConjunction
 from .feature_record import (
@@ -202,16 +202,17 @@ def _build_images(
     image_labels.permit_only_oci_labels(ws, timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS)
 
 
-def _open_box_process(ws: Workspace) -> BoxProcess:
+def _open_box_process(ws: Workspace, *, docker_client: DockerClient) -> BoxProcess:
     return BoxProcess.open(
-        project_containers.require_box_id(ws), timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        project_containers.require_box_id(ws, docker_client=docker_client),
+        timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
 
 
 # TODO: Write the output of the box to box.log while the box runs, because
 # the cleanup removes the container and the output with it.
-def _save_box_log(ws: Workspace) -> Path:
-    log = project_containers.read_box_log(ws)
+def _save_box_log(ws: Workspace, *, docker_client: DockerClient) -> Path:
+    log = project_containers.read_box_log(ws, docker_client=docker_client)
     path = ws.state_dir / _BOX_LOG_FILE_NAME
     try:
         make_private_directory(ws.state_dir)
@@ -223,7 +224,7 @@ def _save_box_log(ws: Workspace) -> Path:
     return path
 
 
-def _save_box_log_for_report(ws: Workspace) -> str:
+def _save_box_log_for_report(ws: Workspace, *, docker_client: DockerClient) -> str:
     """Saves the log of the box, and returns a note.
 
     The note tells where the log is, or why the log cannot be saved.
@@ -231,7 +232,8 @@ def _save_box_log_for_report(ws: Workspace) -> str:
     # A stopped box is the reason for the error, and the cleanup after the
     # error removes the container and its log.
     try:
-        return f"See its log in {quote_untrusted_path(_save_box_log(ws))}"
+        log_path = _save_box_log(ws, docker_client=docker_client)
+        return f"See its log in {quote_untrusted_path(log_path)}"
     except CommandError as save_error:
         return f"Its log cannot be saved: {save_error}"
 
@@ -246,6 +248,7 @@ def _start_app_gateway_relay(
     endpoint: AppEndpoint,
     all_hooks_work: EventConjunction,
     warn: Callable[[str], None],
+    docker_client: DockerClient,
 ) -> AppGatewayRelay:
     """Returns the running relay of the app gateway of a run of `ws`.
 
@@ -255,7 +258,9 @@ def _start_app_gateway_relay(
     Docker gives no address of the proxy of the app gateway, or when the
     relay cannot listen.
     """
-    proxy_ip_address = project_containers.inspect_app_gateway_proxy_ip_address(ws)
+    proxy_ip_address = project_containers.inspect_app_gateway_proxy_ip_address(
+        ws, docker_client=docker_client
+    )
     return AppGatewayRelay(
         endpoint=endpoint,
         proxy_socket_address=(str(proxy_ip_address), app_gateway_proxy.PORT),
@@ -267,15 +272,19 @@ def _start_app_gateway_relay(
     )
 
 
-def _wait_ready(*, ws: Workspace, app: App, token: str, endpoint: AppEndpoint) -> None:
+def _wait_ready(
+    *, ws: Workspace, app: App, token: str, endpoint: AppEndpoint, docker_client: DockerClient
+) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_IN_SECONDS
     say("waiting for the app")
     while True:
         failure = app.find_response_failure(endpoint=endpoint, token=token)
         if failure is None:
             return
-        if not project_containers.is_box_running(ws):
-            raise _build_stopped_box_error(_save_box_log_for_report(ws))
+        if not project_containers.is_box_running(ws, docker_client=docker_client):
+            raise _build_stopped_box_error(
+                _save_box_log_for_report(ws, docker_client=docker_client)
+            )
         if time.monotonic() >= deadline:
             break
         time.sleep(_READY_POLL_INTERVAL_IN_SECONDS)
@@ -290,10 +299,10 @@ _STOP_SCRIPT_COMMAND = (
 )
 
 
-def _run_stop_script(ws: Workspace) -> None:
+def _run_stop_script(ws: Workspace, *, docker_client: DockerClient) -> None:
     # The script runs in the box, so it cannot run when the box has stopped.
     # The cleanup parts of the features after it run in any case.
-    if not project_containers.is_box_running(ws):
+    if not project_containers.is_box_running(ws, docker_client=docker_client):
         return
     stop_script = f"{ws.container_root}/{NORMALBOX_DIR_NAME}/{_STOP_SCRIPT_NAME}"
     command = ["bash", "-c", _STOP_SCRIPT_COMMAND, "bash", stop_script, ws.container_root]
@@ -303,13 +312,17 @@ def _run_stop_script(ws: Workspace) -> None:
     # contexts on the machine that runs it.
     try:
         project_containers.run_in_box(
-            ws, command, timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS
+            ws,
+            command,
+            docker_client=docker_client,
+            timeout_in_seconds=_STOP_SCRIPT_TIMEOUT_IN_SECONDS,
         )
     except CommandError as script_error:
         # The log of the box has the output of the script, and the cleanup
         # after the script removes the container and its log.
         try:
-            log_note = f"The log of the box is in {quote_untrusted_path(_save_box_log(ws))}"
+            log_path = _save_box_log(ws, docker_client=docker_client)
+            log_note = f"The log of the box is in {quote_untrusted_path(log_path)}"
         except CommandError as save_error:
             log_note = f"The log of the box cannot be saved: {save_error}"
         raise CommandError(f"{script_error}. {log_note}") from None
@@ -360,7 +373,7 @@ def _remove_feature_runtime_root(ws: Workspace) -> None:
         shutil.rmtree(feature_runtime_root(ws))
 
 
-def _cleanup(ws: Workspace) -> bool:
+def _cleanup(ws: Workspace, *, docker_client: DockerClient) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded.
 
     Does not run the cleanup parts of the features, and does not remove the
@@ -375,7 +388,9 @@ def _cleanup(ws: Workspace) -> bool:
         ("remove the launch page", lambda: browser.remove_launch_page(ws)),
         ("remove the leftovers of the builds", lambda: _remove_build_leftovers(ws)),
     ]
-    steps.append((f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws)))
+    steps.append(
+        (f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws, docker_client=docker_client))
+    )
     # Compose does not manage the sidecars, and a supervisor that was killed
     # leaves them.
     steps.append(("remove the sidecars", lambda: _remove_sidecars(ws)))
@@ -386,7 +401,9 @@ def _cleanup(ws: Workspace) -> bool:
         (
             "remove the containers",
             lambda: project_containers.remove(
-                ws, timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS
+                ws,
+                docker_client=docker_client,
+                timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
             ),
         )
     )
@@ -429,7 +446,7 @@ def _remove_record(ws: Workspace) -> bool:
     )
 
 
-def _down_locked(ws: Workspace, *, trust: Trust) -> int:
+def _down_locked(ws: Workspace, *, trust: Trust, docker_client: DockerClient) -> int:
     _ignore_stop_signals()
     try:
         feature_names = read_feature_record(ws)
@@ -441,7 +458,7 @@ def _down_locked(ws: Workspace, *, trust: Trust) -> int:
         )
         # The parts of the features were not removed, so the cleanup is not
         # complete, and the record stays for the user to check.
-        _cleanup(ws)
+        _cleanup(ws, docker_client=docker_client)
         return exit_statuses.FAILURE
     # A custom feature can be removed from the host after the run. The other
     # features are still cleaned up, but the record stays, because what the
@@ -460,20 +477,20 @@ def _down_locked(ws: Workspace, *, trust: Trust) -> int:
     known_features = tuple(
         global_scoped_feature_registry[name] for name in sorted(feature_names - set(unknown_names))
     )
-    cleaned = _cleanup(ws)
+    cleaned = _cleanup(ws, docker_client=docker_client)
     parts_succeeded = _run_cleanup_parts(ws, features=known_features)
     all_steps_succeeded = cleaned and parts_succeeded and not unknown_names and _remove_record(ws)
     return exit_statuses.SUCCESS if all_steps_succeeded else exit_statuses.FAILURE
 
 
-def find_leftover(ws: Workspace) -> str | None:
+def find_leftover(ws: Workspace, *, docker_client: DockerClient) -> str | None:
     """Returns what a run of `ws` left, or None when it left nothing.
 
     When the containers cannot be listed, the result says so, because they
     may remain.
     """
     try:
-        has_containers = project_containers.has_containers(ws)
+        has_containers = project_containers.has_containers(ws, docker_client=docker_client)
     except CommandError as list_error:
         return f"the containers cannot be listed: {list_error}"
     try:
@@ -497,12 +514,14 @@ def find_leftover(ws: Workspace) -> str | None:
     return None
 
 
-def _clean_up_found_leftover_locked(leftover: str, *, ws: Workspace, trust: Trust) -> int:
+def _clean_up_found_leftover_locked(
+    leftover: str, *, ws: Workspace, trust: Trust, docker_client: DockerClient
+) -> int:
     # Each step of the cleanup runs even when Docker fails, so the files are
     # removed also when the containers cannot be listed.
     say(f"{ws.name} is not running, but {leftover}")
     warn(browser.build_orphan_window_warning(ws.name))
-    return _down_locked(ws, trust=trust)
+    return _down_locked(ws, trust=trust, docker_client=docker_client)
 
 
 def _ignore_link(url: str) -> None:
@@ -513,14 +532,16 @@ def _request_own_stop() -> None:
     os.kill(os.getpid(), signal.SIGTERM)
 
 
-def _watch_box(*, ws: Workspace, report_warning: Callable[[str], None]) -> None:
+def _watch_box(
+    *, ws: Workspace, report_warning: Callable[[str], None], docker_client: DockerClient
+) -> None:
     reported: set[str] = set()
     while True:
         time.sleep(_BOX_CHECK_INTERVAL_IN_SECONDS)
         try:
             problem = (
                 None
-                if project_containers.is_box_running(ws)
+                if project_containers.is_box_running(ws, docker_client=docker_client)
                 else f"the box of {ws.name} has stopped"
             )
         except CommandError as check_error:
@@ -549,7 +570,9 @@ class StartSpec:
         return app
 
 
-def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
+def _run_supervisor(
+    *, spec: StartSpec, docker_client: DockerClient, completion: StartCompletion
+) -> int:
     ws, trust, config, app = spec.ws, spec.trust, spec.config, spec.app
     endpoint = ws.app_endpoint(gateway_port=spec.gateway_port)
     _install_signal_handlers()
@@ -613,15 +636,21 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             )
         else:
             launcher = browser.prepare_native_launcher(ws, endpoint=endpoint)
-        project_containers.start(ws, plan=plan, egress_image_id=egress_image_id)
+        project_containers.start(
+            ws, plan=plan, egress_image_id=egress_image_id, docker_client=docker_client
+        )
         all_hooks_work = EventConjunction()
         app_gateway_relay = _start_app_gateway_relay(
-            ws=ws, endpoint=endpoint, all_hooks_work=all_hooks_work, warn=context.warn
+            ws=ws,
+            endpoint=endpoint,
+            all_hooks_work=all_hooks_work,
+            warn=context.warn,
+            docker_client=docker_client,
         )
-        _wait_ready(ws=ws, app=app, token=token, endpoint=endpoint)
+        _wait_ready(ws=ws, app=app, token=token, endpoint=endpoint, docker_client=docker_client)
         forward_registry = ForwardRegistry(
             project=ws.project,
-            find_box_id=lambda: project_containers.require_box_id(ws),
+            find_box_id=lambda: project_containers.require_box_id(ws, docker_client=docker_client),
             provide_image=lazy_sidecar_image.get_id,
             warn=context.warn,
         )
@@ -631,7 +660,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
                 origins=ws.grant.callback_origins,
                 image=sidecar_image_id,
                 project=ws.project,
-                open_box=lambda: _open_box_process(ws),
+                open_box=lambda: _open_box_process(ws, docker_client=docker_client),
                 warn=context.warn,
             )
             before_open = relay_registry.start_relay_for
@@ -654,7 +683,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
         completion.move_output_and_report_ready()
         ready = True
         say(f"{ws.name} is ready. Its app gateway is {endpoint.gateway_url}")
-        _watch_box(ws=ws, report_warning=context.warn)
+        _watch_box(ws=ws, report_warning=context.warn, docker_client=docker_client)
     except (_StopRequested, KeyboardInterrupt):
         say("stopping", file=sys.stderr)
     finally:
@@ -675,7 +704,7 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
             app_gateway_relay_closed = app_gateway_relay is None or _run_cleanup_step(
                 app_gateway_relay.close, description="close the relay of the app gateway"
             )
-            cleaned = _cleanup(ws)
+            cleaned = _cleanup(ws, docker_client=docker_client)
             # The workers stop after the cleanup, because the cleanup runs the
             # stop script in the box, and the script can use them.
             workers_stopped = _run_cleanup_step(
@@ -707,10 +736,11 @@ def _run_supervisor(*, spec: StartSpec, completion: StartCompletion) -> int:
 
 def _start_locked(spec: StartSpec) -> int:
     ws = spec.ws
+    docker_client = create_docker_client()
 
     def serve(completion: StartCompletion) -> int:
         try:
-            return _run_supervisor(spec=spec, completion=completion)
+            return _run_supervisor(spec=spec, docker_client=docker_client, completion=completion)
         except CommandError as error:
             say(str(error), file=sys.stderr)
             return exit_statuses.FAILURE
@@ -725,9 +755,11 @@ def _start_locked(spec: StartSpec) -> int:
     # configuration or the image of the service changed
     # (https://docs.docker.com/reference/cli/docker/compose/up/). The credential
     # proxy gets its token from a file, so its configuration does not change.
-    leftover = find_leftover(ws)
+    leftover = find_leftover(ws, docker_client=docker_client)
     if leftover is not None:
-        cleanup_status = _clean_up_found_leftover_locked(leftover, ws=ws, trust=spec.trust)
+        cleanup_status = _clean_up_found_leftover_locked(
+            leftover, ws=ws, trust=spec.trust, docker_client=docker_client
+        )
         if cleanup_status != exit_statuses.SUCCESS:
             return cleanup_status
     user_scopes.enter_scope(_scope_name(ws))
@@ -762,11 +794,14 @@ def start(*, spec: StartSpec, if_lock_taken_by_other: Callable[[], int]) -> int:
 
 def _clean_up_leftover_locked(*, ws: Workspace, trust: Trust) -> int:
     _wait_for_or_stop_scope_of_earlier_run_locked(ws)
-    leftover = find_leftover(ws)
+    docker_client = create_docker_client()
+    leftover = find_leftover(ws, docker_client=docker_client)
     if leftover is None:
         say(f"{ws.name} is not running")
         return exit_statuses.SUCCESS
-    return _clean_up_found_leftover_locked(leftover, ws=ws, trust=trust)
+    return _clean_up_found_leftover_locked(
+        leftover, ws=ws, trust=trust, docker_client=docker_client
+    )
 
 
 def clean_up_leftover(

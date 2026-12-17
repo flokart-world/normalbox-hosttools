@@ -13,9 +13,6 @@ from .terminal_text import quote_untrusted_path, quote_untrusted_text
 # parents.
 UNWRITABLE_CWD = "/"
 SHORT_COMMAND_TIMEOUT_IN_SECONDS = 30
-# Compose puts this label also on each network of a project, so the label
-# finds the networks that no container uses (Docker Compose v5.8.1).
-_COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
 
 
 def _run_command(
@@ -189,41 +186,3 @@ def pipe_checked(
     ]
     if failures:
         raise CommandError(", and ".join(failures))
-
-
-def _compose_command(*, project: str, args: list[str]) -> list[str]:
-    # Without -f, Compose finds the containers by the name of the project.
-    # On Docker Compose v5.8.0, ps, exec and down did so after the Compose
-    # file of the project was removed.
-    return ["docker", "compose", "-p", project, *args]
-
-
-def compose_project_has_containers_or_networks(*, project: str, timeout_in_seconds: float) -> bool:
-    # Containers and networks are what `docker compose down` removes without
-    # `-v` and `--rmi` (https://docs.docker.com/reference/cli/docker/compose/down/).
-    label_filter = f"label={_COMPOSE_PROJECT_LABEL}={project}"
-    for command in (
-        ["docker", "ps", "-a", "-q", "--filter", label_filter],
-        ["docker", "network", "ls", "-q", "--filter", label_filter],
-    ):
-        if capture_checked(command, timeout_in_seconds=timeout_in_seconds).strip():
-            return True
-    return False
-
-
-def run_compose(*, project: str, args: list[str], timeout_in_seconds: float | None = None) -> None:
-    run_checked(
-        _compose_command(project=project, args=args),
-        cwd=UNWRITABLE_CWD,
-        timeout_in_seconds=timeout_in_seconds,
-    )
-
-
-def capture_compose(
-    *, project: str, args: list[str], timeout_in_seconds: float | None = None
-) -> str:
-    return capture_checked(
-        _compose_command(project=project, args=args),
-        cwd=UNWRITABLE_CWD,
-        timeout_in_seconds=timeout_in_seconds,
-    )

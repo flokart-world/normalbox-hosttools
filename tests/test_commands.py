@@ -9,7 +9,6 @@ from unittest import mock
 
 from normalbox import commands
 from normalbox.errors import CommandError
-from tests.process_results import completed
 from tests.stderr_fd import capture_stderr_fd
 
 # record_started_processes replaces subprocess.Popen, so these names keep
@@ -210,57 +209,6 @@ class CommandsTest(unittest.TestCase):
         sessions = {int(session) for session in output_file.read_text().split()}
         self.assertEqual(len(sessions), 2)
         self.assertNotIn(os.getsid(0), sessions)
-
-    def test_compose_runs_in_the_root_directory_with_the_project(self):
-        with mock.patch.object(commands, "run_checked") as run:
-            commands.run_compose(project="normalbox-my-ws", args=["down"], timeout_in_seconds=5)
-        run.assert_called_once_with(
-            ["docker", "compose", "-p", "normalbox-my-ws", "down"], cwd="/", timeout_in_seconds=5
-        )
-
-    def test_a_project_without_containers_and_networks_is_found_empty(self):
-        with mock.patch("subprocess.run", return_value=completed(stdout="\n")) as run:
-            self.assertFalse(
-                commands.compose_project_has_containers_or_networks(
-                    project="normalbox-my-ws", timeout_in_seconds=5
-                )
-            )
-        label_filter = ["--filter", "label=com.docker.compose.project=normalbox-my-ws"]
-        self.assertEqual(
-            [call.args[0] for call in run.call_args_list],
-            [
-                ["docker", "ps", "-a", "-q", *label_filter],
-                ["docker", "network", "ls", "-q", *label_filter],
-            ],
-        )
-        self.assertEqual({call.kwargs["timeout"] for call in run.call_args_list}, {5})
-
-    def test_a_container_of_the_project_is_found(self):
-        with mock.patch("subprocess.run", return_value=completed(stdout="c1\n")) as run:
-            self.assertTrue(
-                commands.compose_project_has_containers_or_networks(
-                    project="normalbox-my-ws", timeout_in_seconds=5
-                )
-            )
-        self.assertEqual(run.call_count, 1)
-
-    def test_a_network_of_the_project_without_containers_is_found(self):
-        results = [completed(stdout=""), completed(stdout="n1\n")]
-        with mock.patch("subprocess.run", side_effect=results):
-            self.assertTrue(
-                commands.compose_project_has_containers_or_networks(
-                    project="normalbox-my-ws", timeout_in_seconds=5
-                )
-            )
-
-    def test_a_failed_listing_of_the_containers_raises(self):
-        with (
-            mock.patch("subprocess.run", return_value=completed(returncode=1, stderr="no daemon")),
-            self.assertRaisesRegex(CommandError, "no daemon"),
-        ):
-            commands.compose_project_has_containers_or_networks(
-                project="normalbox-my-ws", timeout_in_seconds=5
-            )
 
 
 if __name__ == "__main__":

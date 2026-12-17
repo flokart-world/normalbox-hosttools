@@ -38,10 +38,17 @@ class DockerClient:
             env=self.environment,
         )
 
-    def capture(self, arguments: Sequence[str], *, timeout_in_seconds: float | None = None) -> str:
+    def capture(
+        self,
+        arguments: Sequence[str],
+        *,
+        cwd: str | None = None,
+        timeout_in_seconds: float | None = None,
+    ) -> str:
         """Runs `docker` with `arguments`, and returns its standard output."""
         return capture_checked(
             _build_command(arguments),
+            cwd=cwd,
             timeout_in_seconds=timeout_in_seconds,
             env=self.environment,
         )
@@ -61,3 +68,8 @@ class DockerClient:
             cwd=cwd,
             env=self.environment,
         )
+
+
+def create_docker_client() -> DockerClient:
+    """Returns a client that runs `docker` with the environment of this process."""
+    return DockerClient(environment=None)
