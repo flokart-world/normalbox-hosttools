@@ -27,6 +27,10 @@ _CLONE_NEWUTS = 0x04000000
 _CLONE_NEWIPC = 0x08000000
 _ADDR_NO_RANDOMIZE = 0x00040000
 _ENOSYS = 38
+_EPROTONOSUPPORT = 93
+# The values of linux/socket.h and linux/netlink.h.
+_AF_NETLINK = 16
+_NETLINK_AUDIT = 9
 
 # The namespaces that the box must not create. The other namespaces, user,
 # PID and network, are allowed, because the sandbox of Chromium needs them.
@@ -61,6 +65,61 @@ _ADDED_RULES = [
         "comment": "normalbox: lldb starts the debugged process without randomization.",
     },
 ]
+
+_DOCKER_NETLINK_RULE = {
+    "names": ["socket"],
+    "action": "SCMP_ACT_ALLOW",
+    "args": [{"index": 0, "value": _AF_NETLINK, "op": "SCMP_CMP_EQ"}],
+}
+_AUDIT_SOCKET_COMMENT = (
+    "normalbox: a program that reports to the audit system must get the error of a kernel "
+    "that has no audit system."
+)
+
+
+def _build_netlink_rule(*, action: str, protocol_op: str) -> dict:
+    return {
+        "names": ["socket"],
+        "action": action,
+        "args": [
+            *copy.deepcopy(_DOCKER_NETLINK_RULE["args"]),
+            {"index": 2, "value": _NETLINK_AUDIT, "op": protocol_op},
+        ],
+        "comment": _AUDIT_SOCKET_COMMENT,
+    }
+
+
+def _refuse_audit_sockets(profile: dict) -> None:
+    """Makes the creation of a netlink socket of the audit system fail with `EPROTONOSUPPORT`.
+
+    The box lacks the capability `AUDIT_WRITE`, so the kernel refuses each
+    message to the audit system with the error `EPERM`. With these rules,
+    a program gets an error before it sends a message. The error is
+    `EPROTONOSUPPORT`, because libaudit 4.0.2 reports that the kernel has
+    no audit system when the system call `socket` fails with this error
+    (`audit_open` in `lib/netlink.c`).
+
+    These rules do not protect the audit system. A rule compares the 64
+    bits of an argument (`seccomp(2)`), and the protocol is an `int`
+    (`socket(2)`), so a program that sets a higher bit creates the socket.
+    The missing capability protects the audit system.
+    """
+    # libseccomp drops a rule when the filter has a rule for the same system
+    # call that checks fewer arguments (seccomp_rule_add(3)). It does so
+    # also when the 2 rules have different actions (`db_rule_add` in
+    # `src/db.c` of libseccomp 2.6.0). So it would drop the rule that denies
+    # the protocol if the rule of Docker, which checks only the family,
+    # stayed in the profile.
+    index = profile["syscalls"].index(_DOCKER_NETLINK_RULE)
+    profile["syscalls"][index] = _build_netlink_rule(
+        action="SCMP_ACT_ALLOW", protocol_op="SCMP_CMP_NE"
+    )
+    profile["syscalls"].append(
+        {
+            **_build_netlink_rule(action="SCMP_ACT_ERRNO", protocol_op="SCMP_CMP_EQ"),
+            "errnoRet": _EPROTONOSUPPORT,
+        }
+    )
 
 
 # The system calls that rootless BuildKit needs and that the default profile
@@ -109,6 +168,7 @@ def _load_native_profile() -> dict:
 def build_box_profile() -> dict:
     profile = _load_native_profile()
     profile["syscalls"] += copy.deepcopy(_ADDED_RULES)
+    _refuse_audit_sockets(profile)
     return profile
 
 

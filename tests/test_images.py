@@ -338,6 +338,8 @@ class BuildLayerTest(unittest.TestCase):
                 f"seccomp={profile}",
                 "--cap-drop",
                 "NET_RAW",
+                "--cap-drop",
+                "AUDIT_WRITE",
             ),
         )
         run_docker(

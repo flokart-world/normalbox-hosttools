@@ -1,12 +1,24 @@
 import hashlib
 import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
 
+from normalbox.container_runtime import CONTAINER_RUNTIME
 from normalbox.seccomp import DOCKER_DEFAULT_PROFILE, build_box_profile, build_builder_profile
+from tests.docker_fixtures import run_docker
 
 # The digest of the file of github.com/moby/profiles v0.3.0, which has no
 # newline at the end.
 DOCKER_DEFAULT_SHA256 = "6416b47770785a41ac59073cdc77d9fe98517df2799dc83ef207e622de3053f6"
+
+
+DOCKER_NETLINK_RULE = {
+    "names": ["socket"],
+    "action": "SCMP_ACT_ALLOW",
+    "args": [{"index": 0, "value": 16, "op": "SCMP_CMP_EQ"}],
+}
 
 
 def rules_for(*, profile, name):
@@ -31,9 +43,39 @@ class BuildProfileTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(rules_for(profile=self.profile, name=name), [])
 
-    def test_keeps_every_rule_of_docker(self):
+    def test_keeps_every_rule_of_docker_except_the_rule_of_netlink(self):
         docker_rules = self.docker_default["syscalls"]
-        self.assertEqual(self.profile["syscalls"][: len(docker_rules)], docker_rules)
+        kept = [rule for rule in docker_rules if rule != DOCKER_NETLINK_RULE]
+        self.assertEqual(len(kept), len(docker_rules) - 1)
+        self.assertEqual(
+            [rule for rule in self.profile["syscalls"] if rule in docker_rules],
+            kept,
+        )
+
+    def test_refuses_a_netlink_socket_of_the_audit_system(self):
+        # 16 is AF_NETLINK and 9 is NETLINK_AUDIT. 93 is EPROTONOSUPPORT.
+        family = {"index": 0, "value": 16, "op": "SCMP_CMP_EQ"}
+        rules = [
+            {key: value for key, value in rule.items() if key != "comment"}
+            for rule in rules_for(profile=self.profile, name="socket")
+            if family in rule["args"]
+        ]
+        self.assertEqual(
+            rules,
+            [
+                {
+                    "names": ["socket"],
+                    "action": "SCMP_ACT_ALLOW",
+                    "args": [family, {"index": 2, "value": 9, "op": "SCMP_CMP_NE"}],
+                },
+                {
+                    "names": ["socket"],
+                    "action": "SCMP_ACT_ERRNO",
+                    "args": [family, {"index": 2, "value": 9, "op": "SCMP_CMP_EQ"}],
+                    "errnoRet": 93,
+                },
+            ],
+        )
 
     def test_keeps_only_the_native_abi_of_each_architecture(self):
         self.assertEqual(
@@ -44,10 +86,11 @@ class BuildProfileTest(unittest.TestCase):
             ],
         )
 
-    def test_adds_3_rules_after_the_rules_of_docker(self):
+    def test_adds_4_rules_after_the_rules_of_docker(self):
         added = self.profile["syscalls"][len(self.docker_default["syscalls"]) :]
         self.assertEqual(
-            [rule["names"] for rule in added], [["clone"], ["unshare"], ["personality"]]
+            [rule["names"] for rule in added],
+            [["clone"], ["unshare"], ["personality"], ["socket"]],
         )
 
     def test_denies_the_namespaces_that_the_sandbox_does_not_need(self):
@@ -78,6 +121,42 @@ class BuildProfileTest(unittest.TestCase):
             rule["args"][0]["value"] for rule in rules_for(profile=self.profile, name="personality")
         }
         self.assertIn(0x40000, values)
+
+
+# 0 is NETLINK_ROUTE and 9 is NETLINK_AUDIT.
+_NETLINK_SOCKET_SCRIPT = """
+import errno, socket
+for protocol in (0, 9):
+    try:
+        socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, protocol).close()
+        print(protocol, "created")
+    except OSError as error:
+        print(protocol, errno.errorcode[error.errno])
+"""
+
+
+@unittest.skipUnless(
+    os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
+    "set NORMALBOX_DOCKER_TESTS=1 to run containers with Docker and the network",
+)
+class BoxProfileInContainerTest(unittest.TestCase):
+    def test_only_the_netlink_socket_of_the_audit_system_fails(self):
+        profile = Path(self.enterContext(tempfile.TemporaryDirectory())) / "seccomp.json"
+        profile.write_text(json.dumps(build_box_profile()))
+        result = run_docker(
+            "run",
+            "--rm",
+            "-i",
+            "--runtime",
+            CONTAINER_RUNTIME,
+            "--security-opt",
+            f"seccomp={profile}",
+            "python:3-alpine",
+            "python",
+            "-",
+            input_text=_NETLINK_SOCKET_SCRIPT,
+        )
+        self.assertEqual(result.stdout, "0 created\n9 EPROTONOSUPPORT\n")
 
 
 class BuildBuilderProfileTest(unittest.TestCase):

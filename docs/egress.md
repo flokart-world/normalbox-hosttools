@@ -196,8 +196,8 @@ with `NET_ADMIN` has no program of the sidecars.
 A program that the user does not trust cannot remove the rules, for the
 following reasons:
 
-- The box runs with the capabilities that Docker keeps by default,
-  without `NET_RAW`. That list does not include `NET_ADMIN` ("Runtime
+- The box has no capability that is outside the list that Docker keeps
+  by default. That list does not include `NET_ADMIN` ("Runtime
   privilege and Linux capabilities" in
   https://docs.docker.com/engine/containers/run/).
 - A program in the box can create a new user namespace and a new

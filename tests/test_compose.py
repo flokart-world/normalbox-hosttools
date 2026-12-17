@@ -295,9 +295,9 @@ class BuildPlanTest(unittest.TestCase):
             with self.subTest(key):
                 self.assertNotIn(key, box)
 
-    def test_box_cannot_open_a_packet_socket(self):
+    def test_box_can_neither_open_a_packet_socket_nor_write_to_the_audit_system(self):
         box = self.build().document["services"]["reserved_box"]
-        self.assertEqual(box["cap_drop"], ["NET_RAW"])
+        self.assertEqual(box["cap_drop"], ["NET_RAW", "AUDIT_WRITE"])
 
     def test_each_service_runs_with_runc(self):
         config = GuestConfig(upstreams=("rxkv",))

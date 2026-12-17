@@ -378,9 +378,14 @@ def build_plan_draft(
         "security_opt": [f"seccomp={seccomp_profile_path(ws)}"],
         "volumes": volumes,
         "tmpfs": [_BOX_TMPFS],
-        # A packet socket needs NET_RAW, and it sends a frame without the
-        # rules of the egress limits of the box.
-        "cap_drop": ["NET_RAW"],
+        "cap_drop": [
+            # A packet socket needs NET_RAW, and it sends a frame without
+            # the rules of the egress limits of the box.
+            "NET_RAW",
+            # The audit log that this capability lets a program write is
+            # also the audit log of the host.
+            "AUDIT_WRITE",
+        ],
         # The network namespace of the box belongs to the network holder, so
         # that the egress limits are in the namespace before the box starts.
         "network_mode": f"service:{NETWORK_HOLDER_SERVICE}",

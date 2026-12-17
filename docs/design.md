@@ -45,7 +45,13 @@ the design assumes the following conditions of the host and of Chrome:
 - normalbox starts no container as a privileged container of Docker
   (`--privileged`).
 - A program in the box can be root in the box, with the capabilities
-  that Docker keeps by default, without `NET_RAW`.
+  that Docker keeps by default, except `NET_RAW` and `AUDIT_WRITE`.
+  - ["The rules of the box"](egress.md#the-rules-of-the-box) states why
+    the box runs without `NET_RAW`.
+  - The box runs without `AUDIT_WRITE`, because a program that has this
+    capability can write records to the audit log of the kernel
+    (`capabilities(7)`), and `namespaces(7)` lists no namespace that
+    separates that log.
 - Each container that normalbox starts runs with the runtime `runc`,
   also when the daemon has another default runtime. A runtime can act on
   the environment variables of a container, and a program in the box
