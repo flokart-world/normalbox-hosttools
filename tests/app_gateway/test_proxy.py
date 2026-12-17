@@ -8,6 +8,7 @@ from unittest import mock
 from normalbox import HOSTTOOLS_ROOT, egress_image
 from normalbox.app_gateway import proxy
 from normalbox.app_gateway.proxy import rules
+from normalbox.docker_client import create_docker_client
 from normalbox.nftables import DestinationPortTranslation
 from tests import TESTS_ROOT
 from tests.docker_fixtures import (
@@ -130,6 +131,7 @@ class ProxyTest(unittest.TestCase):
                 requested_port=_REQUESTED_APP_PORT,
                 target_port=_APP_PORT,
             ),
+            docker_client=create_docker_client(),
             timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
         )
 

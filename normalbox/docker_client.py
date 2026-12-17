@@ -1,10 +1,12 @@
 """Runs the `docker` commands of normalbox."""
 
+import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import IO
 
 from .commands import capture_checked, feed_checked, pipe_checked, run_checked
+from .errors import CommandError
 
 
 def _build_command(arguments: Sequence[str]) -> list[str]:
@@ -44,13 +46,19 @@ class DockerClient:
         *,
         cwd: str | None = None,
         timeout_in_seconds: float | None = None,
+        input_text: str | None = None,
     ) -> str:
-        """Runs `docker` with `arguments`, and returns its standard output."""
+        """Runs `docker` with `arguments`, and returns its standard output.
+
+        Gives `input_text` to `docker` as its standard input, unless it is
+        None.
+        """
         return capture_checked(
             _build_command(arguments),
             cwd=cwd,
             timeout_in_seconds=timeout_in_seconds,
             env=self.environment,
+            input_text=input_text,
         )
 
     def feed(self, arguments: Sequence[str], *, input_file: IO[bytes]) -> None:
@@ -68,6 +76,30 @@ class DockerClient:
             cwd=cwd,
             env=self.environment,
         )
+
+    def start_with_pipes(self, arguments: Sequence[str]) -> subprocess.Popen:
+        """Starts `docker` with `arguments`, and returns its process.
+
+        `docker` gets a pipe at each of its 3 standard streams. The files of
+        the pipes in the returned process have no buffer. `docker` runs in a
+        new session, so the terminal does not send it SIGINT or SIGHUP. The
+        caller must end the process, and must wait for it.
+
+        Does not wait until `docker` finishes, so this raises CommandError
+        only when `docker` cannot start.
+        """
+        try:
+            return subprocess.Popen(
+                _build_command(arguments),
+                env=self.environment,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=0,
+                start_new_session=True,
+            )
+        except OSError as start_error:
+            raise CommandError(f"cannot run 'docker': {start_error}") from None
 
 
 def create_docker_client() -> DockerClient:

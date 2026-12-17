@@ -161,6 +161,7 @@ def start(
             requested_port=APP_URL_PORT,
             target_port=APP_PORT,
         ),
+        docker_client=docker_client,
         timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
     allowed_addresses = []
@@ -178,6 +179,7 @@ def start(
         container=network_holder_id,
         image=egress_image_id,
         allowed_addresses=allowed_addresses,
+        docker_client=docker_client,
         timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
     _run_compose(ws, up_arguments, docker_client=docker_client)

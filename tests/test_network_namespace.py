@@ -2,6 +2,7 @@ import unittest
 from unittest import mock
 
 from normalbox import network_namespace
+from normalbox.docker_client import DockerClient
 from normalbox.errors import CommandError
 from normalbox.network_namespace import NetworkNamespace
 from tests.docker_fixtures import DOCKER_TIMEOUT_IN_SECONDS
@@ -63,7 +64,10 @@ class ParseNameServersTest(unittest.TestCase):
 class NetworkNamespaceTest(unittest.TestCase):
     def setUp(self):
         self.namespace = NetworkNamespace(
-            container="holder-id", image=FAKE_IMAGE, timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS
+            container="holder-id",
+            image=FAKE_IMAGE,
+            docker_client=DockerClient(environment=None),
+            timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
         )
 
     def patch_subprocess_run(self, results):

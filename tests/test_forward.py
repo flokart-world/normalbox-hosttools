@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from normalbox import forward, sidecar_image
+from normalbox.docker_client import DockerClient, create_docker_client
 from normalbox.errors import CommandError
 from normalbox.forward import Forward, ForwardChange, ForwardRegistry
 from tests.connections import (
@@ -19,6 +20,7 @@ from tests.connections import (
     open_connection,
     receive_all,
 )
+from tests.fake_docker import create_fake_docker_client
 
 _PROJECT = "normalbox-test"
 _IMAGE = "sha256:" + "0" * 64
@@ -26,6 +28,7 @@ _BOX_ID = "box-id"
 _FAKE_SIDECAR_LIFETIME_IN_SECONDS = 60
 _DOCKER_TIMEOUT_IN_SECONDS = 30
 _REQUEST_RETRY_INTERVAL_IN_SECONDS = 0.1
+_REMOVE_OPTIONS = ["rm", "-f", "--"]
 
 
 class ComputeBoxPortsAfterTest(unittest.TestCase):
@@ -123,24 +126,48 @@ class ForwardRegistryTest(unittest.TestCase):
         self.image_request_count += 1
         return _IMAGE
 
-    def remove_sidecars(self, sidecar_ids, *, timeout_in_seconds):
-        if self.remove_error is not None and sidecar_ids:
+    def remove_sidecars(self, arguments, *, timeout_in_seconds):
+        options = arguments[: len(_REMOVE_OPTIONS)]
+        sidecar_ids = arguments[len(_REMOVE_OPTIONS) :]
+        self.assertEqual(options, _REMOVE_OPTIONS)
+        if self.remove_error is not None:
             raise self.remove_error
         self.removed_sidecars.extend(sidecar_ids)
 
-    def start_sidecar(self, *, box_id, project, image):
-        self.assertEqual((box_id, project, image), (_BOX_ID, _PROJECT, _IMAGE))
+    def start_sidecar(self, arguments, *, timeout_in_seconds):
+        self.assertEqual(arguments[:2], ["run", "-d"])
+        self.assertIn(f"container:{_BOX_ID}", arguments)
+        self.assertIn(f"world.flokart.normalbox.project={_PROJECT}", arguments)
+        self.assertIn(_IMAGE, arguments)
         sidecar_id = f"sidecar-{len(self.started_sidecars) + 1}"
         if sidecar_id in self.start_errors:
             raise self.start_errors[sidecar_id]
         self.started_sidecars.append(sidecar_id)
-        return sidecar_id
+        return f"{sidecar_id}\n"
+
+    def connect_through_sidecar(self, arguments):
+        self.assertEqual(arguments[:2], ["exec", "-i"])
+        (sidecar_id,) = set(arguments) & set(self.started_sidecars)
+        # The command in the sidecar follows the ID of the sidecar, and
+        # sidecar_relay.build_connect_command puts the port at its end.
+        connect_command = arguments[arguments.index(sidecar_id) + 1 :]
+        box_port = connect_command[-1]
+        fake_docker_client = create_fake_docker_client(
+            self,
+            script=f"echo {sidecar_id} {box_port}; exec sleep {_FAKE_SIDECAR_LIFETIME_IN_SECONDS}",
+        )
+        return fake_docker_client.start_with_pipes(arguments)
 
     def use_registry(self, *, find_box_id, provide_image):
+        docker_client = mock.Mock(spec=DockerClient)
+        docker_client.capture.side_effect = self.start_sidecar
+        docker_client.run.side_effect = self.remove_sidecars
+        docker_client.start_with_pipes.side_effect = self.connect_through_sidecar
         self.registry = ForwardRegistry(
             project=_PROJECT,
             find_box_id=find_box_id,
             provide_image=provide_image,
+            docker_client=docker_client,
             warn=self.warnings.append,
         )
         self.addCleanup(self.registry.close)
@@ -153,21 +180,6 @@ class ForwardRegistryTest(unittest.TestCase):
         self.remove_error = None
         self.image_request_count = 0
         self.box_request_count = 0
-        self.enterContext(mock.patch.object(forward, "_start_sidecar", self.start_sidecar))
-        self.enterContext(
-            mock.patch.object(forward.sidecar_containers, "remove_sidecars", self.remove_sidecars)
-        )
-        self.enterContext(
-            mock.patch.object(
-                forward,
-                "_build_exec_command",
-                lambda *, sidecar_id, box_port: [
-                    "sh",
-                    "-c",
-                    f"echo {sidecar_id} {box_port}; exec sleep {_FAKE_SIDECAR_LIFETIME_IN_SECONDS}",
-                ],
-            )
-        )
         self.use_registry(find_box_id=self.find_box_id, provide_image=self.provide_image)
 
     def create(self, *forwards):
@@ -502,24 +514,26 @@ class ForwardRegistryTest(unittest.TestCase):
 
 class CommandsTest(unittest.TestCase):
     def test_starts_an_idle_sidecar_in_the_network_of_the_box(self):
-        with mock.patch.object(forward, "capture_checked", return_value="sidecar-id\n") as capture:
-            sidecar_id = forward._start_sidecar(box_id=_BOX_ID, project=_PROJECT, image=_IMAGE)
-        self.assertEqual(sidecar_id, "sidecar-id")
-        command = capture.call_args.args[0]
-        self.assertEqual(command[:3], ["docker", "run", "-d"])
-        start = command.index("--network")
-        self.assertEqual(command[start : start + 2], ["--network", f"container:{_BOX_ID}"])
-        label = command.index("--label")
-        self.assertEqual(
-            command[label : label + 2], ["--label", f"world.flokart.normalbox.project={_PROJECT}"]
+        docker_client = mock.Mock(spec=DockerClient)
+        docker_client.capture.return_value = "sidecar-id\n"
+        sidecar_id = forward._start_sidecar(
+            box_id=_BOX_ID, project=_PROJECT, image=_IMAGE, docker_client=docker_client
         )
-        self.assertEqual(command[command.index(_IMAGE) + 1 :], ["sleep", "inf"])
+        self.assertEqual(sidecar_id, "sidecar-id")
+        arguments = docker_client.capture.call_args.args[0]
+        self.assertEqual(arguments[:2], ["run", "-d"])
+        start = arguments.index("--network")
+        self.assertEqual(arguments[start : start + 2], ["--network", f"container:{_BOX_ID}"])
+        label = arguments.index("--label")
+        self.assertEqual(
+            arguments[label : label + 2], ["--label", f"world.flokart.normalbox.project={_PROJECT}"]
+        )
+        self.assertEqual(arguments[arguments.index(_IMAGE) + 1 :], ["sleep", "inf"])
 
     def test_connects_through_the_sidecar(self):
         self.assertEqual(
-            forward._build_exec_command(sidecar_id="sidecar-id", box_port=3000),
+            forward._build_exec_arguments(sidecar_id="sidecar-id", box_port=3000),
             [
-                "docker",
                 "exec",
                 "-i",
                 "--user",
@@ -564,13 +578,16 @@ class ForwardOnDockerTest(unittest.TestCase):
             project=self.project,
             find_box_id=lambda: self.box_id,
             provide_image=lambda: self.image_id,
+            docker_client=create_docker_client(),
             warn=self.warnings.append,
         )
         self.addCleanup(self.registry.close)
 
     def sidecar_ids(self):
         return forward.sidecar_containers.find_sidecars(
-            project=self.project, timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS
+            project=self.project,
+            docker_client=create_docker_client(),
+            timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS,
         )
 
     def request(self, host_port):

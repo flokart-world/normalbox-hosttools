@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox import sidecar_relay
+from normalbox.docker_client import DockerClient
 from tests.connections import (
     RECEIVE_SIZE,
     WAIT_IN_SECONDS,
@@ -19,6 +20,7 @@ from tests.connections import (
     open_connection,
     receive_all,
 )
+from tests.fake_docker import RUN_ARGUMENTS_SCRIPT, create_fake_docker_client
 
 # docker run exits with this status when Docker itself fails.
 _DOCKER_FAILED_STATUS = 125
@@ -131,10 +133,15 @@ class SidecarRelayTest(unittest.TestCase):
         with contextlib.suppress(ValueError):
             relay.release().close()
 
-    def start_relay(self, *, sidecar_command, host_port=None):
+    def start_relay(self, *, sidecar_command, host_port=None, docker_client=None):
+        # The client records the starts of the sidecars of the last relay.
+        self.docker_client = mock.Mock(
+            wraps=docker_client or create_fake_docker_client(self, script=RUN_ARGUMENTS_SCRIPT)
+        )
         relay = sidecar_relay.SidecarRelay(
             host_port=sidecar_relay.ListeningPort(self.port) if host_port is None else host_port,
-            sidecar_command=sidecar_command,
+            docker_client=self.docker_client,
+            sidecar_arguments=sidecar_command,
             name=_NAME,
             warn=self.warnings.append,
         )
@@ -351,10 +358,7 @@ class SidecarRelayTest(unittest.TestCase):
                 stops_seen_by_the_factory.append(relay.wait_until_stopped(WAIT_IN_SECONDS))
             return create_thread(*args, target=target, **kwargs)
 
-        with (
-            mock.patch.object(sidecar_relay.threading, "Thread", create_thread_after_a_release),
-            mock.patch.object(sidecar_relay.subprocess, "Popen") as popen,
-        ):
+        with mock.patch.object(sidecar_relay.threading, "Thread", create_thread_after_a_release):
             relay = self.start_relay(sidecar_command=["cat"])
             connection = self.connect()
             self.assertEqual(receive_all(connection), b"")
@@ -362,7 +366,7 @@ class SidecarRelayTest(unittest.TestCase):
         releasers[0].join(WAIT_IN_SECONDS)
         self.assertFalse(releasers[0].is_alive())
         releases[0].close()
-        popen.assert_not_called()
+        self.docker_client.start_with_pipes.assert_not_called()
         self.assertEqual(self.warnings, [])
 
     def test_starts_no_sidecar_after_the_release(self):
@@ -370,9 +374,8 @@ class SidecarRelayTest(unittest.TestCase):
         relay.release().close()
         accepted, client = socket.socketpair()
         self.addCleanup(client.close)
-        with mock.patch.object(sidecar_relay.subprocess, "Popen") as popen:
-            relay._forward_through_sidecar(accepted)
-        popen.assert_not_called()
+        relay._forward_through_sidecar(accepted)
+        self.docker_client.start_with_pipes.assert_not_called()
         self.assertEqual(receive_all(client), b"")
 
     def test_warns_with_the_errors_of_a_failed_sidecar(self):
@@ -396,8 +399,10 @@ class SidecarRelayTest(unittest.TestCase):
         )
 
     def test_warns_when_the_sidecar_cannot_start(self):
-        missing = Path(self.enterContext(tempfile.TemporaryDirectory())) / "docker"
-        self.start_relay(sidecar_command=[str(missing)])
+        empty_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.start_relay(
+            sidecar_command=["cat"], docker_client=DockerClient(environment={"PATH": empty_dir})
+        )
         connection = self.connect()
         # The relay warns before it closes the connection.
         self.assertEqual(receive_all(connection), b"")

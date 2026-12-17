@@ -26,7 +26,7 @@ from normalbox import (
     sidecar_image,
 )
 from normalbox.commands import pipe_checked
-from normalbox.docker_client import DockerClient
+from normalbox.docker_client import DockerClient, create_docker_client
 from normalbox.errors import CommandError
 from normalbox.features.base import ImageLayer
 from normalbox.guest_config import GuestConfig
@@ -681,6 +681,7 @@ class BuildOnBuilderTest(unittest.TestCase):
         builder_egress.restrict(
             container=container_name,
             image=self.egress_image_id,
+            docker_client=create_docker_client(),
             timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
         )
 

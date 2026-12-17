@@ -10,7 +10,7 @@ import ipaddress
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .commands import capture_checked
+from .docker_client import DockerClient
 from .errors import CommandError
 from .joined_containers import build_joined_container_options
 from .public_addresses import IpAddress
@@ -49,11 +49,10 @@ def parse_name_servers(resolv_conf: str) -> tuple[IpAddress, ...]:
     return tuple(name_servers)
 
 
-def _build_run_command(
+def _build_run_arguments(
     *, container: str, image: str, options: Sequence[str], command: Sequence[str]
 ) -> list[str]:
     return [
-        "docker",
         "run",
         "--rm",
         *build_joined_container_options(container),
@@ -69,19 +68,20 @@ class NetworkNamespace:
 
     `container` is the ID or the name of a running container. Each method
     runs a command of `image` in a container that joins the namespace, so
-    `image` must have nft, cat and ls in its path. Each method raises
-    CommandError when its command fails.
+    `image` must have nft, cat and ls in its path. `docker_client` runs the
+    container. Each method raises CommandError when its command fails.
     """
 
     container: str
     image: str
+    docker_client: DockerClient
     timeout_in_seconds: float
 
     def _run(
         self, command: Sequence[str], *, options: Sequence[str], input_text: str | None = None
     ) -> str:
-        return capture_checked(
-            _build_run_command(
+        return self.docker_client.capture(
+            _build_run_arguments(
                 container=self.container,
                 image=self.image,
                 options=options,

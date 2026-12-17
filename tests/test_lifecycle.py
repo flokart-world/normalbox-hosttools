@@ -200,8 +200,8 @@ class LifecycleTest(WorkspaceTestCase):
             config=GuestConfig(),
             image_layers=(),
             rebuild=rebuild,
-            egress_image_id=_EGRESS_IMAGE_ID,
             builder_apparmor_profile_name=None,
+            restrict_builder_egress=mock.Mock(),
         )
 
     def start(self, *, if_lock_taken_by_other=None, leftover=None):
@@ -921,6 +921,7 @@ class LifecycleTest(WorkspaceTestCase):
             image=_SIDECAR_IMAGE_ID,
             project="normalbox-my-ws",
             open_box=mock.ANY,
+            docker_client=_DOCKER_CLIENT,
             warn=mocks.context.warn,
         )
         mocks.start_url_opener.assert_called_once_with(
@@ -1142,14 +1143,14 @@ class LifecycleTest(WorkspaceTestCase):
         )
 
     def test_the_builder_gets_the_egress_limits_of_a_builder(self):
-        (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
-        self.build_images(rebuild=False)
+        self.run_with_plan()
         restrict_builder_egress = self.builder.build_image.call_args.kwargs["restrict_egress"]
         with mock.patch.object(lifecycle.builder_egress, "restrict") as restrict_egress:
             restrict_builder_egress("builder-container")
         restrict_egress.assert_called_once_with(
             container="builder-container",
             image=_EGRESS_IMAGE_ID,
+            docker_client=_DOCKER_CLIENT,
             timeout_in_seconds=30,
         )
 
@@ -1168,6 +1169,7 @@ class LifecycleTest(WorkspaceTestCase):
         mocks = self.run_with_plan(forward_registry_class=forward_registry_class, rebuild=True)
         registry_arguments = forward_registry_class.call_args.kwargs
         self.assertEqual(registry_arguments["project"], "normalbox-my-ws")
+        self.assertEqual(registry_arguments["docker_client"], _DOCKER_CLIENT)
         self.assertEqual(registry_arguments["warn"], mocks.context.warn)
         commands = []
 
@@ -1231,7 +1233,9 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(
             run.call_args.args[0][4:], ["ps", "-q", "--status", "running", "reserved_box"]
         )
-        open_process.assert_called_once_with("box-id", timeout_in_seconds=mock.ANY)
+        open_process.assert_called_once_with(
+            "box-id", docker_client=_DOCKER_CLIENT, timeout_in_seconds=mock.ANY
+        )
 
     def test_the_relays_do_not_open_a_box_that_does_not_run(self):
         with (

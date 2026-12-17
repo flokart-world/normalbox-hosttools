@@ -149,6 +149,7 @@ class StartTest(WorkspaceTestCase):
             container=f"{_NETWORK_HOLDER}-id",
             image=_EGRESS_IMAGE_ID,
             allowed_addresses=[],
+            docker_client=_DOCKER_CLIENT,
             timeout_in_seconds=30,
         )
 
@@ -169,6 +170,7 @@ class StartTest(WorkspaceTestCase):
             app_port_translation=DestinationPortTranslation(
                 address=ipaddress.IPv4Address("172.18.0.2"), requested_port=80, target_port=8000
             ),
+            docker_client=_DOCKER_CLIENT,
             timeout_in_seconds=30,
         )
 

@@ -2,6 +2,7 @@ import unittest
 from unittest import mock
 
 from normalbox import builder_egress
+from normalbox.docker_client import DockerClient, create_docker_client
 from tests.docker_fixtures import DOCKER_TIMEOUT_IN_SECONDS
 from tests.egress_fixtures import FAKE_IMAGE, TEST_DIR, EgressTestCase, addresses
 from tests.process_results import completed
@@ -28,6 +29,7 @@ class RestrictBuilderEgressCommandTest(unittest.TestCase):
             builder_egress.restrict(
                 container="holder-id",
                 image=FAKE_IMAGE,
+                docker_client=DockerClient(environment=None),
                 timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
             )
         self.assertEqual(
@@ -45,6 +47,7 @@ class _BuilderEgressTestCase(EgressTestCase):
         builder_egress.restrict(
             container=self.holder,
             image=self.image,
+            docker_client=create_docker_client(),
             timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
         )
 

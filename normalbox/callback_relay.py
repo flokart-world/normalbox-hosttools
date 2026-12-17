@@ -8,7 +8,7 @@ from collections.abc import Callable, Set
 from urllib.parse import parse_qsl, urlsplit
 
 from . import sidecar_containers, sidecar_relay
-from .commands import capture_checked
+from .docker_client import DockerClient
 from .errors import CommandError
 from .origins import extract_https_origin
 
@@ -124,10 +124,12 @@ class BoxProcess:
         self._proc_dir_fd = proc_dir_fd
 
     @classmethod
-    def open(cls, container_id: str, *, timeout_in_seconds: float) -> "BoxProcess":
+    def open(
+        cls, container_id: str, *, docker_client: DockerClient, timeout_in_seconds: float
+    ) -> "BoxProcess":
         def inspect_pid() -> int:
-            output = capture_checked(
-                ["docker", "inspect", "--format", "{{.State.Pid}}", "--", container_id],
+            output = docker_client.capture(
+                ["inspect", "--format", "{{.State.Pid}}", "--", container_id],
                 timeout_in_seconds=timeout_in_seconds,
             )
             return int(output)
@@ -198,12 +200,11 @@ class BoxProcess:
 _POLL_INTERVAL_IN_SECONDS = 2
 
 
-def _build_sidecar_command(*, box_id: str, project: str, image: str, port: int) -> list[str]:
+def _build_sidecar_arguments(*, box_id: str, project: str, image: str, port: int) -> list[str]:
     # Defaults --sig-proxy to true, because the client must forward the
     # incoming signals to the sidecar, in order to make
     # `SidecarRelay.release()` finish waiting before its timeout.
     return [
-        "docker",
         "run",
         "-i",
         "--rm",
@@ -266,13 +267,15 @@ class CallbackRelay:
         image: str,
         project: str,
         port: int,
+        docker_client: DockerClient,
         warn: Callable[[str], None],
         on_closed: Callable[["CallbackRelay"], None],
     ) -> None:
         """Starts relaying.
 
         `image` must be an image that has ncat in its path. `project` is the
-        Compose project of the box. The relay owns `box` after this returns.
+        Compose project of the box. `docker_client` runs the sidecars. The
+        relay owns `box` after this returns.
         The relay calls `on_closed` with itself once, when the first close()
         ends, in the thread that closes the relay.
 
@@ -286,7 +289,8 @@ class CallbackRelay:
         self._closed = False
         self._sidecar_relay = sidecar_relay.SidecarRelay(
             host_port=sidecar_relay.ListeningPort(port),
-            sidecar_command=_build_sidecar_command(
+            docker_client=docker_client,
+            sidecar_arguments=_build_sidecar_arguments(
                 box_id=box.container_id, project=project, image=image, port=port
             ),
             name=f"the relay of port {port}",
@@ -310,17 +314,20 @@ class CallbackRelayRegistry:
         image: str,
         project: str,
         open_box: Callable[[], BoxProcess],
+        docker_client: DockerClient,
         warn: Callable[[str], None],
     ) -> None:
         """Creates a registry that has no relay.
 
         `project` is the Compose project of the box. `open_box` must return
-        the main process of the box, or raise CommandError.
+        the main process of the box, or raise CommandError. `docker_client`
+        runs the sidecars.
         """
         self._origins = origins
         self._image = image
         self._project = project
         self._open_box = open_box
+        self._docker_client = docker_client
         self._warn = warn
         self._lock = threading.Lock()
         self._closed = False
@@ -358,6 +365,7 @@ class CallbackRelayRegistry:
                     image=self._image,
                     project=self._project,
                     port=port,
+                    docker_client=self._docker_client,
                     warn=self._warn,
                     on_closed=lambda closed: self._forget(closed, port=port),
                 )

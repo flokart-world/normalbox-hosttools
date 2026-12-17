@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass
 
 from . import shared_images, sidecar_containers, sidecar_relay
-from .commands import capture_checked
+from .docker_client import DockerClient
 from .errors import CommandError
 
 PORT_FIRST = 1
@@ -61,9 +61,8 @@ def compute_box_ports_after(
     return target
 
 
-def _build_exec_command(*, sidecar_id: str, box_port: int) -> list[str]:
+def _build_exec_arguments(*, sidecar_id: str, box_port: int) -> list[str]:
     return [
-        "docker",
         "exec",
         "-i",
         # The reference of docker container exec does not state the Unix user
@@ -76,10 +75,9 @@ def _build_exec_command(*, sidecar_id: str, box_port: int) -> list[str]:
     ]
 
 
-def _start_sidecar(*, box_id: str, project: str, image: str) -> str:
-    output = capture_checked(
+def _start_sidecar(*, box_id: str, project: str, image: str, docker_client: DockerClient) -> str:
+    output = docker_client.capture(
         [
-            "docker",
             "run",
             "-d",
             *sidecar_containers.build_sidecar_options(box_id=box_id, project=project),
@@ -162,6 +160,7 @@ class ForwardRegistry:
         project: str,
         find_box_id: Callable[[], str],
         provide_image: Callable[[], str],
+        docker_client: DockerClient,
         warn: Callable[[str], None],
     ) -> None:
         """Creates a registry that has no forward.
@@ -172,11 +171,12 @@ class ForwardRegistry:
         CommandError when it fails. The registry calls `provide_image` for
         each change that creates a forward, so `provide_image` must build the
         image at each call until a build succeeds, and must return the ID of
-        that build at each later call.
+        that build at each later call. `docker_client` runs the sidecars.
         """
         self._project = project
         self._find_box_id = find_box_id
         self._provide_image = provide_image
+        self._docker_client = docker_client
         self._warn = warn
         # Each computation of the effect of a change and the prepare and commit
         # that follow it run under 1 hold of the lock, so that 2 changes do not
@@ -196,11 +196,16 @@ class ForwardRegistry:
         """
         return self._listed_forwards
 
+    def _remove_sidecars(self, sidecar_ids: Sequence[str]) -> None:
+        sidecar_containers.remove_sidecars(
+            sidecar_ids,
+            docker_client=self._docker_client,
+            timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS,
+        )
+
     def _remove_sidecars_or_warn(self, sidecar_ids: Sequence[str], *, description: str) -> None:
         try:
-            sidecar_containers.remove_sidecars(
-                sidecar_ids, timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS
-            )
+            self._remove_sidecars(sidecar_ids)
         except CommandError as remove_error:
             # A warning is enough, because each sidecar has the label of the
             # project, and find_sidecars lists the sidecar later.
@@ -221,7 +226,12 @@ class ForwardRegistry:
             box_id = self._find_box_id()
             sidecar_ids = {}
             for new_forward in effect.new_forwards:
-                sidecar_id = _start_sidecar(box_id=box_id, project=self._project, image=image)
+                sidecar_id = _start_sidecar(
+                    box_id=box_id,
+                    project=self._project,
+                    image=image,
+                    docker_client=self._docker_client,
+                )
                 undo.callback(
                     self._remove_sidecars_or_warn, [sidecar_id], description="the failed forwards"
                 )
@@ -250,7 +260,8 @@ class ForwardRegistry:
                 sidecar_id=sidecar_id,
                 relay=sidecar_relay.SidecarRelay(
                     host_port=ports[new_forward.host_port],
-                    sidecar_command=_build_exec_command(
+                    docker_client=self._docker_client,
+                    sidecar_arguments=_build_exec_arguments(
                         sidecar_id=sidecar_id, box_port=new_forward.box_port
                     ),
                     name=f"the forward {new_forward}",
@@ -332,7 +343,5 @@ class ForwardRegistry:
         _end_forwards(
             entries,
             host_ports_to_keep=set(),
-            remove_sidecars=lambda sidecar_ids: sidecar_containers.remove_sidecars(
-                sidecar_ids, timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS
-            ),
+            remove_sidecars=self._remove_sidecars,
         )

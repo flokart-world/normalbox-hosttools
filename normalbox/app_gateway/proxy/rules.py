@@ -8,6 +8,7 @@ of a packet for the app, and it restricts no destination.
 from collections.abc import Sequence
 
 from ... import destination_rules
+from ...docker_client import DockerClient
 from ...network_namespace import LOOPBACK_DEVICE, NetworkNamespace
 from ...nftables import (
     DestinationPortTranslation,
@@ -77,17 +78,22 @@ def load(
     container: str,
     image: str,
     app_port_translation: DestinationPortTranslation,
+    docker_client: DockerClient,
     timeout_in_seconds: float,
 ) -> None:
     """Loads the rules of build_ruleset into the network namespace of `container`.
 
     The name servers of the rules are those of /etc/resolv.conf of the
-    container. `container` and `image` are those of NetworkNamespace. The
-    caller must call this before the proxy in `container` receives a
-    request. Raises CommandError when the rules are not loaded.
+    container. `container`, `image` and `docker_client` are those of
+    NetworkNamespace. The caller must call this before the proxy in
+    `container` receives a request. Raises CommandError when the rules are
+    not loaded.
     """
     namespace = NetworkNamespace(
-        container=container, image=image, timeout_in_seconds=timeout_in_seconds
+        container=container,
+        image=image,
+        docker_client=docker_client,
+        timeout_in_seconds=timeout_in_seconds,
     )
     namespace.load(
         build_ruleset(

@@ -159,8 +159,8 @@ def _build_images(
     config: GuestConfig,
     image_layers: Sequence[ImageLayer],
     rebuild: bool,
-    egress_image_id: str,
     builder_apparmor_profile_name: str | None,
+    restrict_builder_egress: Callable[[str], None],
 ) -> None:
     # A program in the box can replace a part of a path in the workspace with
     # a symbolic link at any time. If we read the build context in the
@@ -193,11 +193,7 @@ def _build_images(
                 bake_file=bake_file,
                 discard_state=rebuild,
                 docker_client=docker_client,
-                restrict_egress=lambda container_name: builder_egress.restrict(
-                    container=container_name,
-                    image=egress_image_id,
-                    timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
-                ),
+                restrict_egress=restrict_builder_egress,
             )
     image_labels.permit_only_oci_labels(ws, timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS)
 
@@ -205,6 +201,7 @@ def _build_images(
 def _open_box_process(ws: Workspace, *, docker_client: DockerClient) -> BoxProcess:
     return BoxProcess.open(
         project_containers.require_box_id(ws, docker_client=docker_client),
+        docker_client=docker_client,
         timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
 
@@ -359,12 +356,16 @@ def _run_cleanup_step(step: Callable[[], None], *, description: str) -> bool:
     return True
 
 
-def _remove_sidecars(ws: Workspace) -> None:
+def _remove_sidecars(ws: Workspace, *, docker_client: DockerClient) -> None:
     sidecar_ids = sidecar_containers.find_sidecars(
-        project=ws.project, timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS
+        project=ws.project,
+        docker_client=docker_client,
+        timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
     )
     sidecar_containers.remove_sidecars(
-        sidecar_ids, timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS
+        sidecar_ids,
+        docker_client=docker_client,
+        timeout_in_seconds=_CLEANUP_COMMAND_TIMEOUT_IN_SECONDS,
     )
 
 
@@ -393,7 +394,7 @@ def _cleanup(ws: Workspace, *, docker_client: DockerClient) -> bool:
     )
     # Compose does not manage the sidecars, and a supervisor that was killed
     # leaves them.
-    steps.append(("remove the sidecars", lambda: _remove_sidecars(ws)))
+    steps.append(("remove the sidecars", lambda: _remove_sidecars(ws, docker_client=docker_client)))
     # A run that is killed during the build leaves the container of the
     # builder.
     steps.append(("remove the builder", lambda: _remove_builder(ws)))
@@ -495,7 +496,9 @@ def find_leftover(ws: Workspace, *, docker_client: DockerClient) -> str | None:
         return f"the containers cannot be listed: {list_error}"
     try:
         sidecars = sidecar_containers.find_sidecars(
-            project=ws.project, timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS
+            project=ws.project,
+            docker_client=docker_client,
+            timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
         )
     except CommandError as list_error:
         return f"the sidecars cannot be listed: {list_error}"
@@ -611,8 +614,13 @@ def _run_supervisor(
             config=config,
             image_layers=spec.workspace_dependency_set.image_layers,
             rebuild=spec.rebuild,
-            egress_image_id=egress_image_id,
             builder_apparmor_profile_name=trust.builder_apparmor_profile_name,
+            restrict_builder_egress=lambda container_name: builder_egress.restrict(
+                container=container_name,
+                image=egress_image_id,
+                docker_client=docker_client,
+                timeout_in_seconds=SHORT_COMMAND_TIMEOUT_IN_SECONDS,
+            ),
         )
         lazy_sidecar_image = sidecar_image.LazySidecarImage(no_cache=spec.rebuild)
         # The image must be on the host before a callback arrives. The forwards
@@ -652,6 +660,7 @@ def _run_supervisor(
             project=ws.project,
             find_box_id=lambda: project_containers.require_box_id(ws, docker_client=docker_client),
             provide_image=lazy_sidecar_image.get_id,
+            docker_client=docker_client,
             warn=context.warn,
         )
         before_open = _ignore_link
@@ -661,6 +670,7 @@ def _run_supervisor(
                 image=sidecar_image_id,
                 project=ws.project,
                 open_box=lambda: _open_box_process(ws, docker_client=docker_client),
+                docker_client=docker_client,
                 warn=context.warn,
             )
             before_open = relay_registry.start_relay_for

@@ -15,6 +15,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import BinaryIO
 
+from .docker_client import DockerClient
+from .errors import CommandError
 from .terminal_text import quote_untrusted_text
 
 _COPY_BUFFER_SIZE = 65536
@@ -163,8 +165,8 @@ class _Acceptor:
 class SidecarRelay:
     """Relays each connection to a port on the host through a sidecar.
 
-    For each connection, the relay runs a command that connects its input and
-    output to the box, such as a `docker run` of a sidecar.
+    For each connection, the relay runs a command of `docker` that connects
+    its input and output to the box, such as a `docker run` of a sidecar.
 
     A relay that has stopped holds its host port until release().
     """
@@ -188,16 +190,9 @@ class SidecarRelay:
             # release() ends only the sidecars that are in the set.
             if self._stopped.is_set():
                 return None
-            sidecar = subprocess.Popen(
-                self._sidecar_command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                bufsize=0,
-                # Ctrl+C in the terminal of normalbox reaches only normalbox,
-                # and release() ends the sidecar.
-                start_new_session=True,
-            )
+            # release() ends the sidecar, so Ctrl+C in the terminal of
+            # normalbox must reach only normalbox.
+            sidecar = self._docker_client.start_with_pipes(self._sidecar_arguments)
             self._sidecars.add(sidecar)
         return sidecar
 
@@ -205,7 +200,7 @@ class SidecarRelay:
         with connection:
             try:
                 sidecar = self._start_sidecar()
-            except OSError as start_error:
+            except CommandError as start_error:
                 self._warn(f"cannot start {self._name}: {start_error}")
                 return
             if sidecar is None:
@@ -320,16 +315,21 @@ class SidecarRelay:
         self,
         *,
         host_port: ListeningPort,
-        sidecar_command: Sequence[str],
+        docker_client: DockerClient,
+        sidecar_arguments: Sequence[str],
         name: str,
         warn: Callable[[str], None],
     ) -> None:
         """Takes the ownership of `host_port`, and starts to relay the connections to it.
 
+        `docker_client` runs `docker` with `sidecar_arguments` for each
+        connection.
+
         When the relay cannot start, it warns, and stops.
         """
         self._host_port = host_port._move()
-        self._sidecar_command = list(sidecar_command)
+        self._docker_client = docker_client
+        self._sidecar_arguments = list(sidecar_arguments)
         self._name = name
         self._warn = warn
         self._lock = threading.Lock()

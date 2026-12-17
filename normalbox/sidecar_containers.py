@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from .commands import capture_checked, run_checked
+from .docker_client import DockerClient
 from .joined_containers import build_joined_container_options
 from .shared_images import NOBODY_USER
 
@@ -39,16 +39,18 @@ def build_non_sidecar_labels() -> dict[str, str]:
     return {_PROJECT_LABEL: ""}
 
 
-def find_sidecars(*, project: str, timeout_in_seconds: float) -> list[str]:
-    output = capture_checked(
-        ["docker", "ps", "-a", "-q", "--filter", f"label={_PROJECT_LABEL}={project}"],
+def find_sidecars(
+    *, project: str, docker_client: DockerClient, timeout_in_seconds: float
+) -> list[str]:
+    output = docker_client.capture(
+        ["ps", "-a", "-q", "--filter", f"label={_PROJECT_LABEL}={project}"],
         timeout_in_seconds=timeout_in_seconds,
     )
     return output.split()
 
 
-def remove_sidecars(sidecar_ids: Sequence[str], *, timeout_in_seconds: float) -> None:
+def remove_sidecars(
+    sidecar_ids: Sequence[str], *, docker_client: DockerClient, timeout_in_seconds: float
+) -> None:
     if sidecar_ids:
-        run_checked(
-            ["docker", "rm", "-f", "--", *sidecar_ids], timeout_in_seconds=timeout_in_seconds
-        )
+        docker_client.run(["rm", "-f", "--", *sidecar_ids], timeout_in_seconds=timeout_in_seconds)

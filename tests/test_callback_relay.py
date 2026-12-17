@@ -1,5 +1,6 @@
 import errno
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from normalbox import callback_relay, sidecar_image
+from normalbox.docker_client import DockerClient, create_docker_client
 from normalbox.errors import CommandError
 from tests.connections import (
     RECEIVE_SIZE,
@@ -21,6 +23,7 @@ from tests.connections import (
     open_connection,
     receive_all,
 )
+from tests.fake_docker import create_fake_docker_client
 
 _HEADER = (
     "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt"
@@ -267,17 +270,19 @@ class OpenBoxProcessTest(unittest.TestCase):
         self.addCleanup(self.child.kill)
 
     def open_with_pids(self, *pids):
-        outputs = [f"{pid}\n" for pid in pids]
-        with mock.patch.object(callback_relay, "capture_checked", side_effect=outputs) as capture:
-            process = callback_relay.BoxProcess.open("c0ffee", timeout_in_seconds=30)
+        docker_client = mock.Mock(spec=DockerClient)
+        docker_client.capture.side_effect = [f"{pid}\n" for pid in pids]
+        process = callback_relay.BoxProcess.open(
+            "c0ffee", docker_client=docker_client, timeout_in_seconds=30
+        )
         self.addCleanup(process.close)
-        return process, capture
+        return process, docker_client.capture
 
     def test_opens_the_main_process_of_the_container(self):
         process, capture = self.open_with_pids(self.child.pid, self.child.pid)
         self.assertEqual(process.container_id, "c0ffee")
         inspect = mock.call(
-            ["docker", "inspect", "--format", "{{.State.Pid}}", "--", "c0ffee"],
+            ["inspect", "--format", "{{.State.Pid}}", "--", "c0ffee"],
             timeout_in_seconds=30,
         )
         self.assertEqual(capture.call_args_list, [inspect, inspect])
@@ -294,12 +299,15 @@ class OpenBoxProcessTest(unittest.TestCase):
 
     def test_closes_the_directory_when_the_second_inspection_fails(self):
         open_fds = os.listdir("/proc/self/fd")
-        outputs = [f"{self.child.pid}\n", CommandError("docker inspect failed")]
-        with (
-            mock.patch.object(callback_relay, "capture_checked", side_effect=outputs),
-            self.assertRaisesRegex(CommandError, "docker inspect failed"),
-        ):
-            callback_relay.BoxProcess.open("c0ffee", timeout_in_seconds=30)
+        docker_client = mock.Mock(spec=DockerClient)
+        docker_client.capture.side_effect = [
+            f"{self.child.pid}\n",
+            CommandError("docker inspect failed"),
+        ]
+        with self.assertRaisesRegex(CommandError, "docker inspect failed"):
+            callback_relay.BoxProcess.open(
+                "c0ffee", docker_client=docker_client, timeout_in_seconds=30
+            )
         self.assertEqual(os.listdir("/proc/self/fd"), open_fds)
 
     def test_reports_a_process_that_ended_before_the_open(self):
@@ -311,6 +319,7 @@ class OpenBoxProcessTest(unittest.TestCase):
 
 _IMAGE = "sha256:" + "0" * 64
 _PROJECT = "normalbox-test"
+_DOCKER_CLIENT = DockerClient(environment=None)
 # A test that replaces threading.Lock creates the real locks with this.
 _REAL_LOCK = threading.Lock
 # Represents the box. It has nginx and nc of BusyBox.
@@ -342,17 +351,17 @@ class CallbackRelayTest(unittest.TestCase):
         self.port = free_port()
 
     def start_relay(self, sidecar_command):
-        with mock.patch.object(
-            callback_relay, "_build_sidecar_command", return_value=sidecar_command
-        ):
-            relay = callback_relay.CallbackRelay(
-                box=self.box,
-                image=_IMAGE,
-                project=_PROJECT,
-                port=self.port,
-                warn=self.warnings.append,
-                on_closed=self.on_closed,
-            )
+        relay = callback_relay.CallbackRelay(
+            box=self.box,
+            image=_IMAGE,
+            project=_PROJECT,
+            port=self.port,
+            docker_client=create_fake_docker_client(
+                self, script=f"exec {shlex.join(sidecar_command)}"
+            ),
+            warn=self.warnings.append,
+            on_closed=self.on_closed,
+        )
         self.addCleanup(relay.close)
         return relay
 
@@ -513,11 +522,12 @@ class CallbackRelayTest(unittest.TestCase):
 
 
 class _FakeRelay:
-    def __init__(self, *, box, image, project, port, warn, on_closed):
+    def __init__(self, *, box, image, project, port, docker_client, warn, on_closed):
         self.box = box
         self.image = image
         self.project = project
         self.port = port
+        self.docker_client = docker_client
         self.closed = False
         self.during_close = lambda: None
         self._on_closed = on_closed
@@ -547,6 +557,7 @@ class CallbackRelayRegistryTest(unittest.TestCase):
             image=_IMAGE,
             project=_PROJECT,
             open_box=open_box,
+            docker_client=_DOCKER_CLIENT,
             warn=self.warnings.append,
         )
 
@@ -585,6 +596,7 @@ class CallbackRelayRegistryTest(unittest.TestCase):
         [relay] = self.started
         self.assertIs(relay.box, self.boxes[0])
         self.assertEqual((relay.image, relay.project, relay.port), (_IMAGE, _PROJECT, 20000))
+        self.assertIs(relay.docker_client, _DOCKER_CLIENT)
         self.assertEqual(self.warnings, [])
 
     def test_ignores_a_link_of_another_origin(self):
@@ -735,20 +747,20 @@ class CallbackRelayRegistryTest(unittest.TestCase):
         self.assertEqual(self.warnings, [])
 
 
-class BuildSidecarCommandTest(unittest.TestCase):
+class BuildSidecarArgumentsTest(unittest.TestCase):
     def test_runs_a_sidecar_in_the_network_of_the_box(self):
-        command = callback_relay._build_sidecar_command(
+        arguments = callback_relay._build_sidecar_arguments(
             box_id="c0ffee", project=_PROJECT, image=_IMAGE, port=20000
         )
-        self.assertEqual(command[:4], ["docker", "run", "-i", "--rm"])
-        options = command[4 : command.index(_IMAGE)]
+        self.assertEqual(arguments[:3], ["run", "-i", "--rm"])
+        options = arguments[3 : arguments.index(_IMAGE)]
         start = options.index("--network")
         self.assertEqual(options[start : start + 2], ["--network", "container:c0ffee"])
         label = options.index("--label")
         self.assertEqual(
             options[label : label + 2], ["--label", f"world.flokart.normalbox.project={_PROJECT}"]
         )
-        self.assertEqual(command[command.index(_IMAGE) + 1 :], ["ncat", "127.0.0.1", "20000"])
+        self.assertEqual(arguments[arguments.index(_IMAGE) + 1 :], ["ncat", "127.0.0.1", "20000"])
 
 
 def _run_docker(*args):
@@ -775,6 +787,7 @@ class SidecarOnDockerTest(unittest.TestCase):
             image=self.sidecar_image_id,
             project=_PROJECT,
             port=port,
+            docker_client=create_docker_client(),
             warn=self.warnings.append,
             on_closed=lambda _closed_relay: None,
         )

@@ -3,6 +3,7 @@ import unittest
 from unittest import mock
 
 from normalbox.app_gateway.proxy import rules
+from normalbox.docker_client import DockerClient
 from normalbox.nftables import DestinationPortTranslation
 from tests import TESTS_ROOT
 from tests.docker_fixtures import DOCKER_TIMEOUT_IN_SECONDS
@@ -33,6 +34,7 @@ class LoadCommandTest(unittest.TestCase):
                 container="proxy-id",
                 image=FAKE_IMAGE,
                 app_port_translation=_APP_PORT_TRANSLATION,
+                docker_client=DockerClient(environment=None),
                 timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
             )
         self.assertEqual(run.call_args.kwargs["input"], _RULESET)

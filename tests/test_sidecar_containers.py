@@ -5,6 +5,7 @@ import uuid
 from unittest import mock
 
 from normalbox import sidecar_containers
+from normalbox.docker_client import DockerClient, create_docker_client
 from tests.docker_fixtures import DOCKER_TIMEOUT_IN_SECONDS, run_docker
 
 
@@ -29,14 +30,14 @@ class BuildSidecarOptionsTest(unittest.TestCase):
 
 class SidecarsTest(unittest.TestCase):
     def test_finds_the_sidecars_by_the_label_of_the_project(self):
-        with mock.patch.object(
-            sidecar_containers, "capture_checked", return_value="aaa\nbbb\n"
-        ) as capture:
-            ids = sidecar_containers.find_sidecars(project="normalbox-ws", timeout_in_seconds=5)
+        docker_client = mock.Mock(spec=DockerClient)
+        docker_client.capture.return_value = "aaa\nbbb\n"
+        ids = sidecar_containers.find_sidecars(
+            project="normalbox-ws", docker_client=docker_client, timeout_in_seconds=5
+        )
         self.assertEqual(ids, ["aaa", "bbb"])
-        capture.assert_called_once_with(
+        docker_client.capture.assert_called_once_with(
             [
-                "docker",
                 "ps",
                 "-a",
                 "-q",
@@ -47,16 +48,18 @@ class SidecarsTest(unittest.TestCase):
         )
 
     def test_removes_the_sidecars_by_force(self):
-        with mock.patch.object(sidecar_containers, "run_checked") as run:
-            sidecar_containers.remove_sidecars(["aaa", "bbb"], timeout_in_seconds=5)
-        run.assert_called_once_with(
-            ["docker", "rm", "-f", "--", "aaa", "bbb"], timeout_in_seconds=5
+        docker_client = mock.Mock(spec=DockerClient)
+        sidecar_containers.remove_sidecars(
+            ["aaa", "bbb"], docker_client=docker_client, timeout_in_seconds=5
+        )
+        docker_client.run.assert_called_once_with(
+            ["rm", "-f", "--", "aaa", "bbb"], timeout_in_seconds=5
         )
 
     def test_runs_no_command_without_a_sidecar(self):
-        with mock.patch.object(sidecar_containers, "run_checked") as run:
-            sidecar_containers.remove_sidecars([], timeout_in_seconds=5)
-        run.assert_not_called()
+        docker_client = mock.Mock(spec=DockerClient)
+        sidecar_containers.remove_sidecars([], docker_client=docker_client, timeout_in_seconds=5)
+        docker_client.run.assert_not_called()
 
 
 @unittest.skipUnless(
@@ -78,7 +81,9 @@ class ImageLabelTest(unittest.TestCase):
 
     def find_sidecars(self):
         return sidecar_containers.find_sidecars(
-            project=self.project, timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS
+            project=self.project,
+            docker_client=create_docker_client(),
+            timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
         )
 
     def test_a_container_without_the_labels_is_listed_as_a_sidecar(self):
