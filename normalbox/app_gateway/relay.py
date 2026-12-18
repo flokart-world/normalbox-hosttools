@@ -26,15 +26,6 @@ _SHUTDOWN_POLL_INTERVAL_IN_SECONDS = 0.5
 _REPEATED_FAILURE_NOTE = "The app gateway does not repeat this warning until the failure ends"
 
 
-def _forward(*, source: socket.socket, receiver: socket.socket) -> None:
-    """Sends what `source` receives to `receiver` until the source ends, then ends sending."""
-    with contextlib.suppress(OSError):
-        while chunk := source.recv(_CHUNK_SIZE_IN_BYTES):
-            receiver.sendall(chunk)
-    with contextlib.suppress(OSError):
-        receiver.shutdown(socket.SHUT_WR)
-
-
 class _FailureStreak:
     """The failures of 1 step of the connections that no success of that step separates.
 
@@ -84,15 +75,45 @@ class _Handler(socketserver.BaseRequestHandler):
         self._proxy_connect_failure_streak = proxy_connect_failure_streak
         super().__init__(request, client_address, server)
 
+    def _wait_for_condition(self) -> bool:
+        """Returns whether the condition is set at the end of a wait with the time limit.
+
+        Warns of a wait that fails, unless the wait before it also failed.
+        """
+        if self._condition.wait(timeout_in_seconds=_CONDITION_TIMEOUT_IN_SECONDS):
+            self._unmet_condition_streak.end()
+            return True
+        self._unmet_condition_streak.record_failure(
+            "the app gateway closed a connection of the profile after a wait of"
+            f" {_CONDITION_TIMEOUT_IN_SECONDS} seconds. {self._unmet_condition_explanation}"
+        )
+        return False
+
+    def _forward(self, *, source: socket.socket, receiver: socket.socket) -> None:
+        """Sends what `source` receives to `receiver` while the condition is met.
+
+        Ends sending when the source ends. Ends both sockets when the
+        condition is not met.
+        """
+        with contextlib.suppress(OSError):
+            while chunk := source.recv(_CHUNK_SIZE_IN_BYTES):
+                if not self._wait_for_condition():
+                    # The thread of the other direction can wait in `recv`
+                    # of the socket that it reads, or in `sendall` of the
+                    # socket that it writes. The shutdown of both sockets
+                    # ends either call.
+                    for connection in (source, receiver):
+                        with contextlib.suppress(OSError):
+                            connection.shutdown(socket.SHUT_RDWR)
+                    return
+                receiver.sendall(chunk)
+        with contextlib.suppress(OSError):
+            receiver.shutdown(socket.SHUT_WR)
+
     def handle(self) -> None:
         client_socket: socket.socket = self.request
-        if not self._condition.wait(timeout_in_seconds=_CONDITION_TIMEOUT_IN_SECONDS):
-            self._unmet_condition_streak.record_failure(
-                "the app gateway refused a connection of the profile after a wait of"
-                f" {_CONDITION_TIMEOUT_IN_SECONDS} seconds. {self._unmet_condition_explanation}"
-            )
+        if not self._wait_for_condition():
             return
-        self._unmet_condition_streak.end()
         try:
             proxy_socket = proxy_connection.connect(self._proxy_socket_address)
         except proxy_connection.ConnectError as connect_error:
@@ -101,12 +122,12 @@ class _Handler(socketserver.BaseRequestHandler):
         self._proxy_connect_failure_streak.end()
         with proxy_socket:
             to_proxy = threading.Thread(
-                target=_forward,
+                target=self._forward,
                 kwargs={"source": client_socket, "receiver": proxy_socket},
                 daemon=True,
             )
             to_proxy.start()
-            _forward(source=proxy_socket, receiver=client_socket)
+            self._forward(source=proxy_socket, receiver=client_socket)
             # The end of the proxy must also end the thread that reads the
             # client.
             with contextlib.suppress(OSError):
@@ -153,10 +174,11 @@ class Relay:
     ) -> None:
         """Starts to listen on the address of the gateway of `endpoint`.
 
-        The relay connects each connection to `proxy_socket_address`. Each
-        connection first waits until `condition` is set. The relay forwards
-        the connection only when `condition` is set at the end of the wait.
-        Otherwise it closes the connection, and it gives a warning with
+        The relay connects each connection to `proxy_socket_address`. It
+        forwards the bytes of a connection only while `condition` is set.
+        While `condition` is not set, a new connection and the bytes of a
+        connected one wait. When a wait reaches its time limit, the relay
+        closes the connection, and it gives a warning with
         `unmet_condition_explanation` to `warn`. It does not repeat a warning
         of a failure until that failure ends.
         `warn` receives the defects of the relay and what it refuses, and

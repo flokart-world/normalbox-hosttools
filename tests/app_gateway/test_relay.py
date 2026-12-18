@@ -104,6 +104,59 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(self.accept_at_proxy().recv(_RECEIVE_SIZE_IN_BYTES), b"request")
         self.assertEqual(self.warnings, [])
 
+    def assert_holds_the_bytes_until_the_condition_is_set(self, *, sender, receiver):
+        condition_event = self.condition.add_event()
+        original_wait = self.condition.wait
+        wait_started = threading.Event()
+
+        def report_and_wait(*, timeout_in_seconds):
+            wait_started.set()
+            return original_wait(timeout_in_seconds=timeout_in_seconds)
+
+        with mock.patch.object(self.condition, "wait", side_effect=report_and_wait):
+            sender.sendall(b"held")
+            self.assertTrue(wait_started.wait(WAIT_IN_SECONDS))
+            receiver.settimeout(_SHORT_TIME_IN_SECONDS)
+            with self.assertRaises(TimeoutError):
+                receiver.recv(_RECEIVE_SIZE_IN_BYTES)
+            receiver.settimeout(WAIT_IN_SECONDS)
+            condition_event.set()
+            self.assertEqual(receiver.recv(_RECEIVE_SIZE_IN_BYTES), b"held")
+        self.assertEqual(self.warnings, [])
+
+    def test_holds_the_bytes_of_the_client_of_a_connected_connection_until_the_condition_is_set(
+        self,
+    ):
+        client_side = self.connect()
+        proxy_side = self.accept_at_proxy()
+        self.assert_holds_the_bytes_until_the_condition_is_set(
+            sender=client_side, receiver=proxy_side
+        )
+
+    def test_holds_the_bytes_of_the_proxy_of_a_connected_connection_until_the_condition_is_set(
+        self,
+    ):
+        client_side = self.connect()
+        proxy_side = self.accept_at_proxy()
+        self.assert_holds_the_bytes_until_the_condition_is_set(
+            sender=proxy_side, receiver=client_side
+        )
+
+    def test_closes_a_connected_connection_and_warns_while_the_condition_is_not_met(self):
+        client_side = self.connect()
+        proxy_side = self.accept_at_proxy()
+        self.condition.add_event()
+        with mock.patch.object(relay, "_CONDITION_TIMEOUT_IN_SECONDS", _SHORT_TIME_IN_SECONDS):
+            client_side.sendall(b"not forwarded")
+            self.assertEqual(receive_all(proxy_side), b"")
+            self.assertEqual(receive_all(client_side), b"")
+        self.assertEqual(len(self.warnings), 1)
+        self.assertRegex(
+            self.warnings[0],
+            "^the app gateway closed a connection of the profile after a wait of .* seconds."
+            f" {_UNMET_CONDITION_EXPLANATION} {_REPEATED_FAILURE_NOTE}$",
+        )
+
     def test_closes_each_connection_and_warns_once_while_the_condition_is_not_met(self):
         self.condition.add_event()
         self.proxy_listener.settimeout(_SHORT_TIME_IN_SECONDS)
@@ -115,7 +168,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(len(self.warnings), 1)
         self.assertRegex(
             self.warnings[0],
-            "^the app gateway refused a connection of the profile after a wait of .* seconds."
+            "^the app gateway closed a connection of the profile after a wait of .* seconds."
             f" {_UNMET_CONDITION_EXPLANATION} {_REPEATED_FAILURE_NOTE}$",
         )
 

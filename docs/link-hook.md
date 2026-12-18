@@ -96,7 +96,7 @@ An `open` that fails closes each Chrome of the profile for which the hook
 has reported no page. A Chrome in which the hook has never worked is such
 a Chrome.
 
-The app gateway does not start to relay a connection of the profile
+The app gateway relays no byte of a connection of the profile
 while the hook does not work in a running Chrome of a window, as
 ["The wait for the link hook"](app-gateway.md#the-wait-for-the-link-hook)
 states.

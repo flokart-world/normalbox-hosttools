@@ -190,7 +190,7 @@ def _start_app_gateway_relay(
 ) -> AppGatewayRelay:
     """Returns the running relay of the app gateway of a run of `ws`.
 
-    The relay starts to forward a connection only while `all_hooks_work` is set.
+    The relay forwards the bytes of a connection only while `all_hooks_work` is set.
 
     The containers of the run must have started. Raises CommandError when
     Docker gives no address of the proxy of the app gateway, or when the

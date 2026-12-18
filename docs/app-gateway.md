@@ -170,19 +170,34 @@ The gateway also does not limit the port of a public destination.
 
 ## The wait for the link hook
 
-The relay starts to forward a connection only while the link hook works
-in each running Chrome that normalbox started for a window.
+The relay forwards the bytes of a connection only while the link hook
+works in each running Chrome that normalbox started for a window.
 ["While the hook does not work"](link-hook.md#while-the-hook-does-not-work)
 lists the cases in which the hook does not work. In any other state,
-each new connection waits at the relay. When the wait reaches its time
-limit, the relay closes the connection and sends no response, because
-only the proxy writes HTTP. So no page in the window tells the cause.
-normalbox warns of the cause, and does not repeat the warning until a
-wait succeeds. The relay forwards a connection that arrives after the
-hook starts to work.
+each new connection waits at the relay. The bytes of each connection
+that the relay connected to the proxy earlier also wait, because a page
+can use a connection that Chrome opened while the hook worked. When a
+wait reaches its time limit, the relay closes the connection and sends
+no response, because only the proxy writes HTTP. So no page in the
+window tells the cause. normalbox warns of the cause, and does not
+repeat the warning until a wait succeeds. The relay forwards a
+connection that arrives after the hook starts to work.
 
 The relay also closes a connection when it cannot connect to the proxy,
 and normalbox warns of the cause in the same way.
+
+The relay does not close a connection at the time at which the hook
+stops working, for the following reasons:
+
+- Each [`open`](commands.md#open) starts a Chrome, also when a Chrome of
+  the profile already shows a window. The hook does not work in the
+  started Chrome until Chrome accepts the commands of the hook.
+- The relay cannot tell which Chrome opened a connection. So during
+  that time, the connections of the windows that are already open wait
+  too.
+- A relay that closes the connections at that time would end the
+  connections of those windows, such as a WebSocket of the app, at each
+  `open`.
 
 The wait applies to each destination, and not only to the app. A window
 without a working hook can open a page of any site, and the gateway is then
