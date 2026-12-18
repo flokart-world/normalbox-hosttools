@@ -221,7 +221,9 @@ of Docker Engine 28.0.0 state: "DNS nameservers read from the host's
 namespace." (https://docs.docker.com/engine/release-notes/28/). So the
 rules do not apply to these lookups, and the box resolves each name that
 the host resolves, including a name of the LAN. The box still cannot
-connect to the address that such a name has.
+connect to the address that such a name has. normalbox does not limit
+the DNS messages that the DNS server of Docker forwards to the name
+servers of the host.
 
 For the option `--dns` of a container, the same page of the Docker
 documentation states: "DNS requests will be forwarded from the
