@@ -743,6 +743,19 @@ image and the volume of the builder through the Dockerfile.
 
 ### Commands
 
+- **The configuration that the user keeps for the Docker client.** The
+  client gives some settings of that configuration to each container
+  that it creates. For example, it sets the `proxies` as environment
+  variables of the container, and such a setting can hold a password. A
+  program in the box can read the environment of the box.
+  ["The configuration of the Docker client"](commands.md#the-configuration-of-the-docker-client)
+  states what normalbox uses in place of that configuration.
+- **A container that sets each proxy variable itself.** The reference of
+  the Docker CLI v29.10.2 calls each setting of `proxies` the default
+  value of its variables ("Automatic proxy configuration for containers"
+  in `docs/reference/commandline/docker.md`). But a later release of
+  Docker can add a setting that normalbox does not set, and that setting
+  would reach the box.
 - **The plain mode of the progress of Docker, with all control sequences
   removed.** The user would lose the progress display of a terminal.
 - **A service of the user manager for the supervisor.** Its output goes

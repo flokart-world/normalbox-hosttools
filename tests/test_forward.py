@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from normalbox import forward, sidecar_image
-from normalbox.docker_client import DockerClient, create_docker_client
+from normalbox.docker_client import DockerClient, prepare_docker_client
 from normalbox.errors import CommandError
 from normalbox.forward import Forward, ForwardChange, ForwardRegistry
 from tests.connections import (
@@ -557,7 +557,7 @@ def _run_docker(*args):
 class ForwardOnDockerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.image_id = sidecar_image.build(no_cache=False, docker_client=create_docker_client())
+        cls.image_id = sidecar_image.build(no_cache=False, docker_client=prepare_docker_client())
 
     def setUp(self):
         self.box_port = 3000
@@ -578,7 +578,7 @@ class ForwardOnDockerTest(unittest.TestCase):
             project=self.project,
             find_box_id=lambda: self.box_id,
             provide_image=lambda: self.image_id,
-            docker_client=create_docker_client(),
+            docker_client=prepare_docker_client(),
             warn=self.warnings.append,
         )
         self.addCleanup(self.registry.close)
@@ -586,7 +586,7 @@ class ForwardOnDockerTest(unittest.TestCase):
     def sidecar_ids(self):
         return forward.sidecar_containers.find_sidecars(
             project=self.project,
-            docker_client=create_docker_client(),
+            docker_client=prepare_docker_client(),
             timeout_in_seconds=_DOCKER_TIMEOUT_IN_SECONDS,
         )
 

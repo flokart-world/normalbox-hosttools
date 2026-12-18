@@ -58,7 +58,9 @@ _CALLBACK_ORIGINS = frozenset({"https://claude.ai"})
 _SIDECAR_IMAGE_ID = "sha256:" + "d" * 64
 _EGRESS_IMAGE_ID = "sha256:" + "e" * 64
 _BUILDER_APPARMOR_PROFILE_NAME = "profile-of-the-builder"
-_BUILD_ENVIRONMENT = {"DOCKER_CONFIG": "/config-of-the-builds"}
+# The client differs from TEST_DOCKER_CLIENT, so a test tells a client that a
+# function prepares apart from the client that the test gives to the function.
+_PREPARED_DOCKER_CLIENT = DockerClient(environment={"DOCKER_HOST": "unix:///prepared-in-the-test"})
 _PROJECT_LABEL_FILTER = "label=com.docker.compose.project=normalbox-my-ws"
 _APP_GATEWAY_PROXY_IMAGE_ID = "sha256:" + "a" * 64
 _APP_GATEWAY_PROXY_IP_ADDRESS = ipaddress.IPv4Address("172.18.0.4")
@@ -130,17 +132,12 @@ class _RunMocks(NamedTuple):
 
 
 class LifecycleTest(WorkspaceTestCase):
-    def prepare_build_environment(self, *, config_dir):
-        self.build_config_dirs.append(config_dir)
-        return _BUILD_ENVIRONMENT
-
     def setUp(self):
         super().setUp()
-        # The real function asks Docker for the endpoint of the daemon.
-        self.build_config_dirs = []
+        # The real function asks Docker for the daemon of the current context.
         self.enterContext(
             mock.patch.object(
-                lifecycle, "prepare_build_environment", side_effect=self.prepare_build_environment
+                lifecycle, "prepare_docker_client", return_value=_PREPARED_DOCKER_CLIENT
             )
         )
 
@@ -154,7 +151,6 @@ class LifecycleTest(WorkspaceTestCase):
         browser.launch_page_path(self.ws).write_text("page")
         compose_file_path(self.ws).write_text("{}")
         (self.ws.runtime_dir / ".context-old").mkdir()
-        (self.ws.runtime_dir / ".docker-config-old" / "buildx").mkdir(parents=True)
         (self.ws.runtime_dir / "features").mkdir()
         (self.ws.runtime_dir / "features" / "old.sock").write_text("")
 
@@ -196,11 +192,8 @@ class LifecycleTest(WorkspaceTestCase):
 
     def build_images(self, *, rebuild):
         lifecycle._build_images(
-            ws=self.ws,
-            config=GuestConfig(),
-            image_layers=(),
-            rebuild=rebuild,
-            builder_apparmor_profile_name=None,
+            self.start_spec(rebuild=rebuild),
+            docker_client=TEST_DOCKER_CLIENT,
             restrict_builder_egress=mock.Mock(),
         )
 
@@ -231,6 +224,42 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(events, ["cleanup", "enter", "fork"])
         self.assertIn("my-ws is not running, but a run left containers", output.getvalue())
         self.assertIn("Close any window of the app of my-ws", errors.getvalue())
+
+    def test_start_gives_the_client_that_it_prepares_to_the_cleanup_and_to_the_supervisor(self):
+        def start_daemon(*, serve, log_path, failure_status):
+            return serve(mock.Mock())
+
+        spec = self.start_spec()
+        with (
+            mock.patch.object(
+                lifecycle, "find_leftover", return_value="a run left containers"
+            ) as find_leftover,
+            mock.patch.object(
+                lifecycle, "_down_locked", return_value=lifecycle.exit_statuses.SUCCESS
+            ) as down,
+            mock.patch.object(lifecycle, "start_daemon", side_effect=start_daemon),
+            mock.patch.object(lifecycle, "_run_supervisor", return_value=0) as run_supervisor,
+        ):
+            lifecycle.start(spec=spec, if_lock_taken_by_other=mock.Mock())
+        find_leftover.assert_called_once_with(self.ws, docker_client=_PREPARED_DOCKER_CLIENT)
+        down.assert_called_once_with(
+            self.ws, trust=BUILTIN_TRUST, docker_client=_PREPARED_DOCKER_CLIENT
+        )
+        run_supervisor.assert_called_once_with(
+            spec=spec, docker_client=_PREPARED_DOCKER_CLIENT, completion=mock.ANY
+        )
+
+    def test_start_does_not_start_when_the_docker_client_cannot_be_prepared(self):
+        with (
+            mock.patch.object(
+                lifecycle, "prepare_docker_client", side_effect=CommandError("cannot run 'docker'")
+            ),
+            mock.patch.object(lifecycle, "start_daemon") as start_daemon,
+            self.assertRaisesRegex(CommandError, "^cannot run 'docker'$"),
+        ):
+            self.start()
+        start_daemon.assert_not_called()
+        self.enter_scope.assert_not_called()
 
     def test_start_does_not_start_after_a_failed_cleanup_of_a_leftover(self):
         with (
@@ -265,9 +294,9 @@ class LifecycleTest(WorkspaceTestCase):
 
     def test_start_creates_no_docker_client_while_another_process_holds_the_lock(self):
         self.hold_lock()
-        with mock.patch.object(lifecycle, "create_docker_client") as create_docker_client:
+        with mock.patch.object(lifecycle, "prepare_docker_client") as prepare_docker_client:
             self.start(if_lock_taken_by_other=lambda: 7)
-        create_docker_client.assert_not_called()
+        prepare_docker_client.assert_not_called()
 
     def test_start_holds_the_lock_while_it_starts_the_daemon(self):
         def start_daemon(*, serve, log_path, failure_status):
@@ -388,11 +417,11 @@ class LifecycleTest(WorkspaceTestCase):
         self,
     ):
         self.hold_lock()
-        with mock.patch.object(lifecycle, "create_docker_client") as create_docker_client:
+        with mock.patch.object(lifecycle, "prepare_docker_client") as prepare_docker_client:
             lifecycle.clean_up_leftover(
                 ws=self.ws, trust=BUILTIN_TRUST, if_lock_taken_by_other=lambda: 7
             )
-        create_docker_client.assert_not_called()
+        prepare_docker_client.assert_not_called()
 
     def run_supervisor(self):
         return lifecycle._run_supervisor(
@@ -422,7 +451,6 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertFalse(browser.launch_page_path(self.ws).exists())
         self.assertFalse(compose_file_path(self.ws).exists())
         self.assertFalse((self.ws.runtime_dir / ".context-old").exists())
-        self.assertFalse((self.ws.runtime_dir / ".docker-config-old").exists())
         self.assertFalse((self.ws.runtime_dir / "features").exists())
         self.assertIn("cannot remove the containers", self.stderr.getvalue())
 
@@ -901,6 +929,12 @@ class LifecycleTest(WorkspaceTestCase):
         )
         for call in builds:
             self.assertEqual(call.kwargs["env"], TEST_DOCKER_CLIENT.environment)
+
+    def test_the_image_of_the_workspace_is_built_through_the_docker_client_of_the_run(self):
+        self.run_with_plan()
+        self.assertEqual(
+            self.builder.build_image.call_args.kwargs["docker_client"], TEST_DOCKER_CLIENT
+        )
 
     def test_the_builder_gets_the_apparmor_profile_of_the_trust(self):
         self.run_with_plan(
@@ -1592,7 +1626,6 @@ class LifecycleTest(WorkspaceTestCase):
         ):
             self.build_images(rebuild=False)
         self.builder.build_image.assert_not_called()
-        self.assertEqual(self.build_config_dirs, [])
 
     def test_build_refuses_a_linked_normalbox_dir(self):
         (self.root / ".normalbox" / "config.yaml").unlink()
@@ -1605,29 +1638,18 @@ class LifecycleTest(WorkspaceTestCase):
             self.build_images(rebuild=False)
         self.builder.build_image.assert_not_called()
 
-    def test_the_build_gets_the_environment_of_the_builds(self):
+    def test_the_build_runs_through_the_given_docker_client(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
-        config_dirs_during_the_build = []
-        self.builder.build_image.side_effect = lambda ws, **kwargs: (
-            config_dirs_during_the_build.append(self.build_config_dirs[0].is_dir())
-        )
         self.build_images(rebuild=False)
         self.assertEqual(self.builder.build_image.call_args.args, (self.ws,))
         self.assertEqual(
-            self.builder.build_image.call_args.kwargs["docker_client"],
-            DockerClient(environment=_BUILD_ENVIRONMENT),
+            self.builder.build_image.call_args.kwargs["docker_client"], TEST_DOCKER_CLIENT
         )
-        (config_dir,) = self.build_config_dirs
-        self.assertEqual(config_dir.parent, self.ws.runtime_dir)
-        self.assertEqual(config_dirs_during_the_build, [True])
-        self.assertFalse(config_dir.exists())
 
     def test_the_build_runs_with_the_builder_images_that_the_pull_returns(self):
         (self.root / ".normalbox" / "Dockerfile").write_text("FROM scratch\n")
         self.build_images(rebuild=False)
-        self.builder.pull_builder_images.assert_called_once_with(
-            docker_client=DockerClient(environment=_BUILD_ENVIRONMENT)
-        )
+        self.builder.pull_builder_images.assert_called_once_with(docker_client=TEST_DOCKER_CLIENT)
         self.assertIs(
             self.builder.build_image.call_args.kwargs["builder_images"],
             self.builder.pull_builder_images.return_value,
@@ -1640,22 +1662,12 @@ class LifecycleTest(WorkspaceTestCase):
                 self.build_images(rebuild=rebuild)
                 self.assertIs(self.builder.build_image.call_args.kwargs["discard_state"], rebuild)
 
-    def test_cleanup_removes_the_builder_with_the_environment_of_the_builds(self):
-        config_dirs_during_the_removal = []
-        self.builder.remove_builder.side_effect = lambda ws, **kwargs: (
-            config_dirs_during_the_removal.append(self.build_config_dirs[0].is_dir())
-        )
+    def test_cleanup_removes_the_builder(self):
         with mock.patch("subprocess.run", return_value=completed()):
             self.assertTrue(lifecycle._cleanup(self.ws, docker_client=TEST_DOCKER_CLIENT))
-        self.assertEqual(self.builder.remove_builder.call_args.args, (self.ws,))
-        self.assertEqual(
-            self.builder.remove_builder.call_args.kwargs["docker_client"],
-            DockerClient(environment=_BUILD_ENVIRONMENT),
+        self.builder.remove_builder.assert_called_once_with(
+            self.ws, docker_client=TEST_DOCKER_CLIENT
         )
-        (config_dir,) = self.build_config_dirs
-        self.assertEqual(config_dir.parent, self.ws.runtime_dir)
-        self.assertEqual(config_dirs_during_the_removal, [True])
-        self.assertFalse(config_dir.exists())
 
     def test_cleanup_removes_the_containers_when_the_builder_cannot_be_removed(self):
         self.builder.remove_builder.side_effect = CommandError("docker buildx rm failed")

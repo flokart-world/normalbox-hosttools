@@ -8,7 +8,7 @@ from unittest import mock
 from normalbox import HOSTTOOLS_ROOT, egress_image
 from normalbox.app_gateway import proxy
 from normalbox.app_gateway.proxy import rules
-from normalbox.docker_client import create_docker_client
+from normalbox.docker_client import prepare_docker_client
 from normalbox.nftables import DestinationPortTranslation
 from tests import TESTS_ROOT
 from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
@@ -78,9 +78,9 @@ class ProxyTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.proxy_image_id = proxy.build(no_cache=False, docker_client=create_docker_client())
+        cls.proxy_image_id = proxy.build(no_cache=False, docker_client=prepare_docker_client())
         cls.egress_image_id = egress_image.build(
-            no_cache=False, docker_client=create_docker_client()
+            no_cache=False, docker_client=prepare_docker_client()
         )
 
     def start_origin(self, *, port, options=()):
@@ -135,7 +135,7 @@ class ProxyTest(unittest.TestCase):
                 requested_port=_REQUESTED_APP_PORT,
                 target_port=_APP_PORT,
             ),
-            docker_client=create_docker_client(),
+            docker_client=prepare_docker_client(),
             timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
         )
 

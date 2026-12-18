@@ -185,3 +185,23 @@ their own `wsl.exe`, and start the window of the app through
 default. When `appendWindowsPath` is disabled, `NORMALBOX_CHROME` and
 `NORMALBOX_PROFILE_ROOT` must be set, and `PATH` must include the
 directories of `wsl.exe` and `powershell.exe`.
+
+## The configuration of the Docker client
+
+normalbox runs `docker` with a configuration that normalbox writes, and
+not with the configuration of your Docker client, so that no setting of
+your configuration reaches the box. Only the command that reads the
+address of the daemon from your current Docker context runs with your
+configuration. The following facts hold for the other `docker` commands
+of normalbox:
+
+- They use the daemon at the address of your current Docker context.
+  They do not use the other settings of the context, such as its TLS
+  certificates.
+- They pull each image without the credentials of a registry, such as
+  the credentials that `docker login` stores.
+- No container and no build gets the `proxies` of your `config.json`.
+- They find a plugin, such as Docker Compose, only in the directories of
+  the system, such as `/usr/libexec/docker/cli-plugins`, and not in
+  `~/.docker/cli-plugins`.
+- No other setting of your `config.json` changes them.

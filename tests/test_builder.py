@@ -17,7 +17,6 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox import (
-    build_environment,
     builder,
     builder_egress,
     egress_image,
@@ -26,7 +25,7 @@ from normalbox import (
     sidecar_image,
 )
 from normalbox.commands import pipe_checked
-from normalbox.docker_client import DockerClient, create_docker_client
+from normalbox.docker_client import DockerClient, prepare_docker_client
 from normalbox.errors import CommandError
 from normalbox.features.base import ImageLayer
 from normalbox.guest_config import GuestConfig
@@ -629,20 +628,18 @@ class _RecordingHandler(http.server.BaseHTTPRequestHandler):
 class BuildOnBuilderTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.builder_images = builder.pull_builder_images(
-            docker_client=DockerClient(environment=None)
-        )
+        cls.builder_images = builder.pull_builder_images(docker_client=prepare_docker_client())
         test_buildkit_image = os.environ.get("NORMALBOX_TEST_BUILDKIT_IMAGE")
         if test_buildkit_image:
             cls.builder_images = dataclasses.replace(
                 cls.builder_images, buildkit_image=test_buildkit_image
             )
         cls.egress_image_id = egress_image.build(
-            no_cache=False, docker_client=create_docker_client()
+            no_cache=False, docker_client=prepare_docker_client()
         )
         # The image has ncat, with which the peers listen.
         cls.ncat_image_id = sidecar_image.build(
-            no_cache=False, docker_client=create_docker_client()
+            no_cache=False, docker_client=prepare_docker_client()
         )
 
     def remove_from_docker(self):
@@ -676,16 +673,11 @@ class BuildOnBuilderTest(unittest.TestCase):
         self.state_volume = f"normalbox-{self.ws.name}_builder-state"
         self.addCleanup(self.remove_from_docker)
 
-    def prepare_docker_client(self):
-        config_dir = Path(tempfile.mkdtemp(dir=self.base))
-        environment = build_environment.prepare_build_environment(config_dir=config_dir)
-        return DockerClient(environment=environment)
-
     def restrict_builder_egress(self, container_name):
         builder_egress.restrict(
             container=container_name,
             image=self.egress_image_id,
-            docker_client=create_docker_client(),
+            docker_client=prepare_docker_client(),
             timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
         )
 
@@ -705,7 +697,7 @@ class BuildOnBuilderTest(unittest.TestCase):
                 apparmor_profile_name=None,
                 bake_file=bake_file,
                 discard_state=discard_state,
-                docker_client=self.prepare_docker_client(),
+                docker_client=prepare_docker_client(),
                 restrict_egress=self.restrict_builder_egress if limits_egress else mock.Mock(),
             )
 
@@ -952,7 +944,7 @@ class BuildOnBuilderTest(unittest.TestCase):
 
     def test_the_removal_removes_the_container_that_a_killed_run_left(self):
         run_docker("run", "-d", "--name", self.builder_container, "busybox", "sleep", "inf")
-        builder.remove_builder(self.ws, docker_client=self.prepare_docker_client())
+        builder.remove_builder(self.ws, docker_client=prepare_docker_client())
         self.assertEqual(self.docker_names("ps", "-a"), [])
 
     def test_a_build_replaces_the_container_that_a_killed_run_left(self):
@@ -961,7 +953,7 @@ class BuildOnBuilderTest(unittest.TestCase):
         self.assert_only_the_state_of_the_builder_remains()
 
     def test_the_removal_succeeds_without_a_container(self):
-        builder.remove_builder(self.ws, docker_client=self.prepare_docker_client())
+        builder.remove_builder(self.ws, docker_client=prepare_docker_client())
         self.assertEqual(self.docker_names("ps", "-a"), [])
 
 

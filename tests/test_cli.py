@@ -6,13 +6,13 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from normalbox import cli, lifecycle, workspace_lock
-from normalbox.docker_client import DockerClient
 from normalbox.errors import CommandError
 from normalbox.feature_record import feature_record_path, write_feature_record
 from normalbox.forward import Forward, ForwardChange
 from normalbox.supervisor_control import StatusReply
 from normalbox.workspace import Workspace
 from tests.app_fixtures import ENDPOINT, mock_app, registry_with_app
+from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
 from tests.flavor_fixtures import make_flavor
 from tests.grant_fixtures import make_grant
 from tests.process_results import completed
@@ -50,6 +50,14 @@ def _fake_lock_attempts(results):
 
 
 class CliTest(WorkspaceTestCase):
+    def setUp(self):
+        super().setUp()
+        # The real function asks Docker for the daemon of the current context.
+        for module in (cli, lifecycle):
+            self.enterContext(
+                mock.patch.object(module, "prepare_docker_client", return_value=TEST_DOCKER_CLIENT)
+            )
+
     def test_stop_asks_the_supervisor_and_waits_for_the_lock_and_the_scope(self):
         self.hold_lock()
         events = []
@@ -111,7 +119,7 @@ class CliTest(WorkspaceTestCase):
             mock.patch.object(lifecycle, "_cleanup", return_value=True) as cleanup,
         ):
             self.assertEqual(cli._stop(self.ws, trust=BUILTIN_TRUST), 0)
-        cleanup.assert_called_once_with(self.ws, docker_client=DockerClient(environment=None))
+        cleanup.assert_called_once_with(self.ws, docker_client=TEST_DOCKER_CLIENT)
 
     def test_stop_cleans_up_the_containers_that_a_run_left(self):
         self.assert_stop_cleans_up(containers="box-id\n")
@@ -145,7 +153,7 @@ class CliTest(WorkspaceTestCase):
                 BUILTIN_TRUST.global_scoped_feature_registry["dind"],
                 BUILTIN_TRUST.global_scoped_feature_registry["vscode"],
             ),
-            docker_client=DockerClient(environment=None),
+            docker_client=TEST_DOCKER_CLIENT,
         )
 
     def test_stop_with_an_invalid_record_skips_the_features_keeps_the_record_and_fails(self):
@@ -617,6 +625,36 @@ class CliTest(WorkspaceTestCase):
                     3,
                 )
             self.assertTrue(stdout.getvalue().startswith(output), stdout.getvalue())
+
+    def test_status_of_a_stopped_workspace_reports_a_docker_client_that_cannot_be_prepared(self):
+        stdout = io.StringIO()
+        with (
+            mock.patch.object(
+                cli, "prepare_docker_client", side_effect=CommandError("cannot run 'docker'")
+            ),
+            redirect_stdout(stdout),
+        ):
+            self.assertEqual(
+                cli._status(
+                    ws=self.ws,
+                    global_scoped_feature_registry=BUILTIN_TRUST.global_scoped_feature_registry,
+                ),
+                3,
+            )
+        self.assertEqual(
+            stdout.getvalue(), "my-ws: stopped, but Docker cannot be used: cannot run 'docker'\n"
+        )
+
+    def test_stop_removes_the_files_and_fails_when_the_docker_client_cannot_be_prepared(self):
+        self.ws.issue_token()
+        with (
+            mock.patch.object(
+                lifecycle, "prepare_docker_client", side_effect=CommandError("cannot run 'docker'")
+            ),
+            self.assertRaisesRegex(CommandError, "^cannot run 'docker'$"),
+        ):
+            cli._stop(self.ws, trust=BUILTIN_TRUST)
+        self.assertFalse(self.ws.token_path.exists())
 
     def test_stop_cleans_up_the_files_when_docker_is_down(self):
         self.ws.issue_token()

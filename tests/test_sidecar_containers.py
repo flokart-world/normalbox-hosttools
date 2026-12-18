@@ -5,7 +5,7 @@ import uuid
 from unittest import mock
 
 from normalbox import sidecar_containers
-from normalbox.docker_client import DockerClient, create_docker_client
+from normalbox.docker_client import DockerClient, prepare_docker_client
 from tests.docker_fixtures import DOCKER_TIMEOUT_IN_SECONDS, run_docker
 
 
@@ -82,7 +82,7 @@ class ImageLabelTest(unittest.TestCase):
     def find_sidecars(self):
         return sidecar_containers.find_sidecars(
             project=self.project,
-            docker_client=create_docker_client(),
+            docker_client=prepare_docker_client(),
             timeout_in_seconds=DOCKER_TIMEOUT_IN_SECONDS,
         )
 

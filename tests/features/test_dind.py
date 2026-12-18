@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
-from normalbox.docker_client import DockerClient, create_docker_client
+from normalbox.docker_client import DockerClient, prepare_docker_client
 from normalbox.errors import CommandError
 from normalbox.features import dind
 from normalbox.features.base import CleanupSpec, RecipeSpec, WorkspaceVolumeMount
@@ -671,7 +671,7 @@ class DindVolumeWithDockerTest(unittest.TestCase):
         (worker,) = _contribute(
             config,
             workspace_name=self.workspace_name,
-            docker_client=create_docker_client(),
+            docker_client=prepare_docker_client(),
             warn=self.fail,
         ).workers
         return worker

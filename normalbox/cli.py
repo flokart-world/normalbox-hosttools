@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from . import browser, exit_statuses, lifecycle, read_version, workspace_lock
 from .builtin_registry import BUILTIN_UNSCOPED_REGISTRY
-from .docker_client import create_docker_client
+from .docker_client import prepare_docker_client
 from .errors import CommandError
 from .features.base import GlobalScopedFeatureRegistry
 from .forward import Forward, ForwardChange
@@ -241,7 +241,11 @@ def _describe_app(
 
 
 def _describe_stopped(ws: Workspace) -> str:
-    leftover = lifecycle.find_leftover(ws, docker_client=create_docker_client())
+    try:
+        docker_client = prepare_docker_client()
+    except CommandError as client_error:
+        return f"{ws.name}: stopped, but Docker cannot be used: {client_error}"
+    leftover = lifecycle.find_leftover(ws, docker_client=docker_client)
     if leftover is None:
         return f"{ws.name}: stopped"
     orphan_window_warning = browser.build_orphan_window_warning(ws.name)

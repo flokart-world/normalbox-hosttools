@@ -5,8 +5,7 @@ import signal
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -29,7 +28,6 @@ from .app_chrome_owner import AppChromeOwner
 from .app_endpoint import AppEndpoint
 from .app_gateway import proxy as app_gateway_proxy
 from .app_gateway.relay import Relay as AppGatewayRelay
-from .build_environment import prepare_build_environment
 from .callback_relay import BoxProcess, CallbackRelayRegistry
 from .commands import SHORT_COMMAND_TIMEOUT_IN_SECONDS
 from .compose import (
@@ -38,7 +36,7 @@ from .compose import (
     remove_plan_files,
 )
 from .daemon import STOP_SIGNALS, StartCompletion, start_daemon
-from .docker_client import DockerClient, create_docker_client
+from .docker_client import DockerClient, prepare_docker_client
 from .errors import CommandError
 from .event_conjunction import EventConjunction
 from .feature_record import (
@@ -52,7 +50,6 @@ from .features.base import (
     CleanupSpec,
     DependencySet,
     GlobalScopedFeature,
-    ImageLayer,
 )
 from .files import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, make_private_directory, write_atomically
 from .forward import ForwardRegistry
@@ -81,7 +78,6 @@ _BOX_LOG_FILE_NAME = "box.log"
 _SUPERVISOR_LOG_FILE_NAME = "supervisor.log"
 _BOX_CHECK_INTERVAL_IN_SECONDS = 30
 _BUILD_CONTEXT_PREFIX = ".context-"
-_BUILD_DOCKER_CONFIG_PREFIX = ".docker-config-"
 _DOCKERFILE_NAME = "Dockerfile"
 _STOP_SCRIPT_NAME = "stop.sh"
 # The wait covers the exit of the processes that remain in the scope after
@@ -141,60 +137,6 @@ def _install_signal_handlers() -> None:
 
     signal.signal(signal.SIGHUP, handler)
     signal.signal(signal.SIGTERM, handler)
-
-
-@contextmanager
-def _prepare_docker_client_of_builds(ws: Workspace) -> Iterator[DockerClient]:
-    make_private_directory(ws.runtime_dir)
-    with tempfile.TemporaryDirectory(
-        dir=ws.runtime_dir, prefix=_BUILD_DOCKER_CONFIG_PREFIX
-    ) as docker_config_dir:
-        environment = prepare_build_environment(config_dir=Path(docker_config_dir))
-        yield DockerClient(environment=environment)
-
-
-def _build_images(
-    *,
-    ws: Workspace,
-    config: GuestConfig,
-    image_layers: Sequence[ImageLayer],
-    rebuild: bool,
-    builder_apparmor_profile_name: str | None,
-    restrict_builder_egress: Callable[[str], None],
-) -> None:
-    # A program in the box can replace a part of a path in the workspace with
-    # a symbolic link at any time. If we read the build context in the
-    # workspace, such a link makes us send a file that is outside the
-    # workspace to the builder.
-    make_private_directory(ws.runtime_dir)
-    with tempfile.TemporaryDirectory(dir=ws.runtime_dir, prefix=_BUILD_CONTEXT_PREFIX) as name:
-        context_dir = Path(name)
-        ws.copy_normalbox_dir(context_dir)
-        dockerfile = context_dir / _DOCKERFILE_NAME
-        if not dockerfile.is_file():
-            raise CommandError(
-                f"{quote_untrusted_path(ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME)}"
-                " does not exist"
-            )
-        with (
-            write_bake_file(
-                ws=ws,
-                config=config,
-                image_layers=image_layers,
-                dockerfile=dockerfile,
-                context_dir=context_dir,
-            ) as bake_file,
-            _prepare_docker_client_of_builds(ws) as docker_client,
-        ):
-            builder.build_image(
-                ws,
-                builder_images=builder.pull_builder_images(docker_client=docker_client),
-                apparmor_profile_name=builder_apparmor_profile_name,
-                bake_file=bake_file,
-                discard_state=rebuild,
-                docker_client=docker_client,
-                restrict_egress=restrict_builder_egress,
-            )
 
 
 def _open_box_process(ws: Workspace, *, docker_client: DockerClient) -> BoxProcess:
@@ -326,20 +268,13 @@ def _run_stop_script(ws: Workspace, *, docker_client: DockerClient) -> None:
 
 def _remove_build_leftovers(ws: Workspace) -> None:
     # A run that is killed during the build leaves its copy of the build
-    # context and the configuration directory of its builds.
+    # context.
     for context_dir in ws.runtime_dir.glob(f"{_BUILD_CONTEXT_PREFIX}*"):
         # The copy keeps the modes of the directories, and rmtree cannot
         # empty a directory without the write permission.
         for directory, _, _ in os.walk(context_dir):
             os.chmod(directory, PRIVATE_DIR_MODE)
         shutil.rmtree(context_dir)
-    for docker_config_dir in ws.runtime_dir.glob(f"{_BUILD_DOCKER_CONFIG_PREFIX}*"):
-        shutil.rmtree(docker_config_dir)
-
-
-def _remove_builder(ws: Workspace) -> None:
-    with _prepare_docker_client_of_builds(ws) as docker_client:
-        builder.remove_builder(ws, docker_client=docker_client)
 
 
 def _run_cleanup_step(step: Callable[[], None], *, description: str) -> bool:
@@ -373,6 +308,23 @@ def _remove_feature_runtime_root(ws: Workspace) -> None:
         shutil.rmtree(feature_runtime_root(ws))
 
 
+def _clean_up_without_docker(ws: Workspace) -> bool:
+    """Runs the steps of the cleanup that do not depend on Docker.
+
+    Returns whether every step succeeded. The removal of the runtime
+    directories of the features runs no `docker` command, but it is not one
+    of these steps, because it must follow the removal of the containers.
+    """
+    steps: list[tuple[str, Callable[[], None]]] = [
+        ("remove the files of the run", lambda: remove_plan_files(ws)),
+        ("remove the token", ws.remove_token),
+        ("remove the launch page", lambda: browser.remove_launch_page(ws)),
+        ("remove the leftovers of the builds", lambda: _remove_build_leftovers(ws)),
+    ]
+    results = [_run_cleanup_step(step, description=description) for description, step in steps]
+    return all(results)
+
+
 def _cleanup(ws: Workspace, *, docker_client: DockerClient) -> bool:
     """Removes the files and the containers of a run, and returns whether every step succeeded.
 
@@ -380,23 +332,21 @@ def _cleanup(ws: Workspace, *, docker_client: DockerClient) -> bool:
     record of the features.
     """
     say("cleaning up")
-    # The files hold the tokens. They are removed first, so that a cleanup
-    # that stops in a later step leaves no token.
+    # These steps run first, because they include the removal of the files
+    # that hold the tokens. A cleanup that stops in a later step then leaves
+    # no token.
+    cleaned_without_docker = _clean_up_without_docker(ws)
     steps: list[tuple[str, Callable[[], None]]] = [
-        ("remove the files of the run", lambda: remove_plan_files(ws)),
-        ("remove the token", ws.remove_token),
-        ("remove the launch page", lambda: browser.remove_launch_page(ws)),
-        ("remove the leftovers of the builds", lambda: _remove_build_leftovers(ws)),
-    ]
-    steps.append(
         (f"run {_STOP_SCRIPT_NAME}", lambda: _run_stop_script(ws, docker_client=docker_client))
-    )
+    ]
     # Compose does not manage the sidecars, and a supervisor that was killed
     # leaves them.
     steps.append(("remove the sidecars", lambda: _remove_sidecars(ws, docker_client=docker_client)))
     # A run that is killed during the build leaves the container of the
     # builder.
-    steps.append(("remove the builder", lambda: _remove_builder(ws)))
+    steps.append(
+        ("remove the builder", lambda: builder.remove_builder(ws, docker_client=docker_client))
+    )
     steps.append(
         (
             "remove the containers",
@@ -413,7 +363,7 @@ def _cleanup(ws: Workspace, *, docker_client: DockerClient) -> bool:
         ("remove the runtime directories of the features", lambda: _remove_feature_runtime_root(ws))
     )
     results = [_run_cleanup_step(step, description=description) for description, step in steps]
-    return all(results)
+    return all(results) and cleaned_without_docker
 
 
 def _run_cleanup_parts(
@@ -575,6 +525,42 @@ class StartSpec:
         return app
 
 
+def _build_images(
+    spec: StartSpec, *, docker_client: DockerClient, restrict_builder_egress: Callable[[str], None]
+) -> None:
+    ws = spec.ws
+    # A program in the box can replace a part of a path in the workspace with
+    # a symbolic link at any time. If we read the build context in the
+    # workspace, such a link makes us send a file that is outside the
+    # workspace to the builder.
+    make_private_directory(ws.runtime_dir)
+    with tempfile.TemporaryDirectory(dir=ws.runtime_dir, prefix=_BUILD_CONTEXT_PREFIX) as name:
+        context_dir = Path(name)
+        ws.copy_normalbox_dir(context_dir)
+        dockerfile = context_dir / _DOCKERFILE_NAME
+        if not dockerfile.is_file():
+            raise CommandError(
+                f"{quote_untrusted_path(ws.root / NORMALBOX_DIR_NAME / _DOCKERFILE_NAME)}"
+                " does not exist"
+            )
+        with write_bake_file(
+            ws=ws,
+            config=spec.config,
+            image_layers=spec.workspace_dependency_set.image_layers,
+            dockerfile=dockerfile,
+            context_dir=context_dir,
+        ) as bake_file:
+            builder.build_image(
+                ws,
+                builder_images=builder.pull_builder_images(docker_client=docker_client),
+                apparmor_profile_name=spec.trust.builder_apparmor_profile_name,
+                bake_file=bake_file,
+                discard_state=spec.rebuild,
+                docker_client=docker_client,
+                restrict_egress=restrict_builder_egress,
+            )
+
+
 def _run_supervisor(
     *, spec: StartSpec, docker_client: DockerClient, completion: StartCompletion
 ) -> int:
@@ -615,11 +601,8 @@ def _run_supervisor(
         for warning in plan.warnings:
             warn(warning)
         _build_images(
-            ws=ws,
-            config=config,
-            image_layers=spec.workspace_dependency_set.image_layers,
-            rebuild=spec.rebuild,
-            builder_apparmor_profile_name=trust.builder_apparmor_profile_name,
+            spec,
+            docker_client=docker_client,
             restrict_builder_egress=lambda container_name: builder_egress.restrict(
                 container=container_name,
                 image=egress_image_id,
@@ -758,7 +741,7 @@ def _run_supervisor(
 
 def _start_locked(spec: StartSpec) -> int:
     ws = spec.ws
-    docker_client = create_docker_client()
+    docker_client = prepare_docker_client()
 
     def serve(completion: StartCompletion) -> int:
         try:
@@ -816,7 +799,13 @@ def start(*, spec: StartSpec, if_lock_taken_by_other: Callable[[], int]) -> int:
 
 def _clean_up_leftover_locked(*, ws: Workspace, trust: Trust) -> int:
     _wait_for_or_stop_scope_of_earlier_run_locked(ws)
-    docker_client = create_docker_client()
+    try:
+        docker_client = prepare_docker_client()
+    except CommandError:
+        # Each of the other steps of the cleanup needs the client, or must
+        # follow a step that needs it.
+        _clean_up_without_docker(ws)
+        raise
     leftover = find_leftover(ws, docker_client=docker_client)
     if leftover is None:
         say(f"{ws.name} is not running")

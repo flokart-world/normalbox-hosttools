@@ -3,5 +3,5 @@
 from normalbox.docker_client import DockerClient
 
 # The environment differs from the one of the client that
-# create_docker_client() returns, so a comparison tells the 2 clients apart.
+# prepare_docker_client() returns, so a comparison tells the 2 clients apart.
 TEST_DOCKER_CLIENT = DockerClient(environment={"DOCKER_HOST": "unix:///docker-of-the-test"})

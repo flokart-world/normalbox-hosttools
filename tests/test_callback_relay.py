@@ -13,7 +13,7 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from normalbox import callback_relay, sidecar_image
-from normalbox.docker_client import DockerClient, create_docker_client
+from normalbox.docker_client import DockerClient, prepare_docker_client
 from normalbox.errors import CommandError
 from tests.connections import (
     RECEIVE_SIZE,
@@ -775,7 +775,7 @@ class SidecarOnDockerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.sidecar_image_id = sidecar_image.build(
-            no_cache=False, docker_client=create_docker_client()
+            no_cache=False, docker_client=prepare_docker_client()
         )
 
     def running_ids(self):
@@ -789,7 +789,7 @@ class SidecarOnDockerTest(unittest.TestCase):
             image=self.sidecar_image_id,
             project=_PROJECT,
             port=port,
-            docker_client=create_docker_client(),
+            docker_client=prepare_docker_client(),
             warn=self.warnings.append,
             on_closed=lambda _closed_relay: None,
         )
