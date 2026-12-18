@@ -59,6 +59,13 @@ another way runs while the workspace does not run.
 [dind-host.md](../dind-host.md) shows 1 way to set up the host that
 meets these requirements on the command.
 
+normalbox has no requirement on how the host isolates the DinD. A
+program in the box controls the Docker daemon of the DinD through the
+socket, and can for example start a privileged container on it. So what
+such a program reaches on the host depends on the setup of the host, and
+the user who sets up the host decides how much to isolate the DinD.
+For this reason, dind-host.md is an example and not a requirement.
+
 The feature also has requirements on the Docker daemon that runs the
 container of the workspace. This daemon is not the daemon of the DinD.
 The host tools give the directory of the DinD to the daemon as an open

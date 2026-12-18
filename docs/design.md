@@ -138,6 +138,12 @@ the design assumes the following conditions of the host and of Chrome:
   ["How the rules get into a namespace"](egress.md#how-the-rules-get-into-a-namespace)
   describes, so such a container can run without them. normalbox does
   not support this use of the containers.
+- The host from the programs on the DinD of a workspace with the
+  feature `dind`. A program in the box controls the Docker daemon of the
+  DinD. How far that daemon is isolated from the host is up to the user
+  who sets up the host, as
+  ["Requirements on the host"](features/dind.md#requirements-on-the-host)
+  states.
 - A container that has a public address, as
   ["Public addresses"](egress.md#public-addresses) defines it. The
   egress limits and the app gateway decide from the address alone

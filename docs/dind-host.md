@@ -153,6 +153,17 @@ states this limit.
    `CAP_SYSLOG` ("dmesg_restrict" in
    `Documentation/admin-guide/sysctl/kernel.rst` of Linux).
 
+   This setup does not rely on the mode of a device file to deny a
+   device, because a program that runs as root in the box can create a
+   device file of any device with any mode. Docker gives the capability
+   `MKNOD` to a container by default (`daemon/pkg/oci/caps/defaults.go`
+   of Docker Engine 29.10.1), and runc lets a container create the file
+   of each device (`AllowedDevices` in
+   `libcontainer/specconv/spec_linux.go` of runc 1.5.3). The limit of
+   this step applies to the type and the numbers of the device that a
+   process opens, and not to the file ("Device controller" in
+   `Documentation/admin-guide/cgroup-v2.rst` of Linux 6.18).
+
    Install the drop-in of the user manager of `dockerbot`:
 
    ```bash
