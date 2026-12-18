@@ -127,6 +127,21 @@ the design assumes the following conditions of the host and of Chrome:
   allows the popups of a page, which
   ["What the hook relies on"](link-hook.md#what-the-hook-relies-on)
   describes.
+- A setting of the host that removes a protection. normalbox relies on
+  programs of the host, such as Chrome and Docker, and normalbox does
+  not examine the settings that the host gives to these programs.
+  Whether the host has such a setting is up to the user who manages the
+  host. An example is the policy `DefaultPopupsSetting` of Chrome. On
+  Linux, Chrome reads the policies of the machine from the directory
+  `/etc/opt/chrome/policies` (`kPolicyPath` in
+  `components/policy/core/common/policy_paths.cc` of Chromium
+  158.0.8127.107). This directory is outside the profile of a
+  workspace. The value 1 of the policy `DefaultPopupsSetting` allows the
+  popups of each page (the description of the policy in
+  `components/policy/resources/templates/policy_definitions/ContentSettings/DefaultPopupsSetting.yaml`).
+  So rule 2 in
+  ["What the hook relies on"](link-hook.md#what-the-hook-relies-on)
+  does not hold on a host that sets this value.
 - A Chrome that the user starts with the profile of a workspace in
   another way than with the commands of normalbox, for example from a
   shortcut. Such a Chrome has neither the app gateway nor the link hook.
