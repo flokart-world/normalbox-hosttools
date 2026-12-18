@@ -247,6 +247,15 @@ the design assumes the following conditions of the host and of Chrome:
 - A page that the box changed can open 1 URL of its choice in the default
   browser for each action of the user. normalbox does not show the URL
   for a check.
+- Of the ways in which Chrome opens a page, the authors have examined
+  only the ones that [link-hook.md](link-hook.md) lists. A way that the
+  file does not list can let a page that the box changed open more than
+  1 URL in the default browser for each action of the user.
+- The link hook relies on Chrome to close a page. A page that Chrome
+  does not close for the link hook can show another site in the profile
+  of the workspace.
+  ["What the hook relies on"](link-hook.md#what-the-hook-relies-on)
+  describes this case.
 - A page can open 1 link of an external scheme, such as mailto, without
   an action of the user.
 - normalbox does not stop a download that a page of the app starts

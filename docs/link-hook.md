@@ -71,6 +71,20 @@ setting that allows the popups of the page (`ShouldBlockPopup()` in
 not hold for a page whose popups the user allows in the settings of the
 profile.
 
+The hook closes a page with the command `Target.closeTarget`, and it
+relies on Chrome to close the page. Of the ways in which Chrome opens a
+page, the authors have examined only the ones that this file lists.
+Chrome can have another way that opens a page without an action of the
+user. The limit of rule 2 does not hold for a page that opens in such a
+way. Chrome can also have a page that it does not close for this
+command. After the hook sends this command for a page, the hook stops
+each request of the page for a document, and gives no URL of the page
+to `xdg-open`. The hook also no longer reads the URLs that Chrome
+reports for the page. So a page that Chrome does not close can show
+another site by a navigation for which the hook receives no request.
+["Responses that a page might show later"](#responses-that-a-page-might-show-later)
+describes such navigations.
+
 The hook also relies on `xdg-open` of the host, which must meet
 [the requirements of `xdg-open`](xdg-open.md).
 
