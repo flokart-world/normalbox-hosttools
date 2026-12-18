@@ -426,6 +426,15 @@ the design assumes the following conditions of the host and of Chrome:
     ("Seccomp BPF (SECure COMPuting with filters)" of Linux 6.18). So a
     filter cannot tell such a message from the other messages that the
     same system call sends.
+- A program in the box or in a build step can use each system call and
+  each socket family that the seccomp profile of its container allows.
+  The seccomp profiles of the box and of the builder are the default
+  profile of Docker with the changes that
+  `normalbox/seccomp/__init__.py` makes. The authors have not compared
+  each system call and each socket family that the default profile
+  allows with the protections of normalbox. So a system call or a
+  socket family that the default profile allows can let the program do
+  what a protection of normalbox must prevent.
 - A command that a program in the box wrote can run on the host as the
   user. This happens when a program on the host takes commands or
   settings from a path of the host that a program in the box can write.
