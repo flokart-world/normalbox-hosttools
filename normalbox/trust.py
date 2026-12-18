@@ -5,6 +5,7 @@ reader still rejects unknown keys and malformed values, because a typing
 mistake must stop the command instead of changing a grant without notice.
 """
 
+import errno
 import os
 import stat
 from collections.abc import Mapping, Sequence
@@ -100,6 +101,69 @@ class WorkspaceGrant:
         return tuple(self.upstreams[name] for name in requested)
 
 
+# The number of symbolic links that Linux follows at most in the resolution
+# of a path (path_resolution(7)).
+_MAX_FOLLOWED_LINKS = 40
+# The errors of readlink(2) for an entry that is not a symbolic link (EINVAL)
+# and for an entry that is missing (ENOENT, and ENOTDIR when a file is in the
+# place of its directory).
+_ERRNOS_OF_NO_LINK = frozenset({errno.EINVAL, errno.ENOENT, errno.ENOTDIR})
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Resolution:
+    real_path: Path
+    read_directories: tuple[Path, ...]
+
+
+def _resolve(path: Path) -> _Resolution:
+    """Returns the real path of `path` and each directory that the resolution reads.
+
+    Path.resolve does not return these directories. A program that can
+    write one of them can change the real path. The resolution follows the
+    steps of path_resolution(7), but it keeps a missing entry as a name, as
+    Path.resolve does.
+
+    Raises CommandError when `path` is not absolute, when an entry cannot
+    be read, or when the resolution follows more symbolic links than Linux
+    does.
+    """
+    if not path.is_absolute():
+        raise CommandError(f"{quote_untrusted_path(path)} must be an absolute path")
+    pending_names = list(reversed(path.parts[1:]))
+    real_path = Path(path.anchor)
+    read_directories = []
+    followed_link_count = 0
+    while pending_names:
+        name = pending_names.pop()
+        if name == "..":
+            real_path = real_path.parent
+            continue
+        read_directories.append(real_path)
+        entry = real_path / name
+        try:
+            target = Path(os.readlink(entry))
+        except OSError as readlink_error:
+            if readlink_error.errno not in _ERRNOS_OF_NO_LINK:
+                raise CommandError(
+                    f"cannot read {quote_untrusted_path(entry)}: {readlink_error.strerror}"
+                ) from None
+            real_path = entry
+            continue
+        followed_link_count += 1
+        if followed_link_count > _MAX_FOLLOWED_LINKS:
+            raise CommandError(
+                f"{quote_untrusted_path(path)} leads through more than"
+                f" {_MAX_FOLLOWED_LINKS} symbolic links"
+            )
+        if target.is_absolute():
+            real_path = Path(target.anchor)
+            pending_names.extend(reversed(target.parts[1:]))
+        else:
+            pending_names.extend(reversed(target.parts))
+    return _Resolution(real_path=real_path, read_directories=tuple(read_directories))
+
+
 @dataclass(frozen=True, kw_only=True)
 class Trust:
     global_scoped_feature_registry: GlobalScopedFeatureRegistry
@@ -130,27 +194,40 @@ class Trust:
         )
 
     def check_that_each_workspace_is_apart_from(self, path: Path) -> None:
-        """Raises CommandError when the directory of a workspace overlaps `path`.
+        """Raises CommandError when a program in a box can change what `path` leads to.
 
-        The directory overlaps `path` when the directory is `path`, holds
-        `path` or is inside `path`.
+        That is the case when the directory of a workspace overlaps the
+        real path of `path`. The directory overlaps the real path when the
+        directory is the real path, holds the real path or is inside the
+        real path. That is also the case when the resolution of `path`
+        reads an entry of the directory of a workspace, because a program
+        in the box can replace the entry with a symbolic link.
         """
-        real_path = path.resolve()
+        resolution = _resolve(path)
         for grant in self.workspaces.values():
             workspace_directory = grant.path.resolve()
-            if workspace_directory == real_path:
+            if workspace_directory == resolution.real_path:
                 relation = "is"
-            elif real_path.is_relative_to(workspace_directory):
+            elif resolution.real_path.is_relative_to(workspace_directory):
                 relation = "holds"
-            elif workspace_directory.is_relative_to(real_path):
+            elif workspace_directory.is_relative_to(resolution.real_path):
                 relation = "is inside"
             else:
-                continue
-            raise CommandError(
-                f"the directory of workspace {grant.name} {relation}"
-                f" {quote_untrusted_path(real_path)}, and a program in the box can write"
-                " each file of the directory of the workspace"
-            )
+                relation = None
+            if relation is not None:
+                raise CommandError(
+                    f"the directory of workspace {grant.name} {relation}"
+                    f" {quote_untrusted_path(resolution.real_path)}, and a program in the box"
+                    " can write each file of the directory of the workspace"
+                )
+            for directory in resolution.read_directories:
+                if directory.is_relative_to(workspace_directory):
+                    raise CommandError(
+                        f"{quote_untrusted_path(path)} leads through"
+                        f" {quote_untrusted_path(directory)} in the directory of workspace"
+                        f" {grant.name}, and a program in the box can change what the path"
+                        " leads to"
+                    )
 
 
 def _named_entries(*, context: str, value: object) -> list[tuple[str, object]]:
@@ -359,7 +436,13 @@ def parse_trust(data: bytes, *, unscoped_feature_registry: UnscopedFeatureRegist
 
 
 def _find_paths_that_the_tools_rely_on(trust: Trust) -> list[Path]:
-    paths = [hosttools_config_dir(), hosttools_state_dir(), hosttools_data_dir(), HOSTTOOLS_ROOT]
+    paths = [
+        hosttools_config_dir(),
+        trust_path(),
+        hosttools_state_dir(),
+        hosttools_data_dir(),
+        HOSTTOOLS_ROOT,
+    ]
     runtime_dir = hosttools_runtime_dir()
     if runtime_dir is not None:
         paths.append(runtime_dir)

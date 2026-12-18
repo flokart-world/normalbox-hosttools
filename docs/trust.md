@@ -72,10 +72,17 @@ The `path` of a workspace must meet the following conditions:
   path.
   - The secret of an upstream.
   - The tools.
+  - `trust.yaml`.
   - A directory where the tools keep their files, such as the directory
     of `trust.yaml`.
   - A path of a setting of a feature that no workspace may overlap. The
     document of each feature states these settings.
+
+  The tools compare the directory with the real path of each of these
+  paths. So the target of a symbolic link must not overlap the directory
+  either. The tools also refuse a path whose resolution reads an entry of
+  the directory, because a program in the box can replace such an entry
+  with a symbolic link.
 - The directory meets the conditions of
   ["Paths that the box can write"](#paths-that-the-box-can-write).
 

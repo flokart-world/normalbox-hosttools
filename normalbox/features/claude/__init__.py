@@ -199,7 +199,11 @@ class ClaudeGlobalScopedFeature(GlobalScopedFeature):
 
     def paths_that_no_workspace_may_overlap(self) -> tuple[Path, ...]:
         config_dir = self.configuration.config_dir
-        return () if config_dir is None else (config_dir,)
+        if config_dir is None:
+            return ()
+        # The file can be a symbolic link to a file outside config_dir, and
+        # the check of config_dir does not cover that file.
+        return (config_dir, config_dir / _INSTRUCTIONS_FILE_NAME)
 
     def scope_to_flavor(self, *, config: object, context: str) -> ClaudeFlavorScopedFeature:
         return ClaudeFlavorScopedFeature(

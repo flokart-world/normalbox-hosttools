@@ -602,6 +602,52 @@ class CheckThatEachWorkspaceIsApartFromTest(TempDirTest):
         with self.assertRaisesRegex(CommandError, f"workspace b holds '{self.base}/b/profiles'"):
             self.trust.check_that_each_workspace_is_apart_from(link / "profiles")
 
+    def test_rejects_a_path_that_reaches_a_workspace_through_a_parent_entry(self):
+        with self.assertRaisesRegex(CommandError, f"workspace b holds '{self.base}/b/profiles'"):
+            self.trust.check_that_each_workspace_is_apart_from(
+                self.base / "other" / ".." / "b" / "profiles"
+            )
+
+    def test_accepts_a_link_beside_each_workspace_to_a_directory_beside_each_workspace(self):
+        link = self.base / "link"
+        link.symlink_to("profiles")
+        self.trust.check_that_each_workspace_is_apart_from(link)
+
+    def test_rejects_a_path_that_leads_through_a_workspace(self):
+        (self.base / "b" / "sub").mkdir(parents=True)
+        (self.base / "b" / "link").symlink_to(self.base / "profiles")
+        (self.base / "outer").symlink_to(self.base / "b" / "link")
+        cases = {
+            "a link in the workspace": self.base / "b" / "link",
+            "a link to a link in the workspace": self.base / "outer",
+            "a parent of an entry of the workspace": self.base / "b" / "sub" / ".." / ".." / "x",
+        }
+        for case, path in cases.items():
+            with (
+                self.subTest(case),
+                self.assertRaisesRegex(
+                    CommandError,
+                    f"^'{path}' leads through '{self.base}/b' in the directory of workspace b,",
+                ),
+            ):
+                self.trust.check_that_each_workspace_is_apart_from(path)
+
+    def test_rejects_a_path_that_is_not_absolute(self):
+        with self.assertRaisesRegex(CommandError, "^'profiles' must be an absolute path$"):
+            self.trust.check_that_each_workspace_is_apart_from(Path("profiles"))
+
+    def test_rejects_a_path_with_an_entry_that_cannot_be_read(self):
+        longest_name_length = os.pathconf(self.base, "PC_NAME_MAX")
+        entry = self.base / ("n" * (longest_name_length + 1))
+        with self.assertRaisesRegex(CommandError, f"^cannot read '{entry}': "):
+            self.trust.check_that_each_workspace_is_apart_from(entry / "profiles")
+
+    def test_rejects_a_link_that_leads_to_itself(self):
+        link = self.base / "link"
+        link.symlink_to(link)
+        with self.assertRaisesRegex(CommandError, "leads through more than 40 symbolic links"):
+            self.trust.check_that_each_workspace_is_apart_from(link)
+
 
 class ReadSecretTest(TempDirTest):
     def upstream(self, path):
@@ -795,6 +841,25 @@ class LoadTrustTest(TempDirTest):
             mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(home)}),
             self.assertRaisesRegex(CommandError, f"workspace ws holds '{home}/normalbox'"),
         ):
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+    def test_rejects_a_workspace_that_holds_the_target_of_trust_yaml(self):
+        self.write_trust_with_workspace(name="ws/trust.yaml")
+        (self.base / "config" / "normalbox").mkdir(parents=True)
+        (self.base / "config" / "normalbox" / "trust.yaml").symlink_to(
+            self.base / "ws" / "trust.yaml"
+        )
+        target = self.base / "ws" / "trust.yaml"
+        with self.assertRaisesRegex(CommandError, f"workspace ws holds '{target}'"):
+            load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+    def test_rejects_a_workspace_that_holds_the_target_of_the_instructions_of_claude(self):
+        config_dir = self.base / "claude"
+        self.write_trust_with_workspace(configurations={"claude": {"config_dir": str(config_dir)}})
+        config_dir.mkdir()
+        (config_dir / "CLAUDE.md").symlink_to(self.base / "ws" / "CLAUDE.md")
+        target = self.base / "ws" / "CLAUDE.md"
+        with self.assertRaisesRegex(CommandError, f"workspace ws holds '{target}'"):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
 
     def test_rejects_a_workspace_that_holds_the_running_tools(self):
