@@ -362,6 +362,35 @@ the design assumes the following conditions of the host and of Chrome:
   profile of Docker Engine 29.10.1 lets only a program with the
   capability `SYS_ADMIN` create a namespace, and the box does not have
   that capability.
+- A program in the box can make the kernel of the host load a kernel
+  module. The kernel runs the program of the setting `kernel.modprobe`
+  when it requests a module, and that program inserts the module
+  ("Documentation for /proc/sys/kernel/" of Linux 6.18). The kernel
+  requests a module when a program asks for a part of the kernel that is
+  not loaded, for example for a socket of an address family that has no
+  handler (`__sock_create` in `net/socket.c` of Linux 6.18). The program
+  in the box chooses only what it asks for, so the module is one that
+  the host has. The module stays loaded after the box stops.
+  On a host whose `kernel.modprobe` is the empty string, the kernel
+  loads no module for such a request ("Documentation for
+  /proc/sys/kernel/" of Linux 6.18).
+
+  normalbox does not refuse these requests with the seccomp profile of
+  the box, for the following reasons:
+  - A program can also make such a request with a netlink message that
+    creates a network device of a kind that has no handler
+    (`rtnl_newlink` in `net/core/rtnetlink.c` of Linux 6.18). The
+    message needs the capability `NET_ADMIN` in the network namespace
+    of the program (`rtnetlink_rcv_msg` in `net/core/rtnetlink.c`). The
+    seccomp profile of the box lets a program create user and network
+    namespaces (`normalbox/seccomp/__init__.py`), and a program has
+    every capability in the namespaces that it creates
+    (`user_namespaces(7)`).
+  - A seccomp filter evaluates only the arguments of a system call, and
+    it cannot read the memory that a pointer in an argument refers to
+    ("Seccomp BPF (SECure COMPuting with filters)" of Linux 6.18). So a
+    filter cannot tell such a message from the other messages that the
+    same system call sends.
 - A command that a program in the box wrote can run on the host as the
   user. This happens when a program on the host takes commands or
   settings from a path of the host that a program in the box can write.
