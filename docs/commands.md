@@ -198,10 +198,23 @@ of normalbox:
 - They use the daemon at the address of your current Docker context.
   They do not use the other settings of the context, such as its TLS
   certificates.
-- They pull each image without the credentials of a registry, such as
-  the credentials that `docker login` stores.
+- They pull each image without the credentials of a registry that your
+  configuration holds, such as the credentials that `docker login`
+  stores.
 - No container and no build gets the `proxies` of your `config.json`.
 - They find a plugin, such as Docker Compose, only in the directories of
   the system, such as `/usr/libexec/docker/cli-plugins`, and not in
   `~/.docker/cli-plugins`.
 - No other setting of your `config.json` changes them.
+
+normalbox sets the environment variables `DOCKER_CONFIG` and
+`DOCKER_HOST` and removes the variable `DOCKER_CONTEXT` for the `docker`
+commands that run with the configuration of normalbox. `docker` gets
+every other environment variable of the shell in which you run
+normalbox. These variables include each variable that a future release
+of Docker adds. normalbox does not examine these variables. Any of them
+can therefore change what the list of this section states about the
+commands. For example, `docker` pulls an image with the credentials in
+the variable `DOCKER_AUTH_CONFIG` when the variable is set
+(`GetCredentialsStore` in `cli/config/configfile/file.go` of Docker CLI
+v29.10.2).
