@@ -54,6 +54,10 @@ _REFUSED = "ECONNREFUSED\n"
 # The outcomes that tests/dind_host/create_socket.py prints.
 _CREATED = "created\n"
 _UNSUPPORTED_FAMILY = "EAFNOSUPPORT\n"
+# The outcome that tests/dind_host/call_keyring.py prints.
+_NOT_IMPLEMENTED = "ENOSYS\n"
+
+_KEYRING_SYSTEM_CALLS = ("add_key", "request_key", "keyctl")
 
 _CONNECT_AND_CLOSE_SCRIPT = """
 import socket
@@ -741,14 +745,29 @@ needs_vsock_in_containers = unittest.skipIf(
 )
 
 
-@needs_docker
-class DockerdSeccompTest(HostTestCase):
-    """Tests dockerd-seccomp with a program that replaces dockerd."""
+# The variable of the tests of vsock cannot serve this skip, because a
+# daemon whose containers cannot create a socket of vsock can let them call
+# the system calls of the kernel keyrings.
+needs_keyrings_in_containers = unittest.skipIf(
+    os.environ.get("NORMALBOX_DOCKER_KEYRING_TESTS") == "skip",
+    "NORMALBOX_DOCKER_KEYRING_TESTS=skip states that a container of the Docker daemon cannot"
+    " call the system calls of the kernel keyrings",
+)
 
-    def setUp(self):
+
+class DockerdSeccompTestCase(HostTestCase):
+    """A test of dockerd-seccomp with a program that replaces dockerd."""
+
+    def start_host_with(self, script_name):
         self.start_host()
         self.install(_DIND_HOST_DIR / "dockerd_seccomp.py", path=_SECCOMP_PROGRAM)
-        self.install(_TEST_DIR / "create_socket.py", path=_FAKE_DOCKERD)
+        self.install(_TEST_DIR / script_name, path=_FAKE_DOCKERD)
+
+
+@needs_docker
+class DockerdSeccompTest(DockerdSeccompTestCase):
+    def setUp(self):
+        self.start_host_with("create_socket.py")
 
     def outcome_of_socket_creation(self, family, *, program):
         """Returns the outcome that create_socket.py prints when `program` runs it."""
@@ -775,6 +794,21 @@ class DockerdSeccompTest(HostTestCase):
     def test_creates_a_socket_of_another_family(self):
         outcome = self.outcome_of_socket_creation(socket.AF_UNIX, program=_SECCOMP_PROGRAM)
         self.assertEqual(outcome, _CREATED)
+
+
+@needs_docker
+@needs_keyrings_in_containers
+class DockerdSeccompKeyringTest(DockerdSeccompTestCase):
+    def setUp(self):
+        self.start_host_with("call_keyring.py")
+
+    def test_refuses_the_system_calls_of_the_keyrings(self):
+        for name in _KEYRING_SYSTEM_CALLS:
+            with self.subTest(name=name):
+                outcome_without_filter = self.run_on_host(_FAKE_DOCKERD, name).stdout
+                self.assertNotEqual(outcome_without_filter, _NOT_IMPLEMENTED)
+                outcome_with_filter = self.run_on_host(_SECCOMP_PROGRAM, name).stdout
+                self.assertEqual(outcome_with_filter, _NOT_IMPLEMENTED)
 
 
 if __name__ == "__main__":

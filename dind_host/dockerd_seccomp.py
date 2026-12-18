@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Starts dockerd under a seccomp filter that denies AF_VSOCK, io_uring and 32-bit ABIs."""
+"""Starts dockerd under a seccomp filter that denies vsock, io_uring, keyrings and 32-bit ABIs."""
 
 import errno
 import os
@@ -32,6 +32,19 @@ syscall_filter.add_rule(
 # rule above cannot see its family. ENOSYS is the error of a kernel that
 # is built without io_uring.
 for name in ("io_uring_setup", "io_uring_enter", "io_uring_register"):
+    syscall_filter.add_rule(seccomp.ERRNO(errno.ENOSYS), name)
+# The kernel keyring "is not namespaced" ("Significant syscalls blocked by
+# the default profile" in "Seccomp security profiles for Docker" of the
+# Docker documentation). A caller has the rights of the user of a key "if
+# the key's user ID matches the caller's filesystem user ID"
+# (keyrings(7)), and the containers of each daemon of 1 user have the same
+# UIDs on the host. So a container of 1 daemon could read the keys of a
+# container of another daemon.
+for name in ("add_key", "request_key", "keyctl"):
+    # XXX: runc does not document its handling of the error. The error
+    # must be ENOSYS, because runc v1.5.3 creates a session keyring for
+    # each container with keyctl, and starts the container without one
+    # only after that error (`Init` in libcontainer/standard_init_linux.go).
     syscall_filter.add_rule(seccomp.ERRNO(errno.ENOSYS), name)
 syscall_filter.load()
 os.execvp("dockerd", ["dockerd", *sys.argv[1:]])

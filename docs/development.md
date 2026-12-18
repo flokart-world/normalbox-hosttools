@@ -32,6 +32,12 @@ cannot when the kernel has no vsock, or when the daemon already runs
 under `dockerd-seccomp`. On such a daemon, the tests fail. Set
 `NORMALBOX_DOCKER_VSOCK_TESTS=skip` to skip them on such a daemon.
 
+The test of `dockerd-seccomp` that calls the system calls of the kernel
+keyrings needs a Docker daemon whose containers can call them. The
+containers cannot when the daemon already runs under `dockerd-seccomp`.
+On such a daemon, the test fails. Set
+`NORMALBOX_DOCKER_KEYRING_TESTS=skip` to skip it on such a daemon.
+
 The tests of the builder pull the images `docker/buildx-bin:latest` and
 `moby/buildkit:rootless`. They run the second image, which
 needs the IDs that ["Requirements"](builder.md#requirements) states. On

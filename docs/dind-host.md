@@ -15,6 +15,12 @@ only in the namespaces that its user namespace owns
 workspace has no capability in a namespace of the DinD of another
 workspace.
 
+The seccomp filter of the rootless daemons denies the system calls of
+the kernel keyrings (`keyrings(7)`). The kernel decides the rights to a
+key by the UID, and the containers of each workspace have the same UIDs
+on the host. Without the filter, a container of 1 workspace could read
+the keys of a container of another workspace.
+
 A program can leave its container when a program that runs the
 containers has a vulnerability. An example is CVE-2024-21626 of runc.
 Its advisory states: "an attacker could cause a newly-spawned container
@@ -269,8 +275,9 @@ states this limit.
      covers every process that the daemon starts, which includes the
      DinD container and the containers on it.
    - root owns the program, so `dockerbot` cannot change it.
-   - The programs in the containers cannot use io_uring, and 32-bit
-     programs (the i386 and x32 ABIs) do not run there.
+   - The programs in the containers cannot use io_uring or the kernel
+     keyrings, and 32-bit programs (the i386 and x32 ABIs) do not run
+     there.
    - The filter does not cover a program that escapes to `dockerbot`.
      Such a program can start a process outside the rootless daemons,
      for example through the user manager of `dockerbot`.
@@ -406,6 +413,16 @@ states this limit.
 
     ```bash
     DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(425, 1, ctypes.create_string_buffer(120)); print(os.strerror(ctypes.get_errno()))"
+    ```
+
+    The following command calls `keyctl`, which is the system call 250
+    on x86-64. The arguments are the operation `KEYCTL_GET_KEYRING_ID`
+    (0), the session keyring (`KEY_SPEC_SESSION_KEYRING`, -3) and the
+    value 0, with which the kernel creates no keyring (`keyctl(2)`). The
+    command must print `Function not implemented`:
+
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(250, 0, -3, 0); print(os.strerror(ctypes.get_errno()))"
     ```
 
     The following command runs an i386 program. It must print `159`,
