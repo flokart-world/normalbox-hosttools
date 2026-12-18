@@ -33,11 +33,10 @@ the design assumes the following conditions of the host and of Chrome:
 
 - The box shares the kernel with the host.
 - The Docker Engine of the host is rootful.
-- Chrome sends each connection of the profile of the workspace to the
-  proxy that normalbox starts it with, which is the app gateway.
-- The supervisor can connect to the address of a container in a bridge
-  network of Docker. The relay of the app gateway needs this connection
-  to the proxy of the gateway.
+- When a page chooses the destination of a connection, Chrome sends the
+  connection to the proxy that the command line of Chrome specifies.
+- A process on the host can connect to the address of a container in a
+  bridge network of Docker.
 - The terminal that shows the output of normalbox reads UTF-8.
 
 ### The privileges of the containers

@@ -37,6 +37,10 @@ reasons:
   writes no HTTP of that connection.
   ["The wait for the link hook"](#the-wait-for-the-link-hook) states
   when it forwards a connection.
+  The relay connects to the proxy at the address that the container of
+  the proxy has in the network of the project.
+  [The design](design.md#assumptions) assumes that a process on the host
+  can connect to that address.
 - The proxy is Squid in the container of the service
   `reserved_app-gateway-proxy` of the project of Docker Compose. It
   reads HTTP, and it connects to the destinations.
