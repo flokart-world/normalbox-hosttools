@@ -3,26 +3,19 @@
 # modules of the system.
 """Runs the DinD of a workspace while the standard input of the program is open.
 
-`run <name>` starts the unit `dind-<name>` in the user manager of the user
-who runs the program. The process of the unit holds the standard input of
-the program, and runs the DinD container. It prints the line `READY` when
-the DinD has created its socket. It ends when the standard input reaches
-its end, also when this program has been killed. systemd stops the DinD
-container when the process has ended. The program returns after the unit
-has stopped.
-
-systemd creates the unit from the arguments of `systemd-run`. So the unit
-has no file, and nothing starts the DinD at the boot of the host.
+`run <name>` prints the line `READY` when the DinD has created its socket.
+It returns after the DinD has stopped. The DinD stops when the standard
+input reaches its end, also when this program has been killed.
 
 `run-in-unit <name>` is the process of the unit `dind-<name>`. The program
 refuses the action in any other process.
 
-`stop <name>` stops the unit `dind-<name>` and removes the DinD container.
-It returns the status 0 only when the container does not exist after that,
-which is also the case when no DinD ran.
+`stop <name>` stops the DinD. It returns the status 0 only when the DinD
+has stopped, which is also the case when no DinD ran.
 """
 
 import os
+import pwd
 import re
 import select
 import shutil
@@ -45,6 +38,9 @@ _SYSTEMCTL = ("/usr/bin/systemctl", "--user")
 _SYSTEMD_RUN = "/usr/bin/systemd-run"
 _SYSTEMD_CAT = "/usr/bin/systemd-cat"
 _DOCKER = "/usr/bin/docker"
+_DOCKERD_ROOTLESS = "/usr/bin/dockerd-rootless.sh"
+_DOCKERD_SECCOMP = "/usr/local/libexec/dockerd-seccomp"
+_DAEMON_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 _POLL_INTERVAL_IN_SECONDS = 0.2
 _CONTAINER_STOP_TIMEOUT_IN_SECONDS = 20
 _LOAD_STATE_NOT_FOUND = "not-found"
@@ -69,7 +65,7 @@ class WorkspaceName(str):
         return super().__new__(cls, text)
 
 
-def build_unit_name(name: WorkspaceName) -> str:
+def build_dind_unit_name(name: WorkspaceName) -> str:
     return f"dind-{name}.service"
 
 
@@ -77,8 +73,26 @@ def _build_container_name(name: WorkspaceName) -> str:
     return f"dind-{name}"
 
 
+def _build_journal_identifier(name: WorkspaceName) -> str:
+    """Returns the identifier of the output of the DinD of `name` in the journal."""
+    return f"dind-{name}"
+
+
 def _build_network_name(name: WorkspaceName) -> str:
     return f"dind-{name}-net"
+
+
+def build_daemon_unit_name(name: WorkspaceName) -> str:
+    return f"dockerd-{name}.service"
+
+
+def build_slice_name(name: WorkspaceName) -> str:
+    """Returns the name of the slice that holds each process of the DinD of `name`."""
+    # systemd puts the slice `a-b.slice` in the slice `a.slice`
+    # (systemd.slice(5)). With `-` in the name, the stop of the slice of the
+    # workspace `a` would also stop the DinD of the workspace `a-b`. The name
+    # of a workspace has no `_`, so 2 workspaces do not get the same slice.
+    return f"dind_{name.replace('-', '_')}.slice"
 
 
 def _build_volume_name(name: WorkspaceName) -> str:
@@ -97,9 +111,20 @@ def _build_runtime_dir() -> str:
     return f"/run/user/{os.getuid()}"
 
 
-def _build_docker_host() -> str:
-    """Returns the address of the rootless daemon of the user who runs the program."""
-    return f"unix://{_build_runtime_dir()}/docker.sock"
+def _build_daemon_runtime_dir(name: WorkspaceName) -> str:
+    """Returns the directory of the runtime files of the rootless daemon of `name`."""
+    return f"{_build_runtime_dir()}/dockerbot-dind/{name}"
+
+
+def _build_daemon_data_dir(name: WorkspaceName) -> str:
+    """Returns the directory of the data of the rootless daemon of `name`."""
+    home = pwd.getpwuid(os.getuid()).pw_dir
+    return f"{home}/.local/share/dockerbot-dind/{name}"
+
+
+def _build_docker_host(name: WorkspaceName) -> str:
+    """Returns the address of the rootless daemon of `name`."""
+    return f"unix://{_build_daemon_runtime_dir(name)}/docker.sock"
 
 
 def _build_journaled_command(name: WorkspaceName, command: list[str]) -> list[str]:
@@ -108,10 +133,10 @@ def _build_journaled_command(name: WorkspaceName, command: list[str]) -> list[st
     The standard output of the unit is that of the caller, which expects
     only the line `READY` there.
     """
-    return [_SYSTEMD_CAT, f"--identifier={_build_container_name(name)}", *command]
+    return [_SYSTEMD_CAT, f"--identifier={_build_journal_identifier(name)}", *command]
 
 
-def build_unit_command(name: WorkspaceName) -> list[str]:
+def build_dind_unit_command(name: WorkspaceName) -> list[str]:
     """Returns the command that runs `run-in-unit <name>` as the unit `dind-<name>`.
 
     The unit gets the streams of the caller.
@@ -137,6 +162,7 @@ def build_unit_command(name: WorkspaceName) -> list[str]:
     # The stop command fails when the container does not exist, so the
     # unit ignores its status.
     stop_setting = f"-{stop_command}"
+    slice_stop_command = " ".join([*_SYSTEMCTL, "stop", build_slice_name(name)])
     return [
         _SYSTEMD_RUN,
         "--user",
@@ -144,10 +170,8 @@ def build_unit_command(name: WorkspaceName) -> list[str]:
         "--wait",
         "--collect",
         "--quiet",
-        f"--unit={build_unit_name(name)}",
-        "--property=Requires=docker.service",
-        "--property=After=docker.service",
-        f"--setenv=DOCKER_HOST={_build_docker_host()}",
+        f"--unit={build_dind_unit_name(name)}",
+        f"--setenv=DOCKER_HOST={_build_docker_host(name)}",
         # systemd runs ExecStop while the client that runs the container is
         # alive, and ends the client after the command (`ExecStop=` in
         # systemd.service(5)). So the DinD gets the timeout of the stop
@@ -157,9 +181,58 @@ def build_unit_command(name: WorkspaceName) -> list[str]:
         # has failed or has been killed, and it runs ExecStopPost also
         # then.
         f"--property=ExecStopPost={stop_setting}",
+        # The stop command needs the rootless daemon, so the slice stops
+        # after that command.
+        f"--property=ExecStopPost={slice_stop_command}",
         _SELF_PATH,
         "run-in-unit",
         name,
+    ]
+
+
+def build_daemon_unit_command(name: WorkspaceName) -> list[str]:
+    """Returns the command that starts the rootless daemon of `name` as the unit `dockerd-<name>`.
+
+    The command returns after the daemon has reported that it is ready.
+    """
+    daemon_runtime_dir = _build_daemon_runtime_dir(name)
+    slice_name = build_slice_name(name)
+    return [
+        _SYSTEMD_RUN,
+        "--user",
+        "--collect",
+        "--quiet",
+        f"--unit={build_daemon_unit_name(name)}",
+        # The daemon and its containers run in 1 slice, so that the stop of
+        # the slice ends the containers also when the daemon does not stop
+        # them.
+        f"--slice={slice_name}",
+        "--property=Type=notify",
+        # dockerd reports that it is ready, and it is not the main process
+        # of the unit.
+        "--property=NotifyAccess=all",
+        # The issue https://github.com/moby/moby/issues/41944 reports that,
+        # with the default mode, a rootless daemon that runs containers
+        # "does not exit fine, but is killed by systemd after the 90s
+        # timeout".
+        "--property=KillMode=mixed",
+        f"--property=SyslogIdentifier={_build_journal_identifier(name)}",
+        # The PATH of the user manager comes from the settings of the host,
+        # and it can name a directory that a user other than root can write.
+        f"--setenv=PATH={_DAEMON_PATH}",
+        # XXX: Docker does not document this variable. dockerd-rootless.sh
+        # of Docker 29.10.1 runs the program of the variable in the place
+        # of dockerd.
+        f"--setenv=DOCKERD={_DOCKERD_SECCOMP}",
+        # The authors have verified the setup only with this driver.
+        "--setenv=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns",
+        f"--setenv=DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR={daemon_runtime_dir}/rootlesskit",
+        _DOCKERD_ROOTLESS,
+        f"--host={_build_docker_host(name)}",
+        f"--exec-root={daemon_runtime_dir}/docker",
+        f"--pidfile={daemon_runtime_dir}/docker.pid",
+        f"--data-root={_build_daemon_data_dir(name)}",
+        f"--cgroup-parent={slice_name}",
     ]
 
 
@@ -172,8 +245,12 @@ def build_container_command(name: WorkspaceName) -> list[str]:
         "--name",
         _build_container_name(name),
         "--privileged",
-        # Each DinD container has its own network, so the DinD containers
-        # of 2 workspaces cannot reach each other.
+        # Docker forwards the DNS queries of a container on a network that
+        # a user created to the name servers of the host
+        # (https://docs.docker.com/engine/network/#dns-services), which the
+        # egress limits of `dockerbot` accept. A container on the default
+        # network sends its queries itself, and the egress limits can
+        # reject them.
         "--network",
         _build_network_name(name),
         "-v",
@@ -212,9 +289,9 @@ def _input_ends_in(timeout_in_seconds: float) -> bool:
             return True
 
 
-def _read_unit_property(name: WorkspaceName, *, unit_property: str) -> str:
+def _read_unit_property(unit: str, *, unit_property: str) -> str:
     return subprocess.run(
-        [*_SYSTEMCTL, "show", f"--property={unit_property}", "--value", build_unit_name(name)],
+        [*_SYSTEMCTL, "show", f"--property={unit_property}", "--value", unit],
         stdout=subprocess.PIPE,
         text=True,
         check=True,
@@ -230,14 +307,40 @@ def _remove_container(name: WorkspaceName) -> None:
     )
 
 
+def _wait_while_input_is_open(client: subprocess.Popen) -> int | None:
+    """Returns the status of `client`, or None when the standard input ends before `client` does."""
+    while True:
+        if _input_ends_in(_POLL_INTERVAL_IN_SECONDS):
+            return None
+        status = client.poll()
+        if status is not None:
+            return status
+
+
 def _run_in_unit(name: WorkspaceName) -> None:
     # Only the unit stops the container, so a container that another
     # process started would run after the end of the input.
-    if _read_unit_property(name, unit_property="MainPID") != str(os.getpid()):
-        sys.exit(
-            f"dockerbot-dind: the action run-in-unit must be the process of {build_unit_name(name)}"
-        )
+    unit = build_dind_unit_name(name)
+    if _read_unit_property(unit, unit_property="MainPID") != str(os.getpid()):
+        sys.exit(f"dockerbot-dind: the action run-in-unit must be the process of {unit}")
     os.makedirs(_build_dind_dir(name), exist_ok=True)
+    os.makedirs(_build_daemon_runtime_dir(name), exist_ok=True)
+    daemon_start_client = subprocess.Popen(
+        _build_journaled_command(name, build_daemon_unit_command(name)), stdin=subprocess.DEVNULL
+    )
+    status = _wait_while_input_is_open(daemon_start_client)
+    if status is None:
+        # systemd ends the processes of this unit before it runs
+        # ExecStopPost (systemd.service(5)). These processes include the
+        # command that starts the daemon. So that command sends no request
+        # to systemd after ExecStopPost has stopped the slice.
+        # FIXME: The command can have sent its request before systemd ended
+        # it. When systemd handles that request after the stop of the
+        # slice, the daemon starts, and it runs until the next run or stop
+        # of the workspace.
+        return
+    if status != 0:
+        sys.exit(f"dockerbot-dind: the start of {build_daemon_unit_name(name)} returned {status}")
     # An earlier run that failed can leave its container.
     _remove_container(name)
     # The command fails when the network exists, which is the case after
@@ -265,9 +368,10 @@ def _run_in_unit(name: WorkspaceName) -> None:
             is_ready = True
 
 
-def _stop_unit(name: WorkspaceName) -> None:
+def _stop_unit(unit: str) -> None:
+    """Stops `unit`, and exits when it does not stop."""
     stop_result = subprocess.run(
-        [*_SYSTEMCTL, "stop", build_unit_name(name)],
+        [*_SYSTEMCTL, "stop", unit],
         stderr=subprocess.PIPE,
         text=True,
         check=False,
@@ -276,34 +380,21 @@ def _stop_unit(name: WorkspaceName) -> None:
     # the unit of a run that has ended. That failure is no error.
     if (
         stop_result.returncode != 0
-        and _read_unit_property(name, unit_property="LoadState") != _LOAD_STATE_NOT_FOUND
+        and _read_unit_property(unit, unit_property="LoadState") != _LOAD_STATE_NOT_FOUND
     ):
-        sys.exit(
-            f"dockerbot-dind: {build_unit_name(name)} did not stop: {stop_result.stderr.strip()}"
-        )
+        sys.exit(f"dockerbot-dind: {unit} did not stop: {stop_result.stderr.strip()}")
 
 
 def _stop_dind(name: WorkspaceName) -> None:
-    """Stops the unit of `name`, and exits when the DinD container remains."""
-    _stop_unit(name)
-    # The container is a process of the rootless daemon and not of the
-    # unit, so a stopped unit does not show that the container has stopped.
-    remaining_container_ids = subprocess.run(
-        [_DOCKER, "ps", "--all", "--quiet", "--filter", f"name=^{_build_container_name(name)}$"],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=True,
-    ).stdout
-    if remaining_container_ids.strip():
-        sys.exit(
-            f"dockerbot-dind: the container {_build_container_name(name)} remains after the stop"
-        )
+    """Stops the unit and the slice of `name`, and exits when either does not stop."""
+    _stop_unit(build_dind_unit_name(name))
+    # The slice can run after the unit has ended, for example when
+    # ExecStopPost of the unit did not stop it.
+    _stop_unit(build_slice_name(name))
 
 
 def _run(name: WorkspaceName) -> None:
-    # The process of the unit removes a container that an earlier run left,
-    # so the program accepts such a container here.
-    _stop_unit(name)
+    _stop_dind(name)
     socket_path = _build_dind_socket_path(name)
     # Only the socket of this run shows that the DinD is ready, so the
     # program removes what an earlier run left. A program in the box can
@@ -315,27 +406,20 @@ def _run(name: WorkspaceName) -> None:
     except IsADirectoryError:
         shutil.rmtree(socket_path)
     try:
-        status = subprocess.run(build_unit_command(name), check=False).returncode
+        status = subprocess.run(build_dind_unit_command(name), check=False).returncode
     except KeyboardInterrupt:
         # The program must also stop the DinD after Ctrl+C on a terminal.
         status = _INTERRUPTED_STATUS
     _stop_dind(name)
     if status not in (0, _INTERRUPTED_STATUS):
         sys.exit(
-            f"dockerbot-dind: systemd-run returned {status} for {build_unit_name(name)}."
+            f"dockerbot-dind: systemd-run returned {status} for {build_dind_unit_name(name)}."
             " The journal has the output of the DinD container."
         )
     sys.exit(status)
 
 
-def _stop(name: WorkspaceName) -> None:
-    _stop_unit(name)
-    # A run whose stop failed can leave its container, and the unit that
-    # stops the container does not exist after that run.
-    _remove_container(name)
-
-
-_ACTIONS = MappingProxyType({"run": _run, "run-in-unit": _run_in_unit, "stop": _stop})
+_ACTIONS = MappingProxyType({"run": _run, "run-in-unit": _run_in_unit, "stop": _stop_dind})
 
 
 class Invocation(NamedTuple):
@@ -366,9 +450,9 @@ def main() -> None:
     # systemctl finds the user manager through XDG_RUNTIME_DIR, and sudo
     # does not set it.
     os.environ["XDG_RUNTIME_DIR"] = _build_runtime_dir()
-    # docker must reach the rootless daemon of the user who runs the
-    # program, because that daemon runs the DinD container.
-    os.environ["DOCKER_HOST"] = _build_docker_host()
+    # docker must reach the rootless daemon of the workspace, because that
+    # daemon runs the DinD container.
+    os.environ["DOCKER_HOST"] = _build_docker_host(arguments.workspace_name)
     try:
         _ACTIONS[arguments.action](arguments.workspace_name)
     except (subprocess.CalledProcessError, OSError) as error:

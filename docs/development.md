@@ -22,7 +22,8 @@ daemon.
 
 The tests of the files of `dind_host/` run a privileged container with
 systemd, in which they install these files. The tests of
-`dockerbot-dind` run a program that replaces Docker.
+`dockerbot-dind` run a program that replaces Docker and
+`dockerd-rootless.sh`.
 [dind-host.md](dind-host.md) describes these files.
 
 The tests of `dockerd-seccomp` that create a socket of vsock need a

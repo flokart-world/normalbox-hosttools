@@ -28,6 +28,17 @@ class WorkspaceNameTest(unittest.TestCase):
                 dockerbot_dind.WorkspaceName(text)
 
 
+class BuildSliceNameTest(unittest.TestCase):
+    def test_the_name_has_no_character_that_puts_the_slice_in_another_slice(self):
+        slice_name = dockerbot_dind.build_slice_name(dockerbot_dind.WorkspaceName("a-b-c"))
+        self.assertNotIn("-", slice_name)
+
+    def test_2_workspaces_get_2_slices(self):
+        names = [dockerbot_dind.WorkspaceName(text) for text in ("a-b", "ab", "a", "b")]
+        slice_names = {dockerbot_dind.build_slice_name(name) for name in names}
+        self.assertEqual(len(slice_names), len(names))
+
+
 class ParseArgumentsTest(unittest.TestCase):
     def test_returns_the_action_and_the_name(self):
         for action in ("run", "run-in-unit", "stop"):
@@ -79,9 +90,9 @@ class IsSocketTest(unittest.TestCase):
             dockerbot_dind._is_socket(f"{self.path}/docker.sock")
 
 
-class BuildUnitCommandTest(unittest.TestCase):
+class BuildDindUnitCommandTest(unittest.TestCase):
     def setUp(self):
-        self.command = dockerbot_dind.build_unit_command(dockerbot_dind.WorkspaceName("my-ws"))
+        self.command = dockerbot_dind.build_dind_unit_command(dockerbot_dind.WorkspaceName("my-ws"))
 
     def test_the_unit_gets_the_streams_of_the_caller(self):
         self.assertIn("--pipe", self.command)

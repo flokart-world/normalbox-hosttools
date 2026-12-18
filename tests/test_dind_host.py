@@ -21,7 +21,11 @@ _EGRESS_PROGRAM = "/usr/local/libexec/dockerbot-egress"
 _SECCOMP_PROGRAM = "/usr/local/libexec/dockerd-seccomp"
 # dockerd-seccomp runs the program `dockerd` of the variable PATH.
 _FAKE_DOCKERD = "/usr/local/bin/dockerd"
+_FAKE_DOCKERD_ROOTLESS = "/usr/bin/dockerd-rootless.sh"
 _DIND_SOCKET = "/run/dockerbot/ws/docker.sock"
+_DAEMON_UNIT = "dockerd-ws.service"
+_SLICE = "dind_ws.slice"
+_LONGER_NAME = "ws-b"
 _TOOLS_USER = "bystander"
 _CONNECT_SCRIPT = "/usr/local/libexec/connect.py"
 _IPV6_LOOPBACK = "::1"
@@ -37,7 +41,7 @@ _RUN_PROGRAM_PATTERN = f"^/usr/bin/python3 -I {_DIND_PROGRAM} run "
 # The programs between the process that holds the input and the unit.
 _PROGRAM_PATTERNS = ("^sudo ", _RUN_PROGRAM_PATTERN, "^/usr/bin/systemd-run --user --pipe ")
 _UNIT_PROCESS_PATTERN = f"^/usr/bin/python3 -I {_DIND_PROGRAM} run-in-unit "
-_CONTAINER_CLIENT_PATTERN = f"^systemd-run .* --unit={fake_docker.CONTAINER_UNIT} "
+_CONTAINER_CLIENT_PATTERN = f"^systemd-run .* --unit={fake_docker.build_container_unit_name('ws')} "
 _INTERRUPTED_STATUS = 130
 # The command of the setting `command` in trust.yaml.
 _COMMAND = ("sudo", "-n", "-u", "dockerbot", _DIND_PROGRAM)
@@ -413,16 +417,15 @@ class DockerbotEgressTest(HostTestCase):
 
 @needs_docker
 class DindUnitTest(HostTestCase):
-    """Tests dockerbot-dind with a program that replaces Docker."""
+    """Tests dockerbot-dind with a program that replaces Docker and its rootless daemon."""
 
     def setUp(self):
         self.start_host()
         home = self.run_on_host("sh", "-c", "echo ~dockerbot").stdout.strip()
-        unit_dir = f"{home}/.config/systemd/user"
+        self.config_dir = f"{home}/.config"
         self.install(_DIND_HOST_DIR / "dockerbot_dind.py", path=_DIND_PROGRAM)
-        # The unit requires the unit of the rootless daemon.
-        self.write(f"{unit_dir}/docker.service", text="[Service]\nExecStart=/bin/sleep infinity\n")
         self.install(_TEST_DIR / "fake_docker.py", path="/usr/bin/docker")
+        self.install(_TEST_DIR / "fake_docker.py", path=_FAKE_DOCKERD_ROOTLESS)
         self.write(
             "/etc/sudoers.d/dockerbot-dind",
             text=f"{_TOOLS_USER} ALL=(dockerbot) NOPASSWD: {_DIND_PROGRAM}\n",
@@ -450,8 +453,8 @@ class DindUnitTest(HostTestCase):
         self.addCleanup(self.end_process, process)
         return process
 
-    def start_ready_run(self):
-        process = self.start_run()
+    def start_ready_run(self, name="ws"):
+        process = self.start_run(name)
         self.assertEqual(process.stdout.readline(), "READY\n")
         return process
 
@@ -485,23 +488,36 @@ class DindUnitTest(HostTestCase):
             check=False,
         )
 
+    def unit_state(self, unit):
+        return self.run_systemctl_of_dockerbot("is-active", unit).stdout.strip()
+
     def dind_state(self):
-        return self.run_systemctl_of_dockerbot("is-active", "dind-ws.service").stdout.strip()
+        return self.unit_state("dind-ws.service")
 
     def the_socket_exists(self):
         return self.run_on_host("test", "-S", _DIND_SOCKET, check=False).returncode == 0
 
-    def the_container_runs(self):
-        script = f"kill -0 $(cat {fake_docker.PID_PATH})"
+    def the_container_runs(self, name="ws"):
+        script = f"kill -0 $(cat {fake_docker.build_pid_path(name)})"
         return self.run_on_host("sh", "-c", script, check=False).returncode == 0
 
     def the_dind_has_stopped(self):
-        return self.dind_state() == "inactive" and not self.the_container_runs()
+        states = {unit: self.unit_state(unit) for unit in ("dind-ws.service", _DAEMON_UNIT, _SLICE)}
+        return set(states.values()) == {"inactive"} and not self.the_container_runs()
 
     def test_prints_ready_after_the_dind_has_created_its_socket(self):
         self.start_ready_run()
         self.assertTrue(self.the_socket_exists())
         self.assertEqual(self.dind_state(), "active")
+
+    def test_runs_the_daemon_and_the_container_in_the_slice_of_the_workspace(self):
+        self.start_ready_run()
+        for unit in (_DAEMON_UNIT, fake_docker.build_container_unit_name("ws")):
+            with self.subTest(unit=unit):
+                slice_of_unit = self.run_systemctl_of_dockerbot(
+                    "show", "--property=Slice", "--value", unit
+                ).stdout.strip()
+                self.assertEqual(slice_of_unit, _SLICE)
 
     def test_returns_after_the_dind_has_stopped_when_the_input_ends(self):
         process = self.start_ready_run()
@@ -535,6 +551,15 @@ class DindUnitTest(HostTestCase):
         self.assertIn("dockerbot-dind: dind-ws.service did not stop: ", process.stderr.read())
         self.assertFalse(self.the_container_runs())
 
+    def test_fails_when_the_rootless_daemon_does_not_start(self):
+        self.write(str(fake_docker.MODE_PATH), text="fail-daemon\n")
+        process = self.start_run()
+        # The input stays open, so the program ends because the unit failed.
+        self.assertEqual(process.stdout.readline(), "")
+        self.assertNotEqual(process.wait(timeout=_TIMEOUT_IN_SECONDS), 0)
+        self.assertIn(f"the start of {_DAEMON_UNIT} returned 1", process.stderr.read())
+        self.assertTrue(self.the_dind_has_stopped())
+
     def test_fails_when_the_user_manager_does_not_run(self):
         self.run_on_host("systemctl", "stop", self.user_manager)
         process = self.start_run()
@@ -548,8 +573,8 @@ class DindUnitTest(HostTestCase):
         journal = self.run_on_host(
             "journalctl", "--identifier=dind-ws", "--output=cat", "--no-pager"
         ).stdout
-        for command in ("rm", "network", "run", "stop"):
-            self.assertIn(f"output of {command}\n", journal)
+        for source in ("the daemon", "rm", "network", "run", "stop"):
+            self.assertIn(f"output of {source}\n", journal)
 
     def test_refuses_the_action_of_the_unit_in_another_process(self):
         result = self.run_as_dockerbot("run-in-unit", "ws")
@@ -609,8 +634,25 @@ class DindUnitTest(HostTestCase):
         self.start_ready_run()
         self.assertTrue(self.the_socket_exists())
 
-    def test_returns_when_the_input_ends_before_the_dind_is_ready(self):
+    def start_run_and_wait_for_state_of_daemon(self, state):
         process = self.start_run()
+
+        def the_daemon_has_the_state():
+            return self.unit_state(_DAEMON_UNIT) == state
+
+        self.wait_until(the_daemon_has_the_state)
+        return process
+
+    def test_returns_when_the_input_ends_while_the_daemon_does_not_get_ready(self):
+        self.write(str(fake_docker.MODE_PATH), text="hang-daemon\n")
+        process = self.start_run_and_wait_for_state_of_daemon("activating")
+        process.stdin.close()
+        self.assertEqual(process.stdout.readline(), "")
+        self.assertEqual(process.wait(timeout=_TIMEOUT_IN_SECONDS), 0)
+        self.assertTrue(self.the_dind_has_stopped())
+
+    def test_returns_when_the_input_ends_before_the_dind_is_ready(self):
+        process = self.start_run_and_wait_for_state_of_daemon("active")
         process.stdin.close()
         self.assertEqual(process.stdout.readline(), "")
         self.assertEqual(process.wait(timeout=_TIMEOUT_IN_SECONDS), 0)
@@ -618,28 +660,42 @@ class DindUnitTest(HostTestCase):
 
     def test_fails_when_the_dind_fails_while_it_runs(self):
         process = self.start_ready_run()
-        self.run_on_host("sh", "-c", f"kill -KILL $(cat {fake_docker.PID_PATH})")
+        self.run_on_host("sh", "-c", f"kill -KILL $(cat {fake_docker.build_pid_path('ws')})")
         # The input stays open, so the program ends because the unit failed.
         self.assertNotEqual(process.wait(timeout=_TIMEOUT_IN_SECONDS), 0)
         self.assertIn("systemd-run returned 1 for dind-ws.service", process.stderr.read())
 
-    def test_fails_when_the_container_remains_after_the_stop(self):
+    def test_the_stop_of_the_slice_ends_a_container_that_the_stop_command_left(self):
         process = self.start_ready_run()
-        self.write(str(fake_docker.MODE_PATH), text="remain\n")
-        self.assertNotEqual(self.end_input(process), 0)
-        self.assertIn("the container dind-ws remains after the stop", process.stderr.read())
+        self.write(str(fake_docker.MODE_PATH), text="ignore-stop\n")
+        self.assertEqual(self.end_input(process), 0)
+        self.assertTrue(self.the_dind_has_stopped())
 
-    def test_the_next_run_starts_after_a_container_remained(self):
+    def test_the_dind_of_a_workspace_with_a_longer_name_runs_after_the_stop(self):
+        self.start_ready_run(_LONGER_NAME)
+        self.assertEqual(self.end_input(self.start_ready_run()), 0)
+        self.assertTrue(self.the_container_runs(_LONGER_NAME))
+
+    def make_the_slice_refuse_a_stop(self):
+        self.write(
+            f"{self.config_dir}/systemd/user/{_SLICE}", text="[Unit]\nRefuseManualStop=yes\n"
+        )
+        # The user manager of dockerbot reads the file, and root wrote it.
+        self.run_on_host("chown", "-R", "dockerbot", self.config_dir)
+        self.run_systemctl_of_dockerbot("daemon-reload")
+
+    def test_fails_when_the_slice_does_not_stop(self):
         process = self.start_ready_run()
-        self.write(str(fake_docker.MODE_PATH), text="remain\n")
+        self.make_the_slice_refuse_a_stop()
         self.assertNotEqual(self.end_input(process), 0)
+        self.assertIn(f"dockerbot-dind: {_SLICE} did not stop: ", process.stderr.read())
+
+    def test_the_stop_fails_when_the_slice_does_not_stop(self):
         self.start_ready_run()
-
-    def test_the_stop_removes_a_container_that_remained(self):
-        process = self.start_ready_run()
-        self.write(str(fake_docker.MODE_PATH), text="remain\n")
-        self.assertNotEqual(self.end_input(process), 0)
-        self.assertEqual(self.stop().returncode, 0)
+        self.make_the_slice_refuse_a_stop()
+        result = self.stop()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"dockerbot-dind: {_SLICE} did not stop: ", result.stderr)
 
     def test_the_stop_stops_a_dind_that_runs(self):
         process = self.start_ready_run()

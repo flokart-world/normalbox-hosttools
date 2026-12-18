@@ -1,11 +1,19 @@
 # Setting up the host for DinD
 
 This file shows 1 way to set up a host for the feature `dind`, which
-[features/dind.md](features/dind.md) describes. The setup runs each DinD
-in a container of a rootless Docker daemon, which runs as the dedicated
-user `dockerbot`. The DinD container is privileged, but only in the user
-namespace of `dockerbot`. So a program that escapes the DinD container
-gets only the rights of `dockerbot`.
+[features/dind.md](features/dind.md) describes. The setup runs the DinD
+of each workspace in a container of a rootless Docker daemon of that
+workspace. Each rootless daemon runs as the dedicated user `dockerbot`.
+The DinD container is privileged, but only in the user namespace of its
+rootless daemon. So a program that escapes the DinD container gets only
+the rights of `dockerbot`.
+
+Each workspace has its own rootless daemon, because each rootless daemon
+has its own user namespace. A privileged container has its capabilities
+only in the namespaces that its user namespace owns
+(`user_namespaces(7)`). So a privileged container on the DinD of 1
+workspace has no capability in a namespace of the DinD of another
+workspace.
 
 A program can leave its container when a program that runs the
 containers has a vulnerability. An example is CVE-2024-21626 of runc.
@@ -17,7 +25,9 @@ This file calls a program that left its container in such a way "a
 program that escapes to `dockerbot`". The setup accepts the risk of such
 a vulnerability, and the steps that restrict such a program limit its
 damage. The authors of normalbox know no way in which a program leaves
-its container in this setup without a vulnerability.
+its container in this setup without a vulnerability. A program that
+escapes to `dockerbot` reaches the DinD of each workspace, because each
+rootless daemon runs as `dockerbot`.
 
 The setup uses `/run/dockerbot` as `root`. normalbox runs the DinD of a
 workspace through the program `dockerbot-dind`, which the user who runs
@@ -30,12 +40,12 @@ configurations:
     command: [sudo, -n, -u, dockerbot, /usr/local/libexec/dockerbot-dind]
 ```
 
-A container on a DinD sends its packets through the rootless daemon,
-and not through the network namespace of the box. So the egress limits
-of normalbox, which [egress.md](egress.md) describes, do not apply to
-it. The step that installs the egress limits of `dockerbot` limits the
-destinations of the packets of `dockerbot` on the host instead, which
-include the packets of these containers.
+A container on a DinD sends its packets through the rootless daemon of
+its workspace, and not through the network namespace of the box. So the
+egress limits of normalbox, which [egress.md](egress.md) describes, do
+not apply to it. The step that installs the egress limits of `dockerbot`
+limits the destinations of the packets of `dockerbot` on the host
+instead, which include the packets of these containers.
 
 The setup needs systemd, and Docker Engine from the apt repository of
 Docker. The commands use `sudo`. Paste each block of commands separately,
@@ -181,7 +191,7 @@ states this limit.
    - The drop-in allows `/dev/net/tun`, which slirp4netns needs, and the
      devices that `DevicePolicy=closed` of systemd allows
      (`systemd.resource-control(5)`). It denies every other device.
-   - The rootless daemon, each DinD and each container on a DinD run in
+   - Each rootless daemon, each DinD and each container on a DinD run in
      the control group of the user manager. So the limit covers them.
      The limit also covers a process in them that has a subordinate UID
      of `dockerbot`.
@@ -192,9 +202,9 @@ states this limit.
      needs `/dev/dxg`.
    - This setup does not support a rootless daemon whose storage driver
      is `fuse-overlayfs`, because that driver needs `/dev/fuse`. The
-     step that installs the rootless daemon checks the driver. With the
-     storage driver `overlayfs`, the rootless daemon runs under the
-     limit.
+     step that checks the setup with the DinD of 1 workspace checks the
+     driver. With the storage driver `overlayfs`, a rootless daemon runs
+     under the limit.
    - root owns the drop-in, so `dockerbot` cannot change it.
 
 5. Make the user manager of `dockerbot` run without a login, so that
@@ -216,8 +226,7 @@ states this limit.
    dockerbot_uid=$(id -u dockerbot)
    as_dockerbot() {
      sudo -iu dockerbot env XDG_RUNTIME_DIR=/run/user/$dockerbot_uid \
-       DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$dockerbot_uid/bus \
-       DOCKER_HOST=unix:///run/user/$dockerbot_uid/docker.sock "$@"
+       DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$dockerbot_uid/bus "$@"
    }
    ```
 
@@ -238,14 +247,6 @@ states this limit.
    sudo systemd-tmpfiles --create /etc/tmpfiles.d/dockerbot.conf
    ```
 
-   This step must come before the step that installs the rootless
-   daemon. `dockerd-rootless.sh` of Docker 29.10.1 starts the daemon
-   with the option `--copy-up=/run` of RootlessKit, so the daemon sees a
-   copy of `/run` that is taken when it starts. A daemon that does not
-   see `/run/dockerbot` creates the directory in its copy when a DinD
-   starts. The socket of the DinD is then in that copy, where the user who
-   runs the tools cannot reach it.
-
 8. Install the program `dockerd-seccomp`, which starts `dockerd`
    under the seccomp filter:
 
@@ -264,129 +265,28 @@ states this limit.
      seccomp profile of Docker also denies them, for the purpose that
      ["The seccomp profile"](builder.md#the-seccomp-profile) quotes.
    - Docker does not apply its seccomp profile to a privileged
-     container. So the filter is installed on the rootless daemon. It
+     container. So the filter is installed on each rootless daemon. It
      covers every process that the daemon starts, which includes the
-     DinD containers and the containers on them.
+     DinD container and the containers on it.
    - root owns the program, so `dockerbot` cannot change it.
    - The programs in the containers cannot use io_uring, and 32-bit
      programs (the i386 and x32 ABIs) do not run there.
    - The filter does not cover a program that escapes to `dockerbot`.
-     Such a program can start a process outside the rootless daemon,
-     for example through the user manager of `dockerbot`. It can also
-     remove the drop-in that selects the filter.
+     Such a program can start a process outside the rootless daemons,
+     for example through the user manager of `dockerbot`.
 
-9. Install the rootless daemon of `dockerbot`. Create the directory of
-   the drop-ins of the daemon:
-
-   ```bash
-   sudo -u dockerbot mkdir -p ~dockerbot/.config/systemd/user/docker.service.d
-   ```
-
-   Install the drop-in that makes the daemon start through
-   `dockerd-seccomp`:
+9. Check that `dockerbot` can run a rootless daemon. The following
+   command must print `Requirements are satisfied`:
 
    ```bash
-   sudo install -o dockerbot -g dockerbot -m 0644 dind_host/docker-seccomp.conf ~dockerbot/.config/systemd/user/docker.service.d/seccomp.conf
+   as_dockerbot dockerd-rootless-setuptool.sh check
    ```
 
-   `dockerd-rootless.sh` of Docker 29.10.1 runs the program in the
-   variable `DOCKERD`, and runs `dockerd` only when the variable is empty.
-   So if `dockerd-seccomp` is missing, the daemon does not start, and
-   `dockerd` does not run in its place.
+   The setup does not use the action `install` of this tool. That
+   action installs 1 rootless daemon that starts at the boot of the
+   host.
 
-   Install the drop-in that selects slirp4netns:
-
-   ```bash
-   sudo install -o dockerbot -g dockerbot -m 0644 dind_host/docker-net.conf ~dockerbot/.config/systemd/user/docker.service.d/net.conf
-   ```
-
-   Install the daemon:
-
-   ```bash
-   as_dockerbot dockerd-rootless-setuptool.sh install
-   ```
-
-   The drop-ins exist before the setup tool starts the daemon for the
-   first time, so the first start already uses them. `net.conf` selects
-   slirp4netns, because the tests of the egress limits run only with
-   slirp4netns. Without `net.conf`, `dockerd-rootless.sh` of Docker
-   29.10.1 chooses slirp4netns before pasta, which the package `passt`
-   installs. Other versions can choose in another order.
-
-   The following command prints the storage driver of the daemon. It
-   must not print `fuse-overlayfs`, which the limit of the devices does
-   not support:
-
-   ```bash
-   as_dockerbot docker info --format '{{.Driver}}'
-   ```
-
-   Check the filter. The following command must print
-   `Seccomp: 2` and `NoNewPrivs: 0`:
-
-   ```bash
-   as_dockerbot bash -s <<'OUTER'
-   grep -E '^(Seccomp|NoNewPrivs):' /proc/$(pgrep -u "$(id -u)" -x dockerd | head -1)/status
-   OUTER
-   ```
-
-   The following command creates a socket of vsock, and must fail with
-   `OSError: [Errno 97] Address family not supported by protocol`:
-
-   ```bash
-   as_dockerbot bash -s <<'OUTER'
-   docker run --rm --init --privileged python:3-alpine python -c "import socket; socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)"
-   OUTER
-   ```
-
-   The following command calls `socket`, which is the system call 41
-   on x86-64. The family is the family of vsock (40) with 1 set bit in
-   the upper 32 bits of the argument. The kernel reads only the lower
-   32 bits of the family (`seccomp(2)`), so the filter must also refuse
-   this value. The command must print
-   `Address family not supported by protocol`:
-
-   ```bash
-   as_dockerbot bash -s <<'OUTER'
-   docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(41, ctypes.c_ulong((1 << 32) | 40), 1, 0); print(os.strerror(ctypes.get_errno()))"
-   OUTER
-   ```
-
-   The following command calls `io_uring_setup`, which is the system
-   call 425, with a buffer of the size of `struct io_uring_params` (120
-   bytes). It must print `Function not implemented`:
-
-   ```bash
-   as_dockerbot bash -s <<'OUTER'
-   docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(425, 1, ctypes.create_string_buffer(120)); print(os.strerror(ctypes.get_errno()))"
-   OUTER
-   ```
-
-   The following command runs an i386 program. It must print `159`,
-   which is the status of a process that `SIGSYS` ended:
-
-   ```bash
-   as_dockerbot bash -s <<'OUTER'
-   docker run --rm --init --privileged --platform linux/386 i386/busybox true; echo $?
-   OUTER
-   ```
-
-   The following command calls `getpid` through the x32 ABI, which is
-   the system call 39 with the bit `0x40000000`. It must print `159`:
-
-   ```bash
-   as_dockerbot bash -s <<'OUTER'
-   docker run --rm --init --privileged python:3-alpine python -c "import ctypes; ctypes.CDLL(None).syscall(0x40000000 | 39)"; echo $?
-   OUTER
-   ```
-
-10. Pull the image of the DinD:
-
-    ```bash
-    as_dockerbot docker pull docker:dind
-    ```
-
-11. Let the user who runs the tools run the DinD of a workspace.
+10. Let the user who runs the tools run the DinD of a workspace.
     Install the program `dockerbot-dind`:
 
     ```bash
@@ -420,22 +320,22 @@ states this limit.
     the program:
 
     - The program prints `READY` when the DinD has created its socket.
+      The first run of a workspace takes longer, because the rootless
+      daemon of the workspace pulls the image `docker:dind`.
     - The DinD stops when the standard input of the program reaches its
       end, also after `dockerbot-dind` and `sudo` have been killed.
-    - systemd creates the unit when the program runs, so the setup
-      installs no file for the unit, and nothing starts the DinD at the
+    - systemd creates the units when the program runs, so the setup
+      installs no file for the units, and nothing starts the DinD at the
       boot of the host.
-    - The output of the DinD container goes to the journal. The
-      following command shows it:
+    - The output of the rootless daemon and of the DinD container goes
+      to the journal. The following command shows it:
 
       ```bash
       sudo journalctl --identifier=dind-<name>
       ```
 
-    `dockerbot-dind stop <name>` stops the unit `dind-<name>` and
-    removes the DinD container, which a run whose stop failed can leave.
-    The program returns the status 0 only when the container does not
-    exist after that.
+    `dockerbot-dind stop <name>` stops the DinD of the workspace. The
+    program returns the status 0 only when the DinD has stopped.
 
     The reasons for the parts of the installation are as follows:
 
@@ -445,7 +345,7 @@ states this limit.
       and a name that has the form of the name of a workspace of
       normalbox.
 
-12. Add the setting `command` to `trust.yaml`, as the example at the top of
+11. Add the setting `command` to `trust.yaml`, as the example at the top of
     this file shows. With `-n`, `sudo` fails when it needs a password,
     and does not ask for it.
 
@@ -464,6 +364,62 @@ states this limit.
 
     ```bash
     DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker info --format '{{.Name}}'
+    ```
+
+    The following command prints the storage driver of the rootless
+    daemon of the workspace. It must not print `fuse-overlayfs`, which
+    the limit of the devices does not support:
+
+    ```bash
+    as_dockerbot docker --host unix:///run/user/$dockerbot_uid/dockerbot-dind/<name>/docker.sock info --format '{{.Driver}}'
+    ```
+
+    Check the seccomp filter. The following command must print
+    `Seccomp: 2` and `NoNewPrivs: 0`:
+
+    ```bash
+    sudo grep -E '^(Seccomp|NoNewPrivs):' /proc/$(sudo cat /run/user/$dockerbot_uid/dockerbot-dind/<name>/docker.pid)/status
+    ```
+
+    The following command creates a socket of vsock in a privileged
+    container on the DinD. It must fail with
+    `OSError: [Errno 97] Address family not supported by protocol`:
+
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import socket; socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)"
+    ```
+
+    The following command calls `socket`, which is the system call 41
+    on x86-64. The family is the family of vsock (40) with 1 set bit in
+    the upper 32 bits of the argument. The kernel reads only the lower
+    32 bits of the family (`seccomp(2)`), so the filter must also refuse
+    this value. The command must print
+    `Address family not supported by protocol`:
+
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(41, ctypes.c_ulong((1 << 32) | 40), 1, 0); print(os.strerror(ctypes.get_errno()))"
+    ```
+
+    The following command calls `io_uring_setup`, which is the system
+    call 425, with a buffer of the size of `struct io_uring_params` (120
+    bytes). It must print `Function not implemented`:
+
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(425, 1, ctypes.create_string_buffer(120)); print(os.strerror(ctypes.get_errno()))"
+    ```
+
+    The following command runs an i386 program. It must print `159`,
+    which is the status of a process that `SIGSYS` ended:
+
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged --platform linux/386 i386/busybox true; echo $?
+    ```
+
+    The following command calls `getpid` through the x32 ABI, which is
+    the system call 39 with the bit `0x40000000`. It must print `159`:
+
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import ctypes; ctypes.CDLL(None).syscall(0x40000000 | 39)"; echo $?
     ```
 
     Check the egress limits of `dockerbot` from a container on the
@@ -496,14 +452,15 @@ states this limit.
     Press Ctrl+D in the terminal of `dockerbot-dind`. The end of the
     input stops the DinD, and the program returns.
 
-    The following command must print nothing, because the DinD
-    container does not run:
+    The following command must print `inactive`, because the slice of
+    the workspace has stopped. `<slice>` is `dind_<name>.slice`, with
+    `_` in the place of each `-` of `<name>`:
 
     ```bash
-    as_dockerbot docker ps -q --filter name=dind-<name>
+    as_dockerbot systemctl --user is-active <slice>
     ```
 
-13. On WSL, let only the members of the group `winusers` run Windows
+12. On WSL, let only the members of the group `winusers` run Windows
     programs. WSL runs a Windows program through the sockets in
     `/run/WSL`. `ls -ld /run/WSL` shows the mode of the directory, and
     `ls -l /run/WSL` shows the mode of the sockets. With the modes
@@ -576,7 +533,7 @@ states this limit.
     The membership and the setting apply after the restart of WSL in the
     next step.
 
-14. On WSL, make the Windows drives readable only by the user who runs
+13. On WSL, make the Windows drives readable only by the user who runs
     the tools. Without the option `metadata`, a file of a Windows drive
     has the same permission bits for the owner, the group and the other
     users, which WSL derives from the permissions of the Windows user.
@@ -646,7 +603,7 @@ This section states the reasons for the parts of the egress limits of
 ### The packets that the rules select
 
 The rules select a packet by the user of its socket (`meta skuid` in
-`nft(8)`). slirp4netns connects the network namespace of the rootless
+`nft(8)`). slirp4netns connects the network namespace of a rootless
 daemon to the networks of the host, and it runs on the host as a process
 of `dockerbot` ("user-mode networking" in `slirp4netns(1)`). So the
 packets of the DinD containers, and of the containers on them, leave the
@@ -678,7 +635,7 @@ systemd-resolved, which the DNS server of slirp4netns reaches
 therefore send any packet to port 53 of these servers.
 
 The rules have no exception for the answer to a connection that another
-host opened. The setup publishes no port of the rootless daemon, so no
+host opened. The setup publishes no port of a rootless daemon, so no
 host connects to a program of `dockerbot`.
 
 ### The table of the rules
@@ -756,12 +713,13 @@ the rules.
 ## Removing the DinD of a workspace
 
 The following commands remove the data of the DinD of a workspace. Stop
-the workspace first:
+the workspace first. Subordinate UIDs of `dockerbot` own files of the
+data, so the first command removes the data in a user namespace of
+`dockerbot`:
 
 ```bash
 as_dockerbot bash -s <<'OUTER'
-docker volume rm dind-<name>-data
-docker network rm dind-<name>-net
+rootlesskit rm -rf ~/.local/share/dockerbot-dind/<name>
 rm -rf /run/dockerbot/<name>
 OUTER
 ```
