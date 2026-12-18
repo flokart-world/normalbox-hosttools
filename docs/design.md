@@ -120,10 +120,24 @@ the design assumes the following conditions of the host and of Chrome:
   a file, a directory, a device or a shared screen. Chrome shows such a
   dialog when the page asks for it, and the page receives what the user
   selects.
+- A profile of a workspace that the user or a program on the host
+  changes, for example in the settings of Chrome or in the files of the
+  profile. Such a change can remove a protection, and normalbox does not
+  check the content of the profile. An example is the setting that
+  allows the popups of a page, which
+  ["What the hook relies on"](link-hook.md#what-the-hook-relies-on)
+  describes.
 - A Chrome that the user starts with the profile of a workspace in
   another way than with the commands of normalbox, for example from a
   shortcut. Such a Chrome has neither the app gateway nor the link hook.
   normalbox does not support this use of the profile.
+- A container of a run that the user or another program starts or
+  restarts in another way than with the commands of normalbox, for
+  example with `docker restart`. normalbox loads the egress limits only
+  during `start`, as
+  ["How the rules get into a namespace"](egress.md#how-the-rules-get-into-a-namespace)
+  describes, so such a container can run without them. normalbox does
+  not support this use of the containers.
 - A container that has a public address, as
   ["Public addresses"](egress.md#public-addresses) defines it. The
   egress limits and the app gateway decide from the address alone
