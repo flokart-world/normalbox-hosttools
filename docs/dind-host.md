@@ -49,18 +49,6 @@ of normalbox know.
 ["What normalbox does not protect"](design.md#what-normalbox-does-not-protect)
 states this limit.
 
-- A container on a DinD can connect to Windows over vsock, for the
-  following reasons:
-  - vsock connects a virtual machine to its host (`vsock(7)`). WSL 2
-    runs its Linux kernel in a virtual machine on Windows ("What is the
-    Windows Subsystem for Linux?" of Microsoft).
-  - Linux 6.18 keeps the sockets of vsock in tables that all network
-    namespaces share (`net/vmw_vsock/af_vsock.c`). So the network
-    namespace of a container does not limit its sockets of vsock.
-
-  The seccomp filter of `dockerd-seccomp` covers every process that the
-  rootless daemon starts, which includes the DinD containers and the
-  containers on them.
 - A program that escapes to `dockerbot` can run Windows programs and
   read the Windows drives. The mode of `/run/WSL` and the mount options
   of the Windows drives deny these to `dockerbot` and to its subordinate
@@ -72,23 +60,12 @@ states this limit.
   step that limits the devices of `dockerbot` denies the device. That
   step is for every host.
 
-The filter of `dockerd-seccomp` does not cover a program that escapes to
-`dockerbot`. Such a program can start a process outside the rootless
-daemon, for example through the user manager of `dockerbot`. It can also
-remove the drop-in that selects the filter.
-
 ## Steps
 
 1. Install the packages:
 
    ```bash
-   sudo apt-get install -y uidmap dbus-user-session docker-ce-rootless-extras acl slirp4netns nftables python3-nftables procps
-   ```
-
-   On WSL, also install the package for `dockerd-seccomp`:
-
-   ```bash
-   sudo apt-get install -y python3-seccomp
+   sudo apt-get install -y uidmap dbus-user-session docker-ce-rootless-extras acl slirp4netns nftables python3-nftables python3-seccomp procps
    ```
 
 2. Create the user `dockerbot`:
@@ -258,7 +235,7 @@ remove the drop-in that selects the filter.
    starts. The socket of the DinD is then in that copy, where the user who
    runs the tools cannot reach it.
 
-8. On WSL, install the program `dockerd-seccomp`, which starts `dockerd`
+8. Install the program `dockerd-seccomp`, which starts `dockerd`
    under the seccomp filter:
 
    ```bash
@@ -271,12 +248,21 @@ remove the drop-in that selects the filter.
    sudo /usr/local/libexec/dockerd-seccomp --version
    ```
 
+   - The filter denies the sockets of vsock, which connects a virtual
+     machine and the machine that runs it (`vsock(7)`). The default
+     seccomp profile of Docker also denies them, for the purpose that
+     ["The seccomp profile"](builder.md#the-seccomp-profile) quotes.
    - Docker does not apply its seccomp profile to a privileged
-     container. So the filter is installed on the rootless daemon, and
-     the DinD container receives the filter from the daemon.
+     container. So the filter is installed on the rootless daemon. It
+     covers every process that the daemon starts, which includes the
+     DinD containers and the containers on them.
    - root owns the program, so `dockerbot` cannot change it.
    - The programs in the containers cannot use io_uring, and 32-bit
      programs (the i386 and x32 ABIs) do not run there.
+   - The filter does not cover a program that escapes to `dockerbot`.
+     Such a program can start a process outside the rootless daemon,
+     for example through the user manager of `dockerbot`. It can also
+     remove the drop-in that selects the filter.
 
 9. Install the rootless daemon of `dockerbot`. Create the directory of
    the drop-ins of the daemon:
@@ -285,7 +271,7 @@ remove the drop-in that selects the filter.
    sudo -u dockerbot mkdir -p ~dockerbot/.config/systemd/user/docker.service.d
    ```
 
-   On WSL, install the drop-in that makes the daemon start through
+   Install the drop-in that makes the daemon start through
    `dockerd-seccomp`:
 
    ```bash
@@ -297,7 +283,7 @@ remove the drop-in that selects the filter.
    So if `dockerd-seccomp` is missing, the daemon does not start, and
    `dockerd` does not run in its place.
 
-   On every host, install the drop-in that selects slirp4netns:
+   Install the drop-in that selects slirp4netns:
 
    ```bash
    sudo install -o dockerbot -g dockerbot -m 0644 dind_host/docker-net.conf ~dockerbot/.config/systemd/user/docker.service.d/net.conf
@@ -324,7 +310,7 @@ remove the drop-in that selects the filter.
    as_dockerbot docker info --format '{{.Driver}}'
    ```
 
-   On WSL, check the filter. The following command must print
+   Check the filter. The following command must print
    `Seccomp: 2` and `NoNewPrivs: 0`:
 
    ```bash
