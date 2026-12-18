@@ -387,6 +387,10 @@ the design assumes the following conditions of the host and of Chrome:
     proxy, which holds the secrets of the upstreams.
   - The image `moby/buildkit:rootless` of Docker Hub runs as the
     builder.
+  - The program of the image `docker/buildx-bin:latest` of Docker Hub
+    runs in the container of the builder. It writes the tarball that
+    `start` loads into Docker, so it decides the names and the contents
+    of the images that the load adds.
   - The image `alpine:3` of Docker Hub and its packages run in the
     container that loads the egress limits, as root with the capability
     `NET_ADMIN`, and in the sidecars.
