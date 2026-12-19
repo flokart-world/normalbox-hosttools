@@ -409,8 +409,8 @@ the design assumes the following conditions of the host and of Chrome:
   box may use to sign any data.
 - An attacker can do on an upstream whatever the secret of the upstream
   allows. The credential proxy adds the secret to each request that
-  carries the token for the proxy, and the box has the token. So a
-  secret must allow only what the programs in the box may do.
+  carries a token that the upstream accepts, and the box has the tokens.
+  So a secret must allow only what the programs in the box may do.
 - An attacker in the box can use a vulnerability in the parts of the
   kernel that need a capability in a user namespace, such as netfilter
   in a network namespace. The seccomp profile of the box lets a program

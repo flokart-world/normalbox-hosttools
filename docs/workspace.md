@@ -76,13 +76,21 @@ before the build.
 user: vscode            # the Unix user of the container
 env:                    # variables of the container, as quoted strings
   DATABASE_URL: "postgres://localhost:5432/db"
-  GITLAB_TOKEN:         # the token of the credential proxy
+  NGINX_TOKEN:          # a token of the credential proxy for each upstream
     from: proxy_token
+  GITLAB_TOKEN:         # a token of the credential proxy only for gitlab
+    from: {proxy_token: gitlab}
 features: [dind]        # features that the workspace requests
 upstreams: [gitlab]     # upstreams of the credential proxy
 ```
 
 `config.yaml` must not have an alias of YAML, such as `*name`.
+
+A variable with `from: proxy_token` gets a token that each upstream of
+the run accepts. A variable with `from: {proxy_token: <name>}` gets a
+token that only the upstream `<name>` accepts, and `upstreams` must list
+that upstream. The variables that name the same upstream get the same
+token. The tools issue new tokens at each start of the box.
 
 A request in `config.yaml` grants nothing. A run stops when the workspace
 requests an upstream that `trust.yaml` does not grant to it. `features`

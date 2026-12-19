@@ -9,15 +9,15 @@ the host decides what a workspace gets.
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
-from enum import Enum
 from types import MappingProxyType
+from typing import assert_never
 
 import yaml
 
 from .entry_names import ENTRY_NAME_RE, ENTRY_NAME_RULE
 from .errors import CommandError
 from .feature_selection import parse_unchecked_feature_names
-from .parsing import check_keys, parse_matching_strings, parse_member
+from .parsing import check_keys, parse_matching_strings
 from .terminal_text import quote_untrusted_text
 
 GUEST_CONFIG_FILE_NAME = "config.yaml"
@@ -27,8 +27,22 @@ _USER_RE = re.compile(r"[a-z_][a-z0-9_-]*")
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-class GeneratedSource(Enum):
-    PROXY_TOKEN = "proxy_token"
+_PROXY_TOKEN_SOURCE = "proxy_token"
+
+
+@dataclass(frozen=True)
+class WorkspaceProxyToken:
+    """The proxy token that each upstream of the run accepts, as the value of a variable."""
+
+
+@dataclass(frozen=True)
+class UpstreamProxyToken:
+    """The proxy token that only the upstream `upstream` accepts, as the value of a variable."""
+
+    upstream: str
+
+
+EnvValue = str | WorkspaceProxyToken | UpstreamProxyToken
 
 
 def _parse_user(value: object) -> str:
@@ -37,15 +51,32 @@ def _parse_user(value: object) -> str:
     return value
 
 
-def _parse_env_value(item: object, *, name: str) -> str | GeneratedSource:
+def _parse_proxy_token_source(
+    value: object, *, name: str
+) -> WorkspaceProxyToken | UpstreamProxyToken:
+    if value == _PROXY_TOKEN_SOURCE:
+        return WorkspaceProxyToken()
+    if isinstance(value, dict) and set(value) == {_PROXY_TOKEN_SOURCE}:
+        upstream = value[_PROXY_TOKEN_SOURCE]
+        if isinstance(upstream, str) and ENTRY_NAME_RE.fullmatch(upstream):
+            return UpstreamProxyToken(upstream)
+        raise CommandError(
+            f"'{_PROXY_TOKEN_SOURCE}' in 'from' of env {name} must be the name of an upstream,"
+            f" which has {ENTRY_NAME_RULE}"
+        )
+    raise CommandError(
+        f"'from' of env {name} must be '{_PROXY_TOKEN_SOURCE}' or a mapping with only"
+        f" '{_PROXY_TOKEN_SOURCE}'"
+    )
+
+
+def _parse_env_value(item: object, *, name: str) -> EnvValue:
     if isinstance(item, dict):
         # A generated value is a mapping, so that every string stays a
         # literal value and needs no escape.
         if set(item) != {"from"}:
             raise CommandError(f"env {name} must be a string or a mapping with only 'from'")
-        return parse_member(
-            item["from"], context=f"'from' of env {name}", enum_type=GeneratedSource
-        )
+        return _parse_proxy_token_source(item["from"], name=name)
     # Converting a number or a boolean to a string would hide a typing
     # mistake, so the value must be quoted.
     if not isinstance(item, str):
@@ -55,10 +86,10 @@ def _parse_env_value(item: object, *, name: str) -> str | GeneratedSource:
     return item
 
 
-def _parse_env(value: object) -> Mapping[str, str | GeneratedSource]:
+def _parse_env(value: object) -> Mapping[str, EnvValue]:
     if not isinstance(value, dict):
         raise CommandError("env must be a mapping of names to values")
-    env: dict[str, str | GeneratedSource] = {}
+    env: dict[str, EnvValue] = {}
     for name, item in value.items():
         if not isinstance(name, str):
             raise CommandError(f"env has a name of type {type(name).__name__}")
@@ -81,9 +112,7 @@ def _parse_features(value: object) -> frozenset[str]:
 @dataclass(frozen=True, kw_only=True)
 class GuestConfig:
     user: str = field(default="vscode", metadata={"parser": _parse_user})
-    env: Mapping[str, str | GeneratedSource] = field(
-        default_factory=dict, metadata={"parser": _parse_env}
-    )
+    env: Mapping[str, EnvValue] = field(default_factory=dict, metadata={"parser": _parse_env})
     features: frozenset[str] = field(default=frozenset(), metadata={"parser": _parse_features})
     upstreams: tuple[str, ...] = field(default=(), metadata={"parser": _parse_upstreams})
 
@@ -96,17 +125,30 @@ _PARSERS = {
 }
 
 
-def _check_proxy_token(config: GuestConfig) -> None:
-    uses_token = any(item is GeneratedSource.PROXY_TOKEN for item in config.env.values())
-    # Without an upstream, no credential proxy runs, so there is no token to give.
-    if uses_token and not config.upstreams:
-        raise CommandError(
-            f"env takes 'from: {GeneratedSource.PROXY_TOKEN.value}', but upstreams is empty"
-        )
+def _check_proxy_tokens(config: GuestConfig) -> None:
+    for name, value in config.env.items():
+        match value:
+            case str():
+                pass
+            case WorkspaceProxyToken():
+                # Without an upstream, no credential proxy runs, so there is
+                # no token to give.
+                if not config.upstreams:
+                    raise CommandError(
+                        f"env {name} takes 'from: {_PROXY_TOKEN_SOURCE}', but upstreams is empty"
+                    )
+            case UpstreamProxyToken(upstream=upstream):
+                if upstream not in config.upstreams:
+                    raise CommandError(
+                        f"env {name} takes the proxy token of the upstream {upstream},"
+                        " but upstreams does not list it"
+                    )
+            case _:
+                assert_never(value)
 
 
-# The deepest value of the file is the mapping of a variable of `env`, at
-# the level 3.
+# The deepest value of the file is the mapping of `from` of a variable of
+# `env`, at the level 4.
 _MAX_DEPTH = 8
 
 
@@ -158,5 +200,5 @@ def parse_guest_config(data: bytes) -> GuestConfig:
 
     values = {key: _PARSERS[key](value) for key, value in document.items() if value is not None}
     config = GuestConfig(**values)
-    _check_proxy_token(config)
+    _check_proxy_tokens(config)
     return config

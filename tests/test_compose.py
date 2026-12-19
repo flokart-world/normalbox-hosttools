@@ -36,7 +36,7 @@ from normalbox.features.base import (
 )
 from normalbox.features.claude import ClaudeUnscopedFeature
 from normalbox.features.vscode.feature import VscodeUnscopedFeature
-from normalbox.guest_config import GeneratedSource, GuestConfig
+from normalbox.guest_config import GuestConfig, UpstreamProxyToken, WorkspaceProxyToken
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
 from normalbox.seccomp import build_box_profile
@@ -705,7 +705,7 @@ class BuildPlanTest(unittest.TestCase):
 
     def test_credential_proxy_relays_only_the_requested_upstreams(self):
         config = GuestConfig(
-            env={"NGINX_TOKEN": GeneratedSource.PROXY_TOKEN, "A": "1"}, upstreams=("rxkv",)
+            env={"NGINX_TOKEN": WorkspaceProxyToken(), "A": "1"}, upstreams=("rxkv",)
         )
         plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
         services = plan.document["services"]
@@ -747,6 +747,27 @@ class BuildPlanTest(unittest.TestCase):
         # The secret stays in its file, and the credential proxy reads it there.
         self.assertNotIn("rxkv-value", plan.credential_proxy_config)
         self.assertNotIn("rxkv-value", json.dumps(plan.document))
+
+    def test_gives_a_proxy_token_of_an_upstream_only_to_that_upstream(self):
+        config = GuestConfig(
+            env={
+                "NGINX_TOKEN": WorkspaceProxyToken(),
+                "GITLAB_TOKEN": UpstreamProxyToken("gitlab"),
+                "GITLAB_TOKEN_AGAIN": UpstreamProxyToken("gitlab"),
+            },
+            upstreams=("gitlab", "rxkv"),
+        )
+        plan = self.build(config, ws=self.workspace(upstreams=self.upstreams))
+        env = plan.document["services"]["reserved_box"]["environment"]
+        self.assertEqual(env["GITLAB_TOKEN"], env["GITLAB_TOKEN_AGAIN"])
+        self.assertNotEqual(env["GITLAB_TOKEN"], env["NGINX_TOKEN"])
+        text = plan.credential_proxy_config
+        gitlab = text[text.index("server_name gitlab;") : text.index("server_name rxkv;")]
+        rxkv = text[text.index("server_name rxkv;") :]
+        self.assertIn(f'"Bearer {env["NGINX_TOKEN"]}"', gitlab)
+        self.assertIn(f'"Bearer {env["GITLAB_TOKEN"]}"', gitlab)
+        self.assertIn(f'"Bearer {env["NGINX_TOKEN"]}"', rxkv)
+        self.assertNotIn(env["GITLAB_TOKEN"], rxkv)
 
     def test_draft_uses_no_network(self):
         with mock.patch(

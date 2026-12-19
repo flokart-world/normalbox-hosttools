@@ -3,7 +3,12 @@ import unittest
 from dataclasses import fields
 
 from normalbox.errors import CommandError
-from normalbox.guest_config import GeneratedSource, GuestConfig, parse_guest_config
+from normalbox.guest_config import (
+    GuestConfig,
+    UpstreamProxyToken,
+    WorkspaceProxyToken,
+    parse_guest_config,
+)
 from tests.yaml_fixtures import yaml_document
 
 
@@ -29,6 +34,7 @@ class ParseGuestConfigTest(unittest.TestCase):
                     "env": {
                         "DATABASE_URL": "postgres://localhost/db",
                         "NGINX_TOKEN": {"from": "proxy_token"},
+                        "RXKV_TOKEN": {"from": {"proxy_token": "rxkv"}},
                         "TEMPLATE_LOOKALIKE": "{from: proxy_token}",
                     },
                     "features": ["claude", "dind"],
@@ -41,7 +47,8 @@ class ParseGuestConfigTest(unittest.TestCase):
             config.env,
             {
                 "DATABASE_URL": "postgres://localhost/db",
-                "NGINX_TOKEN": GeneratedSource.PROXY_TOKEN,
+                "NGINX_TOKEN": WorkspaceProxyToken(),
+                "RXKV_TOKEN": UpstreamProxyToken("rxkv"),
                 "TEMPLATE_LOOKALIKE": "{from: proxy_token}",
             },
         )
@@ -122,11 +129,43 @@ class ParseGuestConfigTest(unittest.TestCase):
             "NUL in value": (yaml_document({"env": {"A": "x\x00y"}}), "NUL or a newline"),
             "unknown source": (
                 yaml_document({"env": {"A": {"from": "host_env"}}, "upstreams": ["gitlab"]}),
-                "'from' of env A must be one of: proxy_token",
+                "^'from' of env A must be 'proxy_token' or a mapping with only 'proxy_token'$",
             ),
             "source not a string": (
                 yaml_document({"env": {"A": {"from": ["x"]}}}),
-                "'from' of env A must be one of",
+                "'from' of env A must be 'proxy_token' or",
+            ),
+            "unknown source in a mapping": (
+                yaml_document({"env": {"A": {"from": {"host_env": "HOME"}}}}),
+                "'from' of env A must be 'proxy_token' or",
+            ),
+            "extra key in a source mapping": (
+                yaml_document(
+                    {
+                        "env": {"A": {"from": {"proxy_token": "gitlab", "x": 1}}},
+                        "upstreams": ["gitlab"],
+                    }
+                ),
+                "'from' of env A must be 'proxy_token' or",
+            ),
+            "upstream of a proxy token not a string": (
+                yaml_document({"env": {"A": {"from": {"proxy_token": ["gitlab"]}}}}),
+                "'proxy_token' in 'from' of env A must be the name of an upstream",
+            ),
+            "upstream of a proxy token as null": (
+                yaml_document({"env": {"A": {"from": {"proxy_token": None}}}}),
+                "'proxy_token' in 'from' of env A must be the name of an upstream",
+            ),
+            "invalid upstream of a proxy token": (
+                yaml_document({"env": {"A": {"from": {"proxy_token": "Git_Lab"}}}}),
+                "'proxy_token' in 'from' of env A must be the name of an upstream, which has 1",
+            ),
+            "proxy token of an upstream that upstreams does not list": (
+                yaml_document(
+                    {"env": {"A": {"from": {"proxy_token": "rxkv"}}}, "upstreams": ["gitlab"]}
+                ),
+                "^env A takes the proxy token of the upstream rxkv,"
+                " but upstreams does not list it$",
             ),
             "extra key in source": (
                 yaml_document({"env": {"A": {"from": "proxy_token", "name": "HOME"}}}),
@@ -134,7 +173,7 @@ class ParseGuestConfigTest(unittest.TestCase):
             ),
             "proxy token without upstreams": (
                 yaml_document({"env": {"A": {"from": "proxy_token"}}}),
-                "upstreams is empty",
+                "^env A takes 'from: proxy_token', but upstreams is empty$",
             ),
             "extensions": (yaml_document({"extensions": ["a.b"]}), "unknown keys: 'extensions'"),
             "features not a list": (yaml_document({"features": "dind"}), "features must be a list"),

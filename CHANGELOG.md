@@ -9,6 +9,8 @@
   whose name the key `header` sets.
 - The key `read_only` of an upstream, which makes the proxy relay only the
   methods `GET` and `HEAD`.
+- `from: {proxy_token: <name>}` in `env` of `config.yaml`, which gives a
+  token of the credential proxy that only the upstream `<name>` accepts.
 
 ## 0.1.1 - 2026-12-19
 

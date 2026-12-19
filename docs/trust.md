@@ -144,14 +144,16 @@ following limits:
 
 A program in the box sends a request for an upstream to `http://<name>/`,
 where `<name>` is the name of the upstream, with
-`Authorization: Bearer <token>`. `<token>` is the token for the
-credential proxy. `config.yaml` can set this token as the value of a
-variable of the box. The proxy checks the token, adds the secret to the
-request in the way that `type` selects, and relays the request to
-`url`. So the box gets the token for the proxy, and not the secret. The
-box sends the token in the header `Authorization`. The proxy removes this
-header before it relays the request, or replaces its value with the secret
-when the secret goes into this header.
+`Authorization: Bearer <token>`. `<token>` is a token for the
+credential proxy. `config.yaml` can set a token as the value of a
+variable of the box, and can select a token that only 1 upstream
+accepts. See ["config.yaml"](workspace.md#configyaml). The proxy checks
+the token, adds the secret to the request in the way that `type`
+selects, and relays the request to `url`. So the box gets the token for
+the proxy, and not the secret. The box sends the token in the header
+`Authorization`. The proxy removes this header before it relays the
+request, or replaces its value with the secret when the secret goes into
+this header.
 
 An upstream has the following keys:
 

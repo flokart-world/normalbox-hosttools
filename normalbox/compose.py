@@ -33,7 +33,12 @@ from .features.base import (
     WorkspaceVolumeMount,
 )
 from .files import PRIVATE_FILE_MODE, make_private_directory, write_atomically
-from .guest_config import GUEST_CONFIG_FILE_NAME, GeneratedSource, GuestConfig
+from .guest_config import (
+    GUEST_CONFIG_FILE_NAME,
+    GuestConfig,
+    UpstreamProxyToken,
+    WorkspaceProxyToken,
+)
 from .images import image_name
 from .trust import Trust, Upstream
 from .workspace import Workspace
@@ -207,16 +212,35 @@ def _check_env_names(feature_env_names: Set[str], *, config: GuestConfig) -> Non
         )
 
 
-def _build_workspace_env(*, config: GuestConfig, proxy_token: str | None) -> dict[str, str]:
+def _build_workspace_env(
+    *, config: GuestConfig, proxy_tokens: credential_proxy.ProxyTokens | None
+) -> dict[str, str]:
     env = {}
     for name, value in config.env.items():
-        if value is GeneratedSource.PROXY_TOKEN:
+        match value:
+            case str():
+                env[name] = value
             # parse_guest_config rejects a proxy token without upstreams.
-            assert proxy_token is not None
-            env[name] = proxy_token
-        else:
-            env[name] = value
+            case WorkspaceProxyToken():
+                assert proxy_tokens is not None
+                env[name] = proxy_tokens.workspace
+            case UpstreamProxyToken(upstream=upstream):
+                assert proxy_tokens is not None
+                env[name] = proxy_tokens.upstreams[upstream]
+            case _:
+                assert_never(value)
     return env
+
+
+def _generate_proxy_tokens(config: GuestConfig) -> credential_proxy.ProxyTokens:
+    """Returns new proxy tokens, with a token for each upstream that `env` of `config` names."""
+    upstream_names = sorted(
+        {value.upstream for value in config.env.values() if isinstance(value, UpstreamProxyToken)}
+    )
+    return credential_proxy.ProxyTokens(
+        workspace=tokens.generate_token(),
+        upstreams={name: tokens.generate_token() for name in upstream_names},
+    )
 
 
 def _build_credential_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
@@ -300,7 +324,7 @@ def build_plan_draft(
     all these features, including the features outside
     `workspace_dependency_set`, because the names of all of them are
     reserved against config.yaml in every run.
-    The call issues a new proxy token and reads the secrets of the requested
+    The call issues new proxy tokens and reads the secrets of the requested
     upstreams to check them, but uses no network and changes no file.
     """
     env_ledger = trust.global_scoped_feature_registry.env_ledger
@@ -423,20 +447,20 @@ def build_plan_draft(
     }
 
     upstreams = ws.grant.select_upstreams(config.upstreams)
-    proxy_token = None
+    proxy_tokens = None
     credential_proxy_config = None
     if upstreams:
         services[CREDENTIAL_PROXY_SERVICE] = _build_credential_proxy_service(
             ws=ws, upstreams=upstreams
         )
-        proxy_token = tokens.generate_token()
+        proxy_tokens = _generate_proxy_tokens(config)
         credential_proxy_config = credential_proxy.build_config(
-            upstreams=upstreams, proxy_token=proxy_token
+            upstreams=upstreams, proxy_tokens=proxy_tokens
         )
         box["depends_on"].append(CREDENTIAL_PROXY_SERVICE)
 
     box["environment"] = {
-        **_build_workspace_env(config=config, proxy_token=proxy_token),
+        **_build_workspace_env(config=config, proxy_tokens=proxy_tokens),
         **host_env,
     }
     document = {

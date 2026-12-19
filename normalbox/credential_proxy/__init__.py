@@ -12,12 +12,13 @@ for each request. No copy of the secret is made.
 The values are written into the configuration without quoting rules of
 nginx, so every value must have a form that needs no quoting. This module
 checks the URLs and the header names. The names of the upstreams follow the rule of
-entry_names.py, which `trust.py` checks, and the proxy token comes from
+entry_names.py, which `trust.py` checks, and the proxy tokens come from
 `tokens.generate_token`.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import assert_never
 
@@ -98,6 +99,19 @@ _HEADER_NAME_RULE = (
 _MAX_PORT = 65535
 
 
+@dataclass(frozen=True)
+class ProxyTokens:
+    """The proxy tokens of a run.
+
+    Each upstream accepts `workspace`. An upstream that has a token in
+    `upstreams` also accepts that token, and no other upstream accepts it.
+    Each token must come from `tokens.generate_token`.
+    """
+
+    workspace: str
+    upstreams: Mapping[str, str]
+
+
 def _validate_url(upstream: Upstream) -> None:
     match = _URL_RE.fullmatch(upstream.url)
     port = match and match["port"]
@@ -176,10 +190,33 @@ def _build_read_only_lines(upstream: Upstream) -> list[str]:
     ]
 
 
-def _build_server_block(*, upstream: Upstream, proxy_token: str) -> str:
+def _build_authorization_lines(*, upstream: Upstream, proxy_tokens: ProxyTokens) -> list[str]:
+    """Returns the lines that answer 401 to a request without a token that `upstream` accepts."""
+    accepted = [proxy_tokens.workspace]
+    if upstream.name in proxy_tokens.upstreams:
+        accepted.append(proxy_tokens.upstreams[upstream.name])
+    # The condition of `if` of nginx 1.31.10 cannot join 2 comparisons, so
+    # each token gets its own `if`, which compares the whole value.
+    lines = ['set $normalbox_authorized "";']
+    for token in accepted:
+        lines += [
+            f'if ($http_authorization = "Bearer {token}") {{',
+            "    set $normalbox_authorized 1;",
+            "}",
+        ]
+    lines += [
+        'if ($normalbox_authorized = "") {',
+        '    return 401 "Unauthorized\\n";',
+        "}",
+    ]
+    return lines
+
+
+def _build_server_block(*, upstream: Upstream, proxy_tokens: ProxyTokens) -> str:
     _validate_url(upstream)
     _validate_header(upstream)
     _validate_secret(upstream)
+    authorization = _build_authorization_lines(upstream=upstream, proxy_tokens=proxy_tokens)
     location = [
         # A request with a method that the upstream does not allow gets 405
         # here, so that the proxy does not read the secret for a request
@@ -201,15 +238,14 @@ def _build_server_block(*, upstream: Upstream, proxy_token: str) -> str:
         f"proxy_ssl_verify_depth {_VERIFY_DEPTH};",
         f"proxy_ssl_trusted_certificate {_CA_CERTIFICATES};",
     ]
+    authorization_text = "".join(f"    {line}\n" for line in authorization)
     location_text = "".join(f"        {line}\n" for line in location)
     return (
         "server {\n"
         "    listen 80;\n"
         f"    server_name {upstream.name};\n"
         "\n"
-        f'    if ($http_authorization != "Bearer {proxy_token}") {{\n'
-        '        return 401 "Unauthorized\\n";\n'
-        "    }\n"
+        f"{authorization_text}"
         "\n"
         "    location / {\n"
         f"{location_text}"
@@ -218,13 +254,10 @@ def _build_server_block(*, upstream: Upstream, proxy_token: str) -> str:
     )
 
 
-def build_config(*, upstreams: Sequence[Upstream], proxy_token: str) -> str:
-    """Returns the nginx configuration that relays to `upstreams`.
-
-    `proxy_token` must come from `tokens.generate_token`.
-    """
+def build_config(*, upstreams: Sequence[Upstream], proxy_tokens: ProxyTokens) -> str:
+    """Returns the nginx configuration that relays to `upstreams`."""
     servers = [
-        _build_server_block(upstream=upstream, proxy_token=proxy_token) for upstream in upstreams
+        _build_server_block(upstream=upstream, proxy_tokens=proxy_tokens) for upstream in upstreams
     ]
     return "\n".join(
         [
