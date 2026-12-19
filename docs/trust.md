@@ -25,6 +25,7 @@ flavors:
   default:
     app: vscode
     features: [dind, git, ssh]
+    shm_size: 256m              # size of /dev/shm of the box
     configurations:             # settings of the features for the flavor
       ssh:
         agent: ai
@@ -188,6 +189,7 @@ A flavor has the following keys:
 | `app` | Required. The feature whose program the window that `open` opens shows. The feature must be one that can be the app. |
 | `features` | Optional. The features that the flavor enables. |
 | `configurations` | Optional. The settings of the features in the flavor scope, by the name of the feature. See ["Settings of the features"](#settings-of-the-features). |
+| `shm_size` | Optional. The size of the tmpfs on `/dev/shm` of the box, as a positive integer with the unit `m` (MiB) or `g` (GiB), such as `256m`. Without it, the box gets the default size of the Docker daemon. |
 
 A workspace gets the following features:
 

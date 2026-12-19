@@ -412,6 +412,8 @@ def build_plan_draft(
         "network_mode": f"service:{NETWORK_HOLDER_SERVICE}",
         "depends_on": [NETWORK_HOLDER_SERVICE],
     }
+    if ws.grant.flavor.shm_size is not None:
+        box["shm_size"] = ws.grant.flavor.shm_size
     if cdi_devices:
         box["devices"] = [_build_cdi_device(name) for name in cdi_devices]
     services = {

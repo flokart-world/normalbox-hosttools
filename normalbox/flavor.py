@@ -1,5 +1,7 @@
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from .errors import CommandError
 from .feature_selection import (
@@ -15,6 +17,8 @@ DEFAULT_FLAVOR_NAME = "default"
 
 _CONFIGURATIONS_KEY = "configurations"
 _NO_FEATURES: frozenset[str] = frozenset()
+_SHM_SIZE_RE = re.compile(r"(?P<count>[1-9][0-9]*)(?P<unit>[mg])")
+_SHM_SIZE_UNITS = MappingProxyType({"m": 2**20, "g": 2**30})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -24,6 +28,9 @@ class Flavor:
     # of another feature.
     features: frozenset[str] = _NO_FEATURES
     flavor_scoped_feature_registry: FlavorScopedFeatureRegistry
+    # The size of /dev/shm of the box in bytes. None when the flavor does not
+    # set it, so that the box gets the default size of the Docker daemon.
+    shm_size: int | None = None
 
 
 def _parse_app(
@@ -58,6 +65,15 @@ def _parse_features(
         scoped_feature_registry=global_scoped_feature_registry,
     )
     return names
+
+
+def _parse_shm_size(value: object, *, context: str) -> int:
+    match = _SHM_SIZE_RE.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
+        raise CommandError(
+            f"{context} must be a positive integer with the unit m or g, such as 256m"
+        )
+    return int(match["count"]) * _SHM_SIZE_UNITS[match["unit"]]
 
 
 def _scope_features_to_flavor(
@@ -124,4 +140,5 @@ def parse_flavor(
                 context=entry_context(context=flavor_context, key=_CONFIGURATIONS_KEY),
                 global_scoped_feature_registry=global_scoped_feature_registry,
             ),
+            shm_size=reader.optional(key="shm_size", parse=_parse_shm_size, default=None),
         )

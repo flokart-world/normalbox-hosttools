@@ -251,6 +251,31 @@ class ParseFlavorTest(unittest.TestCase):
         flavor = _parse_workspace_flavor(_settings_text_document(b"{a: &shared [1], b: *shared}"))
         self.assertEqual(_configuration_of(flavor, "vscode").settings, {"a": [1], "b": [1]})
 
+    def test_parses_the_size_of_dev_shm_in_bytes(self):
+        cases = {"256m": 256 * 2**20, "1g": 2**30, "1024m": 2**30}
+        for value, size in cases.items():
+            with self.subTest(value):
+                flavor = _parse_default_flavor({"app": "vscode", "shm_size": value})
+                self.assertEqual(flavor.shm_size, size)
+
+    def test_a_flavor_without_a_size_of_dev_shm_has_none(self):
+        for entry in [{}, {"shm_size": None}]:
+            with self.subTest(entry):
+                flavor = _parse_default_flavor({"app": "vscode", **entry})
+                self.assertIsNone(flavor.shm_size)
+
+    def test_rejects_invalid_sizes_of_dev_shm(self):
+        values = [256, "256", "256M", "256k", "0m", "0256m", "1.5g", "-1m", "256 m"]
+        for value in values:
+            with (
+                self.subTest(value),
+                self.assertRaisesRegex(
+                    CommandError,
+                    r"flavors\.default\.shm_size must be a positive integer with the unit m or g",
+                ),
+            ):
+                _parse_default_flavor({"app": "vscode", "shm_size": value})
+
     def test_rejects_invalid_flavors(self):
         def flavor_document(entries):
             return yaml_document({"flavors": {"f": {"app": "vscode", **entries}}})

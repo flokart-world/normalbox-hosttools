@@ -4,7 +4,7 @@ import socket
 import tempfile
 import unittest
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 from unittest import mock
@@ -44,6 +44,7 @@ from normalbox.trust import Trust, Upstream, UpstreamType
 from normalbox.workspace import Workspace
 from tests.app_fixtures import FakeApp
 from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
+from tests.flavor_fixtures import VSCODE_ONLY_FLAVOR
 from tests.grant_fixtures import make_grant
 from tests.trust_fixtures import BUILTIN_TRUST, scope_registry_globally
 from tests.workspace_dependency_set_fixtures import (
@@ -496,6 +497,15 @@ class BuildPlanTest(unittest.TestCase):
             workspace_dependency_set=select_dependency_set(registry, feature_names=registry),
             unscoped_feature_registry=registry,
         )
+
+    def test_box_gets_the_size_of_dev_shm_of_the_flavor(self):
+        ws = self.workspace(flavor=replace(VSCODE_ONLY_FLAVOR, shm_size=256 * 2**20))
+        box = self.build(ws=ws).document["services"]["reserved_box"]
+        self.assertEqual(box["shm_size"], 256 * 2**20)
+
+    def test_box_gets_the_default_size_of_dev_shm_without_one_in_the_flavor(self):
+        box = self.build().document["services"]["reserved_box"]
+        self.assertNotIn("shm_size", box)
 
     def test_a_run_with_gpu_gets_the_devices_of_cdi_in_the_long_form(self):
         box = self.build(
