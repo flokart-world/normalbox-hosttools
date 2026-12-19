@@ -18,6 +18,7 @@ from typing import assert_never
 
 from . import callback_relay, credential_proxy, seccomp, shared_images, sidecar_containers, tokens
 from .app_gateway import proxy as app_gateway_proxy
+from .cdi_device_name import CdiDeviceName
 from .container_runtime import CONTAINER_RUNTIME
 from .docker_client import DockerClient
 from .errors import CommandError
@@ -152,6 +153,21 @@ def _build_bind_mount(*, source: Path, target: str, read_only: bool = False) -> 
     if read_only:
         mount["read_only"] = True
     return mount
+
+
+def _build_cdi_device(name: CdiDeviceName) -> dict:
+    # The short form `<source>:<target>:<permissions>` splits a name of CDI
+    # that has ':', such as `nvidia.com/gpu=0:1`, so the device takes the long
+    # form.
+    #
+    # XXX: The specification of Compose describes a device of CDI only in the
+    # short form. Compose requests a device of CDI in the long form only when
+    # the target is the same as the source, and it does not document this.
+    #
+    #   compose-spec 2109aa2    container_spec.md, "devices"
+    #   Docker Compose v5.8.1   pkg/compose/create.go
+    #                             getDeployResources
+    return {"source": name.value, "target": name.value}
 
 
 def _build_volume_mount(*, name: str, target: str) -> dict:
@@ -299,6 +315,7 @@ def build_plan_draft(
     }
     volume_mounts_by_docker_name: dict[str, WorkspaceVolumeMount] = {}
     feature_bind_mounts: list[BindMount] = []
+    cdi_devices: list[CdiDeviceName] = []
     host_directories = []
     feature_runtime_dirs = []
     workers = []
@@ -340,6 +357,7 @@ def build_plan_draft(
                     volume_mounts_by_docker_name[docker_name] = feature_mount
                 case _:
                     assert_never(feature_mount)
+        cdi_devices.extend(contribution.cdi_devices)
         host_directories.extend(contribution.host_directories)
         feature_runtime_dirs.append(feature_runtime_dir)
         workers.extend(contribution.workers)
@@ -394,6 +412,8 @@ def build_plan_draft(
         "network_mode": f"service:{NETWORK_HOLDER_SERVICE}",
         "depends_on": [NETWORK_HOLDER_SERVICE],
     }
+    if cdi_devices:
+        box["devices"] = [_build_cdi_device(name) for name in cdi_devices]
     services = {
         BOX_SERVICE: box,
         NETWORK_HOLDER_SERVICE: _build_network_holder_service(app_host=ws.app_host),

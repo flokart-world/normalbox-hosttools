@@ -7,6 +7,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ..app_endpoint import AppEndpoint
+from ..cdi_device_name import CdiDeviceName
 from ..docker_client import DockerClient
 from ..entry_names import ENTRY_NAME_RE, ENTRY_NAME_RULE
 from ..errors import CommandError
@@ -179,6 +180,7 @@ class ContainerContribution:
 
     env: Mapping[EnvHandle, str] = field(default_factory=dict)
     mounts: tuple[Mount, ...] = ()
+    cdi_devices: tuple[CdiDeviceName, ...] = ()
     # The directories that must exist on the host before the container starts.
     host_directories: tuple[Path, ...] = ()
     workers: tuple[Worker, ...] = ()

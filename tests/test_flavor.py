@@ -153,7 +153,9 @@ class ParseFlavorTest(unittest.TestCase):
         )
 
     def test_ignores_a_configuration_of_a_feature_that_the_host_tools_do_not_have(self):
-        flavor = _parse_default_flavor({"app": "vscode", "configurations": {"gpu": {"count": 1}}})
+        flavor = _parse_default_flavor(
+            {"app": "vscode", "configurations": {"unknown": {"count": 1}}}
+        )
         self.assertEqual(flavor, VSCODE_ONLY_FLAVOR)
 
     def test_gives_an_empty_mapping_to_a_feature_that_it_does_not_configure(self):
@@ -287,9 +289,9 @@ class ParseFlavorTest(unittest.TestCase):
                 "flavors.f has unknown keys: 'extensions'",
             ),
             "unknown feature of the flavor": (
-                flavor_document({"features": ["gpu"]}),
-                r"feature 'gpu' in flavors\.f\.features must be one of: claude, dind, git, ssh,"
-                " vscode",
+                flavor_document({"features": ["unknown"]}),
+                r"feature 'unknown' in flavors\.f\.features must be one of: claude, dind, git, gpu,"
+                " ssh, vscode",
             ),
             "app that is not an app": (
                 yaml_document({"flavors": {"f": {"app": "claude"}}}),
@@ -326,9 +328,9 @@ class ParseFlavorTest(unittest.TestCase):
                 r"flavors\.f\.configurations\.vscode\.features must be a list",
             ),
             "unknown feature": (
-                vscode_document({"features": ["gpu"]}),
-                r"feature 'gpu' in flavors\.f\.configurations\.vscode\.features must be one of:"
-                " claude, dind, git, ssh, vscode",
+                vscode_document({"features": ["unknown"]}),
+                r"feature 'unknown' in flavors\.f\.configurations\.vscode\.features must be one of:"
+                " claude, dind, git, gpu, ssh, vscode",
             ),
             "feature twice": (
                 vscode_document({"features": ["claude", "claude"]}),

@@ -175,6 +175,7 @@ what the container gets, and the settings of the feature.
 | [`dind`](features/dind.md) | The Docker daemon of the workspace, which runs only while the workspace runs. |
 | [`ssh`](features/ssh.md) | The ssh-agent that the flavor chooses. |
 | [`git`](features/git.md) | The system configuration of git. |
+| [`gpu`](features/gpu.md) | The devices of CDI that the host gives, such as the GPUs of NVIDIA. |
 
 A workspace does not share its volumes with another workspace.
 

@@ -65,6 +65,9 @@ the design assumes the following conditions of the host and of Chrome:
   This reason applies to the box. The other containers have the same
   runtime, so that no container of normalbox depends on the default
   runtime of the daemon.
+  The feature [`gpu`](features/gpu.md) gives the GPUs through CDI. The
+  daemon applies a specification of CDI that the host provides, and the
+  variables of the container do not select the devices.
   normalbox currently provides no way to configure the runtime. So a
   host cannot run the containers of normalbox with another runtime, such
   as gVisor.
@@ -153,6 +156,16 @@ the design assumes the following conditions of the host and of Chrome:
   ["How the rules get into a namespace"](egress.md#how-the-rules-get-into-a-namespace)
   describes, so such a container can run without them. normalbox does
   not support this use of the containers.
+- The host from a program in the box that uses a device of the feature
+  [`gpu`](features/gpu.md). The device gives the program a path to a
+  driver in the kernel of the host, such as the driver of a GPU. A
+  vulnerability of that driver is a vulnerability of the kernel.
+- The host from the specifications of CDI that the feature `gpu` names.
+  The host tools do not read a specification, so the user who manages
+  the host decides its mounts, its devices and its hooks. A hook runs on
+  the host, and can read the files of the image of the box.
+  ["What the host trusts"](features/gpu.md#what-the-host-trusts)
+  gives an example.
 - The host from the programs on the DinD of a workspace with the
   feature `dind`. A program in the box controls the Docker daemon of the
   DinD. How far that daemon is isolated from the host is up to the user
@@ -219,8 +232,12 @@ the design assumes the following conditions of the host and of Chrome:
     (`daemon/pkg/oci/caps/defaults.go` of Docker Engine 29.10.1).
   - The box is not a privileged container, so Docker allows it only the
     devices of a fixed list (`daemon/pkg/oci/defaults.go` of Docker
-    Engine 29.10.1). `/dev/dxg`, through which a program uses the GPU of
-    Windows, is not in the list.
+    Engine 29.10.1) and the devices of the feature
+    [`gpu`](features/gpu.md). `/dev/dxg`, through which a program uses
+    the GPU of Windows, is not in the list. A workspace with the feature
+    `gpu` can get `/dev/dxg`, as ["On WSL"](features/gpu.md#on-wsl)
+    describes, and a program in the box then has this path to the
+    kernel of Windows.
   - The seccomp profile of the box allows the system call `socket` only
     for the families that the profile lists, and vsock is not one of
     them (`normalbox/seccomp/docker-default.json`). The profile has only

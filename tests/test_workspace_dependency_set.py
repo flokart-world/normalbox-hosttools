@@ -231,7 +231,10 @@ class ResolveWorkspaceDependencySetTest(unittest.TestCase):
 
     def test_rejects_a_requested_feature_that_is_not_in_the_registry(self):
         cases = {
-            "unknown feature": ("gpu", "feature 'gpu' in features of config.yaml must be one of"),
+            "unknown feature": (
+                "unknown",
+                "feature 'unknown' in features of config.yaml must be one of",
+            ),
             "feature in capitals": ("DIND", "feature 'DIND' in features of config.yaml"),
             "long name": (
                 "x" * 2000,

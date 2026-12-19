@@ -10,6 +10,8 @@ configurations:
   git:
     system:
       user.name: AI of Example
+  gpu:
+    devices: [nvidia.com/gpu=all]
   ssh:
     agents:
       gundam: /run/user/1000/gundam.sock

@@ -1478,7 +1478,7 @@ class LifecycleTest(WorkspaceTestCase):
         self.assertEqual(read_feature_record(self.ws), frozenset({"dind", "vscode"}))
 
     def test_a_record_with_a_feature_that_the_registry_lacks_cleans_up_the_others(self):
-        write_feature_record(ws=self.ws, names=["dind", "gpu", "vscode"])
+        write_feature_record(ws=self.ws, names=["dind", "unknown", "vscode"])
         with (
             mock.patch("subprocess.run", return_value=completed()),
             mock.patch.object(
@@ -1500,10 +1500,10 @@ class LifecycleTest(WorkspaceTestCase):
             docker_client=TEST_DOCKER_CLIENT,
         )
         self.assertIn(
-            "the host tools do not have the features that the run used: gpu",
+            "the host tools do not have the features that the run used: unknown",
             self.stderr.getvalue(),
         )
-        self.assertEqual(read_feature_record(self.ws), frozenset({"dind", "gpu", "vscode"}))
+        self.assertEqual(read_feature_record(self.ws), frozenset({"dind", "unknown", "vscode"}))
 
     def test_a_stop_cleans_up_with_the_configurations_of_trust_yaml(self):
         write_feature_record(ws=self.ws, names=["dind", "vscode"])

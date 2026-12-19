@@ -474,6 +474,7 @@ class BuildPlanTest(unittest.TestCase):
                     feature_names=BUILTIN_UNSCOPED_REGISTRY,
                     configs={
                         "dind": dind_config(self.base / "dockerbot"),
+                        "gpu": {"devices": ["nvidia.com/gpu=all"]},
                         "ssh": {"agents": {"ai": str(agent)}},
                     },
                     flavor_configs={"ssh": {"agent": "ai"}},
@@ -494,6 +495,28 @@ class BuildPlanTest(unittest.TestCase):
             config=GuestConfig(user="dev"),
             workspace_dependency_set=select_dependency_set(registry, feature_names=registry),
             unscoped_feature_registry=registry,
+        )
+
+    def test_a_run_with_gpu_gets_the_devices_of_cdi_in_the_long_form(self):
+        box = self.build(
+            workspace_dependency_set=select_dependency_set(
+                BUILTIN_UNSCOPED_REGISTRY,
+                feature_names={"vscode", "gpu"},
+                configs={"gpu": {"devices": ["nvidia.com/gpu=0:1", "nvidia.com/gpu=all"]}},
+            )
+        ).document["services"]["reserved_box"]
+        self.assertEqual(
+            box["devices"],
+            [
+                {
+                    "source": "nvidia.com/gpu=0:1",
+                    "target": "nvidia.com/gpu=0:1",
+                },
+                {
+                    "source": "nvidia.com/gpu=all",
+                    "target": "nvidia.com/gpu=all",
+                },
+            ],
         )
 
     def test_container_gets_the_contributions_of_the_recipes_of_the_features(self):

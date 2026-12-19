@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from normalbox import cli, lifecycle, workspace_lock
+from normalbox import cli, lifecycle, read_version, workspace_lock
 from normalbox.errors import CommandError
 from normalbox.feature_record import feature_record_path, write_feature_record
 from normalbox.forward import Forward, ForwardChange
@@ -753,8 +753,10 @@ class CliTest(WorkspaceTestCase):
         self.assertIs(spec.trust, BUILTIN_TRUST)
 
     def test_start_rejects_a_guest_config_with_an_unknown_feature(self):
-        (self.root / ".normalbox" / "config.yaml").write_bytes(yaml_document({"features": ["gpu"]}))
-        with self.assertRaisesRegex(CommandError, "feature 'gpu' in features of config.yaml"):
+        (self.root / ".normalbox" / "config.yaml").write_bytes(
+            yaml_document({"features": ["unknown"]})
+        )
+        with self.assertRaisesRegex(CommandError, "feature 'unknown' in features of config.yaml"):
             self.start_with_mocked_lifecycle(self.ws)
 
     def test_the_supervisor_keeps_the_lock_after_the_start_returns(self):
@@ -975,7 +977,7 @@ class CliTest(WorkspaceTestCase):
         with redirect_stdout(output), self.assertRaises(SystemExit) as raised:
             cli.main(["--version"])
         self.assertEqual(raised.exception.code, 0)
-        self.assertEqual(output.getvalue(), "normalbox 0.1.0\n")
+        self.assertEqual(output.getvalue(), f"normalbox {read_version()}\n")
 
     def test_main_ends_an_early_interrupt_with_status_130(self):
         with mock.patch.object(cli, "load_trust", side_effect=KeyboardInterrupt):

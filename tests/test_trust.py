@@ -7,6 +7,7 @@ from types import MappingProxyType
 from unittest import mock
 
 from normalbox.builtin_registry import BUILTIN_UNSCOPED_REGISTRY
+from normalbox.cdi_device_name import CdiDeviceName
 from normalbox.errors import CommandError
 from normalbox.features.base import (
     FlavorScopedFeature,
@@ -18,6 +19,7 @@ from normalbox.features.base import (
 from normalbox.features.claude import ClaudeGlobalConfiguration
 from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.git import GitGlobalConfiguration, GitName
+from normalbox.features.gpu import GpuGlobalConfiguration
 from normalbox.features.ssh import SshGlobalConfiguration
 from normalbox.parsing import MissingKey
 from normalbox.realm import Realm
@@ -97,6 +99,7 @@ _EMPTY_GLOBAL_CONFIGURATIONS = {
         command=MissingKey(context="configurations.dind", key="command"),
     ),
     "git": GitGlobalConfiguration(system=MissingKey(context="configurations.git", key="system")),
+    "gpu": GpuGlobalConfiguration(devices=MissingKey(context="configurations.gpu", key="devices")),
     "ssh": SshGlobalConfiguration(agents=MissingKey(context="configurations.ssh", key="agents")),
 }
 
@@ -130,7 +133,7 @@ class ParseTrustTest(unittest.TestCase):
 
     def test_a_configuration_of_a_feature_that_the_host_tools_do_not_have_is_ignored(self):
         trust = parse_trust(
-            yaml_document({"configurations": {"gpu": {"count": 1}}}),
+            yaml_document({"configurations": {"unknown": {"count": 1}}}),
             unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
         )
         self.assertEqual(set(trust.global_scoped_feature_registry), set(BUILTIN_UNSCOPED_REGISTRY))
@@ -169,6 +172,7 @@ class ParseTrustTest(unittest.TestCase):
                         GitName(section="user", subsection=None, variable="name"): "AI of Example"
                     }
                 ),
+                "gpu": GpuGlobalConfiguration(devices=(CdiDeviceName("nvidia.com/gpu=all"),)),
                 "ssh": SshGlobalConfiguration(
                     agents={"gundam": Path("/run/user/1000/gundam.sock")}
                 ),

@@ -29,8 +29,14 @@ class ParseFeatureNamesTest(unittest.TestCase):
 
     def test_rejects_invalid_names(self):
         cases = {
-            "unknown name": (["gpu"], "feature 'gpu' in features must be one of: other, plain"),
-            "first of the sorted unknown names": (["zz", "gpu"], "feature 'gpu' in features"),
+            "unknown name": (
+                ["unknown"],
+                "feature 'unknown' in features must be one of: other, plain",
+            ),
+            "first of the sorted unknown names": (
+                ["zz", "unknown"],
+                "feature 'unknown' in features",
+            ),
             "not a list": ("plain", "features must be a list"),
             "duplicate": (["plain", "plain"], "features has 'plain' twice"),
         }
@@ -95,7 +101,7 @@ class CheckIntegratedFeatureNamesTest(unittest.TestCase):
 
     def test_rejects_an_unknown_name_and_a_name_without_an_integration(self):
         cases = {
-            "unknown name": (["gpu"], "feature 'gpu' in features must be one of"),
+            "unknown name": (["unknown"], "feature 'unknown' in features must be one of"),
             "no integration": (
                 ["other"],
                 "feature 'other' in features has no integration with feature other",

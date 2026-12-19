@@ -58,6 +58,7 @@ class FeatureTest(unittest.TestCase):
                 "claude": {Realm.HOST: NameEffect.ENABLES, Realm.GUEST: NameEffect.ENABLES},
                 "dind": {Realm.HOST: NameEffect.ENABLES, Realm.GUEST: NameEffect.REQUESTS},
                 "git": {Realm.HOST: NameEffect.ENABLES},
+                "gpu": {Realm.HOST: NameEffect.ENABLES, Realm.GUEST: NameEffect.REQUESTS},
                 "ssh": {Realm.HOST: NameEffect.ENABLES},
                 "vscode": {Realm.HOST: NameEffect.ENABLES},
             },
@@ -176,7 +177,9 @@ class FlavorScopedFeatureRegistryTest(unittest.TestCase):
         )
 
     def test_the_scope_gives_each_feature_of_the_registry(self):
-        flavor_scoped = scope_registry_to_flavor(self.global_scoped, configs={"gpu": {"count": 1}})
+        flavor_scoped = scope_registry_to_flavor(
+            self.global_scoped, configs={"unknown": {"count": 1}}
+        )
         self.assertEqual(set(flavor_scoped), {"plain", "other"})
         self.assertIs(flavor_scoped["plain"].global_scoped_feature, self.global_scoped["plain"])
 
@@ -196,7 +199,7 @@ class FlavorScopedFeatureRegistryTest(unittest.TestCase):
 
     def test_select_rejects_a_name_outside_the_registry(self):
         with self.assertRaises(KeyError):
-            scope_registry_to_flavor(self.global_scoped).select({"plain", "gpu"})
+            scope_registry_to_flavor(self.global_scoped).select({"plain", "unknown"})
 
     def test_gives_the_integrations_of_the_global_scoped_registry(self):
         flavor_scoped = scope_registry_to_flavor(self.global_scoped)
