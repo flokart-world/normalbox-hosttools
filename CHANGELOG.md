@@ -5,6 +5,10 @@
 ### Added
 - The key `shm_size` of a flavor in `trust.yaml`, which sets the size of
   `/dev/shm` of the box.
+- The type `custom` of an upstream, which adds the secret in a header
+  whose name the key `header` sets.
+- The key `read_only` of an upstream, which makes the proxy relay only the
+  methods `GET` and `HEAD`.
 
 ## 0.1.1 - 2026-12-19
 

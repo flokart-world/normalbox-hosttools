@@ -147,20 +147,46 @@ where `<name>` is the name of the upstream, with
 `Authorization: Bearer <token>`. `<token>` is the token for the
 credential proxy. `config.yaml` can set this token as the value of a
 variable of the box. The proxy checks the token, adds the secret to the
-request in the form that `type` selects, and relays the request to
-`url`. So the box gets the token for the proxy, and not the secret.
+request in the way that `type` selects, and relays the request to
+`url`. So the box gets the token for the proxy, and not the secret. The
+box sends the token in the header `Authorization`. The proxy removes this
+header before it relays the request, or replaces its value with the secret
+when the secret goes into this header.
 
 An upstream has the following keys:
 
 | Key | Use |
 |---|---|
-| `type` | Required. The form in which the proxy adds the secret. See the table below. |
+| `type` | Required. The way in which the proxy adds the secret. See the table below. |
 | `url` | Required. The URL of the service, in the form `https://<host>` or `https://<host>:<port>`, with a lowercase host name and no path. |
 | `secret` | Required. A file with the secret on 1 line, which only the current user can read. |
+| `header` | Required with the type `custom`, and not allowed with another type. The name of the header that gets the secret. The name must have only letters, digits and `-`, and must start with a letter. It must not be any of `Connection`, `Content-Length`, `Host`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`, because HTTP defines these headers to control the connection, the target or the framing of the request. |
+| `read_only` | Optional. With `true`, the proxy relays only the methods `GET` and `HEAD`, and answers each other method with the status 405. The default is `false`, which relays each method. |
 
 | Type | What the proxy adds | Form of the secret |
 |---|---|---|
 | `bearer` | `Authorization: Bearer <secret>` | `b64token` of RFC 6750 |
+| `custom` | `<header>: <secret>`, where `<header>` is the value of the key `header` | Only the visible characters of ASCII, without the space |
+
+`read_only` restricts only the methods. RFC 9110 defines `GET` as a safe
+method, which does not request a change of data. But an upstream can
+change data in response to `GET`. In that case, `read_only` does not prevent the box from changing the data. So use a
+secret that can only read, when the service offers such a secret. An API
+that reads data in response to `POST`, such as a search, cannot be used
+with `read_only`.
+
+The following upstream adds the secret in the header `X-API-Key`, and
+relays only the methods `GET` and `HEAD`:
+
+```yaml
+upstreams:
+  example:
+    type: custom
+    header: X-API-Key
+    read_only: true
+    url: https://api.example.com
+    secret: ~/.config/normalbox/secrets/example
+```
 
 ## Features
 

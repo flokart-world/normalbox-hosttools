@@ -24,13 +24,19 @@ upstreams:
     type: bearer
     url: http://rxkv.example.com:8080/api
     secret: /secrets/rxkv
+  backlog:
+    type: custom
+    header: Backlog-API-Key
+    read_only: true
+    url: https://example.backlog.com
+    secret: /secrets/backlog
 callback_sites:
   claude-code: [https://claude.ai, https://platform.claude.com]
   intranet: [https://login.example.com:8443, https://claude.ai]
 workspaces:
   rx-devcontainer:
     path: /src/rx-devcontainer
-    upstreams: [rxkv, gitlab]
+    upstreams: [rxkv, gitlab, backlog]
     callback_sites: [claude-code, intranet]
   plain:
     path: /src/plain

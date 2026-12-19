@@ -10,9 +10,9 @@ import os
 import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
+from typing import ClassVar
 
 import yaml
 
@@ -29,7 +29,7 @@ from .hosttools_dirs import (
     hosttools_state_dir,
 )
 from .origins import extract_https_origin
-from .parsing import check_keys, check_mapping, parse_member, parse_path
+from .parsing import check_keys, check_mapping, parse_path
 from .terminal_text import quote_untrusted_path
 
 TRUST_FILE_NAME = "trust.yaml"
@@ -56,16 +56,28 @@ def _read_owned_file(path: Path, *, forbidden_mode: int, limit: int) -> bytes:
     return owned_file.data
 
 
-class UpstreamType(Enum):
-    BEARER = "bearer"
+@dataclass(frozen=True)
+class BearerType:
+    """The type bearer of an upstream, which adds the secret as `Authorization: Bearer <secret>`."""
+
+    type_name: ClassVar[str] = "bearer"
+
+
+@dataclass(frozen=True)
+class CustomType:
+    """The type custom of an upstream, which adds the secret as the value of the header `header`."""
+
+    type_name: ClassVar[str] = "custom"
+    header: str
 
 
 @dataclass(frozen=True, kw_only=True)
 class Upstream:
     name: str
-    type: UpstreamType
+    type: BearerType | CustomType
     url: str
     secret_path: Path
+    read_only: bool = False
 
     def read_secret(self) -> str:
         data = _read_owned_file(
@@ -259,20 +271,54 @@ def _parse_callback_site(value: object, *, name: str) -> frozenset[str]:
     return frozenset(_parse_origin(item, context=f"origin of {context}") for item in value)
 
 
+def _parse_upstream_type(value: dict, *, context: str) -> BearerType | CustomType:
+    has_header = "header" in value
+    match value["type"]:
+        case BearerType.type_name:
+            if has_header:
+                raise CommandError(f"header of {context} is allowed only with the type custom")
+            return BearerType()
+        case CustomType.type_name:
+            if not has_header:
+                raise CommandError(f"{context} has the type custom, so it must have the key header")
+            header = value["header"]
+            if not isinstance(header, str):
+                raise CommandError(f"header of {context} must be a string")
+            return CustomType(header)
+        case _:
+            raise CommandError(
+                f"type of {context} must be one of: {BearerType.type_name}, {CustomType.type_name}"
+            )
+
+
+def _parse_read_only(value: dict, *, context: str) -> bool:
+    # A key with the value null is rejected and does not give false,
+    # because the key restricts the upstream.
+    if "read_only" not in value:
+        return False
+    read_only = value["read_only"]
+    if not isinstance(read_only, bool):
+        raise CommandError(f"read_only of {context} must be true or false")
+    return read_only
+
+
 def _parse_upstream(value: object, *, name: str) -> Upstream:
     context = f"upstream {name}"
-    check_keys(value, context=context, required={"type", "url", "secret"}, optional=set())
-    upstream_type = parse_member(
-        value["type"], context=f"type of {context}", enum_type=UpstreamType
+    check_keys(
+        value,
+        context=context,
+        required={"type", "url", "secret"},
+        optional={"header", "read_only"},
     )
     url = value["url"]
     if not isinstance(url, str):
         raise CommandError(f"url of {context} must be a string")
     return Upstream(
         name=name,
-        type=upstream_type,
+        type=_parse_upstream_type(value, context=context),
         url=url,
         secret_path=parse_path(value["secret"], context=f"secret of {context}"),
+        read_only=_parse_read_only(value, context=context),
     )
 
 

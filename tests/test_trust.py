@@ -23,7 +23,7 @@ from normalbox.features.gpu import GpuGlobalConfiguration
 from normalbox.features.ssh import SshGlobalConfiguration
 from normalbox.parsing import MissingKey
 from normalbox.realm import Realm
-from normalbox.trust import Upstream, UpstreamType, load_trust, parse_trust
+from normalbox.trust import BearerType, CustomType, Upstream, load_trust, parse_trust
 from tests import TESTS_ROOT
 from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
@@ -185,12 +185,22 @@ class ParseTrustTest(unittest.TestCase):
             grant.upstreams["gitlab"],
             Upstream(
                 name="gitlab",
-                type=UpstreamType.BEARER,
+                type=BearerType(),
                 url="https://gitlab.example.com",
                 secret_path=Path("/home/person/secrets/gitlab"),
             ),
         )
         self.assertEqual(grant.upstreams["rxkv"].url, "http://rxkv.example.com:8080/api")
+        self.assertEqual(
+            grant.upstreams["backlog"],
+            Upstream(
+                name="backlog",
+                type=CustomType("Backlog-API-Key"),
+                url="https://example.backlog.com",
+                secret_path=Path("/secrets/backlog"),
+                read_only=True,
+            ),
+        )
         plain = trust.workspaces["plain"]
         self.assertEqual(dict(plain.upstreams), {})
 
@@ -421,7 +431,7 @@ class ParseTrustTest(unittest.TestCase):
                 "upstreams of workspace ws must be a list",
             ),
             "upstream twice": (
-                FULL.replace(b"[rxkv, gitlab]", b"[rxkv, rxkv]"),
+                FULL.replace(b"[rxkv, gitlab, backlog]", b"[rxkv, rxkv, backlog]"),
                 "upstreams of workspace rx-devcontainer has the name 'rxkv' twice",
             ),
             "grant upstreams false": (
@@ -465,11 +475,49 @@ class ParseTrustTest(unittest.TestCase):
             ),
             "unknown type": (
                 upstream({"type": "basic", "url": "https://a", "secret": "/s"}),
-                "type of upstream gitlab must be one of: bearer",
+                "type of upstream gitlab must be one of: bearer, custom",
             ),
             "type as a list": (
                 upstream({"type": ["bearer"], "url": "https://a", "secret": "/s"}),
-                "type of upstream gitlab must be one of: bearer",
+                "type of upstream gitlab must be one of: bearer, custom",
+            ),
+            "header of bearer": (
+                upstream({"type": "bearer", "header": "X-Key", "url": "https://a", "secret": "/s"}),
+                "header of upstream gitlab is allowed only with the type custom",
+            ),
+            "custom without header": (
+                upstream({"type": "custom", "url": "https://a", "secret": "/s"}),
+                "upstream gitlab has the type custom, so it must have the key header",
+            ),
+            "header of bearer as null": (
+                upstream({"type": "bearer", "header": None, "url": "https://a", "secret": "/s"}),
+                "header of upstream gitlab is allowed only with the type custom",
+            ),
+            "header not a string": (
+                upstream(
+                    {"type": "custom", "header": ["X-Key"], "url": "https://a", "secret": "/s"}
+                ),
+                "header of upstream gitlab must be a string",
+            ),
+            "header as null": (
+                upstream({"type": "custom", "header": None, "url": "https://a", "secret": "/s"}),
+                "header of upstream gitlab must be a string",
+            ),
+            "read_only as null": (
+                upstream({"type": "bearer", "url": "https://a", "secret": "/s", "read_only": None}),
+                "read_only of upstream gitlab must be true or false",
+            ),
+            "read_only not a boolean": (
+                upstream(
+                    {"type": "bearer", "url": "https://a", "secret": "/s", "read_only": "yes"}
+                ),
+                "read_only of upstream gitlab must be true or false",
+            ),
+            "unknown key in upstream": (
+                upstream(
+                    {"type": "bearer", "url": "https://a", "secret": "/s", "methods": ["GET"]}
+                ),
+                "upstream gitlab has unknown keys: 'methods'",
             ),
             "URL not a string": (
                 upstream({"type": "bearer", "url": ["https://a"], "secret": "/s"}),
@@ -655,7 +703,7 @@ class CheckThatEachWorkspaceIsApartFromTest(TempDirTest):
 
 class ReadSecretTest(TempDirTest):
     def upstream(self, path):
-        return Upstream(name="gitlab", type=UpstreamType.BEARER, url="https://a", secret_path=path)
+        return Upstream(name="gitlab", type=BearerType(), url="https://a", secret_path=path)
 
     def test_reads_1_line(self):
         for data in (b"glpat-x\n", b"glpat-x"):

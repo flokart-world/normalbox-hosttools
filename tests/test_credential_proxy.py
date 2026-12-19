@@ -9,8 +9,10 @@ from pathlib import Path
 
 from normalbox.credential_proxy import SCRIPT_SOURCE, build_config
 from normalbox.errors import CommandError
-from normalbox.trust import Upstream, UpstreamType
+from normalbox.trust import BearerType, CustomType, Upstream
 from tests import TESTS_ROOT
+
+_BEARER_TYPE = BearerType()
 
 
 class ProxyConfigTest(unittest.TestCase):
@@ -19,11 +21,30 @@ class ProxyConfigTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
 
-    def upstream(self, *, name="gitlab", url="https://gitlab.example.com", secret="glpat-abc"):
+    def upstream(
+        self,
+        *,
+        name="gitlab",
+        url="https://gitlab.example.com",
+        secret="glpat-abc",
+        upstream_type=_BEARER_TYPE,
+        read_only=False,
+    ):
         path = self.base / f"{name}-secret"
         path.write_text(f"{secret}\n")
         os.chmod(path, 0o600)
-        return Upstream(name=name, type=UpstreamType.BEARER, url=url, secret_path=path)
+        return Upstream(
+            name=name, type=upstream_type, url=url, secret_path=path, read_only=read_only
+        )
+
+    def backlog(self, *, header="Backlog-API-Key", secret="k3y!", read_only=False):
+        return self.upstream(
+            name="backlog",
+            url="https://example.backlog.com",
+            secret=secret,
+            upstream_type=CustomType(header),
+            read_only=read_only,
+        )
 
     def server_of(self, *, text, name):
         match = re.search(
@@ -40,7 +61,7 @@ class ProxyConfigTest(unittest.TestCase):
             ],
             proxy_token="ab12",
         )
-        self.assertIn("js_set $normalbox_authorization bearer.authorization;", text)
+        self.assertIn("js_set $normalbox_credential credential.header_value;", text)
         for name, url in (
             ("gitlab", "https://gitlab.example.com"),
             ("rxkv", "https://rxkv.example.com:8443"),
@@ -50,7 +71,7 @@ class ProxyConfigTest(unittest.TestCase):
                 self.assertIn(f"set $normalbox_upstream {name};", server)
                 self.assertIn(f"set $normalbox_secret_file /run/secrets/{name};", server)
                 self.assertIn(f"proxy_pass {url};", server)
-                self.assertIn("proxy_set_header Authorization $normalbox_authorization;", server)
+                self.assertIn("proxy_set_header Authorization $normalbox_credential;", server)
         self.assertNotIn("glpat-abc", text)
         self.assertNotIn("r/x+=", text)
 
@@ -64,6 +85,35 @@ class ProxyConfigTest(unittest.TestCase):
             server,
             (TESTS_ROOT / "credential_proxy" / "gitlab-server-block.conf").read_text(),
         )
+
+    def test_custom_server_block_in_full(self):
+        server = self.server_of(
+            text=build_config(upstreams=[self.backlog(read_only=True)], proxy_token="ab12"),
+            name="backlog",
+        )
+        self.assertEqual(
+            server,
+            (TESTS_ROOT / "credential_proxy" / "backlog-server-block.conf").read_text(),
+        )
+
+    def test_custom_header_authorization_replaces_the_proxy_token(self):
+        for header in ("Authorization", "authorization"):
+            with self.subTest(header):
+                server = self.server_of(
+                    text=build_config(upstreams=[self.backlog(header=header)], proxy_token="ab12"),
+                    name="backlog",
+                )
+                self.assertNotIn('proxy_set_header Authorization "";', server)
+                self.assertIn(f"proxy_set_header {header} $normalbox_credential;", server)
+
+    def test_relays_each_method_unless_read_only(self):
+        for upstream in (self.upstream(), self.backlog()):
+            with self.subTest(upstream.name):
+                server = self.server_of(
+                    text=build_config(upstreams=[upstream], proxy_token="ab12"),
+                    name=upstream.name,
+                )
+                self.assertNotIn("$request_method", server)
 
     def test_requires_the_proxy_token(self):
         server = self.server_of(
@@ -112,7 +162,7 @@ class ProxyConfigTest(unittest.TestCase):
             text=build_config(upstreams=[self.upstream()], proxy_token="ab12"), name="gitlab"
         )
         self.assertIn(
-            'if ($normalbox_authorization = "") {\n'
+            'if ($normalbox_credential = "") {\n'
             '            return 502 "the proxy cannot read the secret of gitlab\\n";',
             server,
         )
@@ -125,6 +175,28 @@ class ProxyConfigTest(unittest.TestCase):
             ):
                 build_config(upstreams=[self.upstream(secret=secret)], proxy_token="ab12")
 
+    def test_rejects_an_invalid_header_of_a_custom_upstream(self):
+        for header in ("X Key", "X_Key", "X-Key:", "1-Key", "", "Host", "content-length"):
+            with (
+                self.subTest(header),
+                self.assertRaisesRegex(
+                    CommandError,
+                    "header of upstream backlog in trust.yaml must be a header name of letters,"
+                    " digits and '-'",
+                ),
+            ):
+                build_config(upstreams=[self.backlog(header=header)], proxy_token="ab12")
+
+    def test_rejects_a_custom_secret_with_a_character_that_is_not_visible_ascii(self):
+        for secret in ("a b", "a\tb", "a\x7fb", "\u00e9"):
+            with (
+                self.subTest(secret),
+                self.assertRaisesRegex(
+                    CommandError, "must hold a secret that has only the visible characters"
+                ),
+            ):
+                build_config(upstreams=[self.backlog(secret=secret)], proxy_token="ab12")
+
 
 def accepted_at_start(upstream):
     try:
@@ -134,21 +206,25 @@ def accepted_at_start(upstream):
     return True
 
 
-_SCRIPT_RUNNER = TESTS_ROOT / "credential_proxy" / "bearer-runner.mjs"
+_SCRIPT_RUNNER = TESTS_ROOT / "credential_proxy" / "credential-runner.mjs"
 
 
-class BearerScriptTest(unittest.TestCase):
+class CredentialScriptTest(unittest.TestCase):
     def setUp(self):
-        # The tests fail without node, because bearer.js guards the secret at
-        # each request and nothing else runs it.
+        # The tests fail without node, because credential.js guards the secret
+        # at each request and nothing else runs it.
         if shutil.which("node") is None:
-            self.fail("node is required to test normalbox/credential_proxy/bearer.js")
+            self.fail("node is required to test normalbox/credential_proxy/credential.js")
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.secret_file = Path(self.tmp.name) / "gitlab"
 
-    def authorize(self):
-        variables = {"normalbox_upstream": "gitlab", "normalbox_secret_file": str(self.secret_file)}
+    def authorize(self, upstream_type="bearer"):
+        variables = {
+            "normalbox_upstream": "gitlab",
+            "normalbox_upstream_type": upstream_type,
+            "normalbox_secret_file": str(self.secret_file),
+        }
         result = subprocess.run(
             ["node", _SCRIPT_RUNNER],
             env={
@@ -174,24 +250,51 @@ class BearerScriptTest(unittest.TestCase):
                 self.secret_file.write_text(content)
                 self.assertIn("is not a Bearer credential", self.authorize()["error"])
 
+    def test_gives_a_custom_secret_as_it_is(self):
+        self.secret_file.write_text("k3y!\n")
+        self.assertEqual(self.authorize("custom"), {"value": "k3y!"})
+
+    def test_throws_for_an_unknown_type(self):
+        self.secret_file.write_text("glpat-abc\n")
+        self.assertIn("unknown type", self.authorize("basic")["error"])
+
     def test_throws_for_a_missing_file(self):
         self.assertEqual(self.authorize()["code"], "ENOENT")
 
     def test_accepts_the_same_secrets_as_the_check_at_the_start(self):
         # The proxy and the host tools check the form of a secret separately,
         # so both must accept and reject the same secrets.
-        upstream = Upstream(
-            name="gitlab",
-            type=UpstreamType.BEARER,
-            url="https://gitlab.example.com",
-            secret_path=self.secret_file,
+        bearer_secrets = (
+            "glpat-abc",
+            "r/x+=",
+            "a.b_c~d",
+            "abc==",
+            'a"b',
+            "a b",
+            "=a",
+            "a=b",
+            "a$b",
+        )
+        custom_secrets = ("k3y!", "~", 'a"b', "a b", "a\tb", "a\x7fb", "\u00e9")
+        cases = (
+            ("bearer", BearerType(), bearer_secrets),
+            ("custom", CustomType("Backlog-API-Key"), custom_secrets),
         )
         os.chmod(self.secret_file.parent, 0o700)
-        for secret in ("glpat-abc", "r/x+=", "a.b_c~d", "abc==", 'a"b', "a b", "=a", "a=b", "a$b"):
-            with self.subTest(secret):
-                self.secret_file.write_text(f"{secret}\n")
-                os.chmod(self.secret_file, 0o600)
-                self.assertEqual("value" in self.authorize(), accepted_at_start(upstream))
+        for type_name, upstream_type, secrets in cases:
+            upstream = Upstream(
+                name="gitlab",
+                type=upstream_type,
+                url="https://gitlab.example.com",
+                secret_path=self.secret_file,
+            )
+            for secret in secrets:
+                with self.subTest(type=type_name, secret=secret):
+                    self.secret_file.write_text(f"{secret}\n")
+                    os.chmod(self.secret_file, 0o600)
+                    self.assertEqual(
+                        "value" in self.authorize(type_name), accepted_at_start(upstream)
+                    )
 
 
 if __name__ == "__main__":

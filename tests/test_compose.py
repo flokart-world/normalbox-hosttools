@@ -40,7 +40,7 @@ from normalbox.guest_config import GeneratedSource, GuestConfig
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
 from normalbox.seccomp import build_box_profile
-from normalbox.trust import Trust, Upstream, UpstreamType
+from normalbox.trust import BearerType, Trust, Upstream
 from normalbox.workspace import Workspace
 from tests.app_fixtures import FakeApp
 from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
@@ -174,7 +174,7 @@ class BuildPlanTest(unittest.TestCase):
         path.write_text(f"{name}-value\n")
         os.chmod(path, 0o600)
         return Upstream(
-            name=name, type=UpstreamType.BEARER, url=f"https://{name}.example.com", secret_path=path
+            name=name, type=BearerType(), url=f"https://{name}.example.com", secret_path=path
         )
 
     def setUp(self):
@@ -726,8 +726,10 @@ class BuildPlanTest(unittest.TestCase):
                 },
                 {
                     "type": "bind",
-                    "source": str(HOSTTOOLS_ROOT / "normalbox" / "credential_proxy" / "bearer.js"),
-                    "target": "/etc/nginx/njs/bearer.js",
+                    "source": str(
+                        HOSTTOOLS_ROOT / "normalbox" / "credential_proxy" / "credential.js"
+                    ),
+                    "target": "/etc/nginx/njs/credential.js",
                     "read_only": True,
                 },
                 {
