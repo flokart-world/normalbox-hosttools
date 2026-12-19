@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 - Unreleased
+## 0.1.1 - 2026-12-19
 
 ### Added
 - The feature `gpu`, which gives the box the devices of CDI that the host
