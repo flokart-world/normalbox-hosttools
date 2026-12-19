@@ -7,9 +7,11 @@ mistake must stop the command instead of changing a grant without notice.
 
 import errno
 import os
+import re
 import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
 from typing import ClassVar
@@ -22,6 +24,7 @@ from .errors import CommandError
 from .features.base import GlobalScopedFeatureRegistry, UnscopedFeatureRegistry
 from .files import read_regular_file
 from .flavor import DEFAULT_FLAVOR_NAME, Flavor, parse_flavor
+from .host_name import HostName
 from .hosttools_dirs import (
     hosttools_config_dir,
     hosttools_data_dir,
@@ -29,7 +32,7 @@ from .hosttools_dirs import (
     hosttools_state_dir,
 )
 from .origins import extract_https_origin
-from .parsing import check_keys, check_mapping, parse_path
+from .parsing import check_keys, check_mapping, parse_member, parse_path
 from .terminal_text import quote_untrusted_path
 
 TRUST_FILE_NAME = "trust.yaml"
@@ -71,13 +74,64 @@ class CustomType:
     header: str
 
 
+_PORT_RE = re.compile(r"[0-9]{1,5}")
+_MAX_PORT = 65535
+_HTTPS_PORT = 443
+_HTTPS_PREFIX = "https://"
+_UPSTREAM_URL_RULE = "the form https://host[:port], with a lowercase host name and no path"
+
+
+@dataclass(frozen=True)
+class UpstreamUrl:
+    """The URL of an upstream, which has no path."""
+
+    host: HostName
+    port: int = _HTTPS_PORT
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.port <= _MAX_PORT:
+            raise ValueError(f"invalid port: {self.port}")
+
+    def __str__(self) -> str:
+        if self.port == _HTTPS_PORT:
+            return f"{_HTTPS_PREFIX}{self.host}"
+        return f"{_HTTPS_PREFIX}{self.host}:{self.port}"
+
+    @classmethod
+    def parse(cls, text: str) -> "UpstreamUrl":
+        """Returns the URL that `text` names.
+
+        Raises ValueError when `text` has another form than `https://<host>`
+        or `https://<host>:<port>`.
+        """
+        if not text.startswith(_HTTPS_PREFIX):
+            raise ValueError(f"not an https URL: {text!r}")
+        host, separator, port = text.removeprefix(_HTTPS_PREFIX).partition(":")
+        if not separator:
+            return cls(HostName(host))
+        if not _PORT_RE.fullmatch(port):
+            raise ValueError(f"invalid port: {port!r}")
+        return cls(HostName(host), int(port))
+
+
+class UpstreamAccess(Enum):
+    """The way in which the box reaches an upstream."""
+
+    # The box sends a request to `http://<name>/`.
+    NAME = "name"
+    # The box sends a request to the URL of the upstream, and the proxy
+    # answers with a certificate from the CA of the run.
+    INTERCEPT = "intercept"
+
+
 @dataclass(frozen=True, kw_only=True)
 class Upstream:
     name: str
     type: BearerType | CustomType
-    url: str
+    url: UpstreamUrl
     secret_path: Path
     read_only: bool = False
+    access: UpstreamAccess = UpstreamAccess.NAME
 
     def read_secret(self) -> str:
         data = _read_owned_file(
@@ -302,23 +356,36 @@ def _parse_read_only(value: dict, *, context: str) -> bool:
     return read_only
 
 
+def _parse_upstream_url(value: object, *, context: str) -> UpstreamUrl:
+    if not isinstance(value, str):
+        raise CommandError(f"url of {context} must be a string")
+    try:
+        return UpstreamUrl.parse(value)
+    except ValueError:
+        raise CommandError(f"url of {context} must have {_UPSTREAM_URL_RULE}") from None
+
+
+def _parse_access(value: dict, *, context: str) -> UpstreamAccess:
+    if "access" not in value:
+        return UpstreamAccess.NAME
+    return parse_member(value["access"], context=f"access of {context}", enum_type=UpstreamAccess)
+
+
 def _parse_upstream(value: object, *, name: str) -> Upstream:
     context = f"upstream {name}"
     check_keys(
         value,
         context=context,
         required={"type", "url", "secret"},
-        optional={"header", "read_only"},
+        optional={"header", "read_only", "access"},
     )
-    url = value["url"]
-    if not isinstance(url, str):
-        raise CommandError(f"url of {context} must be a string")
     return Upstream(
         name=name,
         type=_parse_upstream_type(value, context=context),
-        url=url,
+        url=_parse_upstream_url(value["url"], context=context),
         secret_path=parse_path(value["secret"], context=f"secret of {context}"),
         read_only=_parse_read_only(value, context=context),
+        access=_parse_access(value, context=context),
     )
 
 

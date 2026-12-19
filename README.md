@@ -71,6 +71,8 @@ normalbox needs no hypervisor such as KVM.
   tools start the window of the app through `powershell.exe`. The tools
   start a new `wsl.exe`, so that the window of the app stays open after
   the terminal that ran `start` closes.
+- OpenSSL 3.0 or later, when an upstream has `access: intercept`. See
+  ["Upstreams with `access: intercept`"](docs/trust.md#upstreams-with-access-intercept).
 - `xdg-open` that opens your default browser. Without it, a site that a
   new window or a new tab of the app tries to load is not opened.
   It must meet [the requirements of `xdg-open`](docs/xdg-open.md).

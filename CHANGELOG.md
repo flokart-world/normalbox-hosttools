@@ -11,6 +11,15 @@
   methods `GET` and `HEAD`.
 - `from: {proxy_token: <name>}` in `env` of `config.yaml`, which gives a
   token of the credential proxy that only the upstream `<name>` accepts.
+- The value `intercept` of the key `access` of an upstream, with which the
+  box sends a request to the URL of the service over TLS. The box gets the
+  certificate of a CA that normalbox creates at each start, and must trust
+  it.
+
+### Changed
+- A `url` of an upstream in a form other than `https://<host>` or
+  `https://<host>:<port>` stops each command that reads `trust.yaml`, and
+  not only a run that requests the upstream.
 
 ## 0.1.1 - 2026-12-19
 

@@ -22,7 +22,7 @@ upstreams:
     secret: ~/secrets/gitlab
   rxkv:
     type: bearer
-    url: http://rxkv.example.com:8080/api
+    url: https://rxkv.example.com:8443
     secret: /secrets/rxkv
   backlog:
     type: custom
@@ -30,13 +30,18 @@ upstreams:
     read_only: true
     url: https://example.backlog.com
     secret: /secrets/backlog
+  stripe-test:
+    type: bearer
+    access: intercept
+    url: https://api.stripe.com
+    secret: /secrets/stripe-test
 callback_sites:
   claude-code: [https://claude.ai, https://platform.claude.com]
   intranet: [https://login.example.com:8443, https://claude.ai]
 workspaces:
   rx-devcontainer:
     path: /src/rx-devcontainer
-    upstreams: [rxkv, gitlab, backlog]
+    upstreams: [rxkv, gitlab, backlog, stripe-test]
     callback_sites: [claude-code, intranet]
   plain:
     path: /src/plain

@@ -142,9 +142,8 @@ following limits:
 
 ## Upstreams
 
-A program in the box sends a request for an upstream to `http://<name>/`,
-where `<name>` is the name of the upstream, with
-`Authorization: Bearer <token>`. `<token>` is a token for the
+A program in the box sends a request for an upstream to the address that
+`access` selects, with `Authorization: Bearer <token>`. `<token>` is a token for the
 credential proxy. `config.yaml` can set a token as the value of a
 variable of the box, and can select a token that only 1 upstream
 accepts. See ["config.yaml"](workspace.md#configyaml). The proxy checks
@@ -164,6 +163,7 @@ An upstream has the following keys:
 | `secret` | Required. A file with the secret on 1 line, which only the current user can read. |
 | `header` | Required with the type `custom`, and not allowed with another type. The name of the header that gets the secret. The name must have only letters, digits and `-`, and must start with a letter. It must not be any of `Connection`, `Content-Length`, `Host`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`, because HTTP defines these headers to control the connection, the target or the framing of the request. |
 | `read_only` | Optional. With `true`, the proxy relays only the methods `GET` and `HEAD`, and answers each other method with the status 405. The default is `false`, which relays each method. |
+| `access` | Optional. The address to which the box sends a request for the upstream. With `name`, which is the default, the address is `http://<name>/`, where `<name>` is the name of the upstream. With `intercept`, the address is `url`. See ["Upstreams with `access: intercept`"](#upstreams-with-access-intercept). |
 
 | Type | What the proxy adds | Form of the secret |
 |---|---|---|
@@ -188,6 +188,92 @@ upstreams:
     read_only: true
     url: https://api.example.com
     secret: ~/.config/normalbox/secrets/example
+```
+
+### Upstreams with `access: intercept`
+
+An upstream with `access: intercept` lets a program in the box use the
+URL of the service, such as `https://api.example.com`. The box resolves
+the host of `url` to the address of the credential proxy, and the proxy
+accepts the requests with TLS on the port of `url`.
+
+At each start of the box, the tools create a new CA with the command
+`openssl` of the host. With the CA, they issue a certificate for each
+host that an upstream of the run intercepts. Then they delete the private
+key of the CA. The box gets the certificate of the CA in
+`/run/normalbox/ca.crt`, and gets no private key.
+
+A program in the box connects to an intercepted host only when it trusts
+the certificate of the CA. The workspace must do the following:
+
+- Add the certificate to the CA store of the box, or give it to each
+  program that uses its own list of CAs.
+- Add the certificate when the box starts, and not in the Dockerfile,
+  because the certificate changes at each start.
+- Restart the box within 365 days after its start, because the
+  certificates expire then.
+
+The certificate of the CA has name constraints, which permit only the
+intercepted hosts and the names under these hosts, and permit no IP
+address. So a client that checks the name constraints accepts no
+certificate of the CA for another host.
+
+The proxy resolves an intercepted host with the public DNS server
+`8.8.8.8`, because the DNS server of Docker gives the address of the
+proxy for that host. The following limits apply:
+
+- The host must have a public DNS record.
+- The proxy sends the name of the host to `8.8.8.8`, which Google runs.
+- The proxy cannot reach the upstream when the network of the host
+  blocks DNS to `8.8.8.8`.
+
+2 or more upstreams with `access: intercept` can have the same host and
+port, for example to use 2 secrets of 1 service. The proxy then selects
+the upstream by the token of the request. So each of these upstreams
+accepts only its own token, which `from: {proxy_token: <name>}` of
+`config.yaml` gives. None of them accepts the token of
+`from: proxy_token`. A run stops when `config.yaml` requests such an
+upstream and gives no token of it, because no request could select the
+upstream. An upstream with `access: intercept` that is alone on its host
+and port accepts both tokens.
+
+An upstream with `access: intercept` must meet the following conditions:
+
+- The port of `url` is not 80, where the proxy accepts the requests of
+  the upstreams with `access: name` without TLS.
+- The host of `url` is not the name of an upstream with `access: name`
+  of the same run. An upstream with `access: name` of the same run does
+  not have this host in its `url` either, because the proxy would
+  resolve that host to its own address.
+- The host of `url` is not the host name of the app, which is
+  `<workspace>.localhost` (see [app-gateway.md](app-gateway.md)).
+
+The following upstreams give 2 secrets of 1 service to a workspace, and
+`config.yaml` gives a token of each upstream to a variable of the box:
+
+```yaml
+# trust.yaml
+upstreams:
+  example-development:
+    type: bearer
+    access: intercept
+    url: https://api.example.com
+    secret: ~/.config/normalbox/secrets/example-development
+  example-test:
+    type: bearer
+    access: intercept
+    url: https://api.example.com
+    secret: ~/.config/normalbox/secrets/example-test
+```
+
+```yaml
+# config.yaml
+env:
+  EXAMPLE_DEVELOPMENT_KEY:
+    from: {proxy_token: example-development}
+  EXAMPLE_TEST_KEY:
+    from: {proxy_token: example-test}
+upstreams: [example-development, example-test]
 ```
 
 ## Features

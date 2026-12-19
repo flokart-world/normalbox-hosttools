@@ -5,15 +5,33 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
-from normalbox.credential_proxy import SCRIPT_SOURCE, ProxyTokens, build_config
+from normalbox import credential_proxy
+from normalbox.credential_proxy import (
+    SCRIPT_SOURCE,
+    ProxyHostSet,
+    ProxyTokenSet,
+    build_config,
+    proxy_hosts,
+)
+from normalbox.credential_proxy.certificates import issue_certificates
 from normalbox.errors import CommandError
-from normalbox.trust import BearerType, CustomType, Upstream
+from normalbox.host_name import HostName
+from normalbox.nginx_release import NGINX_IMAGE
+from normalbox.trust import (
+    BearerType,
+    CustomType,
+    Upstream,
+    UpstreamAccess,
+    UpstreamUrl,
+)
 from tests import TESTS_ROOT
+from tests.docker_fixtures import run_docker
 
 _BEARER_TYPE = BearerType()
-_PROXY_TOKENS = ProxyTokens(workspace="ab12", upstreams={})
+_PROXY_TOKENS = ProxyTokenSet(workspace="ab12", upstreams={})
 
 
 class ProxyConfigTest(unittest.TestCase):
@@ -30,12 +48,27 @@ class ProxyConfigTest(unittest.TestCase):
         secret="glpat-abc",
         upstream_type=_BEARER_TYPE,
         read_only=False,
+        access=UpstreamAccess.NAME,
     ):
         path = self.base / f"{name}-secret"
         path.write_text(f"{secret}\n")
         os.chmod(path, 0o600)
         return Upstream(
-            name=name, type=upstream_type, url=url, secret_path=path, read_only=read_only
+            name=name,
+            type=upstream_type,
+            url=UpstreamUrl.parse(url),
+            secret_path=path,
+            read_only=read_only,
+            access=access,
+        )
+
+    def intercepted(self, name, *, url="https://api.stripe.com", upstream_type=_BEARER_TYPE):
+        return self.upstream(
+            name=name,
+            url=url,
+            secret=f"sk_{name}",
+            upstream_type=upstream_type,
+            access=UpstreamAccess.INTERCEPT,
         )
 
     def backlog(self, *, header="Backlog-API-Key", secret="k3y!", read_only=False):
@@ -47,12 +80,20 @@ class ProxyConfigTest(unittest.TestCase):
             read_only=read_only,
         )
 
-    def server_of(self, *, text, name):
+    def server_of(self, *, text, name, listen="80"):
         match = re.search(
-            rf"server {{\n    listen 80;\n    server_name {name};\n.*?\n}}\n", text, re.S
+            rf"server {{\n    listen {listen};\n    server_name {name};\n.*?\n}}\n", text, re.S
         )
         self.assertIsNotNone(match, text)
         return match[0]
+
+    def selections(self, server):
+        """Returns the tokens of the server and the names of the upstreams that they select."""
+        return re.findall(
+            r'if \(\$http_authorization = "Bearer (\w+)"\) \{\n'
+            r" *set \$normalbox_selected ([\w-]+);",
+            server,
+        )
 
     def test_relays_each_upstream_with_the_secret_from_its_file(self):
         text = build_config(
@@ -79,7 +120,7 @@ class ProxyConfigTest(unittest.TestCase):
     def test_server_block_in_full(self):
         # The order matters, because the guard reads the variable that the
         # script computes from the variables set before it.
-        proxy_tokens = ProxyTokens(workspace="ab12", upstreams={"gitlab": "cd34"})
+        proxy_tokens = ProxyTokenSet(workspace="ab12", upstreams={"gitlab": "cd34"})
         server = self.server_of(
             text=build_config(upstreams=[self.upstream()], proxy_tokens=proxy_tokens),
             name="gitlab",
@@ -123,19 +164,131 @@ class ProxyConfigTest(unittest.TestCase):
     def test_accepts_only_the_proxy_tokens_of_the_upstream(self):
         text = build_config(
             upstreams=[self.upstream(), self.backlog()],
-            proxy_tokens=ProxyTokens(workspace="ab12", upstreams={"gitlab": "cd34"}),
+            proxy_tokens=ProxyTokenSet(workspace="ab12", upstreams={"gitlab": "cd34"}),
         )
-        cases = (("gitlab", ["ab12", "cd34"]), ("backlog", ["ab12"]))
-        for name, accepted in cases:
+        cases = (
+            ("gitlab", [("ab12", "gitlab"), ("cd34", "gitlab")]),
+            ("backlog", [("ab12", "backlog")]),
+        )
+        for name, selections in cases:
             with self.subTest(name):
                 server = self.server_of(text=text, name=name)
-                self.assertEqual(
-                    re.findall(r'if \(\$http_authorization = "Bearer (\w+)"\)', server), accepted
-                )
+                self.assertEqual(self.selections(server), selections)
                 self.assertIn(
-                    'if ($normalbox_authorized = "") {\n        return 401 "Unauthorized\\n";',
+                    'if ($normalbox_selected = "") {\n        return 401 "Unauthorized\\n";',
                     server,
                 )
+
+    def test_intercept_server_block_in_full(self):
+        proxy_tokens = ProxyTokenSet(workspace="ab12", upstreams={"stripe-test": "cd34"})
+        server = self.server_of(
+            text=build_config(
+                upstreams=[self.intercepted("stripe-test")], proxy_tokens=proxy_tokens
+            ),
+            name="api.stripe.com",
+            listen="443 ssl",
+        )
+        self.assertEqual(
+            server,
+            (TESTS_ROOT / "credential_proxy" / "stripe-server-block.conf").read_text(),
+        )
+
+    def test_upstreams_that_share_a_host_accept_only_their_own_tokens(self):
+        upstreams = [
+            self.intercepted("stripe-development"),
+            self.intercepted("stripe-test", upstream_type=CustomType("X-Key")),
+            self.intercepted("stripe-other"),
+        ]
+        proxy_tokens = ProxyTokenSet(
+            workspace="ab12",
+            upstreams={"stripe-development": "cd34", "stripe-test": "ef56", "stripe-other": "ab78"},
+        )
+        text = build_config(upstreams=upstreams, proxy_tokens=proxy_tokens)
+        server = self.server_of(text=text, name="api.stripe.com", listen="443 ssl")
+        self.assertEqual(
+            self.selections(server),
+            [("cd34", "stripe-development"), ("ef56", "stripe-test"), ("ab78", "stripe-other")],
+        )
+        self.assertEqual(text.count("server_name api.stripe.com;"), 1)
+        for upstream in upstreams:
+            with self.subTest(upstream.name):
+                self.assertIn(f"    location @{upstream.name} {{\n", server)
+        self.assertIn("proxy_set_header X-Key $normalbox_credential;", server)
+
+    def test_an_intercepted_host_gets_a_server_for_each_port(self):
+        text = build_config(
+            upstreams=[
+                self.intercepted("stripe-test"),
+                self.intercepted("stripe-files", url="https://api.stripe.com:8443"),
+            ],
+            proxy_tokens=_PROXY_TOKENS,
+        )
+        for listen, name in (("443 ssl", "stripe-test"), ("8443 ssl", "stripe-files")):
+            with self.subTest(listen):
+                server = self.server_of(text=text, name="api.stripe.com", listen=listen)
+                self.assertEqual(self.selections(server), [("ab12", name)])
+        for port in (443, 8443):
+            self.assertIn(
+                f"    listen {port} ssl default_server;\n    ssl_reject_handshake on;\n"
+                '    return 404 "Not Found\\n";\n',
+                text,
+            )
+
+    def test_a_config_without_intercept_listens_only_on_the_port_80(self):
+        text = build_config(upstreams=[self.upstream()], proxy_tokens=_PROXY_TOKENS)
+        self.assertEqual(re.findall(r"listen (\d+)", text), ["80", "80"])
+
+    def test_returns_the_host_names_of_the_upstreams(self):
+        upstreams = [
+            self.intercepted("stripe-test"),
+            self.upstream(),
+            self.intercepted("stripe-files", url="https://api.stripe.com:8443"),
+            self.intercepted("github", url="https://api.github.com"),
+        ]
+        hosts = proxy_hosts(upstreams)
+        self.assertEqual(
+            hosts,
+            ProxyHostSet(
+                upstream_names=("gitlab",),
+                intercepted_hosts=(HostName("api.stripe.com"), HostName("api.github.com")),
+            ),
+        )
+        self.assertEqual(hosts.aliases(), ["gitlab", "api.stripe.com", "api.github.com"])
+
+    def test_rejects_hosts_that_would_resolve_to_the_proxy(self):
+        cases = {
+            "name upstream to an intercepted host": (
+                [self.intercepted("stripe-test"), self.upstream(url="https://api.stripe.com")],
+                "^upstream gitlab has access name and the host api.stripe.com,"
+                " which another upstream of the run intercepts$",
+            ),
+            "intercepted host that is the name of an upstream": (
+                [self.upstream(name="internal"), self.intercepted("x", url="https://internal")],
+                "^upstream x intercepts the host internal, which is the name of another"
+                " upstream of the run$",
+            ),
+            "port 80": (
+                [self.intercepted("stripe-test", url="https://api.stripe.com:80")],
+                "^upstream stripe-test has access intercept, so its url must not have the port 80",
+            ),
+        }
+        for label, (upstreams, message) in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(CommandError, message):
+                build_config(upstreams=upstreams, proxy_tokens=_PROXY_TOKENS)
+
+    def test_rejects_an_upstream_that_shares_its_host_without_its_own_token(self):
+        with self.assertRaisesRegex(
+            CommandError,
+            "^upstream stripe-test shares the host api.stripe.com and the port 443 with another"
+            " upstream, so env of config.yaml must give its token with"
+            " 'from: {proxy_token: stripe-test}'$",
+        ):
+            build_config(
+                upstreams=[self.intercepted("stripe-development"), self.intercepted("stripe-test")],
+                proxy_tokens=ProxyTokenSet(
+                    workspace="ab12", upstreams={"stripe-development": "cd34"}
+                ),
+            )
 
     def test_checks_the_certificate_of_the_upstream(self):
         server = self.server_of(
@@ -149,30 +302,6 @@ class ProxyConfigTest(unittest.TestCase):
         self.assertIn(
             'listen 80 default_server;\n    return 404 "Not Found\\n";',
             build_config(upstreams=[self.upstream()], proxy_tokens=_PROXY_TOKENS),
-        )
-
-    def test_rejects_a_url_that_is_not_https_host_and_port(self):
-        for url in (
-            "http://gitlab.example.com",
-            "https://gitlab.example.com/",
-            "https://gitlab.example.com/api",
-            "https://GitLab.example.com",
-            "https://gitlab.example.com:0",
-            "https://gitlab.example.com:65536",
-            "https://user@gitlab.example.com",
-            "https://gitlab.example.com;",
-            "https://gitlab.example.com\n",
-        ):
-            with (
-                self.subTest(url),
-                self.assertRaisesRegex(CommandError, "url of upstream gitlab .* must have"),
-            ):
-                build_config(upstreams=[self.upstream(url=url)], proxy_tokens=_PROXY_TOKENS)
-
-    def test_accepts_a_port_in_range(self):
-        build_config(
-            upstreams=[self.upstream(url="https://gitlab.example.com:65535")],
-            proxy_tokens=_PROXY_TOKENS,
         )
 
     def test_answers_an_error_when_the_script_gives_no_secret(self):
@@ -215,6 +344,153 @@ class ProxyConfigTest(unittest.TestCase):
                 ),
             ):
                 build_config(upstreams=[self.backlog(secret=secret)], proxy_tokens=_PROXY_TOKENS)
+
+
+_PYTHON_IMAGE = "python:3-alpine"
+_INTERCEPTED_HOST = "api.example.com"
+# A public host that answers a GET without a valid secret.
+_RELAYED_HOST = "example.com"
+
+
+def _build_request(*, host, token, method="POST"):
+    return (
+        f"{method} / HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n"
+        "Content-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+
+
+@unittest.skipUnless(
+    os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
+    "set NORMALBOX_DOCKER_TESTS=1 to run containers with Docker and the network",
+)
+class InterceptServerTest(unittest.TestCase):
+    """Starts nginx with 2 upstreams that share an intercepted host, and 1 that it relays.
+
+    The 2 upstreams that share a host are read-only, so the location of each
+    answers POST itself. The relayed upstream is the public host
+    `_RELAYED_HOST`, so its test needs a connection to the Internet.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        secrets = self.base / "secrets"
+        secrets.mkdir()
+        upstreams = []
+        for name, host, read_only in (
+            ("first", _INTERCEPTED_HOST, True),
+            ("second", _INTERCEPTED_HOST, True),
+            ("relayed", _RELAYED_HOST, False),
+        ):
+            path = secrets / name
+            path.write_text(f"secret-of-{name}\n")
+            os.chmod(path, 0o600)
+            upstreams.append(
+                Upstream(
+                    name=name,
+                    type=_BEARER_TYPE,
+                    url=UpstreamUrl.parse(f"https://{host}"),
+                    secret_path=path,
+                    read_only=read_only,
+                    access=UpstreamAccess.INTERCEPT,
+                )
+            )
+        config = build_config(
+            upstreams=upstreams,
+            proxy_tokens=ProxyTokenSet(
+                workspace="ws00", upstreams={"first": "1a", "second": "2b", "relayed": "3c"}
+            ),
+        )
+        hosts = proxy_hosts(upstreams)
+        certificates = issue_certificates(hosts=hosts.intercepted_hosts)
+        # nginx of the image reads the files as another user than the owner.
+        for path in secrets.iterdir():
+            os.chmod(path, 0o644)
+        (self.base / "default.conf").write_text(config)
+        (self.base / "ca.crt").write_text(certificates.ca_certificate)
+        tls = self.base / "tls"
+        tls.mkdir()
+        for host, certificate_and_key in certificates.sites.items():
+            (tls / credential_proxy.certificate_file_name(host)).write_text(
+                certificate_and_key.certificate
+            )
+            (tls / credential_proxy.key_file_name(host)).write_text(certificate_and_key.key)
+            os.chmod(tls / credential_proxy.key_file_name(host), 0o644)
+        script = self.base / "njs"
+        script.mkdir()
+        shutil.copy(SCRIPT_SOURCE, script / Path(credential_proxy.SCRIPT_TARGET).name)
+
+        self.network = f"normalbox-test-{uuid.uuid4().hex[:12]}"
+        run_docker("network", "create", self.network)
+        self.addCleanup(run_docker, "network", "rm", self.network, check=False)
+        aliases = [option for alias in hosts.aliases() for option in ("--network-alias", alias)]
+        proxy = run_docker(
+            *("create", "--network", self.network, *aliases),
+            *(NGINX_IMAGE, *credential_proxy.COMMAND),
+        ).stdout.strip()
+        self.addCleanup(run_docker, "rm", "-f", proxy, check=False)
+        # The files are copied, because the daemon can be on another file
+        # system than the test.
+        for source, target in (
+            (self.base / "default.conf", credential_proxy.CONFIG_TARGET),
+            (script, str(Path(credential_proxy.SCRIPT_TARGET).parent)),
+            (secrets, credential_proxy.SECRET_DIR_TARGET),
+            (tls, credential_proxy.TLS_DIR_TARGET),
+        ):
+            run_docker("cp", str(source), f"{proxy}:{target}")
+        run_docker("start", proxy)
+
+    def ask(self, *requests):
+        """Returns the answer of the proxy to each pair of a name for SNI and a request."""
+        client = run_docker(
+            *("create", "-i", "--network", self.network, _PYTHON_IMAGE),
+            *("python", "/client.py", _INTERCEPTED_HOST, "/ca.crt"),
+        ).stdout.strip()
+        self.addCleanup(run_docker, "rm", "-f", client, check=False)
+        run_docker(
+            "cp",
+            str(TESTS_ROOT / "credential_proxy" / "intercept_client.py"),
+            f"{client}:/client.py",
+        )
+        run_docker("cp", str(self.base / "ca.crt"), f"{client}:/ca.crt")
+        result = run_docker("start", "-a", "-i", client, input_text=json.dumps(requests))
+        return json.loads(result.stdout)
+
+    def test_selects_the_upstream_by_its_token(self):
+        first, second = self.ask(
+            (_INTERCEPTED_HOST, _build_request(host=_INTERCEPTED_HOST, token="1a")),
+            (_INTERCEPTED_HOST, _build_request(host=_INTERCEPTED_HOST, token="2b")),
+        )
+        self.assertTrue(first.startswith("HTTP/1.1 405 "), first)
+        self.assertTrue(first.endswith("upstream first is read-only\n"), first)
+        self.assertTrue(second.endswith("upstream second is read-only\n"), second)
+
+    def test_relays_a_request_to_the_upstream_over_verified_tls(self):
+        # The proxy resolves the host with its resolver, sends the host in
+        # SNI and verifies the certificate of the upstream.
+        (answer,) = self.ask(
+            (_RELAYED_HOST, _build_request(host=_RELAYED_HOST, token="3c", method="GET"))
+        )
+        self.assertTrue(answer.startswith("HTTP/1.1 200 "), answer)
+        self.assertIn("Example Domain", answer)
+
+    def test_rejects_the_workspace_token_on_a_shared_host(self):
+        (answer,) = self.ask(
+            (_INTERCEPTED_HOST, _build_request(host=_INTERCEPTED_HOST, token="ws00"))
+        )
+        self.assertTrue(answer.startswith("HTTP/1.1 401 "), answer)
+
+    def test_rejects_the_handshake_for_another_host(self):
+        self.assertEqual(
+            self.ask(("other.example", _build_request(host="other.example", token="1a"))),
+            [None],
+        )
+
+    def test_answers_404_to_a_request_for_another_host(self):
+        (answer,) = self.ask((_INTERCEPTED_HOST, _build_request(host="other.example", token="1a")))
+        self.assertTrue(answer.startswith("HTTP/1.1 404 "), answer)
+        self.assertTrue(answer.endswith("\r\n\r\nNot Found\n"), answer)
 
 
 def accepted_at_start(upstream):
@@ -304,7 +580,7 @@ class CredentialScriptTest(unittest.TestCase):
             upstream = Upstream(
                 name="gitlab",
                 type=upstream_type,
-                url="https://gitlab.example.com",
+                url=UpstreamUrl.parse("https://gitlab.example.com"),
                 secret_path=self.secret_file,
             )
             for secret in secrets:

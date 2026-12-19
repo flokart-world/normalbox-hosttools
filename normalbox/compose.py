@@ -8,9 +8,11 @@ a capability that Docker does not keep by default. The containers that load
 the egress limits are not services of the project, and they have NET_ADMIN.
 """
 
+import contextlib
 import copy
 import json
 import os
+import shutil
 from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -20,6 +22,7 @@ from . import callback_relay, credential_proxy, seccomp, shared_images, sidecar_
 from .app_gateway import proxy as app_gateway_proxy
 from .cdi_device_name import CdiDeviceName
 from .container_runtime import CONTAINER_RUNTIME
+from .credential_proxy.certificates import SiteCredentialSet, issue_certificates
 from .docker_client import DockerClient
 from .errors import CommandError
 from .features.base import (
@@ -40,12 +43,14 @@ from .guest_config import (
     WorkspaceProxyToken,
 )
 from .images import image_name
-from .trust import Trust, Upstream
+from .trust import Trust, Upstream, UpstreamAccess
 from .workspace import Workspace
 
 APP_PORT = 8000
 COMPOSE_FILE_NAME = "compose.json"
 CREDENTIAL_PROXY_CONFIG_FILE_NAME = "proxy.conf"
+CA_CERTIFICATE_FILE_NAME = "ca.crt"
+SITE_CERTIFICATES_DIR_NAME = "tls"
 SECCOMP_PROFILE_FILE_NAME = "seccomp.json"
 FEATURE_RUNTIME_ROOT_NAME = "features"
 
@@ -64,6 +69,8 @@ APP_GATEWAY_PROXY_SERVICE = f"{_SERVICE_PREFIX}app-gateway-proxy"
 # stub programs into a temporary directory and run them.
 _BOX_TMPFS = "/tmp:size=2g,mode=1777,exec"
 _TOKEN_TARGET = "/run/normalbox/token"
+_CA_CERTIFICATE_TARGET = "/run/normalbox/ca.crt"
+_PUBLIC_FILE_MODE = 0o644
 _TIMEZONE_FILE = "/etc/timezone"
 
 _WORKSPACE_VAR = "NORMALBOX_WORKSPACE"
@@ -85,6 +92,9 @@ class ProjectPlan:
 
     `document` holds the values as the containers must get them, without the escape of Compose.
 
+    `intercept_tls` holds the certificate of the CA, which the box mounts,
+    and the certificates and the private keys of the intercepted hosts,
+    which the credential proxy mounts.
     `host_directories` must exist on the host before the project starts.
     `writable_bind_sources` are the paths of the host that the box mounts
     and can write.
@@ -96,6 +106,7 @@ class ProjectPlan:
     document: dict
     seccomp_profile: dict
     credential_proxy_config: str | None
+    intercept_tls: SiteCredentialSet | None
     host_directories: tuple[Path, ...]
     writable_bind_sources: tuple[Path, ...]
     feature_runtime_dirs: tuple[Path, ...]
@@ -146,6 +157,14 @@ def credential_proxy_config_path(ws: Workspace) -> Path:
 
 def seccomp_profile_path(ws: Workspace) -> Path:
     return ws.runtime_dir / SECCOMP_PROFILE_FILE_NAME
+
+
+def ca_certificate_path(ws: Workspace) -> Path:
+    return ws.runtime_dir / CA_CERTIFICATE_FILE_NAME
+
+
+def site_certificates_dir(ws: Workspace) -> Path:
+    return ws.runtime_dir / SITE_CERTIFICATES_DIR_NAME
 
 
 def feature_runtime_root(ws: Workspace) -> Path:
@@ -213,7 +232,7 @@ def _check_env_names(feature_env_names: Set[str], *, config: GuestConfig) -> Non
 
 
 def _build_workspace_env(
-    *, config: GuestConfig, proxy_tokens: credential_proxy.ProxyTokens | None
+    *, config: GuestConfig, proxy_tokens: credential_proxy.ProxyTokenSet | None
 ) -> dict[str, str]:
     env = {}
     for name, value in config.env.items():
@@ -232,18 +251,19 @@ def _build_workspace_env(
     return env
 
 
-def _generate_proxy_tokens(config: GuestConfig) -> credential_proxy.ProxyTokens:
+def _generate_proxy_tokens(config: GuestConfig) -> credential_proxy.ProxyTokenSet:
     """Returns new proxy tokens, with a token for each upstream that `env` of `config` names."""
     upstream_names = sorted(
         {value.upstream for value in config.env.values() if isinstance(value, UpstreamProxyToken)}
     )
-    return credential_proxy.ProxyTokens(
+    return credential_proxy.ProxyTokenSet(
         workspace=tokens.generate_token(),
         upstreams={name: tokens.generate_token() for name in upstream_names},
     )
 
 
 def _build_credential_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream, ...]) -> dict:
+    hosts = credential_proxy.proxy_hosts(upstreams)
     secret_mounts = [
         _build_bind_mount(
             source=upstream.secret_path,
@@ -275,9 +295,32 @@ def _build_credential_proxy_service(*, ws: Workspace, upstreams: tuple[Upstream,
                 read_only=True,
             ),
             *secret_mounts,
+            *(
+                [
+                    _build_bind_mount(
+                        source=site_certificates_dir(ws),
+                        target=credential_proxy.TLS_DIR_TARGET,
+                        read_only=True,
+                    )
+                ]
+                if hosts.intercepted_hosts
+                else []
+            ),
         ],
-        "networks": {"default": {"aliases": [upstream.name for upstream in upstreams]}},
+        "networks": {"default": {"aliases": hosts.aliases()}},
     }
+
+
+def _check_app_host(upstreams: tuple[Upstream, ...], *, app_host: str) -> None:
+    # The network holder has the host name of the app as an alias, and the
+    # credential proxy has the host of each intercepting upstream. The same
+    # alias on both would make the DNS server of Docker give either container.
+    for upstream in upstreams:
+        if upstream.access is UpstreamAccess.INTERCEPT and str(upstream.url.host) == app_host:
+            raise CommandError(
+                f"upstream {upstream.name} intercepts the host {app_host},"
+                " which is the host name of the app"
+            )
 
 
 def _build_network_holder_service(*, app_host: str) -> dict:
@@ -325,7 +368,9 @@ def build_plan_draft(
     `workspace_dependency_set`, because the names of all of them are
     reserved against config.yaml in every run.
     The call issues new proxy tokens and reads the secrets of the requested
-    upstreams to check them, but uses no network and changes no file.
+    upstreams to check them, but uses no network. It issues the
+    certificates of the intercepted hosts with openssl in a temporary
+    directory, and changes no other file.
     """
     env_ledger = trust.global_scoped_feature_registry.env_ledger
     _check_env_names(
@@ -449,13 +494,23 @@ def build_plan_draft(
     upstreams = ws.grant.select_upstreams(config.upstreams)
     proxy_tokens = None
     credential_proxy_config = None
+    intercept_tls = None
     if upstreams:
-        services[CREDENTIAL_PROXY_SERVICE] = _build_credential_proxy_service(
-            ws=ws, upstreams=upstreams
-        )
         proxy_tokens = _generate_proxy_tokens(config)
         credential_proxy_config = credential_proxy.build_config(
             upstreams=upstreams, proxy_tokens=proxy_tokens
+        )
+        _check_app_host(upstreams, app_host=ws.app_host)
+        intercepted_hosts = credential_proxy.proxy_hosts(upstreams).intercepted_hosts
+        if intercepted_hosts:
+            intercept_tls = issue_certificates(hosts=intercepted_hosts)
+            box["volumes"].append(
+                _build_bind_mount(
+                    source=ca_certificate_path(ws), target=_CA_CERTIFICATE_TARGET, read_only=True
+                )
+            )
+        services[CREDENTIAL_PROXY_SERVICE] = _build_credential_proxy_service(
+            ws=ws, upstreams=upstreams
         )
         box["depends_on"].append(CREDENTIAL_PROXY_SERVICE)
 
@@ -476,6 +531,7 @@ def build_plan_draft(
             document=document,
             seccomp_profile=seccomp.build_box_profile(),
             credential_proxy_config=credential_proxy_config,
+            intercept_tls=intercept_tls,
             host_directories=tuple(host_directories),
             writable_bind_sources=tuple(
                 mount.source for mount in bind_mounts if not mount.read_only
@@ -494,6 +550,37 @@ def _escape_interpolation(text: str) -> str:
     # the keys too, but a key never holds '$', because the names of
     # services, volumes and variables do not allow it.
     return text.replace("$", "$$")
+
+
+def _remove_certificates(ws: Workspace) -> None:
+    ca_certificate_path(ws).unlink(missing_ok=True)
+    with contextlib.suppress(FileNotFoundError):
+        shutil.rmtree(site_certificates_dir(ws))
+
+
+def _write_certificates(intercept_tls: SiteCredentialSet | None, *, ws: Workspace) -> None:
+    # The hosts of the previous run can differ, so no file of it stays.
+    _remove_certificates(ws)
+    if intercept_tls is None:
+        return
+    # The certificate of the CA is public, and the user of the box can
+    # differ from the Unix user of the host.
+    write_atomically(
+        intercept_tls.ca_certificate, path=ca_certificate_path(ws), mode=_PUBLIC_FILE_MODE
+    )
+    directory = site_certificates_dir(ws)
+    make_private_directory(directory)
+    for host, certificate_and_key in intercept_tls.sites.items():
+        write_atomically(
+            certificate_and_key.certificate,
+            path=directory / credential_proxy.certificate_file_name(host),
+            mode=PRIVATE_FILE_MODE,
+        )
+        write_atomically(
+            certificate_and_key.key,
+            path=directory / credential_proxy.key_file_name(host),
+            mode=PRIVATE_FILE_MODE,
+        )
 
 
 def write_plan(plan: ProjectPlan, *, ws: Workspace) -> Path:
@@ -519,6 +606,7 @@ def write_plan(plan: ProjectPlan, *, ws: Workspace) -> Path:
             path=credential_proxy_config_path(ws),
             mode=PRIVATE_FILE_MODE,
         )
+    _write_certificates(plan.intercept_tls, ws=ws)
     compose_file = compose_file_path(ws)
     write_atomically(
         _escape_interpolation(json.dumps(plan.document, indent=2)),
@@ -531,3 +619,4 @@ def write_plan(plan: ProjectPlan, *, ws: Workspace) -> Path:
 def remove_plan_files(ws: Workspace) -> None:
     for path in (compose_file_path(ws), credential_proxy_config_path(ws), seccomp_profile_path(ws)):
         path.unlink(missing_ok=True)
+    _remove_certificates(ws)

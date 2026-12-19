@@ -18,6 +18,7 @@ from normalbox.compose import (
     remove_plan_files,
     write_plan,
 )
+from normalbox.credential_proxy.certificates import CertificateAndKey, SiteCredentialSet
 from normalbox.docker_client import DockerClient
 from normalbox.entry_names import ENTRY_NAME_RE
 from normalbox.errors import CommandError
@@ -37,10 +38,11 @@ from normalbox.features.base import (
 from normalbox.features.claude import ClaudeUnscopedFeature
 from normalbox.features.vscode.feature import VscodeUnscopedFeature
 from normalbox.guest_config import GuestConfig, UpstreamProxyToken, WorkspaceProxyToken
+from normalbox.host_name import HostName
 from normalbox.integrations.claude_vscode import ClaudeVscodeIntegration
 from normalbox.realm import Realm
 from normalbox.seccomp import build_box_profile
-from normalbox.trust import BearerType, Trust, Upstream
+from normalbox.trust import BearerType, Trust, Upstream, UpstreamAccess, UpstreamUrl
 from normalbox.workspace import Workspace
 from tests.app_fixtures import FakeApp
 from tests.docker_client_fixtures import TEST_DOCKER_CLIENT
@@ -174,7 +176,10 @@ class BuildPlanTest(unittest.TestCase):
         path.write_text(f"{name}-value\n")
         os.chmod(path, 0o600)
         return Upstream(
-            name=name, type=BearerType(), url=f"https://{name}.example.com", secret_path=path
+            name=name,
+            type=BearerType(),
+            url=UpstreamUrl.parse(f"https://{name}.example.com"),
+            secret_path=path,
         )
 
     def setUp(self):
@@ -769,6 +774,68 @@ class BuildPlanTest(unittest.TestCase):
         self.assertIn(f'"Bearer {env["NGINX_TOKEN"]}"', rxkv)
         self.assertNotIn(env["GITLAB_TOKEN"], rxkv)
 
+    def test_an_intercepted_upstream_gets_its_host_and_the_certificates(self):
+        stripe = replace(
+            self.upstream("stripe-test"),
+            url=UpstreamUrl.parse("https://api.stripe.com"),
+            access=UpstreamAccess.INTERCEPT,
+        )
+        config = GuestConfig(
+            env={"STRIPE_KEY": UpstreamProxyToken("stripe-test")}, upstreams=("stripe-test", "rxkv")
+        )
+        upstreams = {**self.upstreams, "stripe-test": stripe}
+        plan = self.build(config, ws=self.workspace(upstreams=upstreams))
+        services = plan.document["services"]
+        credential_proxy = services["reserved_credential-proxy"]
+        self.assertEqual(
+            credential_proxy["networks"]["default"]["aliases"], ["rxkv", "api.stripe.com"]
+        )
+        run_dir = self.base / "run" / "normalbox" / "ws"
+        self.assertIn(
+            {
+                "type": "bind",
+                "source": str(run_dir / "tls"),
+                "target": "/etc/nginx/tls",
+                "read_only": True,
+            },
+            credential_proxy["volumes"],
+        )
+        self.assertIn(
+            {
+                "type": "bind",
+                "source": str(run_dir / "ca.crt"),
+                "target": "/run/normalbox/ca.crt",
+                "read_only": True,
+            },
+            services["reserved_box"]["volumes"],
+        )
+        self.assertEqual(list(plan.intercept_tls.sites), [HostName("api.stripe.com")])
+        self.assertIn("server_name api.stripe.com;", plan.credential_proxy_config)
+
+    def test_a_run_without_intercept_has_no_certificates(self):
+        plan = self.build(
+            GuestConfig(upstreams=("rxkv",)), ws=self.workspace(upstreams=self.upstreams)
+        )
+        self.assertIsNone(plan.intercept_tls)
+        self.assertNotIn(
+            "/run/normalbox/ca.crt",
+            [volume["target"] for volume in plan.document["services"]["reserved_box"]["volumes"]],
+        )
+
+    def test_rejects_an_upstream_that_intercepts_the_host_name_of_the_app(self):
+        upstream = replace(
+            self.upstream("app"),
+            url=UpstreamUrl.parse("https://ws.localhost"),
+            access=UpstreamAccess.INTERCEPT,
+        )
+        with self.assertRaisesRegex(
+            CommandError,
+            "^upstream app intercepts the host ws.localhost, which is the host name of the app$",
+        ):
+            self.build(
+                GuestConfig(upstreams=("app",)), ws=self.workspace(upstreams={"app": upstream})
+            )
+
     def test_draft_uses_no_network(self):
         with mock.patch(
             "urllib.request.urlopen", side_effect=AssertionError("the draft used the network")
@@ -856,11 +923,14 @@ class WritePlanTest(unittest.TestCase):
         self.ws = Workspace(make_grant(name="ws", path=self.base))
         self.run_dir = self.base / "run" / "normalbox" / "ws"
 
-    def plan(self, *, credential_proxy_config, document=None, host_directories=()):
+    def plan(
+        self, *, credential_proxy_config, intercept_tls=None, document=None, host_directories=()
+    ):
         return ProjectPlan(
             document=document or {"name": "x"},
             seccomp_profile={"defaultAction": "SCMP_ACT_ERRNO"},
             credential_proxy_config=credential_proxy_config,
+            intercept_tls=intercept_tls,
             host_directories=host_directories,
             writable_bind_sources=(),
             feature_runtime_dirs=(),
@@ -914,8 +984,49 @@ class WritePlanTest(unittest.TestCase):
         write_plan(self.plan(credential_proxy_config=None), ws=self.ws)
         self.assertFalse((self.run_dir / "proxy.conf").exists())
 
-    def test_remove_deletes_the_files(self):
+    def test_writes_the_certificates_and_removes_those_of_the_previous_run(self):
+        def intercept_tls(host):
+            return SiteCredentialSet(
+                ca_certificate=f"ca of {host}",
+                sites={
+                    HostName(host): CertificateAndKey(certificate=f"crt {host}", key=f"key {host}")
+                },
+            )
+
+        write_plan(
+            self.plan(credential_proxy_config="conf", intercept_tls=intercept_tls("a.example")),
+            ws=self.ws,
+        )
+        write_plan(
+            self.plan(credential_proxy_config="conf", intercept_tls=intercept_tls("b.example")),
+            ws=self.ws,
+        )
+        tls = self.run_dir / "tls"
+        self.assertEqual((self.run_dir / "ca.crt").read_text(), "ca of b.example")
+        self.assertEqual(
+            sorted(path.name for path in tls.iterdir()), ["b.example.crt", "b.example.key"]
+        )
+        self.assertEqual((tls / "b.example.key").read_text(), "key b.example")
+        self.assertEqual(os.stat(self.run_dir / "ca.crt").st_mode & 0o777, 0o644)
+        self.assertEqual(os.stat(tls).st_mode & 0o777, 0o700)
+        for name in ("b.example.crt", "b.example.key"):
+            with self.subTest(name):
+                self.assertEqual(os.stat(tls / name).st_mode & 0o777, 0o600)
         write_plan(self.plan(credential_proxy_config="conf"), ws=self.ws)
+        self.assertFalse((self.run_dir / "ca.crt").exists())
+        self.assertFalse(tls.exists())
+
+    def test_remove_deletes_the_files(self):
+        write_plan(
+            self.plan(
+                credential_proxy_config="conf",
+                intercept_tls=SiteCredentialSet(
+                    ca_certificate="ca",
+                    sites={HostName("a.example"): CertificateAndKey(certificate="crt", key="key")},
+                ),
+            ),
+            ws=self.ws,
+        )
         remove_plan_files(self.ws)
         self.assertEqual(list(self.run_dir.iterdir()), [])
         remove_plan_files(self.ws)

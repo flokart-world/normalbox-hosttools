@@ -11,9 +11,10 @@ for each request. No copy of the secret is made.
 
 The values are written into the configuration without quoting rules of
 nginx, so every value must have a form that needs no quoting. This module
-checks the URLs and the header names. The names of the upstreams follow the rule of
-entry_names.py, which `trust.py` checks, and the proxy tokens come from
-`tokens.generate_token`.
+checks the header names. `trust.py` gives each URL as an `UpstreamUrl`,
+whose host needs no quoting, and the names of the upstreams follow the
+rule of entry_names.py, which `trust.py` checks. The proxy tokens come
+from `tokens.generate_token`.
 """
 
 import re
@@ -23,13 +24,22 @@ from pathlib import Path
 from typing import assert_never
 
 from ..errors import CommandError
+from ..host_name import HostName
 from ..terminal_text import quote_untrusted_path
-from ..trust import TRUST_FILE_NAME, BearerType, CustomType, Upstream
+from ..trust import (
+    TRUST_FILE_NAME,
+    BearerType,
+    CustomType,
+    Upstream,
+    UpstreamAccess,
+    UpstreamUrl,
+)
 
 CONFIG_TARGET = "/etc/nginx/conf.d/default.conf"
 SCRIPT_SOURCE = Path(__file__).parent / "credential.js"
 SCRIPT_TARGET = "/etc/nginx/njs/credential.js"
 SECRET_DIR_TARGET = "/run/secrets"
+TLS_DIR_TARGET = "/etc/nginx/tls"
 # The nginx.conf of nginx:1.31.10-alpine has no include in the main
 # context, where load_module must be.
 COMMAND = ("nginx", "-g", "daemon off; load_module modules/ngx_http_js_module.so;")
@@ -46,14 +56,13 @@ _READ_TIMEOUT = "300s"
 _VERIFY_DEPTH = 3
 # The CA bundle of nginx:1.31.10-alpine.
 _CA_CERTIFICATES = "/etc/ssl/certs/ca-certificates.crt"
-
-# A label of the host name has at most 63 characters (RFC 1035).
-_HOST_LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
-# The URL has no path, so proxy_pass relays the URI of the request as it is.
-_URL_RE = re.compile(
-    rf"https://(?P<host>{_HOST_LABEL}(\.{_HOST_LABEL})*)(:(?P<port>[0-9]{{1,5}}))?"
-)
-_URL_RULE = "the form https://host[:port], with a lowercase host name and no path"
+# An intercepted host is an alias of the proxy in the network of the
+# project, so the DNS server of Docker gives the address of the proxy for
+# that host. The proxy asks this public server for the address of the
+# upstream instead.
+_INTERCEPT_RESOLVER = "8.8.8.8"
+_NAME_PORT = 80
+_NOT_FOUND_LINE = 'return 404 "Not Found\\n";'
 
 _BEARER_SECRET_RE = re.compile(r"[A-Za-z0-9._~+/-]+=*")
 _BEARER_SECRET_RULE = "the form of b64token in RFC 6750"
@@ -96,29 +105,93 @@ _HEADER_NAME_RULE = (
 )
 
 
-_MAX_PORT = 65535
-
-
 @dataclass(frozen=True)
-class ProxyTokens:
+class ProxyTokenSet:
     """The proxy tokens of a run.
 
-    Each upstream accepts `workspace`. An upstream that has a token in
-    `upstreams` also accepts that token, and no other upstream accepts it.
-    Each token must come from `tokens.generate_token`.
+    An upstream that has a token in `upstreams` accepts that token, and no
+    other upstream accepts it. Each upstream also accepts `workspace`,
+    unless it has access intercept and shares its host and port with
+    another upstream, because the token then cannot select 1 of them. Each
+    token must come from `tokens.generate_token`.
     """
 
     workspace: str
     upstreams: Mapping[str, str]
 
 
-def _validate_url(upstream: Upstream) -> None:
-    match = _URL_RE.fullmatch(upstream.url)
-    port = match and match["port"]
-    if not match or (port is not None and not 1 <= int(port) <= _MAX_PORT):
-        raise CommandError(
-            f"url of upstream {upstream.name} in {TRUST_FILE_NAME} must have {_URL_RULE}"
-        )
+@dataclass(frozen=True)
+class ProxyHostSet:
+    """The host names under which the box reaches the upstreams of a run.
+
+    `upstream_names` are the names of the upstreams with access name.
+    `intercepted_hosts` are the hosts of the upstreams with access
+    intercept, each once.
+    """
+
+    upstream_names: tuple[str, ...]
+    intercepted_hosts: tuple[HostName, ...]
+
+    def aliases(self) -> list[str]:
+        """Returns the host names that the proxy has in the network of the project."""
+        return [*self.upstream_names, *(str(host) for host in self.intercepted_hosts)]
+
+
+def proxy_hosts(upstreams: Sequence[Upstream]) -> ProxyHostSet:
+    """Returns the host names under which the box reaches `upstreams`."""
+    upstream_names = []
+    intercepted_hosts = []
+    for upstream in upstreams:
+        match upstream.access:
+            case UpstreamAccess.NAME:
+                upstream_names.append(upstream.name)
+            case UpstreamAccess.INTERCEPT:
+                intercepted_hosts.append(upstream.url.host)
+            case _:
+                assert_never(upstream.access)
+    return ProxyHostSet(
+        upstream_names=tuple(upstream_names),
+        intercepted_hosts=tuple(dict.fromkeys(intercepted_hosts)),
+    )
+
+
+def certificate_file_name(host: HostName) -> str:
+    """Returns the name of the file of the certificate of `host` in `TLS_DIR_TARGET`."""
+    return f"{host}.crt"
+
+
+def key_file_name(host: HostName) -> str:
+    """Returns the name of the file of the private key of `host` in `TLS_DIR_TARGET`."""
+    return f"{host}.key"
+
+
+def _check_hosts(upstreams: Sequence[Upstream]) -> None:
+    hosts = proxy_hosts(upstreams)
+    for upstream in upstreams:
+        host, port = upstream.url.host, upstream.url.port
+        match upstream.access:
+            case UpstreamAccess.NAME:
+                # The proxy resolves the host of such an upstream with the DNS
+                # server of Docker, which would give the address of the proxy.
+                if host in hosts.intercepted_hosts:
+                    raise CommandError(
+                        f"upstream {upstream.name} has access name and the host {host},"
+                        " which another upstream of the run intercepts"
+                    )
+            case UpstreamAccess.INTERCEPT:
+                if str(host) in hosts.upstream_names:
+                    raise CommandError(
+                        f"upstream {upstream.name} intercepts the host {host},"
+                        " which is the name of another upstream of the run"
+                    )
+                if port == _NAME_PORT:
+                    raise CommandError(
+                        f"upstream {upstream.name} has access intercept, so its url must not"
+                        f" have the port {_NAME_PORT}, where the proxy accepts the upstreams"
+                        " with access name"
+                    )
+            case _:
+                assert_never(upstream.access)
 
 
 def secret_target(upstream: Upstream) -> str:
@@ -190,34 +263,36 @@ def _build_read_only_lines(upstream: Upstream) -> list[str]:
     ]
 
 
-def _build_authorization_lines(*, upstream: Upstream, proxy_tokens: ProxyTokens) -> list[str]:
-    """Returns the lines that answer 401 to a request without a token that `upstream` accepts."""
-    accepted = [proxy_tokens.workspace]
-    if upstream.name in proxy_tokens.upstreams:
-        accepted.append(proxy_tokens.upstreams[upstream.name])
+def _build_selection_lines(upstream_name_by_token: Mapping[str, str]) -> list[str]:
+    """Returns the lines that select an upstream by the token of the request.
+
+    The lines set `$normalbox_selected` to the name of the upstream that
+    `upstream_name_by_token` gives for the token of the request, and answer 401
+    when it gives none.
+    """
     # The condition of `if` of nginx 1.31.10 cannot join 2 comparisons, so
     # each token gets its own `if`, which compares the whole value.
-    lines = ['set $normalbox_authorized "";']
-    for token in accepted:
+    lines = ['set $normalbox_selected "";']
+    for token, name in upstream_name_by_token.items():
         lines += [
             f'if ($http_authorization = "Bearer {token}") {{',
-            "    set $normalbox_authorized 1;",
+            f"    set $normalbox_selected {name};",
             "}",
         ]
     lines += [
-        'if ($normalbox_authorized = "") {',
+        'if ($normalbox_selected = "") {',
         '    return 401 "Unauthorized\\n";',
         "}",
     ]
     return lines
 
 
-def _build_server_block(*, upstream: Upstream, proxy_tokens: ProxyTokens) -> str:
-    _validate_url(upstream)
-    _validate_header(upstream)
-    _validate_secret(upstream)
-    authorization = _build_authorization_lines(upstream=upstream, proxy_tokens=proxy_tokens)
-    location = [
+def _build_relay_lines(*, upstream: Upstream, target_lines: Sequence[str]) -> list[str]:
+    """Returns the lines of a location that relay a request to `upstream`.
+
+    `target_lines` must set the target of the request with proxy_pass.
+    """
+    return [
         # A request with a method that the upstream does not allow gets 405
         # here, so that the proxy does not read the secret for a request
         # that it does not relay.
@@ -232,40 +307,149 @@ def _build_server_block(*, upstream: Upstream, proxy_tokens: ProxyTokens) -> str
         'if ($normalbox_credential = "") {',
         f'    return 502 "the proxy cannot read the secret of {upstream.name}\\n";',
         "}",
-        f"proxy_pass {upstream.url};",
+        *target_lines,
         "proxy_ssl_server_name on;",
         "proxy_ssl_verify on;",
         f"proxy_ssl_verify_depth {_VERIFY_DEPTH};",
         f"proxy_ssl_trusted_certificate {_CA_CERTIFICATES};",
     ]
-    authorization_text = "".join(f"    {line}\n" for line in authorization)
-    location_text = "".join(f"        {line}\n" for line in location)
-    return (
-        "server {\n"
-        "    listen 80;\n"
-        f"    server_name {upstream.name};\n"
-        "\n"
-        f"{authorization_text}"
-        "\n"
-        "    location / {\n"
-        f"{location_text}"
-        "    }\n"
-        "}\n"
+
+
+def _build_block(header: str, lines: Sequence[str]) -> list[str]:
+    return [f"{header} {{", *(f"    {line}" if line else "" for line in lines), "}"]
+
+
+def _build_name_server(*, upstream: Upstream, proxy_tokens: ProxyTokenSet) -> list[str]:
+    upstream_name_by_token = {proxy_tokens.workspace: upstream.name}
+    if upstream.name in proxy_tokens.upstreams:
+        upstream_name_by_token[proxy_tokens.upstreams[upstream.name]] = upstream.name
+    relay = _build_relay_lines(upstream=upstream, target_lines=[f"proxy_pass {upstream.url};"])
+    return _build_block(
+        "server",
+        [
+            f"listen {_NAME_PORT};",
+            f"server_name {upstream.name};",
+            "",
+            *_build_selection_lines(upstream_name_by_token),
+            "",
+            *_build_block("location /", relay),
+        ],
     )
 
 
-def build_config(*, upstreams: Sequence[Upstream], proxy_tokens: ProxyTokens) -> str:
-    """Returns the nginx configuration that relays to `upstreams`."""
-    servers = [
-        _build_server_block(upstream=upstream, proxy_tokens=proxy_tokens) for upstream in upstreams
+def _build_intercept_server(
+    *, url: UpstreamUrl, upstreams: Sequence[Upstream], proxy_tokens: ProxyTokenSet
+) -> list[str]:
+    """Returns the server of the upstreams in `upstreams` that intercept `url`."""
+    sharing_upstreams = [
+        upstream
+        for upstream in upstreams
+        if upstream.access is UpstreamAccess.INTERCEPT and upstream.url == url
     ]
-    return "\n".join(
+    host, port = url.host, url.port
+    upstream_name_by_token = {}
+    if len(sharing_upstreams) == 1:
+        upstream_name_by_token[proxy_tokens.workspace] = sharing_upstreams[0].name
+    for upstream in sharing_upstreams:
+        token = proxy_tokens.upstreams.get(upstream.name)
+        if token is not None:
+            upstream_name_by_token[token] = upstream.name
+        elif len(sharing_upstreams) > 1:
+            # Without its own token, no request could select the upstream.
+            raise CommandError(
+                f"upstream {upstream.name} shares the host {host} and the port {port} with"
+                " another upstream, so env of config.yaml must give its token with"
+                f" 'from: {{proxy_token: {upstream.name}}}'"
+            )
+    # The documentation of proxy_pass states that nginx resolves the domain
+    # name of a value with variables with the resolver. So nginx resolves the
+    # host for each request with the resolver, and not once at the start with
+    # the DNS server of Docker.
+    target_lines = [f"set $normalbox_url {url};", "proxy_pass $normalbox_url;"]
+    named_locations = [
+        line
+        for named_upstream in sharing_upstreams
+        for line in [
+            "",
+            *_build_block(
+                f"location @{named_upstream.name}",
+                _build_relay_lines(upstream=named_upstream, target_lines=target_lines),
+            ),
+        ]
+    ]
+    return _build_block(
+        "server",
+        [
+            f"listen {port} ssl;",
+            f"server_name {host};",
+            f"ssl_certificate {TLS_DIR_TARGET}/{certificate_file_name(host)};",
+            f"ssl_certificate_key {TLS_DIR_TARGET}/{key_file_name(host)};",
+            # normalbox does not enable IPv6 in the network of the project, so
+            # the proxy cannot connect to an IPv6 address of the upstream.
+            f"resolver {_INTERCEPT_RESOLVER} ipv6=off;",
+            "",
+            *_build_selection_lines(upstream_name_by_token),
+            "",
+            # The file does not exist, so try_files passes the request to the
+            # named location of the selected upstream. nginx 1.31.10 took the
+            # name of the named location from the variable.
+            *_build_block(
+                "location /",
+                ["try_files /.normalbox-none @$normalbox_selected;"],
+            ),
+            *named_locations,
+        ],
+    )
+
+
+def _join_lines(lines: Sequence[str]) -> str:
+    return "".join(f"{line}\n" for line in lines)
+
+
+def build_config(*, upstreams: Sequence[Upstream], proxy_tokens: ProxyTokenSet) -> str:
+    """Returns the nginx configuration that relays to `upstreams`."""
+    for upstream in upstreams:
+        _validate_header(upstream)
+        _validate_secret(upstream)
+    _check_hosts(upstreams)
+    intercepted_urls: dict[UpstreamUrl, None] = {}
+    servers = []
+    for upstream in upstreams:
+        match upstream.access:
+            case UpstreamAccess.NAME:
+                servers.append(_build_name_server(upstream=upstream, proxy_tokens=proxy_tokens))
+            case UpstreamAccess.INTERCEPT:
+                intercepted_urls[upstream.url] = None
+            case _:
+                assert_never(upstream.access)
+    for url in intercepted_urls:
+        servers.append(
+            _build_intercept_server(url=url, upstreams=upstreams, proxy_tokens=proxy_tokens)
+        )
+    # Without a default server, nginx would answer a client that asks for
+    # another host with the certificate of the first intercepted host.
+    default_servers = [
+        [
+            f"listen {port} ssl default_server;",
+            "ssl_reject_handshake on;",
+            _NOT_FOUND_LINE,
+        ]
+        for port in sorted({intercepted_url.port for intercepted_url in intercepted_urls})
+    ]
+    text = "\n".join(
         [
             f"js_import credential from {SCRIPT_TARGET};\n"
             "js_set $normalbox_credential credential.header_value;\n"
             f"client_max_body_size {_MAX_REQUEST_BODY};\n"
             f"proxy_read_timeout {_READ_TIMEOUT};\n",
-            'server {\n    listen 80 default_server;\n    return 404 "Not Found\\n";\n}\n',
-            *servers,
+            _join_lines(
+                _build_block(
+                    "server",
+                    [f"listen {_NAME_PORT} default_server;", _NOT_FOUND_LINE],
+                )
+            ),
+            *(_join_lines(_build_block("server", lines)) for lines in default_servers),
+            *(_join_lines(server) for server in servers),
         ]
     )
+    return text

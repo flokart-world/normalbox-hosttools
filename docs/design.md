@@ -77,7 +77,8 @@ the design assumes the following conditions of the host and of Chrome:
   describes these containers.
 - The credential proxy runs as the Unix user of the host, with no
   capability and with the option `no-new-privileges` of Docker. It can
-  read the secrets of the upstreams of the workspace.
+  read the secrets of the upstreams of the workspace, and the private
+  keys of the certificates of the hosts that it intercepts.
 - The proxy of the app gateway runs as the user `nobody`, with no
   capability, with the option `no-new-privileges` of Docker and with a
   file system that is read-only. It mounts no path of the host.

@@ -21,9 +21,18 @@ from normalbox.features.dind import DindGlobalConfiguration
 from normalbox.features.git import GitGlobalConfiguration, GitName
 from normalbox.features.gpu import GpuGlobalConfiguration
 from normalbox.features.ssh import SshGlobalConfiguration
+from normalbox.host_name import HostName
 from normalbox.parsing import MissingKey
 from normalbox.realm import Realm
-from normalbox.trust import BearerType, CustomType, Upstream, load_trust, parse_trust
+from normalbox.trust import (
+    BearerType,
+    CustomType,
+    Upstream,
+    UpstreamAccess,
+    UpstreamUrl,
+    load_trust,
+    parse_trust,
+)
 from tests import TESTS_ROOT
 from tests.app_fixtures import FakeApp
 from tests.flavor_fixtures import DEFAULT_FLAVOR, TRUST_YAML_WITH_FLAVORS
@@ -186,19 +195,31 @@ class ParseTrustTest(unittest.TestCase):
             Upstream(
                 name="gitlab",
                 type=BearerType(),
-                url="https://gitlab.example.com",
+                url=UpstreamUrl.parse("https://gitlab.example.com"),
                 secret_path=Path("/home/person/secrets/gitlab"),
             ),
         )
-        self.assertEqual(grant.upstreams["rxkv"].url, "http://rxkv.example.com:8080/api")
+        self.assertEqual(
+            grant.upstreams["rxkv"].url, UpstreamUrl(HostName("rxkv.example.com"), 8443)
+        )
         self.assertEqual(
             grant.upstreams["backlog"],
             Upstream(
                 name="backlog",
                 type=CustomType("Backlog-API-Key"),
-                url="https://example.backlog.com",
+                url=UpstreamUrl.parse("https://example.backlog.com"),
                 secret_path=Path("/secrets/backlog"),
                 read_only=True,
+            ),
+        )
+        self.assertEqual(
+            grant.upstreams["stripe-test"],
+            Upstream(
+                name="stripe-test",
+                type=BearerType(),
+                url=UpstreamUrl.parse("https://api.stripe.com"),
+                secret_path=Path("/secrets/stripe-test"),
+                access=UpstreamAccess.INTERCEPT,
             ),
         )
         plain = trust.workspaces["plain"]
@@ -431,7 +452,7 @@ class ParseTrustTest(unittest.TestCase):
                 "upstreams of workspace ws must be a list",
             ),
             "upstream twice": (
-                FULL.replace(b"[rxkv, gitlab, backlog]", b"[rxkv, rxkv, backlog]"),
+                FULL.replace(b"[rxkv, gitlab, backlog,", b"[rxkv, rxkv, backlog,"),
                 "upstreams of workspace rx-devcontainer has the name 'rxkv' twice",
             ),
             "grant upstreams false": (
@@ -503,6 +524,14 @@ class ParseTrustTest(unittest.TestCase):
                 upstream({"type": "custom", "header": None, "url": "https://a", "secret": "/s"}),
                 "header of upstream gitlab must be a string",
             ),
+            "access as null": (
+                upstream({"type": "bearer", "url": "https://a", "secret": "/s", "access": None}),
+                "^access of upstream gitlab must be one of: intercept, name$",
+            ),
+            "unknown access": (
+                upstream({"type": "bearer", "url": "https://a", "secret": "/s", "access": "mitm"}),
+                "^access of upstream gitlab must be one of: intercept, name$",
+            ),
             "read_only as null": (
                 upstream({"type": "bearer", "url": "https://a", "secret": "/s", "read_only": None}),
                 "read_only of upstream gitlab must be true or false",
@@ -522,6 +551,11 @@ class ParseTrustTest(unittest.TestCase):
             "URL not a string": (
                 upstream({"type": "bearer", "url": ["https://a"], "secret": "/s"}),
                 "url of upstream gitlab must be a string",
+            ),
+            "URL with a path": (
+                upstream({"type": "bearer", "url": "https://a/api", "secret": "/s"}),
+                "^url of upstream gitlab must have the form https://host\\[:port\\], with a"
+                " lowercase host name and no path$",
             ),
             "callback site not a list": (
                 yaml_document({"callback_sites": {"site": "https://a.example"}}),
@@ -703,7 +737,9 @@ class CheckThatEachWorkspaceIsApartFromTest(TempDirTest):
 
 class ReadSecretTest(TempDirTest):
     def upstream(self, path):
-        return Upstream(name="gitlab", type=BearerType(), url="https://a", secret_path=path)
+        return Upstream(
+            name="gitlab", type=BearerType(), url=UpstreamUrl.parse("https://a"), secret_path=path
+        )
 
     def test_reads_1_line(self):
         for data in (b"glpat-x\n", b"glpat-x"):
@@ -984,6 +1020,42 @@ class LoadTrustTest(TempDirTest):
             self.assertRaisesRegex(CommandError, f"workspace ws holds '{self.base}/ws/normalbox'"),
         ):
             load_trust(BUILTIN_UNSCOPED_REGISTRY)
+
+
+class UpstreamUrlTest(unittest.TestCase):
+    def test_parses_the_host_and_the_port(self):
+        cases = {
+            "https://gitlab.example.com": UpstreamUrl(HostName("gitlab.example.com"), 443),
+            "https://gitlab.example.com:443": UpstreamUrl(HostName("gitlab.example.com"), 443),
+            "https://gitlab.example.com:65535": UpstreamUrl(HostName("gitlab.example.com"), 65535),
+            "https://internal": UpstreamUrl(HostName("internal"), 443),
+        }
+        for text, url in cases.items():
+            with self.subTest(text):
+                self.assertEqual(UpstreamUrl.parse(text), url)
+
+    def test_writes_the_port_only_when_it_is_not_443(self):
+        self.assertEqual(str(UpstreamUrl.parse("https://a.example:443")), "https://a.example")
+        self.assertEqual(str(UpstreamUrl.parse("https://a.example:8443")), "https://a.example:8443")
+
+    def test_rejects_a_url_that_is_not_https_host_and_port(self):
+        for text in (
+            "http://gitlab.example.com",
+            "https://gitlab.example.com/",
+            "https://gitlab.example.com/api",
+            "https://GitLab.example.com",
+            "https://gitlab.example.com:",
+            "https://gitlab.example.com:0",
+            "https://gitlab.example.com:65536",
+            "https://gitlab.example.com:443:1",
+            "https://user@gitlab.example.com",
+            "https://gitlab.example.com;",
+            "https://gitlab.example.com\n",
+            "https://-gitlab.example.com",
+            "https://gitlab..example.com",
+        ):
+            with self.subTest(text), self.assertRaises(ValueError):
+                UpstreamUrl.parse(text)
 
 
 if __name__ == "__main__":
