@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.2 - Unreleased
+## 0.1.2 - 2026-12-20
 
 ### Added
 - The key `shm_size` of a flavor in `trust.yaml`, which sets the size of
