@@ -22,7 +22,8 @@ _SECCOMP_PROGRAM = "/usr/local/libexec/dockerd-seccomp"
 # dockerd-seccomp runs the program `dockerd` of the variable PATH.
 _FAKE_DOCKERD = "/usr/local/bin/dockerd"
 _FAKE_DOCKERD_ROOTLESS = "/usr/bin/dockerd-rootless.sh"
-_DIND_SOCKET = "/run/dockerbot/ws/docker.sock"
+_DIND_DIR = "/run/dockerbot/ws"
+_DIND_SOCKET = f"{_DIND_DIR}/docker.sock"
 _DAEMON_UNIT = "dockerd-ws.service"
 _SLICE = "dind_ws.slice"
 _LONGER_NAME = "ws-b"
@@ -637,6 +638,11 @@ class DindUnitTest(HostTestCase):
         self.run_on_host("mkdir", "-p", f"{_DIND_SOCKET}/directory", user="dockerbot")
         self.start_ready_run()
         self.assertTrue(self.the_socket_exists())
+
+    def test_a_user_other_than_dockerbot_can_create_a_file_in_the_directory_of_the_dind(self):
+        # The DinD creates its socket with a subordinate UID of dockerbot.
+        self.start_ready_run()
+        self.run_on_host("touch", f"{_DIND_DIR}/file", user=_TOOLS_USER)
 
     def start_run_and_wait_for_state_of_daemon(self, state):
         process = self.start_run()

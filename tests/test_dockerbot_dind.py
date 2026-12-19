@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from dind_host import dockerbot_dind
+from normalbox import HOSTTOOLS_ROOT
 from normalbox.entry_names import ENTRY_NAME_RE
 from normalbox.features import dind
 
@@ -112,13 +113,30 @@ class BuildContainerCommandTest(unittest.TestCase):
         command = dockerbot_dind.build_container_command(dockerbot_dind.WorkspaceName("my-ws"))
         self.assertIn("dind-my-ws-net", command)
         self.assertIn("/run/dockerbot/my-ws:/run/dind", command)
-        self.assertIn("dind-my-ws-data:/var/lib/docker", command)
+        self.assertIn("dind-my-ws-data:/home/rootless/.local/share/docker", command)
+
+    def test_the_container_has_only_the_capabilities_that_the_id_maps_need(self):
+        command = dockerbot_dind.build_container_command(dockerbot_dind.WorkspaceName("my-ws"))
+        self.assertNotIn("--privileged", command)
+        self.assertIn("--cap-drop=ALL", command)
+        cap_add_arguments = [argument for argument in command if argument.startswith("--cap-add")]
+        self.assertEqual(cap_add_arguments, ["--cap-add=SETUID", "--cap-add=SETGID"])
 
     def test_the_dind_listens_only_on_its_socket(self):
         command = dockerbot_dind.build_container_command(dockerbot_dind.WorkspaceName("my-ws"))
         self.assertEqual(
-            command[-3:], ["docker:dind", "dockerd", "--host=unix:///run/dind/docker.sock"]
+            command[-3:], ["docker:dind-rootless", "dockerd", "--host=unix:///run/dind/docker.sock"]
         )
+
+
+class DindSubordinateIdsTest(unittest.TestCase):
+    def test_no_range_holds_the_id_of_dockerbot(self):
+        # In the DinD container, the ID 0 is `dockerbot` on the host.
+        lines = (HOSTTOOLS_ROOT / "dind_host" / "dind-subordinate-ids").read_text().splitlines()
+        for line in lines:
+            with self.subTest(line=line):
+                _owner, start, count = line.split(":")
+                self.assertNotIn(0, range(int(start), int(start) + int(count)))
 
 
 if __name__ == "__main__":

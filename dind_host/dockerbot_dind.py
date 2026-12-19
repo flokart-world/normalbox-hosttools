@@ -40,6 +40,7 @@ _SYSTEMD_CAT = "/usr/bin/systemd-cat"
 _DOCKER = "/usr/bin/docker"
 _DOCKERD_ROOTLESS = "/usr/bin/dockerd-rootless.sh"
 _DOCKERD_SECCOMP = "/usr/local/libexec/dockerd-seccomp"
+_DIND_SUBORDINATE_IDS = "/usr/local/share/dockerbot-dind/dind-subordinate-ids"
 _DAEMON_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 _POLL_INTERVAL_IN_SECONDS = 0.2
 _CONTAINER_STOP_TIMEOUT_IN_SECONDS = 20
@@ -244,7 +245,30 @@ def build_container_command(name: WorkspaceName) -> list[str]:
         "--rm",
         "--name",
         _build_container_name(name),
-        "--privileged",
+        # With `CAP_SYS_ADMIN` in the user namespace of the rootless daemon
+        # of the workspace, a program can change state that the daemon
+        # uses.
+        "--cap-drop=ALL",
+        # newuidmap and newgidmap of the DinD write the ID maps of its user
+        # namespace, which needs these capabilities (`user_namespaces(7)`).
+        "--cap-add=SETUID",
+        "--cap-add=SETGID",
+        # A rootless daemon in a container needs a container without the
+        # seccomp profile of Docker and without its masks on /proc
+        # ("Rootless Docker in Docker" in
+        # https://docs.docker.com/engine/security/rootless/tips/). The
+        # filter of dockerd-seccomp stays in effect.
+        "--security-opt=seccomp=unconfined",
+        "--security-opt=systempaths=unconfined",
+        # slirp4netns of the DinD needs the device.
+        "--device=/dev/net/tun",
+        # The entrypoint of the image runs dockerd under docker-init, which
+        # is tini, and the process 1 of the container is RootlessKit
+        # (dockerd-entrypoint.sh of docker:dind-rootless 29.10.2). The
+        # shim of each container on the DinD loses its parent. With the
+        # variable, tini reaps the shims. Without it, each shim stays as
+        # a zombie.
+        "--env=TINI_SUBREAPER=1",
         # Docker forwards the DNS queries of a container on a network that
         # a user created to the name servers of the host
         # (https://docs.docker.com/engine/network/#dns-services), which the
@@ -253,16 +277,28 @@ def build_container_command(name: WorkspaceName) -> list[str]:
         # reject them.
         "--network",
         _build_network_name(name),
+        # The container has the IDs 0 to 65536, and the ID 0 is `dockerbot`
+        # on the host. The file gives each other ID to the user of the
+        # DinD, which has the UID 1000 ("Rootless Docker in Docker"). So the
+        # DinD has 65536 IDs for its containers, and none of them is
+        # `dockerbot`.
         "-v",
-        f"{_build_volume_name(name)}:/var/lib/docker",
+        f"{_DIND_SUBORDINATE_IDS}:/etc/subuid:ro",
+        "-v",
+        f"{_DIND_SUBORDINATE_IDS}:/etc/subgid:ro",
+        "-v",
+        # XXX: The image does not document the directory of its data. The
+        # path is that of docker:dind-rootless 29.10.2, in which the user
+        # of the DinD owns the directory.
+        f"{_build_volume_name(name)}:/home/rootless/.local/share/docker",
         "-v",
         f"{_build_dind_dir(name)}:{_CONTAINER_DIND_DIR}",
-        "docker:dind",
+        "docker:dind-rootless",
         # The entrypoint of the image adds its default arguments and
         # creates TLS certificates unless the command starts with dockerd.
         # The default arguments make the DinD listen on TCP port 2375 or
-        # 2376 of every address (dockerd-entrypoint.sh of docker:dind
-        # 29.10.1).
+        # 2376 of every address (dockerd-entrypoint.sh of
+        # docker:dind-rootless 29.10.2).
         "dockerd",
         f"--host=unix://{_CONTAINER_DIND_DIR}/{_DIND_SOCKET_NAME}",
     ]
@@ -323,7 +359,11 @@ def _run_in_unit(name: WorkspaceName) -> None:
     unit = build_dind_unit_name(name)
     if _read_unit_property(unit, unit_property="MainPID") != str(os.getpid()):
         sys.exit(f"dockerbot-dind: the action run-in-unit must be the process of {unit}")
-    os.makedirs(_build_dind_dir(name), exist_ok=True)
+    dind_dir = _build_dind_dir(name)
+    os.makedirs(dind_dir, exist_ok=True)
+    # The DinD creates its socket as a subordinate UID of this user, and the
+    # directory gives that UID only the permissions of the other users.
+    os.chmod(dind_dir, stat.S_IMODE(os.stat(dind_dir).st_mode) | stat.S_IRWXO)
     os.makedirs(_build_daemon_runtime_dir(name), exist_ok=True)
     daemon_start_client = subprocess.Popen(
         _build_journaled_command(name, build_daemon_unit_command(name)), stdin=subprocess.DEVNULL

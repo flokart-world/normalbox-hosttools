@@ -4,16 +4,33 @@ This file shows 1 way to set up a host for the feature `dind`, which
 [features/dind.md](features/dind.md) describes. The setup runs the DinD
 of each workspace in a container of a rootless Docker daemon of that
 workspace. Each rootless daemon runs as the dedicated user `dockerbot`.
-The DinD container is privileged, but only in the user namespace of its
-rootless daemon. So a program that escapes the DinD container gets only
-the rights of `dockerbot`.
+
+The DinD is itself a rootless daemon, and its container is not
+privileged. So the containers on the DinD run in a user namespace of the
+DinD, which is a child of the user namespace of the rootless daemon of
+the workspace. A container has its capabilities only in the namespaces
+that its user namespace owns (`user_namespaces(7)`), so a container on
+the DinD has none in the namespaces of that rootless daemon. The kernel
+binds some of its state to a user namespace, and `CAP_SYS_ADMIN` in the
+user namespace of a daemon would let a container change the state that
+the daemon uses. An example is binfmt_misc. A program with that
+capability can mount binfmt_misc and register an interpreter. The kernel
+then runs the interpreter in the place of each program that a process of
+that user namespace executes (`load_binfmt_misc` in `fs/binfmt_misc.c`
+of Linux 6.18).
+
+The setup does not support a privileged container on the DinD. Docker
+gives such a container a writable `/sys` ("Escalate container
+privileges" in the reference of `docker container run`), and `/sys` of
+the DinD container is read-only, because that container is not
+privileged. Linux 7.0 refuses to mount a writable sysfs in a user
+namespace whose mount namespace has only a read-only one
+(`mnt_already_visible` in `fs/namespace.c`), so the container does not
+start there.
 
 Each workspace has its own rootless daemon, because each rootless daemon
-has its own user namespace. A privileged container has its capabilities
-only in the namespaces that its user namespace owns
-(`user_namespaces(7)`). So a privileged container on the DinD of 1
-workspace has no capability in a namespace of the DinD of another
-workspace.
+has its own user namespace. So a container on the DinD of 1 workspace
+also has no capability in a namespace of the DinD of another workspace.
 
 The seccomp filter of the rootless daemons denies the system calls of
 the kernel keyrings (`keyrings(7)`). The kernel decides the rights to a
@@ -69,8 +86,8 @@ states this limit.
   read the Windows drives. The mode of `/run/WSL` and the mount options
   of the Windows drives deny these to `dockerbot` and to its subordinate
   UIDs.
-- A privileged container on a DinD can open `/dev/dxg`, through which a
-  program uses the GPU of Windows. The kernel 6.18.58.1 of WSL gives
+- A program that escapes to `dockerbot` can open `/dev/dxg`, through
+  which a program uses the GPU of Windows. The kernel 6.18.58.1 of WSL gives
   the device the mode `0666` (`drivers/hv/dxgkrnl/dxgmodule.c` at the
   tag `linux-msft-wsl-6.18.58.1` of microsoft/WSL2-Linux-Kernel). The
   step that limits the devices of `dockerbot` denies the device. That
@@ -160,10 +177,10 @@ states this limit.
    ```
 
 4. Limit the devices that the processes of `dockerbot` can open. A
-   privileged container on a DinD has the device files of the host. A
-   program in it can open a device when the mode of the device file
-   gives the permission to the other users, and when the device requires
-   no capability on the host. An example is `/dev/kmsg` on a host whose
+   program that escapes to `dockerbot` has the device files of the host.
+   It can open a device when the mode of the device file gives the
+   permission to the other users, and when the device requires no
+   capability on the host. An example is `/dev/kmsg` on a host whose
    `kernel.dmesg_restrict` is 0. A program reads the log of the kernel
    of the host from that device. With the value 1, the device requires
    `CAP_SYSLOG` ("dmesg_restrict" in
@@ -253,6 +270,11 @@ states this limit.
    sudo systemd-tmpfiles --create /etc/tmpfiles.d/dockerbot.conf
    ```
 
+   `dockerbot-dind` gives the other users each permission on the
+   directory of each workspace, because the DinD creates its socket with
+   a subordinate UID of `dockerbot`. The mode `0750` of `/run/dockerbot`
+   denies these directories to the other users of the host.
+
 8. Install the program `dockerd-seccomp`, which starts `dockerd`
    under the seccomp filter:
 
@@ -270,8 +292,9 @@ states this limit.
      machine and the machine that runs it (`vsock(7)`). The default
      seccomp profile of Docker also denies them, for the purpose that
      ["The seccomp profile"](builder.md#the-seccomp-profile) quotes.
-   - Docker does not apply its seccomp profile to a privileged
-     container. So the filter is installed on each rootless daemon. It
+   - The DinD container runs without the seccomp profile of Docker, and
+     a program in the box can start a container on the DinD without the
+     profile. So the filter is installed on each rootless daemon. It
      covers every process that the daemon starts, which includes the
      DinD container and the containers on it.
    - root owns the program, so `dockerbot` cannot change it.
@@ -298,6 +321,13 @@ states this limit.
 
     ```bash
     sudo install -D -m 0755 dind_host/dockerbot_dind.py /usr/local/libexec/dockerbot-dind
+    ```
+
+    Install the file that gives the DinD its subordinate IDs.
+    `dockerbot-dind` mounts the file in the DinD container:
+
+    ```bash
+    sudo install -D -m 0644 dind_host/dind-subordinate-ids /usr/local/share/dockerbot-dind/dind-subordinate-ids
     ```
 
     Install the rule of `sudo` that lets the user run the program as
@@ -328,7 +358,7 @@ states this limit.
 
     - The program prints `READY` when the DinD has created its socket.
       The first run of a workspace takes longer, because the rootless
-      daemon of the workspace pulls the image `docker:dind`.
+      daemon of the workspace pulls the image `docker:dind-rootless`.
     - The DinD stops when the standard input of the program reaches its
       end, also after `dockerbot-dind` and `sudo` have been killed.
     - systemd creates the units when the program runs, so the setup
@@ -348,6 +378,8 @@ states this limit.
 
     - root owns the program, so the user who runs the tools cannot
       change what the rule of `sudo` allows.
+    - root owns the file of the subordinate IDs, so `dockerbot` cannot
+      give the DinD the ID of `dockerbot` itself.
     - The rule allows any arguments. The program accepts only an action
       and a name that has the form of the name of a workspace of
       normalbox.
@@ -381,6 +413,16 @@ states this limit.
     as_dockerbot docker --host unix:///run/user/$dockerbot_uid/dockerbot-dind/<name>/docker.sock info --format '{{.Driver}}'
     ```
 
+    The following command prints the IDs of a container on the DinD. It
+    must print 3 lines with the numbers `0 1000 1`, `1 1 999` and
+    `1000 1001 64536`, which show that the container runs in a user
+    namespace of the DinD and that no ID of the container is
+    `dockerbot`:
+
+    ```bash
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm busybox cat /proc/self/uid_map
+    ```
+
     Check the seccomp filter. The following command must print
     `Seccomp: 2` and `NoNewPrivs: 0`:
 
@@ -388,12 +430,16 @@ states this limit.
     sudo grep -E '^(Seccomp|NoNewPrivs):' /proc/$(sudo cat /run/user/$dockerbot_uid/dockerbot-dind/<name>/docker.pid)/status
     ```
 
-    The following command creates a socket of vsock in a privileged
-    container on the DinD. It must fail with
+    The commands of the following checks run their containers without
+    the seccomp profile of Docker, because that profile denies some of
+    the same system calls.
+
+    The following command creates a socket of vsock in a container on
+    the DinD. It must fail with
     `OSError: [Errno 97] Address family not supported by protocol`:
 
     ```bash
-    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import socket; socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)"
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --security-opt seccomp=unconfined python:3-alpine python -c "import socket; socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)"
     ```
 
     The following command calls `socket`, which is the system call 41
@@ -404,7 +450,7 @@ states this limit.
     `Address family not supported by protocol`:
 
     ```bash
-    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(41, ctypes.c_ulong((1 << 32) | 40), 1, 0); print(os.strerror(ctypes.get_errno()))"
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --security-opt seccomp=unconfined python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(41, ctypes.c_ulong((1 << 32) | 40), 1, 0); print(os.strerror(ctypes.get_errno()))"
     ```
 
     The following command calls `io_uring_setup`, which is the system
@@ -412,7 +458,7 @@ states this limit.
     bytes). It must print `Function not implemented`:
 
     ```bash
-    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(425, 1, ctypes.create_string_buffer(120)); print(os.strerror(ctypes.get_errno()))"
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --security-opt seccomp=unconfined python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(425, 1, ctypes.create_string_buffer(120)); print(os.strerror(ctypes.get_errno()))"
     ```
 
     The following command calls `keyctl`, which is the system call 250
@@ -422,21 +468,21 @@ states this limit.
     command must print `Function not implemented`:
 
     ```bash
-    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(250, 0, -3, 0); print(os.strerror(ctypes.get_errno()))"
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --security-opt seccomp=unconfined python:3-alpine python -c "import ctypes, os; ctypes.CDLL(None, use_errno=True).syscall(250, 0, -3, 0); print(os.strerror(ctypes.get_errno()))"
     ```
 
     The following command runs an i386 program. It must print `159`,
     which is the status of a process that `SIGSYS` ended:
 
     ```bash
-    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged --platform linux/386 i386/busybox true; echo $?
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --security-opt seccomp=unconfined --platform linux/386 i386/busybox true; echo $?
     ```
 
     The following command calls `getpid` through the x32 ABI, which is
     the system call 39 with the bit `0x40000000`. It must print `159`:
 
     ```bash
-    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --privileged python:3-alpine python -c "import ctypes; ctypes.CDLL(None).syscall(0x40000000 | 39)"; echo $?
+    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --init --security-opt seccomp=unconfined python:3-alpine python -c "import ctypes; ctypes.CDLL(None).syscall(0x40000000 | 39)"; echo $?
     ```
 
     Check the egress limits of `dockerbot` from a container on the
@@ -458,12 +504,12 @@ states this limit.
     ```
 
     Check the limit of the devices from a privileged container on the
-    DinD. The following command opens `/dev/fuse`, which is not in the
-    list of the drop-in `devices.conf`. It must fail with
-    `Operation not permitted`:
+    rootless daemon of the workspace. The following command opens
+    `/dev/fuse`, which is not in the list of the drop-in `devices.conf`.
+    It must fail with `Operation not permitted`:
 
     ```bash
-    DOCKER_HOST=unix:///run/dockerbot/<name>/docker.sock docker run --rm --privileged busybox sh -c ': < /dev/fuse'
+    as_dockerbot docker --host unix:///run/user/$dockerbot_uid/dockerbot-dind/<name>/docker.sock run --rm --privileged busybox sh -c ': < /dev/fuse'
     ```
 
     Press Ctrl+D in the terminal of `dockerbot-dind`. The end of the
