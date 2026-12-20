@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from normalbox import credential_proxy
@@ -359,6 +360,105 @@ def _build_request(*, host, token, method="POST"):
     )
 
 
+def _make_intercepted_upstream(secret_dir, *, name, upstream_type, url, secret, read_only=False):
+    """Returns an upstream with access intercept, whose secret is in a new file in `secret_dir`."""
+    path = secret_dir / name
+    path.write_text(f"{secret}\n")
+    os.chmod(path, 0o600)
+    return Upstream(
+        name=name,
+        type=upstream_type,
+        url=UpstreamUrl.parse(url),
+        secret_path=path,
+        read_only=read_only,
+        access=UpstreamAccess.INTERCEPT,
+    )
+
+
+@dataclass(frozen=True)
+class _ProxyNetwork:
+    """The Docker network of a proxy, and the file of the CA that a client in the network trusts."""
+
+    name: str
+    ca_file: Path
+
+
+def _start_proxy_in_new_network(test_case, *, base, upstreams, proxy_tokens):
+    """Starts the proxy of `upstreams` in a new network, and returns the network.
+
+    The files of the proxy are written under `base`.
+    """
+    config = build_config(upstreams=upstreams, proxy_tokens=proxy_tokens)
+    hosts = proxy_hosts(upstreams)
+    certificates = issue_certificates(hosts=hosts.intercepted_hosts)
+    # The directory is copied to SECRET_DIR_TARGET, so the copy of each secret
+    # has the name of the file that secret_target gives.
+    secret_copies = base / "proxy-secrets"
+    secret_copies.mkdir()
+    for upstream in upstreams:
+        secret_copy = secret_copies / Path(credential_proxy.secret_target(upstream)).name
+        shutil.copy(upstream.secret_path, secret_copy)
+        # nginx of the image reads the files as another user than the owner.
+        os.chmod(secret_copy, 0o644)
+    (base / "default.conf").write_text(config)
+    ca_file = base / "ca.crt"
+    ca_file.write_text(certificates.ca_certificate)
+    tls = base / "tls"
+    tls.mkdir()
+    for host, certificate_and_key in certificates.sites.items():
+        (tls / credential_proxy.certificate_file_name(host)).write_text(
+            certificate_and_key.certificate
+        )
+        (tls / credential_proxy.key_file_name(host)).write_text(certificate_and_key.key)
+        os.chmod(tls / credential_proxy.key_file_name(host), 0o644)
+    script = base / "njs"
+    script.mkdir()
+    shutil.copy(SCRIPT_SOURCE, script / Path(credential_proxy.SCRIPT_TARGET).name)
+
+    network = f"normalbox-test-{uuid.uuid4().hex[:12]}"
+    run_docker("network", "create", network)
+    test_case.addCleanup(run_docker, "network", "rm", network, check=False)
+    aliases = [option for alias in hosts.aliases() for option in ("--network-alias", alias)]
+    proxy_container = run_docker(
+        *("create", "--network", network, *aliases),
+        *(NGINX_IMAGE, *credential_proxy.COMMAND),
+    ).stdout.strip()
+    test_case.addCleanup(run_docker, "rm", "-f", proxy_container, check=False)
+    # The files are copied, because the daemon can be on another file
+    # system than the test.
+    for source, container_path in (
+        (base / "default.conf", credential_proxy.CONFIG_TARGET),
+        (script, str(Path(credential_proxy.SCRIPT_TARGET).parent)),
+        (secret_copies, credential_proxy.SECRET_DIR_TARGET),
+        (tls, credential_proxy.TLS_DIR_TARGET),
+    ):
+        run_docker("cp", str(source), f"{proxy_container}:{container_path}")
+    run_docker("start", proxy_container)
+    return _ProxyNetwork(name=network, ca_file=ca_file)
+
+
+def _path_in_client(path):
+    """Returns the path in a client container for the file `path` of the host."""
+    return f"/{path.name}"
+
+
+def _run_client(test_case, *, network, script, arguments, files, requests):
+    """Runs `script` of `tests/credential_proxy` in `network`, and returns its JSON output.
+
+    The client reads `requests` as JSON on its standard input. Each file of
+    `files` is copied to the path that `_path_in_client` gives.
+    """
+    client_container = run_docker(
+        *("create", "-i", "--network", network, _PYTHON_IMAGE),
+        *("python", _path_in_client(Path(script)), *arguments),
+    ).stdout.strip()
+    test_case.addCleanup(run_docker, "rm", "-f", client_container, check=False)
+    for path in (TESTS_ROOT / "credential_proxy" / script, *files):
+        run_docker("cp", str(path), f"{client_container}:{_path_in_client(path)}")
+    result = run_docker("start", "-a", "-i", client_container, input_text=json.dumps(requests))
+    return json.loads(result.stdout)
+
+
 @unittest.skipUnless(
     os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
     "set NORMALBOX_DOCKER_TESTS=1 to run containers with Docker and the network",
@@ -374,88 +474,43 @@ class InterceptServerTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.base = Path(tmp.name)
-        secrets = self.base / "secrets"
-        secrets.mkdir()
-        upstreams = []
-        for name, host, read_only in (
-            ("first", _INTERCEPTED_HOST, True),
-            ("second", _INTERCEPTED_HOST, True),
-            ("relayed", _RELAYED_HOST, False),
-        ):
-            path = secrets / name
-            path.write_text(f"secret-of-{name}\n")
-            os.chmod(path, 0o600)
-            upstreams.append(
-                Upstream(
-                    name=name,
-                    type=_BEARER_TYPE,
-                    url=UpstreamUrl.parse(f"https://{host}"),
-                    secret_path=path,
-                    read_only=read_only,
-                    access=UpstreamAccess.INTERCEPT,
-                )
+        base = Path(tmp.name)
+        secret_dir = base / "secrets"
+        secret_dir.mkdir()
+        upstreams = [
+            _make_intercepted_upstream(
+                secret_dir,
+                name=name,
+                upstream_type=_BEARER_TYPE,
+                url=f"https://{host}",
+                secret=f"secret-of-{name}",
+                read_only=read_only,
             )
-        config = build_config(
+            for name, host, read_only in (
+                ("first", _INTERCEPTED_HOST, True),
+                ("second", _INTERCEPTED_HOST, True),
+                ("relayed", _RELAYED_HOST, False),
+            )
+        ]
+        self.proxy_network = _start_proxy_in_new_network(
+            self,
+            base=base,
             upstreams=upstreams,
             proxy_tokens=ProxyTokenSet(
                 workspace="ws00", upstreams={"first": "1a", "second": "2b", "relayed": "3c"}
             ),
         )
-        hosts = proxy_hosts(upstreams)
-        certificates = issue_certificates(hosts=hosts.intercepted_hosts)
-        # nginx of the image reads the files as another user than the owner.
-        for path in secrets.iterdir():
-            os.chmod(path, 0o644)
-        (self.base / "default.conf").write_text(config)
-        (self.base / "ca.crt").write_text(certificates.ca_certificate)
-        tls = self.base / "tls"
-        tls.mkdir()
-        for host, certificate_and_key in certificates.sites.items():
-            (tls / credential_proxy.certificate_file_name(host)).write_text(
-                certificate_and_key.certificate
-            )
-            (tls / credential_proxy.key_file_name(host)).write_text(certificate_and_key.key)
-            os.chmod(tls / credential_proxy.key_file_name(host), 0o644)
-        script = self.base / "njs"
-        script.mkdir()
-        shutil.copy(SCRIPT_SOURCE, script / Path(credential_proxy.SCRIPT_TARGET).name)
-
-        self.network = f"normalbox-test-{uuid.uuid4().hex[:12]}"
-        run_docker("network", "create", self.network)
-        self.addCleanup(run_docker, "network", "rm", self.network, check=False)
-        aliases = [option for alias in hosts.aliases() for option in ("--network-alias", alias)]
-        proxy = run_docker(
-            *("create", "--network", self.network, *aliases),
-            *(NGINX_IMAGE, *credential_proxy.COMMAND),
-        ).stdout.strip()
-        self.addCleanup(run_docker, "rm", "-f", proxy, check=False)
-        # The files are copied, because the daemon can be on another file
-        # system than the test.
-        for source, target in (
-            (self.base / "default.conf", credential_proxy.CONFIG_TARGET),
-            (script, str(Path(credential_proxy.SCRIPT_TARGET).parent)),
-            (secrets, credential_proxy.SECRET_DIR_TARGET),
-            (tls, credential_proxy.TLS_DIR_TARGET),
-        ):
-            run_docker("cp", str(source), f"{proxy}:{target}")
-        run_docker("start", proxy)
 
     def ask(self, *requests):
         """Returns the answer of the proxy to each pair of a name for SNI and a request."""
-        client = run_docker(
-            *("create", "-i", "--network", self.network, _PYTHON_IMAGE),
-            *("python", "/client.py", _INTERCEPTED_HOST, "/ca.crt"),
-        ).stdout.strip()
-        self.addCleanup(run_docker, "rm", "-f", client, check=False)
-        run_docker(
-            "cp",
-            str(TESTS_ROOT / "credential_proxy" / "intercept_client.py"),
-            f"{client}:/client.py",
+        return _run_client(
+            self,
+            network=self.proxy_network.name,
+            script="intercept_client.py",
+            arguments=[_INTERCEPTED_HOST, _path_in_client(self.proxy_network.ca_file)],
+            files=[self.proxy_network.ca_file],
+            requests=requests,
         )
-        run_docker("cp", str(self.base / "ca.crt"), f"{client}:/ca.crt")
-        result = run_docker("start", "-a", "-i", client, input_text=json.dumps(requests))
-        return json.loads(result.stdout)
 
     def test_selects_the_upstream_by_its_token(self):
         first, second = self.ask(
