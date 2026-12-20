@@ -15,8 +15,8 @@ jobs:
       matrix:
         include:
           # Python 3.11 of bookworm is the target-version of ruff in
-          # pyproject.toml. Node.js 18.20.4 of bookworm cannot load
-          # normalbox/credential_proxy/bearer.js as an ES module.
+          # pyproject.toml. The tests of the harness of the feature vscode
+          # need node, which the images of Node.js have.
           - debian: bookworm
             image: node:26-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
             windows-test: skip

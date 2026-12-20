@@ -2,7 +2,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import unittest
 import uuid
@@ -437,8 +436,8 @@ def _start_proxy_in_new_network(test_case, *, base, upstreams, proxy_tokens):
     return _ProxyNetwork(name=network, ca_file=ca_file)
 
 
-def _path_in_client(path):
-    """Returns the path in a client container for the file `path` of the host."""
+def _path_in_container(path):
+    """Returns the path in a container for the file `path` of the host."""
     return f"/{path.name}"
 
 
@@ -446,15 +445,15 @@ def _run_client(test_case, *, network, script, arguments, files, requests):
     """Runs `script` of `tests/credential_proxy` in `network`, and returns its JSON output.
 
     The client reads `requests` as JSON on its standard input. Each file of
-    `files` is copied to the path that `_path_in_client` gives.
+    `files` is copied to the path that `_path_in_container` gives.
     """
     client_container = run_docker(
         *("create", "-i", "--network", network, _PYTHON_IMAGE),
-        *("python", _path_in_client(Path(script)), *arguments),
+        *("python", _path_in_container(Path(script)), *arguments),
     ).stdout.strip()
     test_case.addCleanup(run_docker, "rm", "-f", client_container, check=False)
     for path in (TESTS_ROOT / "credential_proxy" / script, *files):
-        run_docker("cp", str(path), f"{client_container}:{_path_in_client(path)}")
+        run_docker("cp", str(path), f"{client_container}:{_path_in_container(path)}")
     result = run_docker("start", "-a", "-i", client_container, input_text=json.dumps(requests))
     return json.loads(result.stdout)
 
@@ -507,7 +506,7 @@ class InterceptServerTest(unittest.TestCase):
             self,
             network=self.proxy_network.name,
             script="intercept_client.py",
-            arguments=[_INTERCEPTED_HOST, _path_in_client(self.proxy_network.ca_file)],
+            arguments=[_INTERCEPTED_HOST, _path_in_container(self.proxy_network.ca_file)],
             files=[self.proxy_network.ca_file],
             requests=requests,
         )
@@ -556,60 +555,76 @@ def accepted_at_start(upstream):
     return True
 
 
-_SCRIPT_RUNNER = TESTS_ROOT / "credential_proxy" / "credential-runner.mjs"
+_SCRIPT_RUNNER = TESTS_ROOT / "credential_proxy" / "credential-runner.js"
+_SCRIPT_DIR_IN_CONTAINER = "/njs"
 
 
+def _header_value_call(*, type_name, secret=None):
+    """Returns a call of header_value for `credential-runner.js`."""
+    call = {"variables": {"normalbox_upstream": "gitlab", "normalbox_upstream_type": type_name}}
+    if secret is not None:
+        call["secret"] = secret
+    return call
+
+
+@unittest.skipUnless(
+    os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
+    "set NORMALBOX_DOCKER_TESTS=1 to run njs of the image of nginx with Docker",
+)
 class CredentialScriptTest(unittest.TestCase):
+    """Runs the script of the proxy in njs of the image that the proxy runs."""
+
     def setUp(self):
-        # The tests fail without node, because credential.js guards the secret
-        # at each request and nothing else runs it.
-        if shutil.which("node") is None:
-            self.fail("node is required to test normalbox/credential_proxy/credential.js")
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.secret_file = Path(self.tmp.name) / "gitlab"
 
-    def authorize(self, upstream_type="bearer"):
-        variables = {
-            "normalbox_upstream": "gitlab",
-            "normalbox_upstream_type": upstream_type,
-            "normalbox_secret_file": str(self.secret_file),
-        }
-        result = subprocess.run(
-            ["node", _SCRIPT_RUNNER],
-            env={
-                **os.environ,
-                "SCRIPT_URL": SCRIPT_SOURCE.as_uri(),
-                "VARIABLES": json.dumps(variables),
-            },
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+    def run_calls(self, *calls):
+        """Returns the result of each call of `credential-runner.js`."""
+        calls_file = Path(self.tmp.name) / "calls.json"
+        calls_file.write_text(json.dumps(calls))
+        container = run_docker(
+            *("create", NGINX_IMAGE),
+            *("njs", "-p", _SCRIPT_DIR_IN_CONTAINER, _path_in_container(_SCRIPT_RUNNER)),
+        ).stdout.strip()
+        self.addCleanup(run_docker, "rm", "-f", container, check=False)
+        script_dir = Path(self.tmp.name) / "njs"
+        script_dir.mkdir()
+        shutil.copy(SCRIPT_SOURCE, script_dir / SCRIPT_SOURCE.name)
+        run_docker("cp", str(script_dir), f"{container}:{_SCRIPT_DIR_IN_CONTAINER}")
+        for path in (_SCRIPT_RUNNER, calls_file):
+            run_docker("cp", str(path), f"{container}:{_path_in_container(path)}")
+        result = run_docker("start", "-a", container)
         return json.loads(result.stdout)
 
     def test_gives_the_secret_without_the_newline_at_the_end(self):
-        for content in ("glpat-abc\n", "glpat-abc"):
-            with self.subTest(content):
-                self.secret_file.write_text(content)
-                self.assertEqual(self.authorize(), {"value": "Bearer glpat-abc"})
+        contents = ("glpat-abc\n", "glpat-abc")
+        results = self.run_calls(
+            *(_header_value_call(type_name="bearer", secret=content) for content in contents)
+        )
+        self.assertEqual(results, [{"value": "Bearer glpat-abc"}] * len(contents))
 
     def test_throws_for_a_secret_that_upstream_read_secret_rejects(self):
-        for content in ("glpat-abc\n\n", "a\nb\n", "a b\n", ""):
+        contents = ("glpat-abc\n\n", "a\nb\n", "a b\n", "")
+        results = self.run_calls(
+            *(_header_value_call(type_name="bearer", secret=content) for content in contents)
+        )
+        for content, result in zip(contents, results, strict=True):
             with self.subTest(content):
-                self.secret_file.write_text(content)
-                self.assertIn("is not a Bearer credential", self.authorize()["error"])
+                self.assertIn("is not a Bearer credential", result["error"])
 
     def test_gives_a_custom_secret_as_it_is(self):
-        self.secret_file.write_text("k3y!\n")
-        self.assertEqual(self.authorize("custom"), {"value": "k3y!"})
+        self.assertEqual(
+            self.run_calls(_header_value_call(type_name="custom", secret="k3y!\n")),
+            [{"value": "k3y!"}],
+        )
 
     def test_throws_for_an_unknown_type(self):
-        self.secret_file.write_text("glpat-abc\n")
-        self.assertIn("unknown type", self.authorize("basic")["error"])
+        (result,) = self.run_calls(_header_value_call(type_name="basic", secret="glpat-abc\n"))
+        self.assertIn("unknown type", result["error"])
 
     def test_throws_for_a_missing_file(self):
-        self.assertEqual(self.authorize()["code"], "ENOENT")
+        (result,) = self.run_calls(_header_value_call(type_name="bearer"))
+        self.assertEqual(result["code"], "ENOENT")
 
     def test_accepts_the_same_secrets_as_the_check_at_the_start(self):
         # The proxy and the host tools check the form of a secret separately,
@@ -624,27 +639,36 @@ class CredentialScriptTest(unittest.TestCase):
             "=a",
             "a=b",
             "a$b",
+            "glpat-abc\n",
         )
-        custom_secrets = ("k3y!", "~", 'a"b', "a b", "a\tb", "a\x7fb", "\u00e9")
-        cases = (
-            ("bearer", BearerType(), bearer_secrets),
-            ("custom", CustomType("Backlog-API-Key"), custom_secrets),
-        )
-        os.chmod(self.secret_file.parent, 0o700)
-        for type_name, upstream_type, secrets in cases:
-            upstream = Upstream(
-                name="gitlab",
-                type=upstream_type,
-                url=UpstreamUrl.parse("https://gitlab.example.com"),
-                secret_path=self.secret_file,
+        custom_secrets = ("k3y!", "~", 'a"b', "a b", "a\tb", "a\x7fb", "\u00e9", "k3y!\n")
+        cases = [
+            (upstream_type, f"{secret}\n")
+            for upstream_type, secrets in (
+                (BearerType(), bearer_secrets),
+                (CustomType("Backlog-API-Key"), custom_secrets),
             )
-            for secret in secrets:
-                with self.subTest(type=type_name, secret=secret):
-                    self.secret_file.write_text(f"{secret}\n")
-                    os.chmod(self.secret_file, 0o600)
-                    self.assertEqual(
-                        "value" in self.authorize(type_name), accepted_at_start(upstream)
-                    )
+            for secret in secrets
+        ]
+        results = self.run_calls(
+            *(
+                _header_value_call(type_name=upstream_type.type_name, secret=content)
+                for upstream_type, content in cases
+            )
+        )
+        secret_file = Path(self.tmp.name) / "gitlab"
+        os.chmod(secret_file.parent, 0o700)
+        for (upstream_type, content), result in zip(cases, results, strict=True):
+            with self.subTest(type=upstream_type.type_name, content=content):
+                secret_file.write_text(content)
+                os.chmod(secret_file, 0o600)
+                upstream = Upstream(
+                    name="gitlab",
+                    type=upstream_type,
+                    url=UpstreamUrl.parse("https://gitlab.example.com"),
+                    secret_path=secret_file,
+                )
+                self.assertEqual("value" in result, accepted_at_start(upstream))
 
 
 if __name__ == "__main__":

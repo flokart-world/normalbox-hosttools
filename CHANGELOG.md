@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3 - Unreleased
+
+### Fixed
+- The credential proxy rejects a secret that ends with an extra newline
+  when the file changes after the start, as the check at the start does.
+
 ## 0.1.2 - 2026-12-20
 
 ### Added

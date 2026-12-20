@@ -12,17 +12,20 @@
 // of the form that the type requires.
 import fs from 'fs';
 
+// njs 1.0.2 matches `$` also before a newline at the end of a text, so a
+// pattern that must match the whole text ends with (?![\s\S]).
+//
 // b64token of RFC 6750.
-const BEARER_SECRET = /^[A-Za-z0-9._~+\/-]+=*$/;
+const BEARER_SECRET = /^[A-Za-z0-9._~+\/-]+=*(?![\s\S])/;
 // The visible characters of ASCII, without the space.
-const CUSTOM_SECRET = /^[\x21-\x7e]+$/;
+const CUSTOM_SECRET = /^[\x21-\x7e]+(?![\s\S])/;
 
 function header_value(request) {
     const variables = request.variables;
     const upstream = variables.normalbox_upstream;
     const secret = fs
         .readFileSync(variables.normalbox_secret_file, 'utf8')
-        .replace(/\n$/, '');
+        .replace(/\n(?![\s\S])/, '');
     switch (variables.normalbox_upstream_type) {
     case 'bearer':
         if (!BEARER_SECRET.test(secret)) {
