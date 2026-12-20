@@ -2,6 +2,11 @@
 
 ## 0.1.3 - Unreleased
 
+### Added
+- The type `cncf-distribution` of an upstream, with which a program in the
+  box can push and pull images of a registry of container images without
+  the secret of the registry.
+
 ### Fixed
 - The credential proxy rejects a secret that ends with an extra newline
   when the file changes after the start, as the check at the start does.

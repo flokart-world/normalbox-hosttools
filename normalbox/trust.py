@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import ClassVar
+from typing import ClassVar, get_args
 
 import yaml
 
@@ -74,6 +74,20 @@ class CustomType:
     header: str
 
 
+@dataclass(frozen=True)
+class CncfDistributionType:
+    """The type cncf-distribution of an upstream, which is a registry of container images.
+
+    The registry authenticates a request as the Token Authentication
+    Specification of CNCF Distribution defines.
+    """
+
+    type_name: ClassVar[str] = "cncf-distribution"
+
+
+UpstreamType = BearerType | CustomType | CncfDistributionType
+
+
 _PORT_RE = re.compile(r"[0-9]{1,5}")
 _MAX_PORT = 65535
 _HTTPS_PORT = 443
@@ -127,11 +141,24 @@ class UpstreamAccess(Enum):
 @dataclass(frozen=True, kw_only=True)
 class Upstream:
     name: str
-    type: BearerType | CustomType
+    type: UpstreamType
     url: UpstreamUrl
     secret_path: Path
     read_only: bool = False
     access: UpstreamAccess = UpstreamAccess.NAME
+
+    def __post_init__(self) -> None:
+        # The registry answers with URLs of its own host, such as the URL of
+        # an upload. A client follows them, so it reaches the proxy only when
+        # the proxy intercepts that host.
+        if (
+            isinstance(self.type, CncfDistributionType)
+            and self.access is not UpstreamAccess.INTERCEPT
+        ):
+            raise CommandError(
+                f"upstream {self.name} has the type {CncfDistributionType.type_name},"
+                f" so it must have access {UpstreamAccess.INTERCEPT.value}"
+            )
 
     def read_secret(self) -> str:
         data = _read_owned_file(
@@ -325,13 +352,15 @@ def _parse_callback_site(value: object, *, name: str) -> frozenset[str]:
     return frozenset(_parse_origin(item, context=f"origin of {context}") for item in value)
 
 
-def _parse_upstream_type(value: dict, *, context: str) -> BearerType | CustomType:
+def _parse_upstream_type(value: dict, *, context: str) -> UpstreamType:
     has_header = "header" in value
     match value["type"]:
+        case BearerType.type_name | CncfDistributionType.type_name if has_header:
+            raise CommandError(f"header of {context} is allowed only with the type custom")
         case BearerType.type_name:
-            if has_header:
-                raise CommandError(f"header of {context} is allowed only with the type custom")
             return BearerType()
+        case CncfDistributionType.type_name:
+            return CncfDistributionType()
         case CustomType.type_name:
             if not has_header:
                 raise CommandError(f"{context} has the type custom, so it must have the key header")
@@ -340,9 +369,8 @@ def _parse_upstream_type(value: dict, *, context: str) -> BearerType | CustomTyp
                 raise CommandError(f"header of {context} must be a string")
             return CustomType(header)
         case _:
-            raise CommandError(
-                f"type of {context} must be one of: {BearerType.type_name}, {CustomType.type_name}"
-            )
+            names = ", ".join(upstream_type.type_name for upstream_type in get_args(UpstreamType))
+            raise CommandError(f"type of {context} must be one of: {names}")
 
 
 def _parse_read_only(value: dict, *, context: str) -> bool:
@@ -365,10 +393,16 @@ def _parse_upstream_url(value: object, *, context: str) -> UpstreamUrl:
         raise CommandError(f"url of {context} must have {_UPSTREAM_URL_RULE}") from None
 
 
-def _parse_access(value: dict, *, context: str) -> UpstreamAccess:
-    if "access" not in value:
+def _parse_access(value: dict, *, context: str, upstream_type: UpstreamType) -> UpstreamAccess:
+    if "access" in value:
+        return parse_member(
+            value["access"], context=f"access of {context}", enum_type=UpstreamAccess
+        )
+    elif isinstance(upstream_type, CncfDistributionType):
+        # The type allows only intercept, so the key would only repeat it.
+        return UpstreamAccess.INTERCEPT
+    else:
         return UpstreamAccess.NAME
-    return parse_member(value["access"], context=f"access of {context}", enum_type=UpstreamAccess)
 
 
 def _parse_upstream(value: object, *, name: str) -> Upstream:
@@ -379,13 +413,14 @@ def _parse_upstream(value: object, *, name: str) -> Upstream:
         required={"type", "url", "secret"},
         optional={"header", "read_only", "access"},
     )
+    upstream_type = _parse_upstream_type(value, context=context)
     return Upstream(
         name=name,
-        type=_parse_upstream_type(value, context=context),
+        type=upstream_type,
         url=_parse_upstream_url(value["url"], context=context),
         secret_path=parse_path(value["secret"], context=f"secret of {context}"),
         read_only=_parse_read_only(value, context=context),
-        access=_parse_access(value, context=context),
+        access=_parse_access(value, context=context, upstream_type=upstream_type),
     )
 
 

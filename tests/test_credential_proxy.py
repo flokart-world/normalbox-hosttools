@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from normalbox import credential_proxy
 from normalbox.credential_proxy import (
-    SCRIPT_SOURCE,
+    SCRIPT_DIR_SOURCE,
     ProxyHostSet,
     ProxyTokenSet,
     build_config,
@@ -22,12 +23,14 @@ from normalbox.host_name import HostName
 from normalbox.nginx_release import NGINX_IMAGE
 from normalbox.trust import (
     BearerType,
+    CncfDistributionType,
     CustomType,
     Upstream,
     UpstreamAccess,
     UpstreamUrl,
 )
 from tests import TESTS_ROOT
+from tests.credential_proxy.cncf_distribution_client import CHUNK_SIZE_IN_BYTES
 from tests.docker_fixtures import run_docker
 
 _BEARER_TYPE = BearerType()
@@ -78,6 +81,18 @@ class ProxyConfigTest(unittest.TestCase):
             secret=secret,
             upstream_type=CustomType(header),
             read_only=read_only,
+        )
+
+    def cncf_distribution(
+        self, *, name="gitlab-containers", secret="user:glpat-abc", read_only=False
+    ):
+        return self.upstream(
+            name=name,
+            url="https://gitlab.example.com:5050",
+            secret=secret,
+            upstream_type=CncfDistributionType(),
+            read_only=read_only,
+            access=UpstreamAccess.INTERCEPT,
         )
 
     def server_of(self, *, text, name, listen="80"):
@@ -335,6 +350,100 @@ class ProxyConfigTest(unittest.TestCase):
             ):
                 build_config(upstreams=[self.backlog(header=header)], proxy_tokens=_PROXY_TOKENS)
 
+    def test_cncf_distribution_server_block_in_full(self):
+        proxy_tokens = ProxyTokenSet(workspace="ab12", upstreams={"gitlab-containers": "cd34"})
+        server = self.server_of(
+            text=build_config(
+                upstreams=[self.cncf_distribution(read_only=True)], proxy_tokens=proxy_tokens
+            ),
+            name="gitlab.example.com",
+            listen="5050 ssl",
+        )
+        self.assertEqual(
+            server,
+            (TESTS_ROOT / "credential_proxy" / "cncf-distribution-server-block.conf").read_text(),
+        )
+
+    def test_a_cncf_distribution_gets_a_default_server_on_its_port(self):
+        text = build_config(upstreams=[self.cncf_distribution()], proxy_tokens=_PROXY_TOKENS)
+        self.assertIn(
+            "    listen 5050 ssl default_server;\n    ssl_reject_handshake on;\n"
+            '    return 404 "Not Found\\n";\n',
+            text,
+        )
+
+    def test_a_cncf_distribution_accepts_the_workspace_token_and_its_own_token(self):
+        for upstream_tokens, tokens in (({}, "ab12"), ({"gitlab-containers": "cd34"}, "ab12 cd34")):
+            with self.subTest(tokens):
+                text = build_config(
+                    upstreams=[self.cncf_distribution()],
+                    proxy_tokens=ProxyTokenSet(workspace="ab12", upstreams=upstream_tokens),
+                )
+                self.assertIn(f'set $normalbox_proxy_tokens "{tokens}";', text)
+
+    def test_a_cncf_distribution_restricts_no_method_unless_read_only(self):
+        server = self.server_of(
+            text=build_config(upstreams=[self.cncf_distribution()], proxy_tokens=_PROXY_TOKENS),
+            name="gitlab.example.com",
+            listen="5050 ssl",
+        )
+        self.assertNotIn("$request_method", server)
+
+    def test_declares_the_cache_of_tokens_only_for_a_cncf_distribution(self):
+        line = (
+            "js_shared_dict_zone zone=normalbox_cncf_distribution:1m type=string timeout=1h evict;"
+        )
+        cases = (
+            (
+                "cncf-distribution",
+                [self.cncf_distribution(), self.upstream(url="https://gitlab.example.org")],
+                True,
+            ),
+            ("no cncf-distribution", [self.upstream(), self.intercepted("stripe-test")], False),
+        )
+        for label, upstreams, expected in cases:
+            with self.subTest(label):
+                text = build_config(upstreams=upstreams, proxy_tokens=_PROXY_TOKENS)
+                self.assertEqual(line in text, expected)
+
+    def test_a_cncf_distribution_shares_its_host_only_on_another_port(self):
+        api = self.intercepted("gitlab-api", url="https://gitlab.example.com")
+        text = build_config(upstreams=[self.cncf_distribution(), api], proxy_tokens=_PROXY_TOKENS)
+        self.server_of(text=text, name="gitlab.example.com", listen="5050 ssl")
+        self.server_of(text=text, name="gitlab.example.com", listen="443 ssl")
+        for other in (
+            self.intercepted("other-api", url="https://gitlab.example.com:5050"),
+            self.cncf_distribution(name="other-containers"),
+        ):
+            with (
+                self.subTest(other.name),
+                self.assertRaisesRegex(
+                    CommandError,
+                    "^upstream gitlab-containers has the type cncf-distribution, so each other"
+                    " upstream of the run must have a host other than gitlab.example.com or a"
+                    " port other than 5050$",
+                ),
+            ):
+                build_config(
+                    upstreams=[self.cncf_distribution(), other],
+                    proxy_tokens=ProxyTokenSet(
+                        workspace="ab12",
+                        upstreams={"gitlab-containers": "cd34", other.name: "ef56"},
+                    ),
+                )
+
+    def test_rejects_a_cncf_distribution_secret_that_is_not_basic_credentials(self):
+        for secret in ("glpat-abc", ":glpat-abc", "user:", "us er:abc", "user:a b", "user:\u00e9"):
+            with (
+                self.subTest(secret),
+                self.assertRaisesRegex(
+                    CommandError, "must hold a secret that has the form <user>:<password>"
+                ),
+            ):
+                build_config(
+                    upstreams=[self.cncf_distribution(secret=secret)], proxy_tokens=_PROXY_TOKENS
+                )
+
     def test_rejects_a_custom_secret_with_a_character_that_is_not_visible_ascii(self):
         for secret in ("a b", "a\tb", "a\x7fb", "\u00e9"):
             with (
@@ -347,6 +456,7 @@ class ProxyConfigTest(unittest.TestCase):
 
 
 _PYTHON_IMAGE = "python:3-alpine"
+_TEST_CA_FILE_NAME = "test-ca.crt"
 _INTERCEPTED_HOST = "api.example.com"
 # A public host that answers a GET without a valid secret.
 _RELAYED_HOST = "example.com"
@@ -376,20 +486,29 @@ def _make_intercepted_upstream(secret_dir, *, name, upstream_type, url, secret, 
 
 @dataclass(frozen=True)
 class _ProxyNetwork:
-    """The Docker network of a proxy, and the file of the CA that a client in the network trusts."""
+    """The Docker network of a proxy, and the files of TLS that the containers in it use."""
 
     name: str
     ca_file: Path
+    # The certificate and the key of each host, with the file names that
+    # credential_proxy gives, and the certificate of the CA as
+    # `_TEST_CA_FILE_NAME`.
+    tls_dir: Path
 
 
-def _start_proxy_in_new_network(test_case, *, base, upstreams, proxy_tokens):
+def _start_proxy_in_new_network(
+    test_case, *, base, upstreams, proxy_tokens, other_hosts=(), edit_config=lambda text: text
+):
     """Starts the proxy of `upstreams` in a new network, and returns the network.
 
-    The files of the proxy are written under `base`.
+    The files of the proxy are written under `base`. The CA of the proxy also
+    signs a certificate for each host of `other_hosts`. `edit_config` gets
+    the configuration of the proxy and returns the configuration that the
+    proxy runs.
     """
-    config = build_config(upstreams=upstreams, proxy_tokens=proxy_tokens)
+    config = edit_config(build_config(upstreams=upstreams, proxy_tokens=proxy_tokens))
     hosts = proxy_hosts(upstreams)
-    certificates = issue_certificates(hosts=hosts.intercepted_hosts)
+    certificates = issue_certificates(hosts=[*hosts.intercepted_hosts, *other_hosts])
     # The directory is copied to SECRET_DIR_TARGET, so the copy of each secret
     # has the name of the file that secret_target gives.
     secret_copies = base / "proxy-secrets"
@@ -410,9 +529,7 @@ def _start_proxy_in_new_network(test_case, *, base, upstreams, proxy_tokens):
         )
         (tls / credential_proxy.key_file_name(host)).write_text(certificate_and_key.key)
         os.chmod(tls / credential_proxy.key_file_name(host), 0o644)
-    script = base / "njs"
-    script.mkdir()
-    shutil.copy(SCRIPT_SOURCE, script / Path(credential_proxy.SCRIPT_TARGET).name)
+    shutil.copy(ca_file, tls / _TEST_CA_FILE_NAME)
 
     network = f"normalbox-test-{uuid.uuid4().hex[:12]}"
     run_docker("network", "create", network)
@@ -427,13 +544,13 @@ def _start_proxy_in_new_network(test_case, *, base, upstreams, proxy_tokens):
     # system than the test.
     for source, container_path in (
         (base / "default.conf", credential_proxy.CONFIG_TARGET),
-        (script, str(Path(credential_proxy.SCRIPT_TARGET).parent)),
+        (SCRIPT_DIR_SOURCE, credential_proxy.SCRIPT_DIR_TARGET),
         (secret_copies, credential_proxy.SECRET_DIR_TARGET),
         (tls, credential_proxy.TLS_DIR_TARGET),
     ):
         run_docker("cp", str(source), f"{proxy_container}:{container_path}")
     run_docker("start", proxy_container)
-    return _ProxyNetwork(name=network, ca_file=ca_file)
+    return _ProxyNetwork(name=network, ca_file=ca_file, tls_dir=tls)
 
 
 def _path_in_container(path):
@@ -547,6 +664,250 @@ class InterceptServerTest(unittest.TestCase):
         self.assertTrue(answer.endswith("\r\n\r\nNot Found\n"), answer)
 
 
+_CNCF_DISTRIBUTION_HOST = "registry.example.com"
+_CNCF_DISTRIBUTION_PORT = 5050
+# The proxy relays to the registry of the test under this host, because
+# the network of the test resolves `_CNCF_DISTRIBUTION_HOST` to the proxy.
+_RELAYED_CNCF_DISTRIBUTION_HOST = "upstream-registry.test"
+# The DNS server that Docker gives each container of a user-defined network.
+# https://docs.docker.com/engine/network/#dns-services
+_DOCKER_DNS_SERVER = "127.0.0.11"
+_REALM_HOST = "realm.test"
+_CNCF_DISTRIBUTION_CREDENTIALS = "user:registry-secret"
+# Several chunks of the client, and 1 more byte, so that the last chunk is
+# shorter than the others.
+_CHUNKED_BODY_SIZE_IN_BYTES = 48 * CHUNK_SIZE_IN_BYTES + 1
+
+
+@unittest.skipUnless(
+    os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
+    "set NORMALBOX_DOCKER_TESTS=1 to run containers with Docker and the network",
+)
+class CncfDistributionServerTest(unittest.TestCase):
+    """Starts nginx with an upstream of the type cncf-distribution, a registry and its realm.
+
+    `tests/credential_proxy/cncf_distribution_server.py` describes the
+    registry and the realm. `edit_config` changes the configuration of the
+    proxy, so that the proxy reaches them in the network of the test.
+    """
+
+    def edit_config(self, text):
+        replacements = (
+            (
+                f"set $normalbox_url https://{_CNCF_DISTRIBUTION_HOST}:{_CNCF_DISTRIBUTION_PORT};",
+                f"set $normalbox_url https://{_RELAYED_CNCF_DISTRIBUTION_HOST}:{_CNCF_DISTRIBUTION_PORT};",
+            ),
+            ("resolver 8.8.8.8 ipv6=off;", f"resolver {_DOCKER_DNS_SERVER} ipv6=off;"),
+            (
+                "/etc/ssl/certs/ca-certificates.crt",
+                f"{credential_proxy.TLS_DIR_TARGET}/{_TEST_CA_FILE_NAME}",
+            ),
+        )
+        for old, new in replacements:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        return text
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        secret_dir = base / "secrets"
+        secret_dir.mkdir()
+        upstream = _make_intercepted_upstream(
+            secret_dir,
+            name="registry",
+            upstream_type=CncfDistributionType(),
+            url=f"https://{_CNCF_DISTRIBUTION_HOST}:{_CNCF_DISTRIBUTION_PORT}",
+            secret=_CNCF_DISTRIBUTION_CREDENTIALS,
+        )
+        self.proxy_network = _start_proxy_in_new_network(
+            self,
+            base=base,
+            upstreams=[upstream],
+            proxy_tokens=ProxyTokenSet(workspace="ws00", upstreams={"registry": "1a"}),
+            other_hosts=[HostName(_RELAYED_CNCF_DISTRIBUTION_HOST), HostName(_REALM_HOST)],
+            edit_config=self.edit_config,
+        )
+
+    def start_registry(self, mode="bearer"):
+        """Starts the registry and the realm, with `mode` of `cncf_distribution_server.py`."""
+        script = TESTS_ROOT / "credential_proxy" / "cncf_distribution_server.py"
+        certificate_dir = "/tls"
+        server_container = run_docker(
+            *("create", "--network", self.proxy_network.name),
+            *("--network-alias", _RELAYED_CNCF_DISTRIBUTION_HOST, "--network-alias", _REALM_HOST),
+            _PYTHON_IMAGE,
+            *("python", _path_in_container(script)),
+            *("--host", _RELAYED_CNCF_DISTRIBUTION_HOST, "--port", str(_CNCF_DISTRIBUTION_PORT)),
+            *("--mode", mode, "--realm-host", _REALM_HOST),
+            *(
+                "--credentials",
+                _CNCF_DISTRIBUTION_CREDENTIALS,
+                "--certificate-dir",
+                certificate_dir,
+            ),
+        ).stdout.strip()
+        self.addCleanup(run_docker, "rm", "-f", server_container, check=False)
+        run_docker("cp", str(script), f"{server_container}:{_path_in_container(script)}")
+        run_docker("cp", str(self.proxy_network.tls_dir), f"{server_container}:{certificate_dir}")
+        run_docker("start", server_container)
+
+    def ask(self, *requests):
+        """Returns the answer of the proxy to each request of `cncf_distribution_client.py`."""
+        # The first request waits until the realm listens.
+        _, *answers = _run_client(
+            self,
+            network=self.proxy_network.name,
+            script="cncf_distribution_client.py",
+            arguments=[
+                *("--host", _CNCF_DISTRIBUTION_HOST, "--port", str(_CNCF_DISTRIBUTION_PORT)),
+                *("--ca-file", _path_in_container(self.proxy_network.ca_file)),
+                *("--realm-host", _REALM_HOST),
+            ],
+            files=[self.proxy_network.ca_file],
+            requests=[{"realm_calls": True}, *requests],
+        )
+        return answers
+
+    def fetch_calls(self):
+        """Returns the recorded requests of `cncf_distribution_server.py`."""
+        (answer,) = self.ask({"realm_calls": True})
+        return json.loads(answer["body"])
+
+    def read_authorizations(self, answers):
+        return [json.loads(answer["body"])["authorization"] for answer in answers]
+
+    def assert_answers_502_without_asking_the_realm(self, mode):
+        self.start_registry(mode)
+        (answer,) = self.ask({"method": "GET", "path": "/v2/a/tags/list", "credentials": "user:1a"})
+        self.assertEqual(answer["status"], 502, answer)
+        self.assertEqual(self.fetch_calls()["realm"], [])
+
+    def test_answers_a_request_without_a_proxy_token_with_a_challenge(self):
+        self.start_registry()
+        requests = (
+            {"method": "GET", "path": "/v2/"},
+            {"method": "GET", "path": "/v2/", "credentials": "user:ws01"},
+            {"method": "GET", "path": "/v2/", "credentials": "user:"},
+        )
+        for request, answer in zip(requests, self.ask(*requests), strict=True):
+            with self.subTest(request):
+                self.assertEqual(answer["status"], 401, answer)
+                self.assertEqual(answer["headers"]["www-authenticate"], 'Basic realm="normalbox"')
+        self.assertEqual(self.fetch_calls(), {"realm": [], "challenge_count": 0})
+
+    def test_relays_a_request_with_a_token_for_its_scope(self):
+        self.start_registry()
+        digest = "sha256:" + "0" * 64
+        ping, blob = self.ask(
+            {"method": "GET", "path": "/v2/", "credentials": "any:ws00"},
+            {"method": "HEAD", "path": f"/v2/a/b/blobs/{digest}", "credentials": "user:1a"},
+        )
+        self.assertEqual(ping["status"], 200, ping)
+        self.assertEqual(self.read_authorizations([ping]), ["Bearer token-1"])
+        self.assertEqual(blob["status"], 200, blob)
+        self.assertEqual(
+            self.fetch_calls(),
+            {
+                "realm": [
+                    {
+                        "account": ["test"],
+                        "service": ["test-registry"],
+                        "scopes": scopes,
+                        "accepted": True,
+                    }
+                    for scopes in ([], ["repository:a/b:pull"])
+                ],
+                "challenge_count": 1,
+            },
+        )
+
+    def test_reuses_only_a_token_that_expires_after_the_margin(self):
+        self.start_registry()
+        answers = self.ask(
+            *(
+                {"method": "GET", "path": f"/v2/{name}/tags/list", "credentials": "user:1a"}
+                for name in ("a", "a", "short", "short")
+            )
+        )
+        # The token of `short` expires within the margin of 30 seconds.
+        self.assertEqual(
+            self.read_authorizations(answers),
+            ["Bearer token-1", "Bearer token-1", "Bearer token-2", "Bearer token-3"],
+        )
+
+    def test_reuses_a_token_without_expires_in(self):
+        # The lifetime of 60 seconds without expires_in is longer than the
+        # margin of 30 seconds.
+        self.start_registry()
+        answers = self.ask(
+            *({"method": "GET", "path": "/v2/plain/tags/list", "credentials": "user:1a"},) * 2
+        )
+        self.assertEqual(self.read_authorizations(answers), ["Bearer token-1", "Bearer token-1"])
+
+    def test_relays_a_body_in_chunks(self):
+        self.start_registry()
+        (answer,) = self.ask(
+            {
+                "method": "PATCH",
+                "path": "/v2/a/blobs/uploads/0f",
+                "credentials": "user:1a",
+                "body_size": _CHUNKED_BODY_SIZE_IN_BYTES,
+                "chunked": True,
+            }
+        )
+        self.assertEqual(answer["status"], 200, answer)
+        body = json.loads(answer["body"])
+        self.assertEqual(body["body_size"], _CHUNKED_BODY_SIZE_IN_BYTES)
+        self.assertTrue(body["chunked"])
+        self.assertEqual(self.fetch_calls()["realm"][-1]["scopes"], ["repository:a:pull,push"])
+
+    def test_hides_the_challenge_of_the_upstream(self):
+        self.start_registry()
+        (answer,) = self.ask(
+            {"method": "GET", "path": "/v2/denied/manifests/1", "credentials": "user:1a"}
+        )
+        self.assertEqual(answer["status"], 401, answer)
+        self.assertNotIn("www-authenticate", answer["headers"])
+
+    def test_reads_the_challenge_again_after_the_realm_gives_no_token(self):
+        self.start_registry()
+        rejected, accepted = self.ask(
+            *(
+                {"method": "GET", "path": f"/v2/{name}/manifests/1", "credentials": "user:1a"}
+                for name in ("rejected", "a")
+            )
+        )
+        self.assertEqual(rejected["status"], 502, rejected)
+        self.assertEqual(rejected["body"], "the proxy cannot get a token for upstream registry\n")
+        self.assertEqual(accepted["status"], 200, accepted)
+        self.assertEqual(self.fetch_calls()["challenge_count"], 2)
+
+    def test_answers_502_when_the_realm_gives_a_value_that_is_not_a_token(self):
+        self.start_registry()
+        (answer,) = self.ask(
+            {"method": "GET", "path": "/v2/invalid/manifests/1", "credentials": "user:1a"}
+        )
+        self.assertEqual(answer["status"], 502, answer)
+        self.assertEqual(answer["body"], "the proxy cannot get a token for upstream registry\n")
+
+    def test_relays_without_authorization_to_a_registry_that_needs_no_token(self):
+        self.start_registry("open")
+        answers = self.ask(
+            *({"method": "GET", "path": "/v2/a/tags/list", "credentials": "user:1a"},) * 2
+        )
+        self.assertEqual([answer["status"] for answer in answers], [200, 200])
+        self.assertEqual(self.read_authorizations(answers), ["", ""])
+        self.assertEqual(self.fetch_calls(), {"realm": [], "challenge_count": 1})
+
+    def test_answers_502_to_a_challenge_other_than_bearer(self):
+        self.assert_answers_502_without_asking_the_realm("basic")
+
+    def test_answers_502_when_the_registry_answers_v2_with_an_error(self):
+        self.assert_answers_502_without_asking_the_realm("broken")
+
+
 def accepted_at_start(upstream):
     try:
         build_config(upstreams=[upstream], proxy_tokens=_PROXY_TOKENS)
@@ -567,12 +928,32 @@ def _header_value_call(*, type_name, secret=None):
     return call
 
 
+def _cncf_distribution_call(function, *arguments):
+    """Returns a call of a function of cncf_distribution.js for `credential-runner.js`."""
+    return {"function": function, "arguments": arguments}
+
+
+def _secret_check_call(upstream_type, secret):
+    """Returns a call for `credential-runner.js` that checks `secret` as the proxy does.
+
+    For the types bearer and custom, header_value reads `secret` with a newline
+    at the end from a file, because the proxy must also accept a secret in such
+    a file. For the type cncf-distribution, the call runs only the pattern of
+    is_basic_credentials, because the handler of the type needs a registry.
+    read_secret of credential.js, which reads the file and removes the newline,
+    is the same for all types.
+    """
+    if isinstance(upstream_type, CncfDistributionType):
+        return _cncf_distribution_call("is_basic_credentials", secret)
+    return _header_value_call(type_name=upstream_type.type_name, secret=f"{secret}\n")
+
+
 @unittest.skipUnless(
     os.environ.get("NORMALBOX_DOCKER_TESTS") == "1",
     "set NORMALBOX_DOCKER_TESTS=1 to run njs of the image of nginx with Docker",
 )
 class CredentialScriptTest(unittest.TestCase):
-    """Runs the script of the proxy in njs of the image that the proxy runs."""
+    """Runs the scripts of the proxy in njs of the image that the proxy runs."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -587,10 +968,7 @@ class CredentialScriptTest(unittest.TestCase):
             *("njs", "-p", _SCRIPT_DIR_IN_CONTAINER, _path_in_container(_SCRIPT_RUNNER)),
         ).stdout.strip()
         self.addCleanup(run_docker, "rm", "-f", container, check=False)
-        script_dir = Path(self.tmp.name) / "njs"
-        script_dir.mkdir()
-        shutil.copy(SCRIPT_SOURCE, script_dir / SCRIPT_SOURCE.name)
-        run_docker("cp", str(script_dir), f"{container}:{_SCRIPT_DIR_IN_CONTAINER}")
+        run_docker("cp", str(SCRIPT_DIR_SOURCE), f"{container}:{_SCRIPT_DIR_IN_CONTAINER}")
         for path in (_SCRIPT_RUNNER, calls_file):
             run_docker("cp", str(path), f"{container}:{_path_in_container(path)}")
         result = run_docker("start", "-a", container)
@@ -626,6 +1004,112 @@ class CredentialScriptTest(unittest.TestCase):
         (result,) = self.run_calls(_header_value_call(type_name="bearer"))
         self.assertEqual(result["code"], "ENOENT")
 
+    def test_selects_the_scopes_of_a_request_of_cncf_distribution(self):
+        digest = "sha256:" + "0" * 64
+        cases = (
+            ("GET", "/v2/", []),
+            ("GET", "/v2/_catalog", []),
+            ("HEAD", f"/v2/a/b/blobs/{digest}", ["repository:a/b:pull"]),
+            ("GET", "/v2/a/b/c/manifests/1.0", ["repository:a/b/c:pull"]),
+            ("GET", "/v2/a-b/tags/list?n=10", ["repository:a-b:pull"]),
+            ("GET", f"/v2/a/referrers/{digest}", ["repository:a:pull"]),
+            ("POST", "/v2/a/b/blobs/uploads/", ["repository:a/b:pull,push"]),
+            ("PATCH", "/v2/a/blobs/uploads/0f?_state=x", ["repository:a:pull,push"]),
+            ("PUT", "/v2/a/manifests/latest", ["repository:a:pull,push"]),
+            ("DELETE", f"/v2/a/manifests/{digest}", ["repository:a:delete"]),
+            (
+                "POST",
+                f"/v2/a/blobs/uploads/?mount={digest}&from=c%2Fd",
+                ["repository:a:pull,push", "repository:c/d:pull"],
+            ),
+            ("POST", f"/v2/a/blobs/uploads/?mount={digest}", ["repository:a:pull,push"]),
+            ("POST", "/v2/a/blobs/uploads/?from=C:D", ["repository:a:pull,push"]),
+            ("POST", "/v2/a/blobs/uploads/?from=%E0%A4%A", ["repository:a:pull,push"]),
+            ("POST", "/v2/a/blobs/uploads/?from=c%0A", ["repository:a:pull,push"]),
+            ("GET", "/v2/A/manifests/1", []),
+            ("GET", "/v2/a:b/manifests/1", []),
+        )
+        results = self.run_calls(
+            *(
+                _cncf_distribution_call("select_scopes", {"method": method, "request_uri": uri})
+                for method, uri, _ in cases
+            )
+        )
+        for (method, uri, scopes), result in zip(cases, results, strict=True):
+            with self.subTest(method=method, uri=uri):
+                self.assertEqual(result, {"value": scopes})
+
+    def test_accepts_a_proxy_token_as_the_password_of_basic(self):
+        def basic(credentials):
+            return "Basic " + base64.b64encode(credentials.encode()).decode()
+
+        cases = (
+            (basic("user:cd34"), True),
+            (basic("any:ab12"), True),
+            (basic(":cd34"), True),
+            (basic("user:ef56"), False),
+            (basic("cd34"), False),
+            (basic("user:cd34 "), False),
+            (basic("user:"), False),
+            ("Bearer cd34", False),
+            ("basic " + basic("user:cd34")[6:], True),
+            (None, False),
+        )
+        results = self.run_calls(
+            *(
+                _cncf_distribution_call("accepts_proxy_token", authorization, ["ab12", "cd34"])
+                for authorization, _ in cases
+            )
+        )
+        for (authorization, accepted), result in zip(cases, results, strict=True):
+            with self.subTest(authorization):
+                self.assertEqual(result, {"value": accepted})
+
+    def test_reads_the_realm_and_the_service_of_a_bearer_challenge(self):
+        cases = (
+            (
+                'Bearer realm="https://gitlab.example.com/jwt/auth",service="container_registry"',
+                {"realm": "https://gitlab.example.com/jwt/auth", "service": "container_registry"},
+            ),
+            (
+                'Bearer realm="https://ghcr.io/token", service="ghcr.io",'
+                ' scope="repository:a:pull"',
+                {"realm": "https://ghcr.io/token", "service": "ghcr.io"},
+            ),
+            (
+                'Bearer realm="https://auth.example.com/token"',
+                {"realm": "https://auth.example.com/token", "service": ""},
+            ),
+            (
+                'bearer realm="https://auth.example.com/token"',
+                {"realm": "https://auth.example.com/token", "service": ""},
+            ),
+            ('Basic realm="registry"', None),
+            ('Bearer service="registry"', None),
+            (
+                'Bearer realm="https://auth.example.com/a\\"b\\\\c",service="x"',
+                {"realm": 'https://auth.example.com/a"b\\c', "service": "x"},
+            ),
+            ('Bearer realm="https://a"b"', None),
+            ("Bearer realm=https://a", None),
+            ('Bearer realm="https://auth.example.com/token"\n', None),
+            (None, None),
+        )
+        results = self.run_calls(
+            *(_cncf_distribution_call("parse_challenge", header) for header, _ in cases)
+        )
+        for (header, challenge), result in zip(cases, results, strict=True):
+            with self.subTest(header):
+                self.assertEqual(result, {"value": challenge})
+
+    def test_throws_for_a_realm_without_tls(self):
+        (result,) = self.run_calls(
+            _cncf_distribution_call(
+                "parse_challenge", 'Bearer realm="http://gitlab.example.com/jwt/auth"'
+            )
+        )
+        self.assertIn("which is not https", result["error"])
+
     def test_accepts_the_same_secrets_as_the_check_at_the_start(self):
         # The proxy and the host tools check the form of a secret separately,
         # so both must accept and reject the same secrets.
@@ -642,33 +1126,46 @@ class CredentialScriptTest(unittest.TestCase):
             "glpat-abc\n",
         )
         custom_secrets = ("k3y!", "~", 'a"b', "a b", "a\tb", "a\x7fb", "\u00e9", "k3y!\n")
+        cncf_distribution_secrets = (
+            "user:glpat-abc",
+            "user:a:b",
+            "u!~:p",
+            "glpat-abc",
+            ":abc",
+            "user:",
+            "us er:abc",
+            "user:a b",
+            "user:\u00e9",
+            "user:abc\n",
+        )
         cases = [
-            (upstream_type, f"{secret}\n")
-            for upstream_type, secrets in (
-                (BearerType(), bearer_secrets),
-                (CustomType("Backlog-API-Key"), custom_secrets),
+            (upstream_type, access, secret)
+            for upstream_type, access, secrets in (
+                (BearerType(), UpstreamAccess.NAME, bearer_secrets),
+                (CustomType("Backlog-API-Key"), UpstreamAccess.NAME, custom_secrets),
+                # trust.py requires access intercept for the type cncf-distribution.
+                (CncfDistributionType(), UpstreamAccess.INTERCEPT, cncf_distribution_secrets),
             )
             for secret in secrets
         ]
         results = self.run_calls(
-            *(
-                _header_value_call(type_name=upstream_type.type_name, secret=content)
-                for upstream_type, content in cases
-            )
+            *(_secret_check_call(upstream_type, secret) for upstream_type, _, secret in cases)
         )
         secret_file = Path(self.tmp.name) / "gitlab"
         os.chmod(secret_file.parent, 0o700)
-        for (upstream_type, content), result in zip(cases, results, strict=True):
-            with self.subTest(type=upstream_type.type_name, content=content):
-                secret_file.write_text(content)
+        for (upstream_type, access, secret), result in zip(cases, results, strict=True):
+            with self.subTest(type=upstream_type.type_name, secret=secret):
+                secret_file.write_text(f"{secret}\n")
                 os.chmod(secret_file, 0o600)
                 upstream = Upstream(
                     name="gitlab",
                     type=upstream_type,
                     url=UpstreamUrl.parse("https://gitlab.example.com"),
                     secret_path=secret_file,
+                    access=access,
                 )
-                self.assertEqual("value" in result, accepted_at_start(upstream))
+                accepted_by_proxy = result.get("value") not in (None, False)
+                self.assertEqual(accepted_by_proxy, accepted_at_start(upstream))
 
 
 if __name__ == "__main__":

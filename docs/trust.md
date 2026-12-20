@@ -143,16 +143,18 @@ following limits:
 ## Upstreams
 
 A program in the box sends a request for an upstream to the address that
-`access` selects, with `Authorization: Bearer <token>`. `<token>` is a token for the
-credential proxy. `config.yaml` can set a token as the value of a
-variable of the box, and can select a token that only 1 upstream
+`access` selects, with `Authorization: Bearer <token>`. `<token>` is a
+token for the credential proxy. `config.yaml` can set a token as the value
+of a variable of the box, and can select a token that only 1 upstream
 accepts. See ["config.yaml"](workspace.md#configyaml). The proxy checks
 the token, adds the secret to the request in the way that `type`
 selects, and relays the request to `url`. So the box gets the token for
 the proxy, and not the secret. The box sends the token in the header
 `Authorization`. The proxy removes this header before it relays the
 request, or replaces its value with the secret when the secret goes into
-this header.
+this header. An upstream with the type `cncf-distribution` takes the token
+for the proxy in another form. See
+["Upstreams with the type `cncf-distribution`"](#upstreams-with-the-type-cncf-distribution).
 
 An upstream has the following keys:
 
@@ -163,12 +165,13 @@ An upstream has the following keys:
 | `secret` | Required. A file with the secret on 1 line, which only the current user can read. |
 | `header` | Required with the type `custom`, and not allowed with another type. The name of the header that gets the secret. The name must have only letters, digits and `-`, and must start with a letter. It must not be any of `Connection`, `Content-Length`, `Host`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`, because HTTP defines these headers to control the connection, the target or the framing of the request. |
 | `read_only` | Optional. With `true`, the proxy relays only the methods `GET` and `HEAD`, and answers each other method with the status 405. The default is `false`, which relays each method. |
-| `access` | Optional. The address to which the box sends a request for the upstream. With `name`, which is the default, the address is `http://<name>/`, where `<name>` is the name of the upstream. With `intercept`, the address is `url`. See ["Upstreams with `access: intercept`"](#upstreams-with-access-intercept). |
+| `access` | Optional. The address to which the box sends a request for the upstream. With `name`, the address is `http://<name>/`, where `<name>` is the name of the upstream. With `intercept`, the address is `url`. See ["Upstreams with `access: intercept`"](#upstreams-with-access-intercept). The default is `name` for the types `bearer` and `custom`. The default is `intercept` for the type `cncf-distribution`. See ["Upstreams with the type `cncf-distribution`"](#upstreams-with-the-type-cncf-distribution). |
 
 | Type | What the proxy adds | Form of the secret |
 |---|---|---|
 | `bearer` | `Authorization: Bearer <secret>` | `b64token` of RFC 6750 |
 | `custom` | `<header>: <secret>`, where `<header>` is the value of the key `header` | Only the visible characters of ASCII, without the space |
+| `cncf-distribution` | `Authorization: Bearer <token>`, where `<token>` is a token that the proxy gets with the secret. See ["Upstreams with the type `cncf-distribution`"](#upstreams-with-the-type-cncf-distribution). | `<user>:<password>`, with only the visible characters of ASCII, without the space, and without `:` in `<user>` |
 
 `read_only` restricts only the methods. RFC 9110 defines `GET` as a safe
 method, which does not request a change of data. But an upstream can
@@ -228,14 +231,16 @@ proxy for that host. The following limits apply:
   blocks DNS to `8.8.8.8`.
 
 2 or more upstreams with `access: intercept` can have the same host and
-port, for example to use 2 secrets of 1 service. The proxy then selects
-the upstream by the token of the request. So each of these upstreams
-accepts only its own token, which `from: {proxy_token: <name>}` of
-`config.yaml` gives. None of them accepts the token of
-`from: proxy_token`. A run stops when `config.yaml` requests such an
-upstream and gives no token of it, because no request could select the
-upstream. An upstream with `access: intercept` that is alone on its host
-and port accepts both tokens.
+port, for example to use 2 secrets of 1 service, unless any of them has
+the type `cncf-distribution`. See
+["Upstreams with the type `cncf-distribution`"](#upstreams-with-the-type-cncf-distribution).
+The proxy then selects the upstream by the token of the request. So each
+of these upstreams accepts only its own token, which
+`from: {proxy_token: <name>}` of `config.yaml` gives. None of them
+accepts the token of `from: proxy_token`. A run stops when `config.yaml`
+requests such an upstream and gives no token of it, because no request
+could select the upstream. An upstream with `access: intercept` that is
+alone on its host and port accepts both tokens.
 
 An upstream with `access: intercept` must meet the following conditions:
 
@@ -274,6 +279,86 @@ env:
   EXAMPLE_TEST_KEY:
     from: {proxy_token: example-test}
 upstreams: [example-development, example-test]
+```
+
+### Upstreams with the type `cncf-distribution`
+
+An upstream with the type `cncf-distribution` is a registry of container
+images that authenticates a request as the
+[Token Authentication Specification](https://distribution.github.io/distribution/spec/auth/token/)
+of CNCF Distribution defines. The proxy gets a token from the realm as the
+client of the specification, with the secret as the credentials of
+`Basic`, and relays the request with the token. So the box gets neither
+the secret nor the token of the realm.
+
+An upstream with the type `cncf-distribution` must meet the following
+conditions:
+
+- Its `access` is `intercept`. `access: name` is an error.
+- Each other upstream of the run has a host or a port other than the host
+  and the port of the `url` of this upstream.
+
+The proxy accepts the token of the proxy as the password of `Basic`, with
+any user name. It answers a request without a token that the upstream
+accepts with the status 401 and `WWW-Authenticate: Basic realm="normalbox"`.
+
+As the client of the specification, the proxy does the following:
+
+- It reads the challenge from the answer of the registry to `/v2/`, and
+  keeps the realm and the service for 1 hour. When it cannot get a token,
+  it reads the challenge again for the next request.
+- It requires `https` for the realm.
+- When the registry answers `/v2/` with the status 200, it relays each
+  request without `Authorization`.
+- It asks for the
+  [scope](https://distribution.github.io/distribution/spec/auth/scope/) of
+  the repository that the path of the request names. The action is `pull`
+  for `GET` and `HEAD`, `delete` for `DELETE`, and `pull,push` for each
+  other method. A mount of a blob (`?mount=<digest>&from=<name>`) also
+  asks for `pull` of `<name>`.
+- It keeps a token until 30 seconds before the token expires.
+
+The proxy does not limit the repositories or the actions, and relays a
+request with any other path to the registry. The secret decides what the
+box can do in the registry.
+
+The proxy answers with the status 502 when it cannot get a token, or when
+the token is not a `b64token` of RFC 6750. It removes `WWW-Authenticate`
+from an answer of the registry.
+
+The proxy relays a body of any size, and does not keep the body in a
+file.
+
+`read_only` makes the proxy relay only `GET` and `HEAD`, so the box can
+only pull.
+
+The following upstream gives the Container Registry of GitLab to a
+workspace:
+
+```yaml
+# trust.yaml
+upstreams:
+  gitlab-containers:
+    type: cncf-distribution
+    url: https://gitlab.example.com:5050
+    secret: ~/.config/normalbox/secrets/gitlab-containers
+```
+
+```yaml
+# config.yaml
+env:
+  GITLAB_CONTAINERS_TOKEN:
+    from: {proxy_token: gitlab-containers}
+upstreams: [gitlab-containers]
+```
+
+The file of the secret must hold `<user>:<token>` of GitLab. A program in
+the box can then push an image of the DinD with `skopeo`, after it adds
+the certificate of the CA to the CA store of the box:
+
+```sh
+skopeo copy --src-daemon-host "$DOCKER_HOST" --dest-creds "normalbox:$GITLAB_CONTAINERS_TOKEN" \
+    docker-daemon:example:latest docker://gitlab.example.com:5050/group/project/example:latest
 ```
 
 ## Features

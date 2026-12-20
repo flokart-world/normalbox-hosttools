@@ -731,10 +731,8 @@ class BuildPlanTest(unittest.TestCase):
                 },
                 {
                     "type": "bind",
-                    "source": str(
-                        HOSTTOOLS_ROOT / "normalbox" / "credential_proxy" / "credential.js"
-                    ),
-                    "target": "/etc/nginx/njs/credential.js",
+                    "source": str(HOSTTOOLS_ROOT / "normalbox" / "credential_proxy" / "njs"),
+                    "target": "/etc/nginx/njs",
                     "read_only": True,
                 },
                 {

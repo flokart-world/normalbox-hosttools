@@ -35,13 +35,18 @@ upstreams:
     access: intercept
     url: https://api.stripe.com
     secret: /secrets/stripe-test
+  gitlab-containers:
+    type: cncf-distribution
+    access: intercept
+    url: https://gitlab.example.com:5050
+    secret: /secrets/gitlab-containers
 callback_sites:
   claude-code: [https://claude.ai, https://platform.claude.com]
   intranet: [https://login.example.com:8443, https://claude.ai]
 workspaces:
   rx-devcontainer:
     path: /src/rx-devcontainer
-    upstreams: [rxkv, gitlab, backlog, stripe-test]
+    upstreams: [rxkv, gitlab, backlog, stripe-test, gitlab-containers]
     callback_sites: [claude-code, intranet]
   plain:
     path: /src/plain

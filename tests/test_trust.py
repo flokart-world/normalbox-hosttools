@@ -26,6 +26,7 @@ from normalbox.parsing import MissingKey
 from normalbox.realm import Realm
 from normalbox.trust import (
     BearerType,
+    CncfDistributionType,
     CustomType,
     Upstream,
     UpstreamAccess,
@@ -222,8 +223,37 @@ class ParseTrustTest(unittest.TestCase):
                 access=UpstreamAccess.INTERCEPT,
             ),
         )
+        self.assertEqual(
+            grant.upstreams["gitlab-containers"],
+            Upstream(
+                name="gitlab-containers",
+                type=CncfDistributionType(),
+                url=UpstreamUrl(HostName("gitlab.example.com"), 5050),
+                secret_path=Path("/secrets/gitlab-containers"),
+                access=UpstreamAccess.INTERCEPT,
+            ),
+        )
         plain = trust.workspaces["plain"]
         self.assertEqual(dict(plain.upstreams), {})
+
+    def test_an_upstream_of_cncf_distribution_has_access_intercept_by_default(self):
+        for access in ({}, {"access": "intercept"}):
+            with self.subTest(access):
+                definition = {"type": "cncf-distribution", "url": "https://a", "secret": "/s"}
+                trust = parse_trust(
+                    yaml_document(
+                        {
+                            "flavors": _default_flavors_mapping(),
+                            "upstreams": {"gitlab-containers": definition | access},
+                            "workspaces": {"a": {"path": "/a", "upstreams": ["gitlab-containers"]}},
+                        }
+                    ),
+                    unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
+                )
+                self.assertIs(
+                    trust.workspaces["a"].upstreams["gitlab-containers"].access,
+                    UpstreamAccess.INTERCEPT,
+                )
 
     def test_grants_the_origins_of_the_callback_sites(self):
         trust = parse_trust(FULL, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
@@ -496,15 +526,39 @@ class ParseTrustTest(unittest.TestCase):
             ),
             "unknown type": (
                 upstream({"type": "basic", "url": "https://a", "secret": "/s"}),
-                "type of upstream gitlab must be one of: bearer, custom",
+                "^type of upstream gitlab must be one of: bearer, custom, cncf-distribution$",
             ),
             "type as a list": (
                 upstream({"type": ["bearer"], "url": "https://a", "secret": "/s"}),
-                "type of upstream gitlab must be one of: bearer, custom",
+                "^type of upstream gitlab must be one of: bearer, custom, cncf-distribution$",
             ),
             "header of bearer": (
                 upstream({"type": "bearer", "header": "X-Key", "url": "https://a", "secret": "/s"}),
                 "header of upstream gitlab is allowed only with the type custom",
+            ),
+            "header of cncf-distribution": (
+                upstream(
+                    {
+                        "type": "cncf-distribution",
+                        "header": "X-Key",
+                        "access": "intercept",
+                        "url": "https://a",
+                        "secret": "/s",
+                    }
+                ),
+                "header of upstream gitlab is allowed only with the type custom",
+            ),
+            "cncf-distribution with access name": (
+                upstream(
+                    {
+                        "type": "cncf-distribution",
+                        "access": "name",
+                        "url": "https://a",
+                        "secret": "/s",
+                    }
+                ),
+                "^upstream gitlab has the type cncf-distribution, so it must have access"
+                " intercept$",
             ),
             "custom without header": (
                 upstream({"type": "custom", "url": "https://a", "secret": "/s"}),
