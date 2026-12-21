@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.3 - Unreleased
+## 0.1.3 - 2026-12-21
 
 ### Added
 - The type `cncf-distribution` of an upstream, with which a program in the
