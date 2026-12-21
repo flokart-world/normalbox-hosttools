@@ -44,7 +44,7 @@ from .guest_config import (
 )
 from .images import image_name
 from .trust import Trust, Upstream, UpstreamAccess
-from .workspace import Workspace
+from .workspace import WORKSPACE_DIR_VAR, Workspace
 
 APP_PORT = 8000
 COMPOSE_FILE_NAME = "compose.json"
@@ -81,6 +81,7 @@ _APP_PORT_VAR = "NORMALBOX_APP_PORT"
 RESERVED_ENV_NAMES = frozenset(
     {
         _WORKSPACE_VAR,
+        WORKSPACE_DIR_VAR,
         _APP_PORT_VAR,
     }
 )
@@ -380,6 +381,7 @@ def build_plan_draft(
     warnings: list[str] = []
     host_env = {
         _WORKSPACE_VAR: ws.container_root,
+        WORKSPACE_DIR_VAR: ws.container_root,
         _APP_PORT_VAR: str(APP_PORT),
     }
     volume_mounts_by_docker_name: dict[str, WorkspaceVolumeMount] = {}

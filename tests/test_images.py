@@ -73,7 +73,7 @@ class BakeFileTest(unittest.TestCase):
     def setUp(self):
         self.ws = Workspace(make_grant(name="ws", path=Path("/w/ws")))
 
-    def test_the_base_target_builds_the_dockerfile_with_the_ids_of_the_host_user(self):
+    def test_the_base_target_builds_the_dockerfile_with_the_host_user_and_the_workspace(self):
         # The ids differ, so that the test detects a swap.
         with (
             mock.patch("os.getuid", return_value=1234),
@@ -85,7 +85,11 @@ class BakeFileTest(unittest.TestCase):
                 {
                     "context": "base",
                     "dockerfile": "Dockerfile",
-                    "args": {"HOST_UID": "1234", "HOST_GID": "5678"},
+                    "args": {
+                        "HOST_UID": "1234",
+                        "HOST_GID": "5678",
+                        "NORMALBOX_WORKSPACE_DIR": "/workspaces/ws",
+                    },
                 },
             )
 

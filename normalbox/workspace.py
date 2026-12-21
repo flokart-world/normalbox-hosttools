@@ -22,6 +22,8 @@ from .ports import reserve_port
 from .terminal_text import quote_untrusted_path
 from .trust import WorkspaceGrant
 
+WORKSPACE_DIR_VAR = "NORMALBOX_WORKSPACE_DIR"
+
 NORMALBOX_DIR_NAME = ".normalbox"
 # The copy is written in the runtime directory, which is often a small
 # tmpfs that the session of the user shares. The definition of an image

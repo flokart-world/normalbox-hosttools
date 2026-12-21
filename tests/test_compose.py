@@ -435,6 +435,7 @@ class BuildPlanTest(unittest.TestCase):
         env = plan.document["services"]["reserved_box"]["environment"]
         self.assertEqual(env["A"], "1")
         self.assertEqual(env["NORMALBOX_WORKSPACE"], "/workspaces/ws")
+        self.assertEqual(env["NORMALBOX_WORKSPACE_DIR"], "/workspaces/ws")
 
     def test_box_installs_the_extensions_of_the_integrations_and_of_the_flavor(self):
         workspace_dependency_set = select_dependency_set(

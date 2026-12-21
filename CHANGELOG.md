@@ -6,6 +6,15 @@
 - The type `cncf-distribution` of an upstream, with which a program in the
   box can push and pull images of a registry of container images without
   the secret of the registry.
+- The build arg and the environment variable `NORMALBOX_WORKSPACE_DIR`,
+  which give the Dockerfile of the workspace and the container the path
+  of the workspace in the container.
+
+### Changed
+- The names of the build args that start with `NORMALBOX_` are reserved
+  for normalbox. A Dockerfile that already declares
+  `NORMALBOX_WORKSPACE_DIR` for another use now gets the path of the
+  workspace in place of its default value.
 
 ### Fixed
 - The credential proxy rejects a secret that ends with an extra newline

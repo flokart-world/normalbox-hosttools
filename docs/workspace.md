@@ -19,8 +19,8 @@ run exceeds. `config.yaml` must not be a symbolic link either.
 The copy of `.normalbox/` is the build context. The image must contain
 `bash`, `curl`, `sha256sum`, `tar`, `id` and `install`, and the Unix user
 of the container that `config.yaml` names. That Unix user must have the
-uid of the Unix user of the host. The build gets the uid and the gid of
-the Unix user of the host as the build args `HOST_UID` and `HOST_GID`.
+uid of the Unix user of the host. The build gets that uid as a build arg.
+See ["Build args"](#build-args).
 
 The image must have no label other than the labels that the OCI Image
 Specification defines, such as `org.opencontainers.image.version`
@@ -67,6 +67,39 @@ The builder keeps the cache of the builds of the workspace in a volume
 that only this builder uses. The cache holds the layers and the cache
 mounts of `RUN --mount=type=cache`. `start --rebuild` discards the volume
 before the build.
+
+### Build args
+
+The build gives the Dockerfile the following build args:
+
+- `HOST_UID` and `HOST_GID`, the uid and the gid of the Unix user of the
+  host.
+- `NORMALBOX_WORKSPACE_DIR`, the path at which the container mounts the
+  workspace. The path is `/workspaces/<name>`, and `<name>` is the name
+  of the workspace in `trust.yaml`.
+
+The names that start with `NORMALBOX_` are reserved for normalbox. The
+Dockerfile must not declare a build arg with such a name for another
+use, because a later release can give a build arg with that name, and
+the build arg then replaces the default value of the declaration.
+
+A build arg exists only during the build, and only in a stage that
+declares it with `ARG`. A use of a build arg that the stage does not
+declare results in an empty string. The check `UndefinedVar` reports
+such a use, but a failed check is only a warning by default, so the
+build continues ("ARG" and "check" in the Dockerfile reference of
+BuildKit v0.35.1). So declare the build arg in each stage that uses
+it, as in the following example:
+
+```dockerfile
+ARG NORMALBOX_WORKSPACE_DIR
+ENV PATH=${PATH}:${NORMALBOX_WORKSPACE_DIR}/bin
+```
+
+The container also gets the environment variable
+`NORMALBOX_WORKSPACE_DIR` with the same path, so `start.sh`, `stop.sh`
+and a program in the container can read it without `ENV`. `config.yaml`
+must not set it in `env`.
 
 ## config.yaml
 

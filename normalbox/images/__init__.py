@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..features.base import ImageLayer
 from ..guest_config import GuestConfig
-from ..workspace import Workspace
+from ..workspace import WORKSPACE_DIR_VAR, Workspace
 
 LAYER_CONTEXT = Path(__file__).parent / "image"
 BASE_TARGET = "base"
@@ -92,7 +92,11 @@ def write_bake_file(
             # the build context (toBuildOpt() in bake/bake.go of Buildx
             # v0.39.1).
             "dockerfile": str(dockerfile.relative_to(context_dir)),
-            "args": {"HOST_UID": str(os.getuid()), "HOST_GID": str(os.getgid())},
+            "args": {
+                "HOST_UID": str(os.getuid()),
+                "HOST_GID": str(os.getgid()),
+                WORKSPACE_DIR_VAR: ws.container_root,
+            },
         },
     )
     target_below = BASE_TARGET
