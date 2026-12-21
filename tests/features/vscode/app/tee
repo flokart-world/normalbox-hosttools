@@ -1,0 +1,6 @@
+#!/bin/sh
+# Writes nothing until its input ends, so that a script that exits without
+# waiting for the copy loses the output.
+buffer=$(mktemp)
+cat >"$buffer"
+exec /usr/bin/tee "$@" <"$buffer"

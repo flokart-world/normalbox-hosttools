@@ -26,6 +26,7 @@ RUN_TIMEOUT_IN_SEC = 2 * STUB_WAIT_IN_SEC + STARTUP_MARGIN_IN_SEC
 STUB_DIR = TESTS_ROOT / "features" / "vscode" / "app"
 STUB_CODE = (STUB_DIR / "code").read_text().replace("@STUB_WAIT_IN_SEC@", str(STUB_WAIT_IN_SEC))
 STUB_CURL = (STUB_DIR / "curl").read_text()
+STUB_TEE = (STUB_DIR / "tee").read_text()
 RECORD_NAME = "configured-extensions"
 RECORD_PATH = f"/home/dev/.vscode-server/normalbox/{RECORD_NAME}"
 RECORD_SENTINEL = "sentinel"
@@ -70,21 +71,36 @@ class VscodeAppScriptTest(unittest.TestCase):
             subprocess.run, ["docker", "rmi", "-f", cls.image_name], capture_output=True
         )
         build_dev_user_image(cls.image_name, dockerfile=IMAGE_DOCKERFILE)
+        # The tests of the requirement of bash set the requirement relative to
+        # the bash of the image, so that each comparison of the check runs.
+        bash_version = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--entrypoint",
+                "bash",
+                cls.image_name,
+                "-c",
+                'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"',
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        cls.bash_major, cls.bash_minor = map(int, bash_version.split())
 
-    def run_script(self, *, env=APP_ENV, record=None, server_download_timeout_in_sec=None):
-        original_script = APP_SCRIPT_SOURCE.read_text()
-        script = original_script
-        if server_download_timeout_in_sec is not None:
-            setting = "server_download_timeout_in_sec="
-            self.assertEqual(original_script.count(f"\n{setting}"), 1)
-            script = re.sub(
-                rf"^{setting}\d+$",
-                f"{setting}{server_download_timeout_in_sec}",
-                original_script,
-                flags=re.MULTILINE,
-            )
+    def run_script(self, *, env=APP_ENV, record=None, settings=None, buffering_tee=False):
+        script = APP_SCRIPT_SOURCE.read_text()
+        for name, value in (settings or {}).items():
+            self.assertEqual(script.count(f"\n{name}="), 1)
+            script = re.sub(rf"^{name}=.*$", f"{name}={value}", script, flags=re.MULTILINE)
         files = {
-            "/usr/local/bin": {"code": STUB_CODE, "curl": STUB_CURL},
+            "/usr/local/bin": {
+                "code": STUB_CODE,
+                "curl": STUB_CURL,
+                **({"tee": STUB_TEE} if buffering_tee else {}),
+            },
             "/usr/local/lib": {os.path.relpath(APP_SCRIPT, "/usr/local/lib"): script},
             "/run": {"normalbox/token": "token\n"},
         }
@@ -104,8 +120,8 @@ class VscodeAppScriptTest(unittest.TestCase):
             timeout_in_seconds=RUN_TIMEOUT_IN_SEC,
         )
 
-    def run_to_success(self, *, env=APP_ENV, record=None):
-        run = self.run_script(env=env, record=record)
+    def run_to_success(self, *, env=APP_ENV, record=None, settings=None):
+        run = self.run_script(env=env, record=record, settings=settings)
         self.assertEqual(run.result.returncode, 0, run.result.stderr)
         return run
 
@@ -213,7 +229,8 @@ class VscodeAppScriptTest(unittest.TestCase):
 
     def test_reports_a_server_that_is_not_downloaded(self):
         result, read = self.run_script(
-            env={**APP_ENV, "STUB_NO_SERVER": "1"}, server_download_timeout_in_sec=2
+            env={**APP_ENV, "STUB_NO_SERVER": "1"},
+            settings={"server_download_timeout_in_sec": 2},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
@@ -221,12 +238,38 @@ class VscodeAppScriptTest(unittest.TestCase):
             ["the server of VS Code was not downloaded, so no extension was installed"],
         )
 
+    def test_reports_a_bash_that_is_older_than_the_requirement(self):
+        for requirement in (f"{self.bash_major + 1}.0", f"{self.bash_major}.{self.bash_minor + 1}"):
+            with self.subTest(requirement=requirement):
+                result, read = self.run_script(settings={"required_bash_version": requirement})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                problem = read(PROBLEMS_PATH).splitlines()[0]
+                self.assertRegex(
+                    problem,
+                    rf"^bash \S+ is older than {re.escape(requirement)}, so the last messages of"
+                    r" normalbox can be missing from start\.log and from the output of the"
+                    r" container$",
+                )
+                self.assertIn(f"normalbox: {problem}", result.stderr)
+                self.assertIn(
+                    "--install-extension good.extension", read("/tmp/stub-calls").splitlines()
+                )
+
+    def test_accepts_a_bash_of_the_required_version(self):
+        requirement = f"{self.bash_major}.{self.bash_minor}"
+        _, read = self.run_to_success(settings={"required_bash_version": requirement})
+        self.assertEqual(read(PROBLEMS_PATH).splitlines(), ["cannot install bad.extension"])
+
     def test_exits_when_vscode_exits_before_the_download(self):
         for code_status, expected_script_status in ((3, 3), (0, 1)):
             with self.subTest(code_status=code_status):
-                result, _ = self.run_script(env={**APP_ENV, "STUB_CODE_STATUS": str(code_status)})
+                result, read = self.run_script(
+                    env={**APP_ENV, "STUB_CODE_STATUS": str(code_status)}, buffering_tee=True
+                )
                 self.assertEqual(result.returncode, expected_script_status)
-                self.assertIn("VS Code exited before its server was downloaded", result.stderr)
+                message = "normalbox: VS Code exited before its server was downloaded"
+                self.assertIn(message, result.stderr)
+                self.assertIn(message, read("/tmp/normalbox/start.log"))
 
 
 if __name__ == "__main__":

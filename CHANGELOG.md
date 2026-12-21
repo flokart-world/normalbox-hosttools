@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.4 - 2026-12-21
+
+### Changed
+- The image of a workspace must contain bash 5.1 or later. The feature
+  `vscode` reports a problem when the bash of the image is older.
+
+### Fixed
+- The message that VS Code exited before its server was downloaded
+  reaches the output of the container and `start.log`. The container
+  could stop before the message was written.
+
 ## 0.1.3 - 2026-12-21
 
 ### Added

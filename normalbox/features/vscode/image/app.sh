@@ -8,6 +8,7 @@ port=${NORMALBOX_APP_PORT:?}
 extensions=${NORMALBOX_VSCODE_EXTENSIONS?}
 server_download_timeout_in_sec=300
 request_timeout_in_sec=10
+required_bash_version=5.1
 harness=/usr/local/lib/normalbox/vscode/harness.vsix
 harness_id=${NORMALBOX_VSCODE_HARNESS_ID:?}
 
@@ -22,6 +23,15 @@ report_problem() {
     echo "normalbox: $1" >&2
     echo "$1" >>"$problems"
 }
+
+required_bash_major=${required_bash_version%.*}
+required_bash_minor=${required_bash_version#*.}
+# The script still starts VS Code, because only the end of its own output is
+# at risk.
+if ((BASH_VERSINFO[0] < required_bash_major
+    || (BASH_VERSINFO[0] == required_bash_major && BASH_VERSINFO[1] < required_bash_minor))); then
+    report_problem "bash $BASH_VERSION is older than $required_bash_version, so the last messages of normalbox can be missing from start.log and from the output of the container"
+fi
 
 record_dir=$HOME/.vscode-server/normalbox
 record_path=$record_dir/configured-extensions
@@ -138,7 +148,24 @@ serve_web_pid=$!
 
 # The log holds the output of the steps below, and not the output of
 # VS Code, which has already started.
-exec > >(tee -a "$log") 2> >(tee -a "$log" >&2)
+exec 3>&1 4>&2
+exec > >(tee -a "$log")
+stdout_copy_pid=$!
+exec 2> >(tee -a "$log" >&2)
+stderr_copy_pid=$!
+
+# The container stops when this script exits, and the stop kills each copy
+# that has not written all of its output yet.
+wait_for_log_copies() {
+    # Restoring the original outputs closes the pipes, so that each copy
+    # reads the end of its input and exits.
+    exec >&3 2>&4
+    # The wait builtin of bash before 5.1 can wait only for the last process
+    # substitution. A failure of wait in this trap would replace the exit
+    # status of the script, because of set -e.
+    wait "$stdout_copy_pid" "$stderr_copy_pid" || true
+}
+trap wait_for_log_copies EXIT
 
 # On VS Code 1.148.0, serve-web downloads the server of VS Code only when it
 # receives a request. The program code-server of that server installs the

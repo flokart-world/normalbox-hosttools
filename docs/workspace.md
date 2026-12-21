@@ -17,10 +17,10 @@ run exceeds. `config.yaml` must not be a symbolic link either.
 ## Dockerfile
 
 The copy of `.normalbox/` is the build context. The image must contain
-`bash`, `curl`, `sha256sum`, `tar`, `id` and `install`, and the Unix user
-of the container that `config.yaml` names. That Unix user must have the
-uid of the Unix user of the host. The build gets that uid as a build arg.
-See ["Build args"](#build-args).
+`bash` 5.1 or later, `curl`, `sha256sum`, `tar`, `id` and `install`, and
+the Unix user of the container that `config.yaml` names. That Unix user
+must have the uid of the Unix user of the host. The build gets that uid
+as a build arg. See ["Build args"](#build-args).
 
 The image must have no label other than the labels that the OCI Image
 Specification defines, such as `org.opencontainers.image.version`
