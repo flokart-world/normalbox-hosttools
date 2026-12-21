@@ -19,7 +19,10 @@ from the realm:
 The registry answers a request with a token from the realm with 200 and a
 JSON object that describes the request. It answers a request for the
 repository `denied` with 401 and a challenge, as a registry does for a token
-without the scope of the request.
+without the scope of the request. It answers `POST` for
+`/v2/<name>/blobs/uploads/` with 202 instead, and with the URL of the upload
+in `Location`. The URL has the host of the request, as the URL of CNCF
+Distribution has when its option `relativeurls` is false.
 
 The realm answers `/token` with a new token for each request, and records the
 request. The answer depends on the names of the repositories in the scopes:
@@ -45,6 +48,7 @@ import urllib.parse
 LIFETIME_IN_SECONDS = 300
 SHORT_LIFETIME_IN_SECONDS = 10
 REALM_QUERY = "account=test"
+UPLOAD_ID = "0f"
 _RECEIVE_SIZE_IN_BYTES = 65536
 
 
@@ -112,6 +116,10 @@ def _cncf_distribution_handler(*, state, mode, realm_host):
                 return
             if (mode != "open" and not valid) or self.path.startswith("/v2/denied/"):
                 _answer(self, 401, headers=[("WWW-Authenticate", challenge_by_mode.get(mode, ""))])
+                return
+            if self.command == "POST" and self.path.endswith("/blobs/uploads/"):
+                location = f"https://{self.headers['Host']}{self.path}{UPLOAD_ID}"
+                _answer(self, 202, headers=[("Location", location)])
                 return
             _answer(
                 self,

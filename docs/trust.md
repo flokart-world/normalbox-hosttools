@@ -165,7 +165,7 @@ An upstream has the following keys:
 | `secret` | Required. A file with the secret on 1 line, which only the current user can read. |
 | `header` | Required with the type `custom`, and not allowed with another type. The name of the header that gets the secret. The name must have only letters, digits and `-`, and must start with a letter. It must not be any of `Connection`, `Content-Length`, `Host`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`, because HTTP defines these headers to control the connection, the target or the framing of the request. |
 | `read_only` | Optional. With `true`, the proxy relays only the methods `GET` and `HEAD`, and answers each other method with the status 405. The default is `false`, which relays each method. |
-| `access` | Optional. The address to which the box sends a request for the upstream. With `name`, the address is `http://<name>/`, where `<name>` is the name of the upstream. With `intercept`, the address is `url`. See ["Upstreams with `access: intercept`"](#upstreams-with-access-intercept). The default is `name` for the types `bearer` and `custom`. The default is `intercept` for the type `cncf-distribution`. See ["Upstreams with the type `cncf-distribution`"](#upstreams-with-the-type-cncf-distribution). |
+| `access` | Optional. The address to which the box sends a request for the upstream. With `name`, the address is `http://<name>/`, where `<name>` is the name of the upstream. With `intercept`, the address is `url`. See ["Upstreams with `access: intercept`"](#upstreams-with-access-intercept). The default is `name`. |
 
 | Type | What the proxy adds | Form of the secret |
 |---|---|---|
@@ -198,7 +198,8 @@ upstreams:
 An upstream with `access: intercept` lets a program in the box use the
 URL of the service, such as `https://api.example.com`. The box resolves
 the host of `url` to the address of the credential proxy, and the proxy
-accepts the requests with TLS on the port of `url`.
+accepts the requests with TLS on the port of `url`. So the box cannot
+reach another port of that host, such as the port 22 of git over SSH.
 
 At each start of the box, the tools create a new CA with the command
 `openssl` of the host. With the CA, they issue a certificate for each
@@ -291,12 +292,25 @@ client of the specification, with the secret as the credentials of
 `Basic`, and relays the request with the token. So the box gets neither
 the secret nor the token of the realm.
 
-An upstream with the type `cncf-distribution` must meet the following
-conditions:
+With `access: name`, a client in the box names the registry
+`<name>:80` in the reference of an image, where `<name>` is the name of
+the upstream, and sends the requests over HTTP without TLS. The reference
+must have the port, because a client reads the first component of a
+reference as a registry only when the component has `.` or `:`, or is
+`localhost` (`splitDockerDomain` in `normalize.go` of
+[distribution/reference](https://github.com/distribution/reference)).
+The client must allow HTTP for the registry.
 
-- Its `access` is `intercept`. `access: name` is an error.
-- Each other upstream of the run has a host or a port other than the host
-  and the port of the `url` of this upstream.
+An upstream with the type `cncf-distribution` and `access: intercept`
+must have a host or a port other than the host and the port of each
+other upstream of the run.
+
+The proxy resolves the host of the registry and the host of the realm
+with the public DNS server `8.8.8.8`, for both values of `access`. The
+reason is that another upstream of the run can intercept the host of the
+realm. The limits of
+["Upstreams with `access: intercept`"](#upstreams-with-access-intercept)
+that come from `8.8.8.8` apply.
 
 The proxy accepts the token of the proxy as the password of `Basic`, with
 any user name. It answers a request without a token that the upstream
@@ -353,13 +367,18 @@ upstreams: [gitlab-containers]
 ```
 
 The file of the secret must hold `<user>:<token>` of GitLab. A program in
-the box can then push an image of the DinD with `skopeo`, after it adds
-the certificate of the CA to the CA store of the box:
+the box can then push an image of the DinD with `skopeo`:
 
 ```sh
 skopeo copy --src-daemon-host "$DOCKER_HOST" --dest-creds "normalbox:$GITLAB_CONTAINERS_TOKEN" \
-    docker-daemon:example:latest docker://gitlab.example.com:5050/group/project/example:latest
+    --dest-tls-verify=false \
+    docker-daemon:example:latest docker://gitlab-containers:80/group/project/example:latest
 ```
+
+With `access: intercept`, the reference is
+`gitlab.example.com:5050/group/project/example:latest`, and the box needs
+no option for HTTP. But the box must trust the certificate of the CA, and
+cannot reach another port of `gitlab.example.com`.
 
 ## Features
 

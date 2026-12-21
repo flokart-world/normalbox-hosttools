@@ -68,8 +68,9 @@ _CA_CERTIFICATES = "/etc/ssl/certs/ca-certificates.crt"
 # An intercepted host is an alias of the proxy in the network of the
 # project, so the DNS server of Docker gives the address of the proxy for
 # that host. The proxy asks this public server for the address of the
-# upstream instead.
-_INTERCEPT_RESOLVER = "8.8.8.8"
+# upstream instead. A server of the type cncf-distribution also asks it for
+# the address of the realm, whose host another upstream can intercept.
+_PUBLIC_RESOLVER = "8.8.8.8"
 _NAME_PORT = 80
 _NOT_FOUND_LINE = 'return 404 "Not Found\\n";'
 
@@ -196,12 +197,17 @@ def _check_hosts(upstreams: Sequence[Upstream]) -> None:
     hosts = proxy_hosts(upstreams)
     for upstream in upstreams:
         # The proxy takes the proxy token of a registry as the password of
-        # Basic with any user, so the token cannot select 1 of 2 upstreams.
-        if isinstance(upstream.type, CncfDistributionType) and any(
-            other is not upstream
-            and other.access is UpstreamAccess.INTERCEPT
-            and other.url == upstream.url
-            for other in upstreams
+        # Basic with any user, so the token cannot select 1 of 2 upstreams
+        # that share a server.
+        if (
+            isinstance(upstream.type, CncfDistributionType)
+            and upstream.access is UpstreamAccess.INTERCEPT
+            and any(
+                other is not upstream
+                and other.access is UpstreamAccess.INTERCEPT
+                and other.url == upstream.url
+                for other in upstreams
+            )
         ):
             raise CommandError(
                 f"upstream {upstream.name} has the type {CncfDistributionType.type_name},"
@@ -329,6 +335,10 @@ def _build_selection_lines(upstream_name_by_token: Mapping[str, str]) -> list[st
     return lines
 
 
+# normalbox does not enable IPv6 in the network of the project, so the proxy
+# cannot connect to an IPv6 address of the upstream.
+_PUBLIC_RESOLVER_LINE = f"resolver {_PUBLIC_RESOLVER} ipv6=off;"
+
 _UPSTREAM_TLS_LINES = (
     "proxy_ssl_server_name on;",
     "proxy_ssl_verify on;",
@@ -392,9 +402,7 @@ def _build_intercept_head_lines(url: UpstreamUrl) -> list[str]:
         f"server_name {host};",
         f"ssl_certificate {TLS_DIR_TARGET}/{certificate_file_name(host)};",
         f"ssl_certificate_key {TLS_DIR_TARGET}/{key_file_name(host)};",
-        # normalbox does not enable IPv6 in the network of the project, so
-        # the proxy cannot connect to an IPv6 address of the upstream.
-        f"resolver {_INTERCEPT_RESOLVER} ipv6=off;",
+        _PUBLIC_RESOLVER_LINE,
     ]
 
 
@@ -402,6 +410,23 @@ def _build_cncf_distribution_server(
     *, upstream: Upstream, proxy_tokens: ProxyTokenSet
 ) -> list[str]:
     """Returns the server of `upstream`, which has the type cncf-distribution."""
+    match upstream.access:
+        case UpstreamAccess.NAME:
+            head_lines = [
+                f"listen {_NAME_PORT};",
+                f"server_name {upstream.name};",
+                _PUBLIC_RESOLVER_LINE,
+            ]
+            # The registry can answer with a Location of its own host, such
+            # as the URL of an upload. The box resolves that host to the
+            # registry, and not to the proxy, so a client that followed such
+            # a URL would bypass the proxy.
+            redirect_lines = [f"proxy_redirect {upstream.url}/ http://{upstream.name}/;"]
+        case UpstreamAccess.INTERCEPT:
+            head_lines = _build_intercept_head_lines(upstream.url)
+            redirect_lines = []
+        case _:
+            assert_never(upstream.access)
     accepted_proxy_tokens = [proxy_tokens.workspace]
     if upstream.name in proxy_tokens.upstreams:
         accepted_proxy_tokens.append(proxy_tokens.upstreams[upstream.name])
@@ -424,6 +449,7 @@ def _build_cncf_distribution_server(
         "proxy_hide_header WWW-Authenticate;",
         url_line,
         "proxy_pass $normalbox_url;",
+        *redirect_lines,
         *_UPSTREAM_TLS_LINES,
     ]
     authorization = [
@@ -440,7 +466,7 @@ def _build_cncf_distribution_server(
     return _build_block(
         "server",
         [
-            *_build_intercept_head_lines(upstream.url),
+            *head_lines,
             # A client can send a layer of an image in 1 request, and a layer
             # can be larger than the limit of the other servers. The limit of
             # the other servers bounds what the proxy keeps in its tmpfs, but
@@ -603,7 +629,11 @@ def build_config(*, upstreams: Sequence[Upstream], proxy_tokens: ProxyTokenSet) 
                 server_url.port
                 for server_url in [
                     *intercepted_urls,
-                    *(upstream.url for upstream in cncf_distribution_upstreams),
+                    *(
+                        upstream.url
+                        for upstream in cncf_distribution_upstreams
+                        if upstream.access is UpstreamAccess.INTERCEPT
+                    ),
                 ]
             }
         )

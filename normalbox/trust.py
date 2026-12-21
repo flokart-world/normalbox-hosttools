@@ -147,19 +147,6 @@ class Upstream:
     read_only: bool = False
     access: UpstreamAccess = UpstreamAccess.NAME
 
-    def __post_init__(self) -> None:
-        # The registry answers with URLs of its own host, such as the URL of
-        # an upload. A client follows them, so it reaches the proxy only when
-        # the proxy intercepts that host.
-        if (
-            isinstance(self.type, CncfDistributionType)
-            and self.access is not UpstreamAccess.INTERCEPT
-        ):
-            raise CommandError(
-                f"upstream {self.name} has the type {CncfDistributionType.type_name},"
-                f" so it must have access {UpstreamAccess.INTERCEPT.value}"
-            )
-
     def read_secret(self) -> str:
         data = _read_owned_file(
             self.secret_path, forbidden_mode=_SECRET_FORBIDDEN_MODE, limit=MAX_SECRET_BYTES
@@ -393,14 +380,11 @@ def _parse_upstream_url(value: object, *, context: str) -> UpstreamUrl:
         raise CommandError(f"url of {context} must have {_UPSTREAM_URL_RULE}") from None
 
 
-def _parse_access(value: dict, *, context: str, upstream_type: UpstreamType) -> UpstreamAccess:
+def _parse_access(value: dict, *, context: str) -> UpstreamAccess:
     if "access" in value:
         return parse_member(
             value["access"], context=f"access of {context}", enum_type=UpstreamAccess
         )
-    elif isinstance(upstream_type, CncfDistributionType):
-        # The type allows only intercept, so the key would only repeat it.
-        return UpstreamAccess.INTERCEPT
     else:
         return UpstreamAccess.NAME
 
@@ -420,7 +404,7 @@ def _parse_upstream(value: object, *, name: str) -> Upstream:
         url=_parse_upstream_url(value["url"], context=context),
         secret_path=parse_path(value["secret"], context=f"secret of {context}"),
         read_only=_parse_read_only(value, context=context),
-        access=_parse_access(value, context=context, upstream_type=upstream_type),
+        access=_parse_access(value, context=context),
     )
 
 

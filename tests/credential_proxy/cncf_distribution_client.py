@@ -1,8 +1,11 @@
-"""Sends requests for a registry of CNCF Distribution to the proxy over TLS, and prints the answers.
+"""Sends requests for a registry of CNCF Distribution to the proxy, and prints the answers.
 
-The options give the intercepted host of the registry, its port, the file of
-the certificate of the CA, and the host of the realm. The standard input is
-a JSON list of the requests. A request has the following keys:
+The options give the host of the registry for the box, its port, the scheme,
+the file of the certificate of the CA, and the host of the realm. With the
+scheme `https`, the host is an intercepted host. With `http`, the host is
+the name of the upstream. The client asks the realm over TLS with either
+scheme. The standard input is a JSON list of the requests. A request has
+the following keys:
 
 - `method` and `path`, which the client sends to the proxy.
 - `credentials`, which is optional. The client sends it as the credentials
@@ -37,12 +40,18 @@ def _chunks(size):
         size -= chunk
 
 
-def _send(*, host, port, context, method, path, headers, body=None, chunked=False):
+def _connect(*, scheme, host, port, context):
+    if scheme == "http":
+        return http.client.HTTPConnection(host, port, timeout=_ANSWER_TIMEOUT_IN_SECONDS)
+    return http.client.HTTPSConnection(
+        host, port, context=context, timeout=_ANSWER_TIMEOUT_IN_SECONDS
+    )
+
+
+def _send(*, scheme, host, port, context, method, path, headers, body=None, chunked=False):
     deadline = time.monotonic() + _READY_TIMEOUT_IN_SECONDS
     while True:
-        connection = http.client.HTTPSConnection(
-            host, port, context=context, timeout=_ANSWER_TIMEOUT_IN_SECONDS
-        )
+        connection = _connect(scheme=scheme, host=host, port=port, context=context)
         try:
             connection.connect()
             break
@@ -63,10 +72,16 @@ def _send(*, host, port, context, method, path, headers, body=None, chunked=Fals
         connection.close()
 
 
-def _ask(request, *, host, port, context, realm_host):
+def _ask(request, *, scheme, host, port, context, realm_host):
     if request.get("realm_calls"):
         return _send(
-            host=realm_host, port=443, context=context, method="GET", path="/calls", headers={}
+            scheme="https",
+            host=realm_host,
+            port=443,
+            context=context,
+            method="GET",
+            path="/calls",
+            headers={},
         )
     headers = {}
     if "credentials" in request:
@@ -80,6 +95,7 @@ def _ask(request, *, host, port, context, realm_host):
         if not chunked:
             headers["Content-Length"] = str(size)
     return _send(
+        scheme=scheme,
         host=host,
         port=port,
         context=context,
@@ -95,12 +111,14 @@ def main():
     parser = argparse.ArgumentParser()
     for option in ("--host", "--ca-file", "--realm-host"):
         parser.add_argument(option, required=True)
+    parser.add_argument("--scheme", choices=["http", "https"], required=True)
     parser.add_argument("--port", type=int, required=True)
     options = parser.parse_args()
     context = ssl.create_default_context(cafile=options.ca_file)
     answers = [
         _ask(
             request,
+            scheme=options.scheme,
             host=options.host,
             port=options.port,
             context=context,

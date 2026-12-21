@@ -236,8 +236,12 @@ class ParseTrustTest(unittest.TestCase):
         plain = trust.workspaces["plain"]
         self.assertEqual(dict(plain.upstreams), {})
 
-    def test_an_upstream_of_cncf_distribution_has_access_intercept_by_default(self):
-        for access in ({}, {"access": "intercept"}):
+    def test_an_upstream_of_cncf_distribution_has_access_name_by_default(self):
+        for access, expected in (
+            ({}, UpstreamAccess.NAME),
+            ({"access": "name"}, UpstreamAccess.NAME),
+            ({"access": "intercept"}, UpstreamAccess.INTERCEPT),
+        ):
             with self.subTest(access):
                 definition = {"type": "cncf-distribution", "url": "https://a", "secret": "/s"}
                 trust = parse_trust(
@@ -250,10 +254,7 @@ class ParseTrustTest(unittest.TestCase):
                     ),
                     unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY,
                 )
-                self.assertIs(
-                    trust.workspaces["a"].upstreams["gitlab-containers"].access,
-                    UpstreamAccess.INTERCEPT,
-                )
+                self.assertIs(trust.workspaces["a"].upstreams["gitlab-containers"].access, expected)
 
     def test_grants_the_origins_of_the_callback_sites(self):
         trust = parse_trust(FULL, unscoped_feature_registry=BUILTIN_UNSCOPED_REGISTRY)
@@ -541,24 +542,11 @@ class ParseTrustTest(unittest.TestCase):
                     {
                         "type": "cncf-distribution",
                         "header": "X-Key",
-                        "access": "intercept",
                         "url": "https://a",
                         "secret": "/s",
                     }
                 ),
                 "header of upstream gitlab is allowed only with the type custom",
-            ),
-            "cncf-distribution with access name": (
-                upstream(
-                    {
-                        "type": "cncf-distribution",
-                        "access": "name",
-                        "url": "https://a",
-                        "secret": "/s",
-                    }
-                ),
-                "^upstream gitlab has the type cncf-distribution, so it must have access"
-                " intercept$",
             ),
             "custom without header": (
                 upstream({"type": "custom", "url": "https://a", "secret": "/s"}),

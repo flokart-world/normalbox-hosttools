@@ -31,6 +31,7 @@ from normalbox.trust import (
 )
 from tests import TESTS_ROOT
 from tests.credential_proxy.cncf_distribution_client import CHUNK_SIZE_IN_BYTES
+from tests.credential_proxy.cncf_distribution_server import UPLOAD_ID
 from tests.docker_fixtures import run_docker
 
 _BEARER_TYPE = BearerType()
@@ -84,7 +85,12 @@ class ProxyConfigTest(unittest.TestCase):
         )
 
     def cncf_distribution(
-        self, *, name="gitlab-containers", secret="user:glpat-abc", read_only=False
+        self,
+        *,
+        name="gitlab-containers",
+        secret="user:glpat-abc",
+        read_only=False,
+        access=UpstreamAccess.INTERCEPT,
     ):
         return self.upstream(
             name=name,
@@ -92,7 +98,7 @@ class ProxyConfigTest(unittest.TestCase):
             secret=secret,
             upstream_type=CncfDistributionType(),
             read_only=read_only,
-            access=UpstreamAccess.INTERCEPT,
+            access=access,
         )
 
     def server_of(self, *, text, name, listen="80"):
@@ -364,6 +370,51 @@ class ProxyConfigTest(unittest.TestCase):
             (TESTS_ROOT / "credential_proxy" / "cncf-distribution-server-block.conf").read_text(),
         )
 
+    def test_cncf_distribution_server_block_with_access_name_in_full(self):
+        server = self.server_of(
+            text=build_config(
+                upstreams=[self.cncf_distribution(access=UpstreamAccess.NAME)],
+                proxy_tokens=_PROXY_TOKENS,
+            ),
+            name="gitlab-containers",
+        )
+        self.assertEqual(
+            server,
+            (
+                TESTS_ROOT / "credential_proxy" / "cncf-distribution-name-server-block.conf"
+            ).read_text(),
+        )
+
+    def test_a_cncf_distribution_with_access_name_listens_only_on_the_port_80(self):
+        text = build_config(
+            upstreams=[self.cncf_distribution(access=UpstreamAccess.NAME)],
+            proxy_tokens=_PROXY_TOKENS,
+        )
+        self.assertEqual(re.findall(r"listen (.*);", text), ["80 default_server", "80"])
+
+    def test_a_cncf_distribution_with_access_name_shares_its_host_only_without_intercept(self):
+        registry = self.cncf_distribution(access=UpstreamAccess.NAME)
+        for other in (
+            self.upstream(name="other-api", url="https://gitlab.example.com:5050"),
+            self.cncf_distribution(name="other-containers", access=UpstreamAccess.NAME),
+        ):
+            with self.subTest(other.name):
+                text = build_config(upstreams=[registry, other], proxy_tokens=_PROXY_TOKENS)
+                self.server_of(text=text, name="gitlab-containers")
+                self.server_of(text=text, name=other.name)
+        with self.assertRaisesRegex(
+            CommandError,
+            "^upstream gitlab-containers has access name and the host gitlab.example.com,"
+            " which another upstream of the run intercepts$",
+        ):
+            build_config(
+                upstreams=[
+                    registry,
+                    self.intercepted("gitlab-api", url="https://gitlab.example.com"),
+                ],
+                proxy_tokens=_PROXY_TOKENS,
+            )
+
     def test_a_cncf_distribution_gets_a_default_server_on_its_port(self):
         text = build_config(upstreams=[self.cncf_distribution()], proxy_tokens=_PROXY_TOKENS)
         self.assertIn(
@@ -469,8 +520,8 @@ def _build_request(*, host, token, method="POST"):
     )
 
 
-def _make_intercepted_upstream(secret_dir, *, name, upstream_type, url, secret, read_only=False):
-    """Returns an upstream with access intercept, whose secret is in a new file in `secret_dir`."""
+def _make_upstream(secret_dir, *, name, upstream_type, url, secret, access, read_only=False):
+    """Returns an upstream with `access`, whose secret is in a new file in `secret_dir`."""
     path = secret_dir / name
     path.write_text(f"{secret}\n")
     os.chmod(path, 0o600)
@@ -480,7 +531,7 @@ def _make_intercepted_upstream(secret_dir, *, name, upstream_type, url, secret, 
         url=UpstreamUrl.parse(url),
         secret_path=path,
         read_only=read_only,
-        access=UpstreamAccess.INTERCEPT,
+        access=access,
     )
 
 
@@ -594,12 +645,13 @@ class InterceptServerTest(unittest.TestCase):
         secret_dir = base / "secrets"
         secret_dir.mkdir()
         upstreams = [
-            _make_intercepted_upstream(
+            _make_upstream(
                 secret_dir,
                 name=name,
                 upstream_type=_BEARER_TYPE,
                 url=f"https://{host}",
                 secret=f"secret-of-{name}",
+                access=UpstreamAccess.INTERCEPT,
                 read_only=read_only,
             )
             for name, host, read_only in (
@@ -664,6 +716,7 @@ class InterceptServerTest(unittest.TestCase):
         self.assertTrue(answer.endswith("\r\n\r\nNot Found\n"), answer)
 
 
+_CNCF_DISTRIBUTION_UPSTREAM = "registry"
 _CNCF_DISTRIBUTION_HOST = "registry.example.com"
 _CNCF_DISTRIBUTION_PORT = 5050
 # The proxy relays to the registry of the test under this host, because
@@ -686,16 +739,29 @@ _CHUNKED_BODY_SIZE_IN_BYTES = 48 * CHUNK_SIZE_IN_BYTES + 1
 class CncfDistributionServerTest(unittest.TestCase):
     """Starts nginx with an upstream of the type cncf-distribution, a registry and its realm.
 
+    The class attribute `access` sets the access of the upstream. The class
+    attributes `scheme`, `host` and `port` give the address to which the
+    client sends the requests for the registry. `location_origin` is the
+    start of a URL of the registry that the client gets from the proxy. A
+    subclass overrides these attributes to run the tests with another access.
     `tests/credential_proxy/cncf_distribution_server.py` describes the
     registry and the realm. `edit_config` changes the configuration of the
     proxy, so that the proxy reaches them in the network of the test.
     """
 
+    access = UpstreamAccess.INTERCEPT
+    scheme = "https"
+    host = _CNCF_DISTRIBUTION_HOST
+    port = _CNCF_DISTRIBUTION_PORT
+    # The proxy keeps the URL, because the box resolves the host of the
+    # registry to the proxy. The registry of the test has another host.
+    location_origin = f"https://{_RELAYED_CNCF_DISTRIBUTION_HOST}:{_CNCF_DISTRIBUTION_PORT}"
+
     def edit_config(self, text):
         replacements = (
             (
-                f"set $normalbox_url https://{_CNCF_DISTRIBUTION_HOST}:{_CNCF_DISTRIBUTION_PORT};",
-                f"set $normalbox_url https://{_RELAYED_CNCF_DISTRIBUTION_HOST}:{_CNCF_DISTRIBUTION_PORT};",
+                f"https://{_CNCF_DISTRIBUTION_HOST}:{_CNCF_DISTRIBUTION_PORT}",
+                f"https://{_RELAYED_CNCF_DISTRIBUTION_HOST}:{_CNCF_DISTRIBUTION_PORT}",
             ),
             ("resolver 8.8.8.8 ipv6=off;", f"resolver {_DOCKER_DNS_SERVER} ipv6=off;"),
             (
@@ -714,18 +780,21 @@ class CncfDistributionServerTest(unittest.TestCase):
         base = Path(tmp.name)
         secret_dir = base / "secrets"
         secret_dir.mkdir()
-        upstream = _make_intercepted_upstream(
+        upstream = _make_upstream(
             secret_dir,
-            name="registry",
+            name=_CNCF_DISTRIBUTION_UPSTREAM,
             upstream_type=CncfDistributionType(),
             url=f"https://{_CNCF_DISTRIBUTION_HOST}:{_CNCF_DISTRIBUTION_PORT}",
             secret=_CNCF_DISTRIBUTION_CREDENTIALS,
+            access=self.access,
         )
         self.proxy_network = _start_proxy_in_new_network(
             self,
             base=base,
             upstreams=[upstream],
-            proxy_tokens=ProxyTokenSet(workspace="ws00", upstreams={"registry": "1a"}),
+            proxy_tokens=ProxyTokenSet(
+                workspace="ws00", upstreams={_CNCF_DISTRIBUTION_UPSTREAM: "1a"}
+            ),
             other_hosts=[HostName(_RELAYED_CNCF_DISTRIBUTION_HOST), HostName(_REALM_HOST)],
             edit_config=self.edit_config,
         )
@@ -761,7 +830,7 @@ class CncfDistributionServerTest(unittest.TestCase):
             network=self.proxy_network.name,
             script="cncf_distribution_client.py",
             arguments=[
-                *("--host", _CNCF_DISTRIBUTION_HOST, "--port", str(_CNCF_DISTRIBUTION_PORT)),
+                *("--scheme", self.scheme, "--host", self.host, "--port", str(self.port)),
                 *("--ca-file", _path_in_container(self.proxy_network.ca_file)),
                 *("--realm-host", _REALM_HOST),
             ],
@@ -863,6 +932,16 @@ class CncfDistributionServerTest(unittest.TestCase):
         self.assertTrue(body["chunked"])
         self.assertEqual(self.fetch_calls()["realm"][-1]["scopes"], ["repository:a:pull,push"])
 
+    def test_answers_with_the_location_of_an_upload_on_the_host_of_the_box(self):
+        self.start_registry()
+        (answer,) = self.ask(
+            {"method": "POST", "path": "/v2/a/blobs/uploads/", "credentials": "user:1a"}
+        )
+        self.assertEqual(answer["status"], 202, answer)
+        self.assertEqual(
+            answer["headers"]["location"], f"{self.location_origin}/v2/a/blobs/uploads/{UPLOAD_ID}"
+        )
+
     def test_hides_the_challenge_of_the_upstream(self):
         self.start_registry()
         (answer,) = self.ask(
@@ -906,6 +985,16 @@ class CncfDistributionServerTest(unittest.TestCase):
 
     def test_answers_502_when_the_registry_answers_v2_with_an_error(self):
         self.assert_answers_502_without_asking_the_realm("broken")
+
+
+class CncfDistributionNameServerTest(CncfDistributionServerTest):
+    """Runs the tests of `CncfDistributionServerTest` with an upstream with access name."""
+
+    access = UpstreamAccess.NAME
+    scheme = "http"
+    host = _CNCF_DISTRIBUTION_UPSTREAM
+    port = 80
+    location_origin = f"http://{_CNCF_DISTRIBUTION_UPSTREAM}"
 
 
 def accepted_at_start(upstream):
@@ -1139,21 +1228,20 @@ class CredentialScriptTest(unittest.TestCase):
             "user:abc\n",
         )
         cases = [
-            (upstream_type, access, secret)
-            for upstream_type, access, secrets in (
-                (BearerType(), UpstreamAccess.NAME, bearer_secrets),
-                (CustomType("Backlog-API-Key"), UpstreamAccess.NAME, custom_secrets),
-                # trust.py requires access intercept for the type cncf-distribution.
-                (CncfDistributionType(), UpstreamAccess.INTERCEPT, cncf_distribution_secrets),
+            (upstream_type, secret)
+            for upstream_type, secrets in (
+                (BearerType(), bearer_secrets),
+                (CustomType("Backlog-API-Key"), custom_secrets),
+                (CncfDistributionType(), cncf_distribution_secrets),
             )
             for secret in secrets
         ]
         results = self.run_calls(
-            *(_secret_check_call(upstream_type, secret) for upstream_type, _, secret in cases)
+            *(_secret_check_call(upstream_type, secret) for upstream_type, secret in cases)
         )
         secret_file = Path(self.tmp.name) / "gitlab"
         os.chmod(secret_file.parent, 0o700)
-        for (upstream_type, access, secret), result in zip(cases, results, strict=True):
+        for (upstream_type, secret), result in zip(cases, results, strict=True):
             with self.subTest(type=upstream_type.type_name, secret=secret):
                 secret_file.write_text(f"{secret}\n")
                 os.chmod(secret_file, 0o600)
@@ -1162,7 +1250,6 @@ class CredentialScriptTest(unittest.TestCase):
                     type=upstream_type,
                     url=UpstreamUrl.parse("https://gitlab.example.com"),
                     secret_path=secret_file,
-                    access=access,
                 )
                 accepted_by_proxy = result.get("value") not in (None, False)
                 self.assertEqual(accepted_by_proxy, accepted_at_start(upstream))
